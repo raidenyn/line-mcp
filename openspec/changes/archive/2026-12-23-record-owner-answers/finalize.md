@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/190-record-the-owner-s-answer-for-a-transact`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/203`
+- **Archive**: `openspec/changes/archive/2026-12-23-record-owner-answers/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-190-record-the-own-3f00ca808e1e3739`

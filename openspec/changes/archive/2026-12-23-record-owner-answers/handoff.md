@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: reviewed and verified; next is archive and the pull request
+- Current task: archived; the pull request is https://github.com/raidenyn/line-mcp/pull/203
 - Branch: `feat/190-record-the-owner-s-answer-for-a-transact` (base `6b6e2b4`)
 - Tasks: `6` of `6` complete
 
@@ -34,7 +34,7 @@
 
 ## Remaining
 
-- Archive, pull request, head review and merge
+- Head review, ready and merge of pull request 203
 
 ## Risks
 
