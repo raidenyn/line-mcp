@@ -7,6 +7,10 @@
 import { invalidArgument } from './errors';
 
 export const LABEL_MAX = 200;
+/** Most entries in a list argument. */
+export const LIST_MAX = 100;
+export const PAGE_DEFAULT = 50;
+export const PAGE_MAX = 200;
 export const IDEMPOTENCY_KEY_MAX = 200;
 export const LINE_SOURCE_ID_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 
@@ -82,36 +86,31 @@ export function normalizeTimezone(value: unknown, field: string): string {
   return resolved;
 }
 
-/** A real calendar date written `YYYY-MM-DD`. */
-export function parseReviewFrom(value: unknown, field: string): string {
-  const raw = requireString(value, field);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (!match) {
-    throw invalidArgument(field, `${field} must be a date written YYYY-MM-DD, got ${JSON.stringify(raw)}`);
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+/** Whether a value is a real calendar date written `YYYY-MM-DD`. */
+export function isDay(value: unknown): value is string {
+  const match = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
   // Date.UTC remaps years 0-99 to 1900-1999, so set the calendar fields on a
-  // fixed instant instead; the parts check below then rejects impossible days.
+  // fixed instant instead; the parts check then rejects impossible days.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(0, 0, 0, 0);
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    throw invalidArgument(field, `${field} must be a real calendar date, got ${JSON.stringify(raw)}`);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+export function parseDay(value: unknown, field: string): string {
+  const raw = requireString(value, field);
+  if (!isDay(raw)) {
+    throw invalidArgument(field, `${field} must be a real calendar date written YYYY-MM-DD, got ${JSON.stringify(raw)}`);
   }
   return raw;
 }
 
 /** A LINE chat MID that a template can address. */
-export function parseLineSourceId(value: unknown): string {
-  const raw = requireString(value, 'source_id');
+export function parseLineSourceId(value: unknown, field = 'source_id'): string {
+  const raw = requireString(value, field);
   if (!LINE_SOURCE_ID_RE.test(raw)) {
-    throw invalidArgument('source_id', 'source_id must match ^[a-zA-Z0-9_-]{1,100}$');
+    throw invalidArgument(field, `${field} must match ^[a-zA-Z0-9_-]{1,100}$`);
   }
   return raw;
 }
@@ -134,6 +133,49 @@ export function optionalNullableString(
   if (value === undefined) return undefined;
   if (value === null) return null;
   return optionalString(value, field, maxLength);
+}
+
+export function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || typeof value === 'boolean') return value;
+  throw invalidArgument(field, `${field} must be true or false, got ${describe(value)}`);
+}
+
+export function optionalChoice<T extends string>(value: unknown, field: string, choices: readonly T[]): T | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !(choices as readonly string[]).includes(value)) {
+    throw invalidArgument(field, `${field} must be one of ${choices.join(', ')}`);
+  }
+  return value as T;
+}
+
+/** A list of 1 to 100 texts, sorted and without repeats. */
+export function optionalTexts(
+  value: unknown,
+  field: string,
+  parse: (entry: unknown, field: string) => string = parseText,
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length < 1 || value.length > LIST_MAX) {
+    throw invalidArgument(field, `${field} must be a list of 1 to ${LIST_MAX} texts`);
+  }
+  return [...new Set(value.map((entry) => parse(entry, field)))].sort();
+}
+
+function parseText(value: unknown, field: string): string {
+  const text = requireString(value, field).trim();
+  if (text === '' || text.length > LABEL_MAX) {
+    throw invalidArgument(field, `${field} must hold texts of 1 to ${LABEL_MAX} characters`);
+  }
+  return text;
+}
+
+/** Rows on one page of a list. */
+export function parseLimit(value: unknown): number {
+  if (value === undefined) return PAGE_DEFAULT;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > PAGE_MAX) {
+    throw invalidArgument('limit', `limit must be an integer from 1 to ${PAGE_MAX}`);
+  }
+  return value;
 }
 
 export function optionalRevision(value: unknown): number | undefined {

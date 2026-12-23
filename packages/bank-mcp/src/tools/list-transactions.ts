@@ -1,0 +1,121 @@
+import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
+import { invalidArgument } from '../ledger/errors';
+import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
+import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
+import { formatAmount, minorDigits } from '../ledger/money';
+import { refreshSources } from '../ledger/refresh';
+import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
+import type { BankToolDeps } from './deps';
+import { runTool } from './envelope';
+import { PAGING_FIELDS } from './paging';
+import { truncateRawText } from './raw-text';
+
+const ORDERS = ['ingest', 'date'] as const;
+
+const DESCRIPTION =
+  'List the stored transactions of the signed-in owner, one row per bank message, after fetching new messages from LINE. ' +
+  '`filter` narrows the list: every field given must match. All filter fields go inside `filter`. ' +
+  'Rows come in ingest order, or by transaction date with order "date"; follow next_cursor with the same arguments until it is null. ' +
+  'Amounts are exact decimals in the currency of the transaction. The answer has rows and no totals: do not add them up. ' +
+  'sources gives the last successful catch-up of every source in the query; when it is old, newer transactions may be missing. ' +
+  'Bank message text is returned only with include_raw_text and is shortened.';
+
+const INPUT = {
+  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to list. Without it, everything.' }),
+  transaction_ids: z.unknown().optional().meta({
+    type: 'array', items: { type: 'string' }, description: 'Only these transactions, 1 to 100 ids. An unknown id is not_found.',
+  }),
+  order: z.unknown().optional().meta({
+    type: 'string', enum: [...ORDERS], description: '"ingest" (default): new rows always come last. "date": by transaction date.',
+  }),
+  include_raw_text: z.unknown().optional().meta({ type: 'boolean', description: 'Add the shortened bank message to each row.' }),
+  ...PAGING_FIELDS,
+};
+
+const isDayOrNull = (entry: unknown): entry is string | null => entry === null || isDay(entry);
+
+type Bounds = [string | null, string | null];
+
+/** The cursor keeps the days of the first page, so a preset does not move at midnight. */
+function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number]): { period: Bounds; after: ListPosition } | undefined {
+  const position = order === 'ingest'
+    ? decodeCursor<[...Bounds, number]>(value, 'transactions', query, [isDayOrNull, isDayOrNull, isPosition])
+    : decodeCursor<[...Bounds, string, number, number]>(
+        value, 'transactions', query, [isDayOrNull, isDayOrNull, isDay, isPosition, isPosition],
+      );
+  if (!position) return undefined;
+  const [from, to, ...after] = position;
+  return { period: [from, to], after };
+}
+
+function toRow({ amount, currency, text, ...row }: LedgerTransaction, withText: boolean): Record<string, unknown> {
+  return {
+    id: row.id,
+    provider: row.provider,
+    source_id: row.source_id,
+    date: row.date,
+    occurred_at: row.occurred_at,
+    first_seen_at: row.first_seen_at,
+    amount: formatAmount(amount, minorDigits(currency)),
+    currency,
+    direction: row.direction,
+    merchant_code: row.merchant_code,
+    account_identifier: row.account_identifier,
+    state: row.state,
+    // No category exists yet.
+    category: null,
+    needs_review: row.needs_review,
+    counts_in_totals: row.counts_in_totals,
+    ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
+  };
+}
+
+export function registerListTransactions<P extends Principal>(
+  server: McpServer,
+  context: RequestContext<P>,
+  deps: BankToolDeps<P>,
+): void {
+  // Loose, so that a filter field given outside `filter` is refused and not dropped.
+  server.registerTool('list_transactions', { description: DESCRIPTION, inputSchema: z.looseObject(INPUT) }, async (args) => {
+    const input = args as Record<string, unknown>;
+    const principal = context.principal;
+    const owner = principal.subject;
+    const store = deps.ledger;
+    return runTool(async () => {
+      for (const name of Object.keys(input)) {
+        if (!Object.hasOwn(INPUT, name)) {
+          throw invalidArgument(name, Object.hasOwn(FILTER_SCHEMA.properties, name)
+            ? `${name} belongs inside filter`
+            : `list_transactions has no argument ${JSON.stringify(name)}`);
+        }
+      }
+      const filter = parseFilter(input.filter);
+      const ids = optionalTexts(input.transaction_ids, 'transaction_ids');
+      const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
+      const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
+      const limit = parseLimit(input.limit);
+      const query = queryHash({ filter, ids, order });
+      const cursor = readCursor(input.cursor, query, order);
+
+      const resolved = store.resolveFilter(owner, filter, cursor && { from: cursor.period[0], to: cursor.period[1] });
+      if (ids) store.requireTransactions(owner, ids);
+      const refreshed = await refreshSources(
+        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex },
+        owner,
+        resolved.sources,
+      );
+
+      const { rows, last } = store.listTransactions(owner, { resolved, ids, order, limit, after: cursor?.after, text: withText });
+      const { from, to } = resolved.period;
+      return {
+        period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
+        transactions: rows.map((row) => toRow(row, withText)),
+        next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
+        sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
+      };
+    });
+  });
+}

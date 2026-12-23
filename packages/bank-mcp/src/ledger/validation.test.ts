@@ -10,7 +10,7 @@ import {
   optionalRevision,
   optionalString,
   parseLineSourceId,
-  parseReviewFrom,
+  parseDay,
 } from './validation';
 
 function expectInvalid(fn: () => unknown, field: string): void {
@@ -61,15 +61,15 @@ describe('validation — timezone', () => {
 
 describe('validation — review_from', () => {
   it('accepts a real calendar date', () => {
-    expect(parseReviewFrom('2026-02-28', 'review_from')).toBe('2026-02-28');
-    expect(parseReviewFrom('2024-02-29', 'review_from')).toBe('2024-02-29');
+    expect(parseDay('2026-02-28', 'review_from')).toBe('2026-02-28');
+    expect(parseDay('2024-02-29', 'review_from')).toBe('2024-02-29');
   });
 
   it('refuses an impossible or badly written date', () => {
-    expectInvalid(() => parseReviewFrom('2026-02-30', 'review_from'), 'review_from');
-    expectInvalid(() => parseReviewFrom('2026-2-1', 'review_from'), 'review_from');
-    expectInvalid(() => parseReviewFrom('20260101', 'review_from'), 'review_from');
-    expectInvalid(() => parseReviewFrom('2025-02-29', 'review_from'), 'review_from');
+    expectInvalid(() => parseDay('2026-02-30', 'review_from'), 'review_from');
+    expectInvalid(() => parseDay('2026-2-1', 'review_from'), 'review_from');
+    expectInvalid(() => parseDay('20260101', 'review_from'), 'review_from');
+    expectInvalid(() => parseDay('2025-02-29', 'review_from'), 'review_from');
   });
 });
 
@@ -138,8 +138,8 @@ describe('validation — default review start', () => {
 
 describe('validation — malformed Unicode and early years', () => {
   it('accepts a valid date below year 100', () => {
-    expect(parseReviewFrom('0099-02-28', 'review_from')).toBe('0099-02-28');
-    expectInvalid(() => parseReviewFrom('0099-02-29', 'review_from'), 'review_from');
+    expect(parseDay('0099-02-28', 'review_from')).toBe('0099-02-28');
+    expectInvalid(() => parseDay('0099-02-29', 'review_from'), 'review_from');
   });
 
   it('refuses a lone surrogate in a label or an idempotency key', () => {

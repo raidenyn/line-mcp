@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readDate } from './dates';
+import { dayMs, readDate, startOfDay } from './dates';
 
 const BANGKOK = 'Asia/Bangkok';
 const MESSAGE = Date.parse('2026-06-01T03:00:00Z');
@@ -97,5 +97,26 @@ describe('readDate', () => {
     expect(gap).toEqual({ date: '2026-03-08', occurred_at: at('2026-03-08T06:30:00Z') });
     const twice = readDate('1 Nov 2026 01:30', undefined, MESSAGE, 'America/New_York');
     expect(twice).toEqual({ date: '2026-11-01', occurred_at: at('2026-11-01T05:30:00Z') });
+  });
+});
+
+describe('startOfDay', () => {
+  it.each([
+    ['Asia/Bangkok', '2026-05-31', '2026-05-30T17:00:00Z'],
+    ['UTC', '2026-05-31', '2026-05-31T00:00:00Z'],
+    // clock changes at 02:00, on the day itself and on the day before
+    ['America/New_York', '2026-03-08', '2026-03-08T05:00:00Z'],
+    ['America/New_York', '2026-03-09', '2026-03-09T04:00:00Z'],
+    ['America/New_York', '2026-11-01', '2026-11-01T04:00:00Z'],
+    ['America/New_York', '2026-11-02', '2026-11-02T05:00:00Z'],
+    // midnight is skipped, comes twice, or the whole day is skipped
+    ['America/Sao_Paulo', '2018-11-04', '2018-11-04T03:00:00Z'],
+    ['America/Havana', '2026-11-01', '2026-11-01T04:00:00Z'],
+    ['Pacific/Apia', '2011-12-30', '2011-12-30T10:00:00Z'],
+    ['Pacific/Apia', '2011-12-31', '2011-12-30T10:00:00Z'],
+    // nothing stored is older
+    ['UTC', '0001-01-01', '1970-01-01T00:00:00Z'],
+  ])('%s %s', (timezone, day, instant) => {
+    expect(new Date(startOfDay(timezone, dayMs(day))).toISOString()).toBe(instant.replace('Z', '.000Z'));
   });
 });

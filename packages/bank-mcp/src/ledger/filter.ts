@@ -1,0 +1,131 @@
+import { invalidArgument } from './errors';
+import { currencyCode } from './facts';
+import { PERIOD_PRESETS, type PeriodPreset } from './period';
+import {
+  LABEL_MAX, optionalBoolean, optionalChoice, optionalString, optionalTexts, parseDay, parseLineSourceId,
+} from './validation';
+
+/** The category value for transactions without a category. */
+export const UNCATEGORISED = 'uncategorised';
+
+const STATES = ['open', 'auto', 'suggested', 'unidentified', 'checked'] as const;
+const DIRECTIONS = ['in', 'out'] as const;
+
+/**
+ * The filter set shared by lists, tagging by filter and figures. Every given
+ * field must match; within one list any entry matches. Names and values are
+ * added over time, never renamed.
+ */
+export interface TransactionFilter {
+  period?: PeriodPreset;
+  date_from?: string;
+  date_to?: string;
+  sources?: string[];
+  accounts?: string[];
+  cards?: string[];
+  categories?: string[];
+  state?: (typeof STATES)[number];
+  needs_review?: boolean;
+  merchants?: string[];
+  tags?: string[];
+  currency?: string;
+  direction?: (typeof DIRECTIONS)[number];
+  /** Plain decimals in the major unit of each transaction's own currency. */
+  amount_min?: string;
+  amount_max?: string;
+  counts_in_totals?: boolean;
+}
+
+const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
+const decimal = (description: string): object => ({ type: ['string', 'number'], description });
+
+/** The JSON Schema of the filter argument, for `tools/list`. The checks are in `parseFilter`. */
+export const FILTER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    period: { type: 'string', enum: [...PERIOD_PRESETS], description: 'A named period in the owner timezone. A week runs Saturday to Friday. Not together with date_from or date_to.' },
+    date_from: { type: 'string', description: 'First day, YYYY-MM-DD, in the owner timezone.' },
+    date_to: { type: 'string', description: 'Last day, included, YYYY-MM-DD, in the owner timezone.' },
+    sources: texts('source_id values of the owner.'),
+    accounts: texts('Account ids. None exists yet, so any value is not_found.'),
+    cards: texts('Card ids. None exists yet, so any value is not_found.'),
+    categories: texts(`Categories. "${UNCATEGORISED}" selects transactions without one; no named category exists yet, so a name is not_found.`),
+    state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source and not a marked duplicate. false: the others.' },
+    changed_since: { type: 'string', description: 'Not available yet; answered with invalid_argument.' },
+    merchants: texts('Merchants. None exists yet, so any value is not_found.'),
+    tags: texts('Tags. None exists yet, so any value is not_found.'),
+    currency: { type: 'string', description: 'Currency of the transaction, such as THB.' },
+    direction: { type: 'string', enum: [...DIRECTIONS] },
+    amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
+    amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending.' },
+  },
+};
+
+/** Checks a filter argument and brings it into one form. */
+export function parseFilter(value: unknown): TransactionFilter {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidArgument('filter', 'filter must be an object');
+  }
+  const input = value as Record<string, unknown>;
+  for (const name of Object.keys(input)) {
+    if (!Object.hasOwn(FILTER_SCHEMA.properties, name)) {
+      throw invalidArgument(`filter.${name}`, `filter has no field ${JSON.stringify(name)}`);
+    }
+  }
+  if (input.changed_since !== undefined) {
+    throw invalidArgument('filter.changed_since', 'filter.changed_since is not available yet');
+  }
+
+  const day = (name: string): string | undefined =>
+    input[name] === undefined ? undefined : parseDay(input[name], `filter.${name}`);
+  const names = (name: string): string[] | undefined => optionalTexts(input[name], `filter.${name}`);
+  const currency = optionalString(input.currency, 'filter.currency', LABEL_MAX)?.trim();
+  if (currency === '') throw invalidArgument('filter.currency', 'filter.currency must not be empty');
+
+  const filter: TransactionFilter = {
+    period: optionalChoice(input.period, 'filter.period', PERIOD_PRESETS),
+    date_from: day('date_from'),
+    date_to: day('date_to'),
+    sources: optionalTexts(input.sources, 'filter.sources', parseLineSourceId),
+    accounts: names('accounts'),
+    cards: names('cards'),
+    categories: names('categories'),
+    state: optionalChoice(input.state, 'filter.state', STATES),
+    needs_review: optionalBoolean(input.needs_review, 'filter.needs_review'),
+    merchants: names('merchants'),
+    tags: names('tags'),
+    currency: currency === undefined ? undefined : currencyCode(currency),
+    direction: optionalChoice(input.direction, 'filter.direction', DIRECTIONS),
+    amount_min: parseDecimal(input.amount_min, 'filter.amount_min'),
+    amount_max: parseDecimal(input.amount_max, 'filter.amount_max'),
+    counts_in_totals: optionalBoolean(input.counts_in_totals, 'filter.counts_in_totals'),
+  };
+  if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
+    throw invalidArgument('filter.period', 'filter takes a period or dates, not both');
+  }
+  if (filter.date_from !== undefined && filter.date_to !== undefined && filter.date_from > filter.date_to) {
+    throw invalidArgument('filter.date_from', 'filter.date_from must not be after filter.date_to');
+  }
+  if (filter.amount_min !== undefined && filter.amount_max !== undefined
+    && Number(filter.amount_min) > Number(filter.amount_max)) {
+    throw invalidArgument('filter.amount_min', 'filter.amount_min must not be above filter.amount_max');
+  }
+  return filter;
+}
+
+/** At most 14 whole digits, so a bound in minor units always fits SQLite's integers. */
+function parseDecimal(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  const text = typeof value === 'number' ? String(value) : value;
+  if (typeof text !== 'string' || !/^\d{1,14}(\.\d{1,4})?$/.test(text)) {
+    throw invalidArgument(field, `${field} must be a non-negative decimal with at most four digits after the point`);
+  }
+  // One form per value, so an equal filter keeps its cursor.
+  const [whole, fraction = ''] = text.split('.');
+  const digits = fraction.replace(/0+$/, '');
+  return `${BigInt(whole)}${digits && `.${digits}`}`;
+}

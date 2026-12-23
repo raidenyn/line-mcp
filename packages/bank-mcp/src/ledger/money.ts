@@ -38,3 +38,17 @@ export function parseAmount(captured: string, digits: number): ParsedAmount | nu
   const sign = match[1] === undefined ? null : match[1] === '+' ? '+' : '-';
   return { amount: Number(minor), sign };
 }
+
+/** The exact decimal text of a stored amount: 123450 THB is `1234.50`. */
+export function formatAmount(amount: number, digits: number): string {
+  if (digits === 0) return String(amount);
+  const text = String(amount).padStart(digits + 1, '0');
+  return `${text.slice(0, -digits)}.${text.slice(-digits)}`;
+}
+
+/** A plain decimal as minor units; digits beyond them round towards the inside of the range it bounds. */
+export function amountBound(decimal: string, digits: number, bound: 'min' | 'max'): bigint {
+  const [whole, fraction = ''] = decimal.split('.');
+  const minor = BigInt(whole + fraction.slice(0, digits).padEnd(digits, '0'));
+  return bound === 'min' && /[1-9]/.test(fraction.slice(digits)) ? minor + 1n : minor;
+}

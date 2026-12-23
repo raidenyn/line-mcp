@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { FILTER_SCHEMA, parseFilter } from './filter';
+
+describe('parseFilter', () => {
+  it('declares every field of the filter set', () => {
+    expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
+      'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
+      'date_from', 'date_to', 'direction', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
+    ]);
+  });
+
+  it('tells that needs_review leaves out marked duplicates', () => {
+    expect(FILTER_SCHEMA.properties.needs_review.description).toContain('duplicate');
+  });
+
+  it('brings equal filters into one form', () => {
+    const parsed = parseFilter({ sources: ['c-b', 'c-a', 'c-b'], currency: ' thb ', amount_min: 100 });
+    expect(parsed).toEqual({ sources: ['c-a', 'c-b'], currency: 'THB', amount_min: '100' });
+    expect(parseFilter({ amount_min: '100', currency: 'THB', sources: ['c-a', 'c-b'] })).toEqual(parsed);
+    expect(parseFilter({ amount_min: '0100.00', amount_max: '100.50' })).toEqual({ amount_min: '100', amount_max: '100.5' });
+    expect(parseFilter(undefined)).toEqual({});
+    expect(parseFilter({ currency: 'บาท' })).toEqual({ currency: 'บาท' });
+  });
+
+  it.each([
+    ['filter', null],
+    ['filter', []],
+    ['filter', 'today'],
+    ['filter.currencies', { currencies: ['THB'] }],
+    ['filter.changed_since', { changed_since: '2026-01-01' }],
+    ['filter.period', { period: 'last_week' }],
+    ['filter.period', { period: 'today', date_from: '2026-01-01' }],
+    ['filter.period', { period: 'today', date_to: '2026-01-01' }],
+    ['filter.date_from', { date_from: '2026-02-30' }],
+    ['filter.date_from', { date_from: '2026-02-02', date_to: '2026-02-01' }],
+    ['filter.date_to', { date_to: 20260101 }],
+    ['filter.sources', { sources: 'c-a' }],
+    ['filter.sources', { sources: [] }],
+    ['filter.sources', { sources: ['a/b'] }],
+    ['filter.sources', { sources: Array.from({ length: 101 }, (_, index) => `c-${index}`) }],
+    ['filter.merchants', { merchants: [' '] }],
+    ['filter.tags', { tags: [5] }],
+    ['filter.state', { state: 'closed' }],
+    ['filter.needs_review', { needs_review: 'true' }],
+    ['filter.counts_in_totals', { counts_in_totals: null }],
+    ['filter.currency', { currency: ' ' }],
+    ['filter.direction', { direction: 'debit' }],
+    ['filter.amount_min', { amount_min: -1 }],
+    ['filter.amount_min', { amount_min: '1,000' }],
+    ['filter.amount_min', { amount_min: 1e21 }],
+    ['filter.amount_min', { amount_min: '2', amount_max: '1.99' }],
+    ['filter.amount_max', { amount_max: '1.00001' }],
+  ])('refuses %s: %j', (field, value) => {
+    expect(() => parseFilter(value)).toThrowError(expect.objectContaining({ code: 'invalid_argument', details: { field } }));
+  });
+});

@@ -18,7 +18,7 @@ import {
 const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
 const BANK_TOOLS = [
   'get_transactions', 'manage_categories', 'manage_templates', 'sample_messages', 'summarize_transactions',
-  'ledger_status', 'manage_accounts',
+  'ledger_status', 'manage_accounts', 'list_transactions',
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(BANK_TOOLS.map((name) => `line://guide/tools/${name}`));
@@ -152,6 +152,9 @@ export async function runComposedBankAssertions(client: Client, fixtures: MockFi
   expect(configuredStatus.isError).toBeFalsy();
   const ledger = configuredStatus.structuredContent as { sources?: Array<{ source_id?: string }> };
   expect(ledger.sources?.[0]?.source_id).toBe(MOCK_GROUP_MID);
+  // The chat has no template yet, so nothing became a transaction.
+  const transactions = await client.callTool({ name: 'list_transactions', arguments: { filter: { state: 'open' } } });
+  expect(transactions.structuredContent).toMatchObject({ transactions: [], next_cursor: null });
 
   const template = {
     name: 'mock-signed-transaction',

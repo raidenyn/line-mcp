@@ -24,6 +24,7 @@ interface ToolBody {
     revision: number;
   };
   sources?: Array<Record<string, unknown>>;
+  next_cursor?: string | null;
   source?: Record<string, unknown>;
   error?: { code: string; message: string; action?: string; details?: Record<string, unknown> };
 }
@@ -374,6 +375,48 @@ describe('idempotency and revisions (acceptance criterion 4)', () => {
     currentNow = Date.parse('2026-05-31T17:01:00Z'); // 00:01 in Bangkok
     const replay = await call(args);
     expect(replay).toEqual(first);
+  });
+});
+
+describe('source lists', () => {
+  const page = async (tool: string, args: Record<string, unknown>): Promise<{ ids: unknown[]; next: string | null | undefined }> => {
+    const { sources = [], next_cursor: next } = body(await call(args, tool));
+    return { ids: sources.map((source) => source.source_id), next };
+  };
+
+  it.each([
+    ['ledger_status', {}],
+    ['manage_accounts', { action: 'list_sources' }],
+  ])('%s pages its sources, also with one added in between', async (tool, args) => {
+    await setupLedger('u-alice');
+    const added = ['c-primary'];
+    const add = (id: string): void => {
+      store.addSource('u-alice', { provider: 'line', source_id: id }, {});
+      added.push(id);
+    };
+    for (let index = 1; index < 51; index += 1) add(`c-${index}`);
+    const first = await page(tool, args);
+    expect(first.ids).toHaveLength(50);
+    add('c-new');
+    const second = await page(tool, { ...args, cursor: first.next });
+    expect([...first.ids, ...second.ids]).toEqual(added);
+    expect(second.next).toBeNull();
+
+    const small = await page(tool, { ...args, limit: 2 });
+    expect(small.ids).toEqual(['c-primary', 'c-1']);
+    expect((await page(tool, { ...args, limit: 2, cursor: small.next })).ids).toEqual(['c-2', 'c-3']);
+  });
+
+  it.each([
+    ['limit', { action: 'get_settings', limit: 5 }, 'manage_accounts'],
+    ['limit', { action: 'list_sources', limit: 201 }, 'manage_accounts'],
+    ['cursor', { action: 'list_sources', cursor: 'x' }, 'manage_accounts'],
+    ['limit', { limit: 0 }, 'ledger_status'],
+    ['cursor', { cursor: 5 }, 'ledger_status'],
+  ])('refuses %s in %j of %s without a fetch', async (field, args, tool) => {
+    await setupLedger('u-alice');
+    expect(body(await call(args, tool)).error).toMatchObject({ code: 'invalid_argument', details: { field } });
+    expect(fetches).toBe(0);
   });
 });
 

@@ -1,0 +1,72 @@
+import { dayMs, startOfDay } from './dates';
+import type { TransactionFilter } from './filter';
+import { amountBound } from './money';
+import type { Period } from './period';
+
+const DAY_MS = 86_400_000;
+
+/** Appendix A of the RFC, over a transaction `t` and its source `s`. */
+export const OPEN = `t.state <> 'checked'`;
+export const NEEDS_REVIEW = `(${OPEN} AND t.date >= s.review_from AND t.duplicate_of IS NULL)`;
+export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
+
+/** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
+export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
+
+export interface SqlConditions {
+  /** Joined with AND; `true` when the filter is empty. */
+  where: string;
+  params: Record<string, string | number | bigint>;
+}
+
+/**
+ * The conditions of a filter whose names were already resolved. A transaction
+ * belongs to the day of its instant in the owner's timezone; one that states
+ * only a day belongs to that day.
+ */
+export function filterConditions(filter: TransactionFilter, period: Period, timezone: string): SqlConditions {
+  const where: string[] = [];
+  const params: SqlConditions['params'] = {};
+
+  if (period.from !== null) {
+    where.push('CASE WHEN t.occurred_at IS NULL THEN t.date >= @from ELSE t.occurred_at >= @from_ms END');
+    params.from = period.from;
+    params.from_ms = startOfDay(timezone, dayMs(period.from));
+  }
+  if (period.to !== null) {
+    where.push('CASE WHEN t.occurred_at IS NULL THEN t.date <= @to ELSE t.occurred_at < @until_ms END');
+    params.to = period.to;
+    params.until_ms = startOfDay(timezone, dayMs(period.to) + DAY_MS);
+  }
+  if (filter.sources) {
+    where.push('s.source_id IN (SELECT value FROM json_each(@sources))');
+    params.sources = JSON.stringify(filter.sources);
+  }
+  // Named categories were refused, so what is left is the value "uncategorised".
+  if (filter.categories) where.push('t.category_id IS NULL');
+  if (filter.state === 'open') {
+    where.push(OPEN);
+  } else if (filter.state !== undefined) {
+    where.push('t.state = @state');
+    params.state = filter.state;
+  }
+  if (filter.needs_review !== undefined) where.push(filter.needs_review ? NEEDS_REVIEW : `NOT ${NEEDS_REVIEW}`);
+  if (filter.counts_in_totals !== undefined) where.push(filter.counts_in_totals ? COUNTS_IN_TOTALS : `NOT ${COUNTS_IN_TOTALS}`);
+  if (filter.currency !== undefined) {
+    where.push('t.currency = @currency');
+    params.currency = filter.currency;
+  }
+  if (filter.direction !== undefined) {
+    where.push('t.direction = @direction');
+    params.direction = filter.direction;
+  }
+  for (const [bound, operator, decimal] of [['min', '>=', filter.amount_min], ['max', '<=', filter.amount_max]] as const) {
+    if (decimal === undefined) continue;
+    const cases = [0, 1, 2, 3, 4].map((digits) => {
+      params[`${bound}${digits}`] = amountBound(decimal, digits, bound);
+      return `WHEN ${digits} THEN @${bound}${digits}`;
+    });
+    where.push(`t.amount ${operator} CASE ${MINOR_DIGITS_FUNCTION}(t.currency) ${cases.join(' ')} END`);
+  }
+  return { where: where.length > 0 ? where.join(' AND ') : 'true', params };
+}
