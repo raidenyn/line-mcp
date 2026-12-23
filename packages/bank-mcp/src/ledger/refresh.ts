@@ -1,9 +1,10 @@
 import { RegexExecutionError, type RegexExecutorPort } from '../regex-executor';
 import { filterByTime, type TemplateStore } from '../template-store';
 import { matchTemplate } from '../transaction-parser';
+import { compareMessages, type PlannedRead } from './compare';
 import { readFacts } from './facts';
 import type { IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
-import type { SourceError, SourceMessage, SourcePort } from './source-port';
+import type { SourceError, SourcePort } from './source-port';
 
 /** Recorded failures tried again per source and refresh. */
 export const RETRY_LIMIT = 5;
@@ -34,13 +35,13 @@ const logToStderr = (line: string): void => {
 };
 
 /**
- * The refresh entry point: fetches the given sources, reads the messages the
- * ledger has not recorded, and publishes everything in one database
- * transaction. Tools call this and never the source port.
+ * The refresh entry point: fetches the given sources, reads the messages that
+ * are new or changed since the ledger recorded them, and publishes everything
+ * in one database transaction. Tools call this and never the source port.
  *
- * Templates run in worker threads, so all reading happens before the write;
- * the store checks each outcome again when it writes, which keeps overlapping
- * refreshes from storing a transaction twice.
+ * Templates run in worker threads, so all reading happens before the write.
+ * One compare runs per owner at a time: an overlapping refresh waits and then
+ * compares with what the first one wrote.
  */
 export async function refreshSources(
   deps: RefreshDeps,
@@ -61,22 +62,24 @@ export async function refreshSources(
     }
   }
 
-  const outcomes: IngestOutcome[] = [];
   const failedReads: number[] = [];
-  for (const source of sources) {
-    const read = await readSource(deps, owner, source, log);
-    outcomes.push(...read);
-    const failed = read.filter((outcome) => outcome.result === 'failed').length;
-    failedReads.push(failed);
-    if (failed > 0) log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
-  }
+  await store.oneAtATime(owner, async () => {
+    const outcomes: IngestOutcome[] = [];
+    for (const source of sources) {
+      const read = await readSource(deps, owner, source, log);
+      outcomes.push(...read);
+      const failed = read.filter((outcome) => outcome.result === 'failed').length;
+      failedReads.push(failed);
+      if (failed > 0) log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
+    }
 
-  const position = new Map(sources.map((source, index) => [source, index]));
-  outcomes.sort((a, b) =>
-    a.message.createdAtMs - b.message.createdAtMs
-    || position.get(a.source)! - position.get(b.source)!
-    || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
-  store.publishRefresh(owner, caughtUp, outcomes);
+    const position = new Map(sources.map((source, index) => [source, index]));
+    outcomes.sort((a, b) =>
+      a.message.createdAtMs - b.message.createdAtMs
+      || position.get(a.source)! - position.get(b.source)!
+      || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
+    store.publishRefresh(owner, caughtUp, outcomes);
+  });
 
   return sources.map((source, index) => ({
     provider: source.provider,
@@ -87,7 +90,7 @@ export async function refreshSources(
   }));
 }
 
-/** Reads what is new in one source, then a few messages that failed before. */
+/** Reads what is new or changed in one source, then a few messages that failed before. */
 async function readSource(
   { store, port, templates, regex }: RefreshDeps,
   owner: string,
@@ -103,17 +106,18 @@ async function readSource(
     return [];
   }
 
-  const recorded = store.recordedMessageIds(owner, source);
-  const plan: Array<{ message: SourceMessage; retry: boolean }> = [
-    ...port.read(source, {})
-      .filter((message) => !recorded.has(message.id))
-      .map((message) => ({ message, retry: false })),
-    ...store.failedMessages(owner, source, RETRY_LIMIT).map((message) => ({ message, retry: true })),
-  ];
+  // SQLite cannot hold half of a surrogate pair, so such a text would differ from its record for ever.
+  const stored = port.read(source, {}).map((message) => ({ ...message, text: Buffer.from(message.text).toString() }));
+  const plan = compareMessages(store.recordedMessages(owner, source), stored);
+  const compared = new Set(plan.map(({ record }) => record));
+  const retries = store.failedMessages(owner, source, RETRY_LIMIT)
+    .filter(({ record }) => !compared.has(record))
+    .map(({ record, ...message }): PlannedRead => ({ message, record, possibleDuplicates: [] }));
 
   const outcomes: IngestOutcome[] = [];
   let failuresInARow = 0;
-  for (const { message, retry } of plan) {
+  for (const planned of [...plan, ...retries]) {
+    const { message } = planned;
     let result: IngestOutcome['result'];
     try {
       const candidates = filterByTime(saved.templates, message.createdAtMs);
@@ -126,7 +130,7 @@ async function readSource(
       result = 'failed';
       failuresInARow += 1;
     }
-    outcomes.push({ source, message, retry, result });
+    outcomes.push({ ...planned, source, result });
     if (failuresInARow === FAILURE_LIMIT) break;
   }
   return outcomes;
