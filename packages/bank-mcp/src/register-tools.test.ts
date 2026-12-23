@@ -11,6 +11,7 @@ import { TemplateStore } from './template-store';
 import { CategoryStore } from './category-store';
 import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
+import { LedgerRefresher } from './ledger/refresh';
 import { LedgerStore } from './ledger/ledger-store';
 import { buildAmountWarnings } from './tools/fetch-transactions';
 
@@ -85,23 +86,30 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
   'user-a': [textMsg('a1', 'SPENT THB 100.00 at StoreA', '1000')],
   'user-b': [textMsg('b1', 'SPENT THB 200.00 at StoreB', '2000')],
 }): BankToolDeps<Principal> {
+  const templates = new TemplateStore(templatesDir);
+  const ledger = makeLedger();
   return {
     createMessageReader: async (p: Principal) => {
       readerCreations.push(p.subject);
       return fakeReader(messagesByPrincipal[p.subject] ?? []);
     },
-    createSourcePort: () => ({
-      catchUp: () => Promise.resolve({ ok: true, messages: [], caughtUpAt: 0 }),
-      read: () => [],
+    refresher: new LedgerRefresher({
+      store: ledger,
+      openPort: () => ({
+        catchUp: () => Promise.resolve({ ok: true, messages: [], caughtUpAt: 0 }),
+        read: () => [],
+      }),
+      templates,
+      regex,
+      rates: () => Promise.resolve(null),
     }),
     // Real stores, pointed at throwaway temp locations — deliberately ONE
     // instance each, shared by every principal (trusted-tenant model).
-    templates: new TemplateStore(templatesDir),
+    templates,
     categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir), // empty dir → no built-in presets
     regex,
-    ledger: makeLedger(),
-    rates: () => Promise.resolve(null),
+    ledger,
   };
 }
 
@@ -307,7 +315,6 @@ describe('registerBankTools', () => {
         presets: new PresetStore(presetsDir),
         regex: executor,
         ledger: makeLedger(),
-        rates: () => Promise.resolve(null),
       };
     }
 

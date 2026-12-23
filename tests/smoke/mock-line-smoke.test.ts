@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
+import * as net from 'net';
 import * as path from 'path';
 import Database from 'better-sqlite3';
 import {
@@ -119,6 +120,47 @@ const OAUTH_ROUTE_COUNTS = {
   contacts: 1,
 } as const;
 
+// The outage scenario: one catch-up before the outage and one after it. The
+// calls during the outage never reach the mock.
+const OUTAGE_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 1,
+  recent: 2,
+} as const;
+
+/** Forwards to the mock until `down()`, then resets every connection until `up()`. */
+async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
+  const target = new URL(origin);
+  const open = new Set<net.Socket>();
+  let online = true;
+  const gate = net.createServer((client) => {
+    if (!online) {
+      client.resetAndDestroy();
+      return;
+    }
+    const upstream = net.connect(Number(target.port), target.hostname);
+    for (const socket of [client, upstream]) {
+      open.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => { open.delete(socket); client.destroy(); upstream.destroy(); });
+    }
+    client.pipe(upstream).pipe(client);
+  });
+  await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve));
+  const cut = (): void => { for (const socket of open) socket.destroy(); };
+  return {
+    origin: `http://127.0.0.1:${(gate.address() as net.AddressInfo).port}`,
+    down: () => { online = false; cut(); },
+    up: () => { online = true; },
+    close: () => new Promise((resolve) => { gate.close(() => resolve()); cut(); }),
+  };
+}
+
+/** The ledger's yen transaction needs a rate, and no test reaches the rate service. */
+const OFFLINE_RATES = {
+  NODE_OPTIONS: '--require ' + JSON.stringify(path.join(PROJECT_ROOT, 'tests/support/offline-rates.cjs')),
+};
+
 describe.sequential('mock-backed LINE smoke', () => {
   let mock: RunningMock;
 
@@ -211,9 +253,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       });
       const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
       app = await startApplication({
-        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin,
-        // The yen transaction needs a rate, and a test reaches no rate service.
-        extraEnv: { NODE_OPTIONS: '--require ' + JSON.stringify(path.join(PROJECT_ROOT, 'tests/support/offline-rates.cjs')) },
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: OFFLINE_RATES,
       });
       connection = await connectMcp(app.mcpUrl, bearer);
       const { client } = connection;
@@ -287,6 +327,99 @@ describe.sequential('mock-backed LINE smoke', () => {
     } finally {
       await connection?.close().catch(() => {});
       await app?.stop().catch(() => {});
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('reports an outage, ingests an export during it, and recovers', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-outage-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    const line = await startLineGate(mock.origin);
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-outage', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: OUTAGE_ROUTE_COUNTS,
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      app = await startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: line.origin, extraEnv: OFFLINE_RATES,
+      });
+      connection = await connectMcp(app.mcpUrl, bearer);
+      const { client } = connection;
+      const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError).toBeFalsy();
+        return result.structuredContent as Record<string, unknown>;
+      };
+
+      const list = async (): Promise<{
+        transactions: Array<{ merchant_code: string }>;
+        sources: Array<{ last_caught_up_at: number }>;
+        incomplete?: unknown[];
+      }> => await call('list_transactions', {}) as Awaited<ReturnType<typeof list>>;
+      const lastError = async (): Promise<unknown> =>
+        ((await call('ledger_status', {})).sources as Array<{ last_error: unknown }>)[0].last_error;
+
+      await call('manage_accounts', {
+        action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+      });
+      await call('manage_templates', {
+        chatMid: MOCK_LEDGER_MID, action: 'upsert',
+        template: {
+          name: 'ledger-tx',
+          pattern: 'LEDGER TX (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)',
+          amount_sign: 'debit',
+        },
+      });
+      const before = await list();
+      expect(before.transactions).toHaveLength(3);
+      expect(before).not.toHaveProperty('incomplete');
+
+      line.down();
+      const during = await list();
+      expect(during.transactions).toEqual(before.transactions);
+      const caughtUpAt = before.sources[0].last_caught_up_at;
+      expect(during.incomplete).toEqual([{
+        provider: 'line', source_id: MOCK_LEDGER_MID, last_caught_up_at: caughtUpAt,
+        error: { code: 'unavailable', message: 'LINE unavailable: network error' },
+        message: expect.stringContaining('may not be full') as string,
+      }]);
+
+      const { upload_url: uploadUrl } = JSON.parse(extractText(
+        await client.callTool({ name: 'initiate_import', arguments: {} }),
+      )) as { upload_url: string };
+      const upload = await fetch(uploadUrl.replace(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+/, app.origin), {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: ['Chat history with Ledger Bank', '', 'Thu, 7/16/2026', '09:00\tBank\tLEDGER TX 55.00 THB at EXPORTED'].join('\n'),
+      });
+      const { file_ref_id: fileRef } = await upload.json() as { file_ref_id: string };
+      await client.callTool({
+        name: 'complete_import', arguments: { file_ref_id: fileRef, timezone: 'Asia/Bangkok', chat_mid: MOCK_LEDGER_MID },
+      });
+      expect(await lastError()).toEqual({
+        code: 'unavailable', message: 'LINE unavailable: network error', at: expect.any(Number) as number,
+      });
+      expect((await list()).transactions.map((row) => row.merchant_code)).toContain('EXPORTED');
+
+      line.up();
+      const after = await list();
+      expect(after).not.toHaveProperty('incomplete');
+      expect(after.transactions).toHaveLength(4);
+      expect(after.sources[0].last_caught_up_at).toBeGreaterThan(caughtUpAt);
+
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+      await line.close();
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
   }, 120_000);

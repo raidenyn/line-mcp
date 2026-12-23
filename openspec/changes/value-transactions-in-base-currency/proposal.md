@@ -43,7 +43,7 @@ None. The task fixes `expense-ledger` as the capability of every bank task.
 - **`packages/bank-mcp`**: new `src/ledger/valuation.ts` and `src/ledger/rates.ts`; schema step 4 (five columns on
   `ledger_transactions`, the table `ledger_fx_rates`, two indexes, and base amounts for stored base-currency rows); the facts,
   the money helpers, the refresh, the store, `list_transactions`, the envelope helper, and an optional signal for `getHistoricalRate`.
-- **`BankToolDeps`** gains the required member `rates`. `packages/server` passes `getHistoricalRate`; tests pass a stub. The mock-LINE smoke
+- **`LedgerRefresher`** gains the required option `rates`. `packages/server` passes `getHistoricalRate`; tests pass a stub. The mock-LINE smoke
   test, which runs the compiled server and stores a JPY payment, preloads a stub of the provider so that it stays offline.
 - **Existing tests**: assertions that pin the old requirements change with them, and the pull request lists them: the schema
   step lists in `ledger-store.test.ts`, the `new` values in `refresh.test.ts`, and the exact answer and log values in `list-transactions.test.ts`.

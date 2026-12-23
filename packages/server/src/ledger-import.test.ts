@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { RequestContext } from '@raidenyn/mcp-runtime';
 import type { LinePrincipal } from '@raidenyn/line-mcp';
-import { createLineSourcePort, registerBankTools } from '@raidenyn/bank-mcp';
+import { createLineSourcePort, LedgerRefresher, registerBankTools } from '@raidenyn/bank-mcp';
 import { parseExportFile, type Message } from '@raidenyn/line-client';
 import { buildComposedFixture, type ComposedFixture } from './test-support';
 
@@ -31,7 +31,7 @@ describe('ledger over an imported chat export', () => {
     const context = { principal: { subject: OWNER, mid: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<LinePrincipal>;
     registerBankTools(server, context, {
       ...fixture.deps.bank,
-      createSourcePort: () => createLineSourcePort({
+      refresher: new LedgerRefresher({ store: fixture.ledger, templates: fixture.templates, regex: fixture.deps.bank.regex, rates: () => Promise.resolve(null), openPort: () => createLineSourcePort({
         ownerMid: OWNER,
         cache: fixture.cache,
         openClient: () => Promise.resolve({
@@ -39,7 +39,7 @@ describe('ledger over an imported chat export', () => {
             ok: true, value: { messages: served, coverage: 'complete', oldestReachedMs: null },
           }),
         }),
-      }),
+      }) }),
     });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);

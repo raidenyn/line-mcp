@@ -16,7 +16,7 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 ## Key Facts
 
 - **The ledger is per account:** `ledger_status`, `manage_accounts` and `list_transactions` work on one owner's base currency, timezone and sources; another account on the same server never sees them. The base currency is set once with the first source.
-- **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save a chat's templates before the first call.
+- **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save a chat's templates before the first call. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Message cache:** Every message fetched is stored in a local SQLite database (`data/cache/messages.db`). The cache persists history beyond LINE's ~2-week API window — `since` dates from months ago work without special configuration.
 - **Templates persist:** Regex templates saved with `manage_templates` are stored per-chat in `data/templates/<chatMid>.json` and loaded automatically by `get_transactions` in all future sessions. No need to re-derive patterns each session.
 - **Categories persist:** Spending categories saved with `manage_categories` are stored globally in `data/cache/messages.db` (not per-chat) and applied automatically to every transaction returned by `get_transactions` and `summarize_transactions`.

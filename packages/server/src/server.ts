@@ -21,6 +21,8 @@ import {
   PresetStore,
   RegexExecutor,
   LedgerStore,
+  LedgerRefresher,
+  normalizeRefreshIntervalMs,
   createLineSourcePort,
   getHistoricalRate,
   type BankToolDeps,
@@ -60,6 +62,8 @@ export interface ServerOptions {
   lineApiBaseUrl?: string;
   /** Per-regex-operation timeout in ms (clamped to 10–1000). Defaults to 100. */
   regexTimeoutMs?: number;
+  /** How often the ledger refreshes itself, in ms (held between one minute and one day). Defaults to one hour. */
+  bankRefreshIntervalMs?: number;
   /**
    * e2e-test-only bearer bypass. Never set in production; cli.ts is the only
    * caller that reads the TEST_TOKEN / LINE_AUTH_DATA environment variables
@@ -103,6 +107,7 @@ export function createServer(options: ServerOptions): ComposedServer {
   // The owner-scoped ledger store: one connection on the same bank.db as the
   // category store, closed by stop() alongside it.
   let ledgerStore: LedgerStore | undefined;
+  let refresher: LedgerRefresher | undefined;
   // RegexExecutor owns a small worker pool; retained here so stop() can close
   // it before resolving, releasing the worker threads cleanly across repeated
   // start/stop cycles (e.g. tests).
@@ -194,20 +199,30 @@ export function createServer(options: ServerOptions): ComposedServer {
       });
 
       const lineToolDeps: LineToolDeps = { createRequestClient, importService };
+      // One per server: it owns the running fetches, so tool calls share them.
+      refresher = new LedgerRefresher({
+        store: ledger,
+        openPort: (owner) => {
+          const principal: LinePrincipal = { provider: 'line', subject: owner, mid: owner, scopes: [] };
+          return createLineSourcePort({
+            ownerMid: owner,
+            cache: messageCache,
+            openClient: async () =>
+              (await authProvider.resolveCredentials(principal)) ? (await createRequestClient(principal)).api : null,
+          });
+        },
+        templates,
+        regex: regexExecutor,
+        rates: getHistoricalRate,
+      });
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
-        createSourcePort: (principal) => createLineSourcePort({
-          ownerMid: principal.mid,
-          cache: messageCache,
-          openClient: async () =>
-            (await authProvider.resolveCredentials(principal)) ? (await createRequestClient(principal)).api : null,
-        }),
+        refresher,
         templates,
         categories,
         presets,
         regex: regexExecutor,
         ledger,
-        rates: getHistoricalRate,
       };
 
       const host: McpHost = createMcpHost<LinePrincipal>({
@@ -240,6 +255,7 @@ export function createServer(options: ServerOptions): ComposedServer {
       // process-wide default when a caller (e.g. a test) has passed an
       // explicit dataRoot override.
       syncHandle = startSyncLoop({ credentialStore, cache, createRequestClient }, 24 * 60 * 60 * 1000);
+      refresher.start(normalizeRefreshIntervalMs(options.bankRefreshIntervalMs));
 
       const publicBase = oauth.explicitPublicUrl
         ? `${oauth.publicOrigin}${basePath}`
@@ -258,6 +274,8 @@ export function createServer(options: ServerOptions): ComposedServer {
     },
 
     async stop(): Promise<void> {
+      // Running fetches end first, so nothing writes to the stores later.
+      await refresher?.close();
       // Stop the sync loop FIRST and await its in-flight run, so the cache
       // and category store are never closed while a sync is still using them.
       await syncHandle?.stop();

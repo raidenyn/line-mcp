@@ -1,8 +1,10 @@
+import type { SourceError } from './source-port';
+
 /**
  * The six error codes of the frozen bank tool envelope contract
  * (`openspec/archived/design/expense-ledger/rfc-expense-ledger.md`, Tool
- * envelope). `line_session_expired` is defined now and used by the ingest
- * task; this task never raises it.
+ * envelope). `line_session_expired` is never thrown: it names a failed fetch in
+ * `last_error` and `incomplete`.
  */
 export type LedgerErrorCode =
   | 'setup_required'
@@ -39,4 +41,9 @@ export class LedgerError extends Error {
 /** An argument that failed validation, carrying the offending field name. */
 export function invalidArgument(field: string, message: string): LedgerError {
   return new LedgerError('invalid_argument', message, { details: { field } });
+}
+
+/** A failed fetch as `last_error` and `incomplete` name it. */
+export function fetchError(error: SourceError): { code: 'line_session_expired' | 'unavailable'; message: string } {
+  return { code: error.code === 'session_expired' ? 'line_session_expired' : error.code, message: error.message };
 }

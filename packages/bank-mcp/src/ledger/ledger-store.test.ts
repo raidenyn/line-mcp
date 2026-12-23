@@ -742,3 +742,43 @@ describe('LedgerStore settings and sources', () => {
     }
   });
 });
+
+describe('LedgerStore fetch errors and owners', () => {
+  const add = (store: LedgerStore, owner: string, sourceId: string): void => {
+    store.addSource(owner, { provider: 'line', source_id: sourceId, base_currency: 'THB', owner_timezone: 'UTC' }, {});
+  };
+
+  it('keeps the latest fetch error with its time, without a new revision', () => {
+    let now = NOW;
+    const store = new LedgerStore(':memory:', { now: () => now });
+    try {
+      add(store, ALICE, 'c-one');
+      const [before] = store.listSources(ALICE).sources;
+      const get = () => store.listSources(ALICE).sources[0];
+      now += 1000;
+      store.publishRefresh(ALICE, [], [], [{ source: before, error: { code: 'session_expired', message: 'sign in' } }]);
+      expect(get()).toEqual({ ...before, last_error: { code: 'line_session_expired', message: 'sign in', at: now } });
+      store.publishRefresh(ALICE, [], [], [{ source: before, error: { code: 'unavailable', message: 'offline' } }]);
+      expect(get().last_error).toEqual({ code: 'unavailable', message: 'offline', at: now });
+
+      store.publishRefresh(ALICE, [{ source: before, at: now }], []);
+      expect(get()).toMatchObject({ last_caught_up_at: now, last_error: { code: 'unavailable' } });
+      store.publishRefresh(ALICE, [], [], [{ source: before, error: null }]);
+      expect(get()).toEqual({ ...before, last_caught_up_at: now, last_error: null });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('lists each owner of a source once', () => {
+    const store = makeStore();
+    try {
+      add(store, BOB, 'c-one');
+      add(store, ALICE, 'c-one');
+      add(store, ALICE, 'c-two');
+      expect(store.owners()).toEqual([ALICE, BOB]);
+    } finally {
+      store.close();
+    }
+  });
+});

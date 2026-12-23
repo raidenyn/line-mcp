@@ -4,7 +4,7 @@ import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
-import { LedgerError, invalidArgument } from './errors';
+import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
@@ -13,7 +13,7 @@ import {
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
-import type { SourceRef } from './source-port';
+import type { SourceError, SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
@@ -286,6 +286,11 @@ export class LedgerStore {
 
   getSettings(owner: string): LedgerSettings {
     return this.requireSettings(owner);
+  }
+
+  /** Every owner with a source, sorted. */
+  owners(): string[] {
+    return this.database.prepare('SELECT DISTINCT owner FROM ledger_sources ORDER BY owner').pluck().all() as string[];
   }
 
   listSources(owner: string): { settings: LedgerSettings; sources: LedgerSource[] } {
@@ -709,6 +714,7 @@ export class LedgerStore {
     owner: string,
     caughtUp: ReadonlyArray<{ source: SourceRef; at: number }>,
     outcomes: readonly IngestOutcome[],
+    errors: ReadonlyArray<{ source: SourceRef; error: SourceError | null }> = [],
     rates: readonly RateAnswer[] = [],
     sources: readonly SourceRef[] = [],
   ): void {
@@ -720,6 +726,13 @@ export class LedgerStore {
       `);
       for (const { source, at } of caughtUp) {
         setCaughtUp.run({ id: this.sourceNumber(owner, source), at, now });
+      }
+      const setError = this.database.prepare('UPDATE ledger_sources SET last_error = @error WHERE id = @id');
+      for (const { source, error } of errors) {
+        setError.run({
+          id: this.sourceNumber(owner, source),
+          error: error && JSON.stringify({ ...fetchError(error), at: now }),
+        });
       }
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);

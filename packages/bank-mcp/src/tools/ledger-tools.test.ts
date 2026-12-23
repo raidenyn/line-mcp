@@ -10,6 +10,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { LineReadResult, Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
+import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import { TemplateStore } from '../template-store';
 import { CategoryStore } from '../category-store';
@@ -113,8 +114,8 @@ beforeEach(async () => {
   const deps: BankToolDeps<Principal> = {
     createMessageReader: async () => emptyReader(),
     // The real LINE adapter over a fake client and an in-memory cache.
-    createSourcePort: (principal) => createLineSourcePort({
-      ownerMid: principal.subject,
+    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(null), openPort: (owner) => createLineSourcePort({
+      ownerMid: owner,
       cache: {
         getMessages: () => cached,
         upsertMessages: (_owner, _chat, messages) => {
@@ -128,13 +129,12 @@ beforeEach(async () => {
         },
       }),
       now: () => currentNow,
-    }),
+    }) }),
     templates,
     categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir),
     regex,
     ledger: store,
-    rates: () => Promise.resolve(null),
   };
   server = new McpServer({ name: 'ledger-tools-test', version: '0.0.0' });
   registerBankTools(server, makeContext(), deps);
@@ -226,6 +226,10 @@ describe('ledger_status ingests', () => {
     const status = await call({}, 'ledger_status');
     expect(status.isError).toBeFalsy();
     expect(body(status).sources?.[0]).toMatchObject({ last_caught_up_at: caughtUpAt, transactions: { open: 3 } });
+    expect(body(status).sources?.[0].last_error).toEqual({ code: 'line_session_expired', message: 'expired', at: currentNow });
+    const list = (await call({}, 'list_transactions')).structuredContent;
+    expect(list).toMatchObject({ incomplete: [{ error: { code: 'line_session_expired' }, last_caught_up_at: caughtUpAt }] });
+    expect(status.structuredContent).not.toHaveProperty('incomplete');
   });
 });
 

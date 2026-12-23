@@ -7,7 +7,7 @@ import { RegexExecutionError, type RegexErrorCode, type RegexExecutorPort, type 
 import { TemplateStore } from '../template-store';
 import { LedgerStore } from './ledger-store';
 import type { RateLookup } from './rates';
-import { refreshSources, type SourceRefresh } from './refresh';
+import { LedgerRefresher, type SourceRefresh } from './refresh';
 import type { SourceError, SourceMessage, SourcePort } from './source-port';
 
 const START = Date.parse('2026-06-01T03:00:00Z');
@@ -47,6 +47,7 @@ let logged: string[];
 let quotes: Map<string, number>;
 let asked: unknown[][];
 let lookup: RateLookup;
+let refresher: LedgerRefresher;
 
 const port: SourcePort = {
   catchUp: (source) => {
@@ -64,12 +65,12 @@ function addSource(sourceId: string, owner = OWNER): void {
   store.addSource(owner, { provider: 'line', source_id: sourceId, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
 }
 
+const makeRefresher = (): LedgerRefresher => new LedgerRefresher({
+  store, openPort: () => port, templates, regex, rates: (...args) => lookup(...args), log: (line) => logged.push(line),
+});
+
 function refresh(owner = OWNER): Promise<SourceRefresh[]> {
-  return refreshSources(
-    { store, port, templates, regex, rates: lookup, log: (line) => logged.push(line) },
-    owner,
-    store.listSources(owner).sources,
-  );
+  return refresher.refresh(owner, store.listSources(owner).sources);
 }
 
 interface TransactionRow { id: string; owner: string; seq: number; amount: number; direction: string; state: string }
@@ -97,6 +98,7 @@ beforeEach(() => {
     asked.push([date, from, to, signal]);
     return Promise.resolve(quotes.get(`${date} ${from}`) ?? null);
   };
+  refresher = makeRefresher();
   addSource('c-1');
   templates.upsert('c-1', TEMPLATE);
 });
@@ -107,7 +109,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe('refreshSources: ingest', () => {
+describe('refresh: ingest', () => {
   it('stores each readable message once, with its facts and a change entry', async () => {
     stored.set('c-1', [message('m1', 'PAY 1,234.50 THB at  7-11   BANGKOK | x12'), message('m2', 'hello')]);
     expect(await refresh()).toEqual([
@@ -178,7 +180,7 @@ describe('refreshSources: ingest', () => {
   });
 });
 
-describe('refreshSources: fetch', () => {
+describe('refresh: fetch', () => {
   it('goes on after a failed fetch and still reads what is stored', async () => {
     addSource('c-2');
     templates.upsert('c-2', TEMPLATE);
@@ -208,7 +210,7 @@ describe('refreshSources: fetch', () => {
   });
 });
 
-describe('refreshSources: publish whole', () => {
+describe('refresh: publish whole', () => {
   it('leaves nothing behind when the write fails half way', async () => {
     addSource('c-2');
     templates.upsert('c-2', TEMPLATE);
@@ -235,7 +237,7 @@ describe('refreshSources: publish whole', () => {
   });
 });
 
-describe('refreshSources: failed reads', () => {
+describe('refresh: failed reads', () => {
   it('records a failure without trying later templates, and reads it later', async () => {
     templates.upsert('c-1', { ...TEMPLATE, name: 'second' });
     stored.set('c-1', [message('m1', 'PAY 1 THB')]);
@@ -344,7 +346,7 @@ const groups = (): Record<string, number | null> => Object.fromEntries(
 );
 const hold = (...held: SourceMessage[]): void => { stored.set('c-1', held); };
 
-describe('refreshSources: changed messages', () => {
+describe('refresh: changed messages', () => {
   it('replaces the facts of an open transaction and logs both sets once', async () => {
     hold(message('m1', 'PAY 1 THB'));
     await refresh();
@@ -510,7 +512,7 @@ describe('refreshSources: changed messages', () => {
   });
 });
 
-describe('refreshSources: a new id for a known message', () => {
+describe('refresh: a new id for a known message', () => {
   const MINUTE = Date.parse('2026-06-01T02:30:00Z');
   const imported = (id: string, text = 'PAY 1 THB'): SourceMessage => message(`export-${id}`, text, MINUTE);
   const fetched = (id: string, text = 'PAY 1 THB'): SourceMessage => message(id, text, MINUTE + 12_000);
@@ -668,6 +670,7 @@ describe('refreshSources: base amount', () => {
     await refresh();
     store.close();
     store = new LedgerStore(dbPath, { now: () => now });
+    refresher = makeRefresher();
     hold(message('m1', 'PAY 10 USD'), message('m2', 'PAY 10 USD'));
     await refresh();
     const row = { amount: 1000, currency: 'USD', base_amount: 33835, fx_rate: 33.835 };
@@ -839,7 +842,7 @@ describe('refreshSources: base amount', () => {
     quotes.set(`${DAY} EUR`, 40);
     now += HALF_HOUR;
     const [first] = store.listSources(OWNER).sources;
-    await refreshSources({ store, port, templates, regex, rates: lookup }, OWNER, [first]);
+    await refresher.refresh(OWNER, [first]);
     expect(asked).toEqual([]);
     expect(valued()).toEqual([expect.objectContaining({ currency: 'EUR', base_amount: null })]);
   });

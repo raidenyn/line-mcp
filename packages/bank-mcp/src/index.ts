@@ -49,6 +49,12 @@ export { CategoryStore } from './category-store';
 export { LedgerStore, type LedgerSettings, type LedgerSource } from './ledger/ledger-store';
 export { LEDGER_SCHEMA_STEPS } from './ledger/schema';
 export type { SourcePort } from './ledger/source-port';
+export {
+  LedgerRefresher,
+  normalizeRefreshIntervalMs,
+  type RefresherOptions,
+  type SourceRefresh,
+} from './ledger/refresh';
 export { createLineSourcePort, type LineSourcePortOptions } from './line-source-port';
 
 export {

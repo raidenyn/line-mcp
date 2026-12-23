@@ -244,7 +244,7 @@ When a changed message gives other facts, another base amount or another rate, i
 
 #### Scenario: No totals
 - **WHEN** any list is returned
-- **THEN** the answer has only `base_currency`, `unvalued`, `period`, `transactions`, `next_cursor` and `sources`
+- **THEN** the answer has only `base_currency`, `unvalued`, `period`, `transactions`, `next_cursor` and `sources`, and `incomplete` when a catch-up failed
 
 #### Scenario: One transaction
 - **WHEN** a source holds one stored transaction of 1,234.50 THB going out

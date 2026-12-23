@@ -11,6 +11,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { registerBankTools } from './index';
 import { RAW_TEXT_MAX } from './raw-text';
 import { CategoryStore } from '../category-store';
+import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage } from '../ledger/source-port';
 import { PresetStore } from '../preset-store';
@@ -28,6 +29,7 @@ interface Body {
   next_cursor: string | null;
   sources: Array<{ source_id: string; last_caught_up_at: number | null }>;
   error?: { code: string; message: string; details?: Record<string, unknown> };
+  incomplete?: Array<Record<string, unknown>>;
 }
 
 // Friday 2026-06-05, 23:00 in Bangkok.
@@ -93,23 +95,28 @@ beforeEach(async () => {
   server = new McpServer({ name: 'test', version: '0.0.0' });
   registerBankTools(server, context, {
     createMessageReader: async () => ({ getMessages: async () => [], getMessagesInRange: async () => [] }),
-    createSourcePort: () => ({
-      catchUp: async () => {
-        fetches += 1;
-        if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
-        return { ok: true, messages: [], caughtUpAt: now };
+    refresher: new LedgerRefresher({
+      store,
+      openPort: () => ({
+        catchUp: async () => {
+          fetches += 1;
+          if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
+          return { ok: true, messages: [], caughtUpAt: now };
+        },
+        read: (source) => messages[source.source_id] ?? [],
+      }),
+      templates,
+      regex,
+      rates: async () => {
+        asked += 1;
+        return rate;
       },
-      read: (source) => messages[source.source_id] ?? [],
     }),
     templates,
     categories: new CategoryStore(':memory:'),
     presets: new PresetStore(join(root, 'presets')),
     regex,
     ledger: store,
-    rates: async () => {
-      asked += 1;
-      return rate;
-    },
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -377,6 +384,18 @@ describe('list_transactions answer', () => {
     const body = await list();
     expect(names(body)).toEqual(['lunch']);
     expect(body.sources.map((source) => source.last_caught_up_at)).toEqual([NOW, NOW]);
+    expect(body.incomplete).toEqual([CARD, BANK].map((id) => ({
+      provider: 'line', source_id: id, last_caught_up_at: NOW, error: { code: 'unavailable', message: 'offline' },
+      message: expect.stringContaining('may not be full') as string,
+    })));
+    expect((await list({ filter: { sources: [CARD] } })).incomplete).toHaveLength(1);
+    store.addSource(owner, { provider: 'line', source_id: 'c-new' }, {});
+    expect((await list({ filter: { sources: ['c-new'] } })).incomplete).toEqual([expect.objectContaining({
+      last_caught_up_at: null, message: expect.stringContaining('never been read to the end') as string,
+    })]);
+
+    offline = false;
+    expect(await list()).not.toHaveProperty('incomplete');
   });
 
   it('never shows or accepts what another owner has', async () => {

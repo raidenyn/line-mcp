@@ -14,7 +14,7 @@ import * as os from 'os';
 import { withMessageCache, type LineReadClient, type MessageCache } from '@raidenyn/line-client';
 import { SqliteMessageCache } from '@raidenyn/line-client-sqlite';
 import { ImportService, type LineToolDeps, type LinePrincipal } from '@raidenyn/line-mcp';
-import { CategoryStore, TemplateStore, PresetStore, RegexExecutor, LedgerStore, createLineSourcePort, type BankToolDeps } from '@raidenyn/bank-mcp';
+import { CategoryStore, TemplateStore, PresetStore, RegexExecutor, LedgerStore, LedgerRefresher, createLineSourcePort, type BankToolDeps } from '@raidenyn/bank-mcp';
 import type { RequestLineClient } from './request-client';
 import { buildRegistrations, type ComposedDeps } from './registrations';
 
@@ -93,17 +93,22 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
   const line: LineToolDeps = { createRequestClient, importService };
   const bank: BankToolDeps<LinePrincipal> = {
     createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
-    createSourcePort: (principal) => createLineSourcePort({
-      ownerMid: principal.mid,
-      cache: cacheInstance,
-      openClient: () => Promise.resolve(fakeLineApi()),
+    refresher: new LedgerRefresher({
+      store: ledger,
+      openPort: (owner) => createLineSourcePort({
+        ownerMid: owner,
+        cache: cacheInstance,
+        openClient: () => Promise.resolve(fakeLineApi()),
+      }),
+      templates,
+      regex,
+      rates: () => Promise.resolve(null),
     }),
     templates,
     categories,
     presets,
     regex,
     ledger,
-    rates: () => Promise.resolve(null),
   };
 
   return {

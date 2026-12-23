@@ -6,6 +6,9 @@ Task [#137](https://github.com/raidenyn/line-mcp/issues/137) values every stored
 Current state (`9555bf3`): `refreshSources` fetches, reads messages into `TransactionFacts` and publishes in one transaction.
 A template can also capture `amount` and `currency` (the amount in the account's currency) and `balance`; the ledger drops them.
 
+Since `7e8c902` (#179), merged into the branch during apply, the one refresh path is `LedgerRefresher`: the rate lookup is its
+option `rates`, not a member of `BankToolDeps`, and it runs in `ingest` before the publish. A stopping server asks for no rate.
+
 ## Goals / Non-Goals
 
 **Goals:** a stored base amount and rate, late valuation, the balance cross-check, the unvalued remainder on the list.
@@ -29,7 +32,7 @@ packages/bank-mcp/src/
   tools/deps.ts            + rates: RateLookup
   tools/envelope.ts        + transactionsResult()
   tools/list-transactions.ts
-packages/server/src/server.ts   rates: getHistoricalRate
+packages/server/src/server.ts   rates: getHistoricalRate, on the LedgerRefresher
 ```
 
 ### Schema step 4
