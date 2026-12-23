@@ -8,9 +8,9 @@
 
 ## State
 
-- Current step: planning is complete; apply starts on the conductor's instruction
+- Current step: tasks done; whole-branch review next
 - Branch: `feat/138-keep-accounts-and-their-cards`
-- Tasks: 0 of 5 complete
+- Tasks: 5 of 5 complete
 
 ## Verified
 
@@ -18,10 +18,15 @@
 - The tests of `plan.md` were run in a throwaway copy at `7e8c902` with a working implementation, and pass.
 - `pnpm run verify` on that copy, twice: 1611 of 1612 passed. Each time one 10 ms timing test of `regex-executor.test.ts`
   failed, a different one; that file is not touched here and passes alone (3 of 3 runs). One run of `7e8c902` itself passed.
+- `./verify task-end` at `616c325` on a clean checkout: passed (75.9 s).
+- Change size under `packages/` without documents: 13 files, +704/-26 (of it source without tests: 10 files, +380/-17).
+- Changed existing assertions: `ledger-store.test.ts` expects schema steps 1 to 4 and the two new tables; its step 3 upgrade
+  test now stops at step 3; `list-transactions.test.ts` gives its pattern an account identifier and expects the row's
+  `account` and `card`.
 
 ## Remaining
 
-- Tasks 1.1 to 3.2, then verify, finalize, pull request.
+- Whole-branch review, apply receipt, verify, finalize, pull request.
 
 ## Risks
 
