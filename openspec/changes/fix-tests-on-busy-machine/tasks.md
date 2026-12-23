@@ -1,6 +1,6 @@
 ## 1. Regex executor
 
-- [ ] 1.1 The start of a worker and a blocked main thread no longer cause a timeout, proven by one new test each; a worker that fails before it is ready rejects a waiting job; the limits in `regex-executor.test.ts` leave room for load; `docs/ARCHITECTURE.md` says what the limit counts.
+- [x] 1.1 The start of a worker and a blocked main thread no longer cause a timeout, proven by one new test each; a worker that fails before it is ready rejects a waiting job; the limits in `regex-executor.test.ts` leave room for load; `docs/ARCHITECTURE.md` says what the limit counts. (evidence: regex-executor.test.ts 31/31 and ./verify at 1ff9786)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/regex-executor.test.ts`
 
 ## 2. List tests
