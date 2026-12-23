@@ -80,6 +80,15 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     );
   });
 
+  it('tells the agent to add a template for a new message format', async () => {
+    const { tools } = await client.listTools();
+    const description = tools.find((tool) => tool.name === 'manage_templates')?.description;
+    expect(description).toContain('add a new template with valid_from');
+    expect(description).toContain('edit a template only to repair a mistake');
+    const inputs = tools.find((tool) => tool.name === 'manage_templates')?.inputSchema.properties;
+    expect(JSON.stringify(inputs)).toContain('active is ignored here');
+  });
+
   it('lists exactly eleven resources: one composed overview + ten tool guides, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
@@ -133,23 +142,4 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     for (const name of REMOVED) expect(texts.filter((text) => text.includes(name))).toEqual([]);
   });
 
-  it('puts the templates before the chat becomes a ledger source', async () => {
-    const read = async (uri: string) => (await client.readResource({ uri })).contents[0] as { text: string };
-    const overviews = [(await read('line://guide')).text, fs.readFileSync(`${__dirname}/../../bank-mcp/docs/guide/overview.md`, 'utf8')];
-    for (const overview of overviews) {
-      for (const task of ['Set up the expense ledger', 'Write templates for a chat']) {
-        const row = overview.split('\n').find((line) => line.startsWith(`| ${task} |`))!;
-        expect(row).toContain('add_source');
-        expect(row.indexOf('manage_templates')).toBeLessThan(row.indexOf('add_source'));
-      }
-    }
-    const flow = (await read('line://guide/tools/manage_accounts')).text.split('## Setup flow')[1];
-    expect(flow.indexOf('manage_templates')).toBeLessThan(flow.indexOf('`add_source`'));
-    const { tools } = await client.listTools();
-    for (const name of ['ledger_status', 'manage_accounts']) {
-      expect(tools.find((tool) => tool.name === name)!.description).toContain(
-        "Save a chat's templates with manage_templates first",
-      );
-    }
-  });
 });

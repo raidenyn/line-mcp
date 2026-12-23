@@ -50,15 +50,16 @@ The composed server keeps a per-account expense ledger in `bank/bank.db`. Set it
 ledger feature:
 
 1. `ledger_status` — before setup it answers `setup_required` with an `action`.
-2. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
-   without a transaction and read again only when LINE later serves another text or time for it.
-3. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
+2. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
    IANA `owner_timezone`. The base currency is set once with the first source and can never change;
    the owner timezone changes only through `update_settings`.
+3. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
+   without a transaction and read again when the chat's templates or aliases change, or when LINE later serves another
+   text or time for it.
 4. `ledger_status` — fetches the chat, stores one transaction per bank message, and lists the source with its effective
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
-   possible duplicates, and `include_changes` shows how a row changed after the bank message did.
+   possible duplicates, and `include_changes` shows how a row changed after the bank message or a template did.
 6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
    identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
    takes `accounts` and `cards`.
@@ -84,7 +85,7 @@ ingested all the same. Sources, accounts and cards are owner-scoped: another acc
 Some LINE channels (e.g. UOB Thai, CardX Thailand, SCB Connect) deliver bank notifications as templated messages. The bank tools extract structured data from them without any hardcoded parsers; templates are saved per-chat on the server and auto-loaded.
 
 1. `sample_messages` — inspect raw text; pass `since` to reach older messages if the bank changed format months ago.
-2. `manage_templates` (`action: upsert`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` for the cross-check of converted amounts. Or `apply_preset` to bootstrap from a built-in bank preset. Save every template the chat needs before step 4: a message that no template reads is not read again because a template is added later.
+2. `manage_templates` (`action: upsert`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` for the cross-check of converted amounts. Or `apply_preset` to bootstrap from a built-in bank preset. A change of templates or aliases makes the next refresh read the recorded messages of the chat again.
 3. `manage_accounts` (`action: add_source`) — add the chat as a ledger source.
 4. `list_transactions` — the ledger fetches the chat and returns the stored transactions.
 

@@ -15,14 +15,17 @@ export { filterSampleMessages, parseSampleUntilBound } from './sample-messages';
 export {
   loadTemplates,
   upsertTemplate,
+  setTemplateActive,
   deleteTemplate,
   listTemplates,
   upsertAlias,
   deleteAlias,
   listAliases,
   filterByTime,
+  templateRevision,
   NamedTemplateSchema,
   TemplateStore,
+  type TemplateSet,
   type NamedTemplate,
 } from './template-store';
 

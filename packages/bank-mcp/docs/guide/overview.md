@@ -15,7 +15,7 @@ These tools turn bank notification messages from a LINE chat into structured tra
 ## Key Facts
 
 - **The ledger is per account:** `ledger_status`, `manage_accounts` and `list_transactions` work on one owner's settings and sources; another account on the same server never sees them. The base currency is set once with the first source.
-- **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save a chat's templates before the first call. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
+- **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save a chat's templates before the first call; after a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Templates persist per chat:** Regex templates saved with `manage_templates` are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
 - **Templates are shared, not per-account:** on one data root every account sees the same saved templates — the intentional trusted-tenant model.
 - **Built-in presets:** `manage_templates` (action: list_presets / apply_preset) bootstraps templates for common banks; `sample_messages` hints when a preset would cover messages your saved templates miss.

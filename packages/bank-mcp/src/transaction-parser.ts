@@ -24,8 +24,8 @@ const TRANSACTION_CAPTURES = [
 ] as const;
 
 /** The first template that reads a message, with what it captured. */
-export interface TemplateMatch {
-  template: TransactionTemplate;
+export interface TemplateMatch<T extends TransactionTemplate = TransactionTemplate> {
+  template: T;
   captures: Record<string, string | undefined> & { original_amount: string; original_currency: string };
 }
 
@@ -33,11 +33,11 @@ export interface TemplateMatch {
  * Finds the first template, in saved order, that captures an original amount
  * and currency. A template that fails to run throws `RegexExecutionError`.
  */
-export async function matchTemplate(
+export async function matchTemplate<T extends TransactionTemplate>(
   regex: RegexExecutorPort,
   text: string,
-  templates: readonly TransactionTemplate[],
-): Promise<TemplateMatch | null> {
+  templates: readonly T[],
+): Promise<TemplateMatch<T> | null> {
   for (const [index, template] of templates.entries()) {
     const name = 'name' in template && typeof template.name === 'string' ? ` "${template.name}"` : ` #${index + 1}`;
     const match = await regex.exec(

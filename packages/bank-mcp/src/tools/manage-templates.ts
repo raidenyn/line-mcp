@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { normalizeTimezone } from '../ledger/validation';
 import { NamedTemplateSchema } from '../template-store';
 import type { BankToolDeps } from './deps';
 
@@ -13,15 +14,19 @@ export function registerManageTemplates<P extends Principal>(
     'manage_templates',
     {
       description:
-        'Create, update, delete, or list saved transaction regex templates for a LINE chat. ' +
+        'Create, update, deactivate, delete, or list saved transaction regex templates for a LINE chat. ' +
         'Templates are persisted in data/templates/<chatMid>.json and used by the expense ledger. ' +
-        'Recommended workflow: call sample_messages first to inspect raw message text, then save every template the chat needs here, ' +
-        'and only then add the chat as a source (manage_accounts) and call ledger_status or list_transactions: ' +
-        'adding a template later does not make the ledger read an old message again.',
+        'Recommended workflow: call sample_messages first to inspect raw message text, then save the templates here, ' +
+        'then add the chat as a source (manage_accounts) and call ledger_status or list_transactions. ' +
+        'When the bank changes its message format, add a new template with valid_from at the time of the change and leave the old one alone; ' +
+        'edit a template only to repair a mistake in it. ' +
+        'After any change the next refresh of the expense ledger reads every recorded message of the chat again.',
       inputSchema: {
         chatMid: z.string().describe('Chat MID from list_chats'),
-        action: z.enum(['upsert', 'delete', 'list', 'upsert_alias', 'delete_alias', 'list_aliases', 'list_presets', 'apply_preset']).describe(
+        action: z.enum(['upsert', 'deactivate', 'reactivate', 'delete', 'list', 'upsert_alias', 'delete_alias', 'list_aliases', 'list_presets', 'apply_preset']).describe(
           '"upsert" — save or replace a template by name. ' +
+          '"deactivate" — keep a named template but let it read no message. ' +
+          '"reactivate" — let a deactivated template read messages again. ' +
           '"delete" — remove a named template. ' +
           '"list" — return all saved templates for this chat (full objects, in insertion order). ' +
           '"upsert_alias" — save or replace a currency alias (e.g. alias: "บาท", canonical: "THB"). ' +
@@ -43,25 +48,52 @@ export function registerManageTemplates<P extends Principal>(
           'amount_sign: "debit" is money out, "credit" money in, unless the captured amount has a sign. ' +
           'date_format hint: "DD/MM", "DD/MM/YYYY", or "DD/MM/YYYY HH:mm" — omit if date is already ISO-parseable. ' +
           'valid_from / valid_until: ISO 8601 with timezone offset, e.g. "2025-03-01T00:00:00+07:00". ' +
-          'Messages outside this window skip this template — use when the bank changed its message format.'
+          'Messages outside this window skip this template — use when the bank changed its message format. ' +
+          'timezone: IANA name for dates the message writes without an offset, when it differs from the timezone of the source. ' +
+          'active is ignored here: use the actions deactivate and reactivate.'
         ),
-        name: z.string().optional().describe('Template name to remove (required for action: delete)'),
+        name: z.string().optional().describe('Template name (required for actions: deactivate, reactivate, delete)'),
         alias: z.string().optional().describe('Currency string captured by regex (required for upsert_alias and delete_alias)'),
         canonical: z.string().optional().describe('Canonical currency code to normalise to, e.g. "THB" (required for upsert_alias)'),
         preset_name: z.string().optional().describe('Preset name to apply (required for action: apply_preset). Use list_presets to see available names.'),
       },
     },
     async ({ chatMid, action, template, name, alias, canonical, preset_name }) => {
+      /** Names those of the just saved templates that stay deactivated, because a save does not reactivate. */
+      const inactiveNote = (names: readonly string[]): string => {
+        const inactive = deps.templates.list(chatMid).filter((t) => t.active === false && names.includes(t.name));
+        return inactive.length === 0
+          ? ''
+          : ` Still deactivated: ${inactive.map((t) => `'${t.name}'`).join(', ')}. Use action: reactivate to use it again.`;
+      };
+
       if (action === 'upsert') {
         if (!template) {
           return { content: [{ type: 'text' as const, text: 'template is required for action: upsert' }], isError: true };
         }
         try {
           await deps.regex.validate(template.pattern, 's', `template "${template.name}"`);
-          deps.templates.upsert(chatMid, template);
-          return { content: [{ type: 'text' as const, text: `Template '${template.name}' saved for chat ${chatMid}.` }] };
+          const saved = template.timezone === undefined
+            ? template
+            : { ...template, timezone: normalizeTimezone(template.timezone, 'template.timezone') };
+          deps.templates.upsert(chatMid, saved);
+          return { content: [{ type: 'text' as const, text: `Template '${template.name}' saved for chat ${chatMid}.${inactiveNote([template.name])}` }] };
         } catch (err) {
           return { content: [{ type: 'text' as const, text: `Failed to save template: ${(err as Error).message}` }], isError: true };
+        }
+      }
+
+      if (action === 'deactivate' || action === 'reactivate') {
+        if (!name) {
+          return { content: [{ type: 'text' as const, text: `name is required for action: ${action}` }], isError: true };
+        }
+        try {
+          if (!deps.templates.setActive(chatMid, name, action === 'reactivate')) {
+            return { content: [{ type: 'text' as const, text: `No template named '${name}' found for this chat.` }], isError: true };
+          }
+          return { content: [{ type: 'text' as const, text: `Template '${name}' ${action}d for chat ${chatMid}.` }] };
+        } catch (err) {
+          return { content: [{ type: 'text' as const, text: `Failed to ${action} template: ${(err as Error).message}` }], isError: true };
         }
       }
 
@@ -161,7 +193,7 @@ export function registerManageTemplates<P extends Principal>(
           return {
             content: [{
               type: 'text' as const,
-              text: `Applied preset '${preset_name}': ${preset.templates.length} templates and ${aliasCount} aliases added/updated for chat ${chatMid}.`,
+              text: `Applied preset '${preset_name}': ${preset.templates.length} templates and ${aliasCount} aliases added/updated for chat ${chatMid}.${inactiveNote(preset.templates.map((t) => t.name))}`,
             }],
           };
         } catch (err) {
