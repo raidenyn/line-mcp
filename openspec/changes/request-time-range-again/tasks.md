@@ -1,6 +1,6 @@
 ## 1. Ledger (`packages/bank-mcp`)
 
-- [ ] 1.1 Add `fetchRange` to the source port and its LINE adapter, sharing client, deadline, stop signal and error mapping with `catchUp`, with tests for exact bounds, `reachedStart`, a truncated walk, a stopped fetch and missing credentials (design § Source port; spec Source port, Range fetch of the source port).
+- [x] 1.1 Add `fetchRange` to the source port and its LINE adapter, sharing client, deadline, stop signal and error mapping with `catchUp`, with tests for exact bounds, `reachedStart`, a truncated walk, a stopped fetch and missing credentials (design § Source port; spec Source port, Range fetch of the source port). (evidence: build and port, server, architecture tests 146 passed at 345c208)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/line-source-port.test.ts packages/server tests/architecture`
 - [ ] 1.2 Add schema step 6 with `ledger_found_messages`, let `LedgerStore.publishRefresh` store found messages and return the number of added transactions, add `LedgerStore.lastSeq`, and extend `NEEDS_REVIEW`, with tests for the step on databases at steps 1 to 5, a found transaction, one stored before the re-request, and a repeated find (design § Found messages; spec Ledger schema steps, Found by a re-request, Review and totals filters, Ledger status counts).
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger packages/bank-mcp/src/tools`
