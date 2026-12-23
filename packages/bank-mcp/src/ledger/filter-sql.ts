@@ -39,6 +39,13 @@ export const POSSIBLE_DUPLICATES = `(
   JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
   WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
 
+/** The names of a transaction's tags, as a JSON list in the order in which the owner added the tags. */
+export const TAG_NAMES = `(
+  SELECT json_group_array(l.name ORDER BY l.id)
+  FROM ledger_transaction_tags x
+  JOIN ledger_tags l ON l.id = x.tag_id
+  WHERE x.transaction_id = t.id)`;
+
 /** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
 export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
 
@@ -62,7 +69,7 @@ export interface SqlConditions {
  * only a day belongs to that day.
  */
 export function filterConditions(
-  filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null,
+  filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null, tags: readonly number[] | null,
   period: Period, timezone: string,
 ): SqlConditions {
   const where: string[] = [];
@@ -98,6 +105,12 @@ export function filterConditions(
   if (merchants) {
     where.push('t.merchant_id IN (SELECT value FROM json_each(@merchant_ids))');
     params.merchant_ids = JSON.stringify(merchants);
+  }
+  if (tags) {
+    where.push(`EXISTS (
+      SELECT 1 FROM ledger_transaction_tags x
+      WHERE x.transaction_id = t.id AND x.tag_id IN (SELECT value FROM json_each(@tag_ids)))`);
+    params.tag_ids = JSON.stringify(tags);
   }
   if (filter.state === 'open') {
     where.push(OPEN);

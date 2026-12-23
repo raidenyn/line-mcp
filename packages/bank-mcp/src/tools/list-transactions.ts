@@ -35,6 +35,7 @@ const DESCRIPTION =
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
   'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
   'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal and a refunded transaction: they are no income or spending. ' +
+  'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
@@ -97,6 +98,7 @@ function toRow(
     suggested_categories: row.suggested_categories,
     reversal: row.reversal,
     refunded: row.refunded,
+    tags: row.tags,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
     possible_duplicates: row.possible_duplicates,

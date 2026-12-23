@@ -57,7 +57,7 @@ export const FILTER_SCHEMA = {
     needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
-    tags: texts('Tags. None exists yet, so any value is not_found.'),
+    tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
     currency: { type: 'string', description: 'Currency of the transaction, such as THB.' },
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
@@ -120,7 +120,7 @@ export function parseFilter(value: unknown): TransactionFilter {
 /** The filter as two are compared: names that count as the same are the same. */
 export function comparedFilter(filter: TransactionFilter): TransactionFilter {
   const keys = (names: string[] | undefined): string[] | undefined => names && [...new Set(names.map(labelKey))].sort();
-  return { ...filter, categories: keys(filter.categories), merchants: keys(filter.merchants) };
+  return { ...filter, categories: keys(filter.categories), merchants: keys(filter.merchants), tags: keys(filter.tags) };
 }
 
 /** At most 14 whole digits, so a bound in minor units always fits SQLite's integers. */

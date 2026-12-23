@@ -1252,8 +1252,8 @@ describe('refresh: the answers of the owner', () => {
     stored.set('c-1', [message('m1', 'PAY 1 THB'), message('m2', 'PAY 2 THB'), message('m3', 'PAY 3 THB')]);
     await refresh();
     const [first, second, open] = transactions().map(({ id }) => id);
-    store.classify(OWNER, [{ transaction_id: first, category: 'Food' }, { transaction_id: second, refunded: true }], {});
-    store.classify(OWNER, [{ transaction_id: first, category: 'internal transfer' }], {});
+    store.classify(OWNER, { answers: [{ transaction_id: first, category: 'Food' }, { transaction_id: second, refunded: true }] }, {});
+    store.classify(OWNER, { answers: [{ transaction_id: first, category: 'internal transfer' }] }, {});
     const checked = (): unknown[] => transactions().filter(({ id }) => id !== open);
     const trace = (): unknown[] => db.prepare(
       'SELECT transaction_id, set_by, state, category, refunded FROM ledger_classification_trace ORDER BY id',
@@ -1351,7 +1351,7 @@ describe('refresh: merchants', () => {
   it('leaves a checked transaction alone when its merchant code changes', async () => {
     stored.set('c-1', [message('m1', 'PAY 1 THB at GRAB_1')]);
     await refresh();
-    store.classify(OWNER, [{ transaction_id: transactions()[0].id, category: 'Taxi' }], {});
+    store.classify(OWNER, { answers: [{ transaction_id: transactions()[0].id, category: 'Taxi' }] }, {});
     const before = [transactions(), trace()];
     stored.set('c-1', [message('m1', 'PAY 1 THB at Cafe')]);
     await refresh();
@@ -1441,12 +1441,12 @@ describe('refresh: reversals', () => {
     hold(message('m1', 'VOID 1 THB at Cafe', 1));
     await refresh();
     const [{ id: first }] = transactions();
-    store.classify(OWNER, [{ transaction_id: first, category: 'Food' }], {});
+    store.classify(OWNER, { answers: [{ transaction_id: first, category: 'Food' }] }, {});
     templates.upsert('c-1', HINTED);
     hold(message('m1', 'VOID 1 THB at Cafe', 1), message('m2', 'VOID 2 THB', 2));
     await refresh();
     const second = transactions()[1].id;
-    store.classify(OWNER, [{ transaction_id: second, refunded: true }], {});
+    store.classify(OWNER, { answers: [{ transaction_id: second, refunded: true }] }, {});
     const before = [transactions(), trace(), logged()];
     expect(marks()).toEqual([{ code: 'Cafe', state: 'checked', reversal: 0 }, { code: null, state: 'checked', reversal: 1 }]);
 

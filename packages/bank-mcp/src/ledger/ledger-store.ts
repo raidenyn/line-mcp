@@ -5,7 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
-import type { Answer, ClassifyResult } from './answers';
+import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import {
   MERCHANT_ROWS, MerchantRules, type Classification, type LabelRef, type LedgerMerchant, type MerchantInput, type MerchantRow,
@@ -13,11 +13,12 @@ import {
 } from './merchants';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
-import { LedgerError, fetchError, invalidArgument } from './errors';
+import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES,
+  TAG_NAMES,
   filterConditions, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -25,7 +26,7 @@ import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
-import { TAG_ROWS, toTag, type LedgerTag, type TagRow } from './tags';
+import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
@@ -149,6 +150,8 @@ export interface ResolvedFilter {
   categories: CategoryChoice | null;
   /** The ids of the merchants the filter names, `null` when it names none. */
   merchants: number[] | null;
+  /** The ids of the tags the filter names, `null` when it names none. */
+  tags: number[] | null;
   period: Period;
   timezone: string;
 }
@@ -212,6 +215,8 @@ export interface LedgerTransaction extends TransactionFacts {
   category: string | null;
   /** The names of the merchant's categories to choose from, only in the state `suggested`. */
   suggested_categories: string[];
+  /** The names of its tags, in the order in which the owner added the tags. */
+  tags: string[];
   /** The bank reported a charge as cancelled: its template has the reversal hint. */
   reversal: boolean;
   /** The owner marked it as refunded in full. */
@@ -1074,10 +1079,11 @@ export class LedgerStore {
   }
 
   /**
-   * Stores the owner's answers, all or none: each answered transaction becomes
-   * `checked`. This is the only way into that state, and nothing leads out of it.
+   * Stores the owner's answers and tags, all or none. Each answered transaction
+   * becomes `checked`: this is the only way into that state, and nothing leads
+   * out of it. Tags change no classification.
    */
-  classify(owner: string, answers: readonly Answer[], keys: WriteKeys): ClassifyResult {
+  classify(owner: string, { answers = [], tags }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
       // Every entry is checked on the state before the call, and only then is one written.
@@ -1088,6 +1094,7 @@ export class LedgerStore {
           details: { field: 'answers', transaction_ids: again.map(({ id }) => id) },
         });
       }
+      const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
       const now = this.now();
       for (const { id, categoryId, refunded } of changes) {
         this.prepared(`
@@ -1095,7 +1102,8 @@ export class LedgerStore {
         `).run(categoryId, refunded, id);
         this.traceClassification(id, 'owner', now);
       }
-      if (changes.length > 0) {
+      const tagged = planned && this.applyTags(owner, planned);
+      if (changes.length > 0 || tagged?.some(({ changed }) => changed > 0)) {
         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
       return {
@@ -1104,9 +1112,57 @@ export class LedgerStore {
         open: this.database.prepare(`
           SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL
         `).pluck().get(owner) as number,
+        ...(tagged ? { tags: tagged } : {}),
         classification_revision: this.classificationRevision(owner),
       };
     });
+  }
+
+  /** The transactions and tags an entry is about, as they are before the call. `field` names the entry in a refusal. */
+  private planTags(owner: string, entry: TagEntry, field: string): { ids: string[]; add: number[]; remove: number[] } {
+    const tagIds = (names: readonly string[], list: 'add' | 'remove'): number[] => names.map((name) => {
+      const tag = this.findTag(owner, name);
+      if (!tag) throw new LedgerError('not_found', 'No such tag.', { details: { field: `${field}.${list}`, value: name } });
+      return tag.id;
+    });
+    const add = tagIds(entry.add, 'add');
+    const remove = tagIds(entry.remove, 'remove');
+    if ('filter' in entry) {
+      return { ids: this.matchingIds(owner, atField(field, () => this.resolveFilter(owner, entry.filter))), add, remove };
+    }
+    this.requireTransactions(owner, entry.transaction_ids);
+    return { ids: entry.transaction_ids, add, remove };
+  }
+
+  /** Applies planned entries in their order. Throws when a transaction would carry too many tags. */
+  private applyTags(owner: string, planned: ReadonlyArray<{ ids: string[]; add: number[]; remove: number[] }>): TagResult[] {
+    const removing = this.database.prepare(`
+      DELETE FROM ledger_transaction_tags
+      WHERE transaction_id IN (SELECT value FROM json_each(@ids)) AND tag_id IN (SELECT value FROM json_each(@tags))
+      RETURNING transaction_id
+    `).pluck();
+    const adding = this.database.prepare(`
+      INSERT OR IGNORE INTO ledger_transaction_tags (owner, transaction_id, tag_id)
+      SELECT @owner, i.value, g.value FROM json_each(@ids) i CROSS JOIN json_each(@tags) g
+      RETURNING transaction_id
+    `).pluck();
+    const results = planned.map(({ ids: list, add, remove }) => {
+      const ids = JSON.stringify(list);
+      const changed = new Set([
+        ...removing.all({ ids, tags: JSON.stringify(remove) }), ...adding.all({ owner, ids, tags: JSON.stringify(add) }),
+      ]);
+      return { matched: list.length, changed: changed.size };
+    });
+    const over = this.database.prepare(`
+      SELECT COUNT(*) FROM (
+        SELECT 1 FROM ledger_transaction_tags WHERE owner = ? GROUP BY transaction_id HAVING COUNT(*) > ?)
+    `).pluck().get(owner, TAGS_MAX) as number;
+    if (over > 0) {
+      throw new LedgerError('conflict', `A transaction can carry at most ${TAGS_MAX} tags.`, {
+        details: { field: 'tags', limit: TAGS_MAX, transactions: over },
+      });
+    }
+    return results;
   }
 
   /** What an answer changes, `null` when it repeats the stored one. `field` names its entry in a refusal. */
@@ -1276,9 +1332,6 @@ export class LedgerStore {
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
-    // Tags come with a later task, so no name can match yet.
-    const [tag] = filter.tags ?? [];
-    if (tag !== undefined) throw this.unknownName('tags', tag);
     return {
       filter,
       sources,
@@ -1286,6 +1339,11 @@ export class LedgerStore {
       merchants: filter.merchants?.map((name) => {
         const row = this.findMerchant(owner, name);
         if (!row) throw this.unknownName('merchants', name);
+        return row.id;
+      }) ?? null,
+      tags: filter.tags?.map((name) => {
+        const row = this.findTag(owner, name);
+        if (!row) throw this.unknownName('tags', name);
         return row.id;
       }) ?? null,
       period: period ?? (filter.period
@@ -1330,7 +1388,7 @@ export class LedgerStore {
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
-             ${POSSIBLE_DUPLICATES} AS possible_duplicates,
+             ${POSSIBLE_DUPLICATES} AS possible_duplicates, ${TAG_NAMES} AS tags,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
@@ -1347,9 +1405,9 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
-      | 'suggested_categories'
+      | 'suggested_categories' | 'tags'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
@@ -1370,6 +1428,7 @@ export class LedgerStore {
         refunded: row.refunded === 1,
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
+        tags: JSON.parse(row.tags) as string[],
         changes: log?.get(row.id) ?? [],
       })),
       last,
@@ -1398,13 +1457,25 @@ export class LedgerStore {
     ));
   }
 
+  /** The ids of every transaction that a filter matches, whatever the pages of its list. */
+  private matchingIds(owner: string, resolved: ResolvedFilter): string[] {
+    const { conditions, params } = this.matching(owner, resolved, undefined);
+    return this.database.prepare(`
+      SELECT t.id
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
+      WHERE ${conditions.join(' AND ')}
+    `).pluck().all(params) as string[];
+  }
+
   /** The conditions and parameters of the owner's transactions that a filter and ids match. */
   private matching(owner: string, resolved: ResolvedFilter, ids: readonly string[] | undefined): {
     conditions: string[];
     params: Record<string, unknown>;
   } {
     const { where, params } = filterConditions(
-      resolved.filter, resolved.categories, resolved.merchants, resolved.period, resolved.timezone,
+      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.timezone,
     );
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');

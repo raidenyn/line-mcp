@@ -4,6 +4,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { ANSWERS_SCHEMA, parseAnswers } from '../ledger/answers';
 import { invalidArgument } from '../ledger/errors';
 import { requestHash } from '../ledger/request-hash';
+import { TAGS_MAX, TAGS_SCHEMA, parseTagEntries } from '../ledger/tags';
 import { optionalIdempotencyKey, optionalRevision } from '../ledger/validation';
 import { field } from './actions';
 import type { BankToolDeps } from './deps';
@@ -12,21 +13,25 @@ import { runTool } from './envelope';
 const TOOL = 'classify_transactions';
 
 const DESCRIPTION =
-  'Store the owner\'s answers for transactions of the expense ledger. ' +
+  'Store the owner\'s answers for transactions of the expense ledger, and put tags on transactions or take them off. A call has `answers`, `tags` or both. ' +
   '`answers` has one entry per transaction, with its category of manage_categories, refunded: true for a purchase that was refunded in full or whose charge the bank cancelled, or both; ' +
-  'what an entry leaves out stays as it is. A row with reversal: true needs neither: its id alone checks it. Any number of transactions fits in one call, and either all answers are stored or none. ' +
+  'what an entry leaves out stays as it is. A row with reversal: true needs neither: its id alone checks it. Any number of transactions fits in one call, and either the whole call is stored or nothing of it. ' +
   'Send only what the owner decided: an answered transaction becomes checked, no longer needs review, and never becomes open again. ' +
   'The category "internal transfer" and the refunded mark leave a transaction out of income and spending; its amount stays. ' +
   'A later answer replaces an earlier one, for one checked transaction per call. ' +
   'The mark can be taken off with refunded: false; a transaction without a category that is no reversal then needs one in the same entry. ' +
+  '`tags` has entries that add or remove tags of manage_categories, on the given transaction_ids or on every stored transaction that a filter of list_transactions matches, whatever its number: ' +
+  'use one filter instead of many ids. Filters match the state before the call, and entries apply in their order. ' +
+  `Tags are labels only: they fit a transaction in any state, checked included, change no state, category or mark, and a transaction carries at most ${TAGS_MAX}. ` +
   'The answer gives checked, the number of open transactions that became checked; changed, the number of checked ones with another answer; ' +
-  'open, how many transactions of the owner are still open; and classification_revision. ' +
+  'open, how many transactions of the owner are still open; with tags, for each entry the numbers matched and changed; and classification_revision. ' +
   'It works on the stored ledger and fetches nothing. ' +
   'Accepts idempotency_key and expected_revision, the classification_revision of list_transactions. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const INPUT = {
-  answers: z.unknown().optional().meta({ ...ANSWERS_SCHEMA, description: 'Required. The answers, each transaction at most once.' }),
+  answers: z.unknown().optional().meta({ ...ANSWERS_SCHEMA, description: 'The answers, each transaction at most once.' }),
+  tags: z.unknown().optional().meta({ ...TAGS_SCHEMA, description: 'Entries with add, remove or both, and with either transaction_ids or filter.' }),
   idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
   expected_revision: field('Refuse the call with conflict when this is not the current classification_revision.', 'integer'),
 };
@@ -44,9 +49,11 @@ export function registerClassifyTransactions<P extends Principal>(
       for (const name of Object.keys(input)) {
         if (!Object.hasOwn(INPUT, name)) throw invalidArgument(name, `${TOOL} has no argument ${JSON.stringify(name)}`);
       }
-      const answers = parseAnswers(input.answers);
+      if (input.answers === undefined && input.tags === undefined) throw invalidArgument('answers', `${TOOL} needs answers or tags`);
+      const answers = input.answers === undefined ? undefined : parseAnswers(input.answers);
+      const tags = input.tags === undefined ? undefined : parseTagEntries(input.tags);
       const idempotencyKey = optionalIdempotencyKey(input.idempotency_key);
-      return { ...deps.ledger.classify(owner, answers, {
+      return { ...deps.ledger.classify(owner, { answers, tags }, {
         tool: TOOL,
         idempotencyKey,
         requestHash: idempotencyKey === undefined ? undefined : requestHash(input),
