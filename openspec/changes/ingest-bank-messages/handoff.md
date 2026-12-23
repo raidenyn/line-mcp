@@ -8,7 +8,7 @@
 
 ## State
 
-- Current step: all tasks are implemented. Next is the whole-branch review of the apply step, then `apply.md`, verify and finalize.
+- Current step: apply review (2 rounds, clean) and verify (PASS) are done. In finalize: archive, pull request, head review, merge.
 - Branch: `feat/133-ingest-new-bank-messages-as-transactions`
 - Tasks: 9 of 9 complete
 
@@ -23,7 +23,7 @@
 
 ## Remaining
 
-- The apply review, the receipt, verify, finalize and the pull request.
+- Finalize: archive, pull request, head review, merge.
 
 ## Risks
 
