@@ -9,6 +9,7 @@ import {
   optionalNullableString,
   optionalRevision,
   optionalString,
+  parseLimit,
   parseLineSourceId,
   parseDay,
 } from './validation';
@@ -147,5 +148,15 @@ describe('validation — malformed Unicode and early years', () => {
     expectInvalid(() => optionalIdempotencyKey('key\uDC00', ), 'idempotency_key');
     expect(optionalString('Card 🥇', 'label', LABEL_MAX)).toBe('Card 🥇');
     expect(optionalIdempotencyKey('key-🥇')).toBe('key-🥇');
+  });
+});
+
+describe('validation — page bound of another name', () => {
+  it('takes its own field, default and greatest value', () => {
+    expect(parseLimit(undefined, 'count', 20, 50)).toBe(20);
+    expect(parseLimit(200)).toBe(200);
+    expect(() => parseLimit(51, 'count', 20, 50)).toThrow(expect.objectContaining({
+      message: 'count must be an integer from 1 to 50', details: { field: 'count' },
+    }));
   });
 });

@@ -12,7 +12,7 @@ vi.mock('@raidenyn/line-client', async importOriginal => {
   };
 });
 
-import { createLineClient } from '@raidenyn/line-client';
+import { LineNotAuthenticatedError, classifyLineReadError, createLineClient } from '@raidenyn/line-client';
 import { createRequestClientFactory } from './request-client';
 
 describe('createRequestClientFactory gateway forwarding', () => {
@@ -38,5 +38,22 @@ describe('createRequestClientFactory gateway forwarding', () => {
       onAuthRefreshed: undefined,
       lineApiBaseUrl: 'http://127.0.0.1:18200',
     });
+  });
+});
+
+describe('createRequestClientFactory without credentials', () => {
+  it('a missing credential is a missing session', async () => {
+    const factory = createRequestClientFactory({
+      cache: {
+        getMessages: vi.fn(), upsertMessages: vi.fn(), importMessages: vi.fn(),
+        latestTimestamp: vi.fn(), getDistinctChatMids: vi.fn(),
+      },
+      resolveCredentials: vi.fn().mockResolvedValue(null),
+    });
+    const error: unknown = await factory({ provider: 'line', subject: 'u-smoke', mid: 'u-smoke', scopes: ['line'] })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LineNotAuthenticatedError);
+    expect((error as Error).message).toBe('No LINE credentials available for u-smoke');
+    expect(classifyLineReadError(error).kind).toBe('session_expired');
   });
 });

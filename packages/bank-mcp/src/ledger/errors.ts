@@ -3,8 +3,9 @@ import type { SourceError } from './source-port';
 /**
  * The six error codes of the frozen bank tool envelope contract
  * (`openspec/archived/design/expense-ledger/rfc-expense-ledger.md`, Tool
- * envelope). `line_session_expired` is never thrown: it names a failed fetch in
- * `last_error` and `incomplete`.
+ * envelope). The ledger never throws `line_session_expired`: it names a failed
+ * fetch in `last_error` and `incomplete`. Only `sample_messages` answers it as a
+ * tool error, because it has no stored rows to answer from.
  */
 export type LedgerErrorCode =
   | 'setup_required'

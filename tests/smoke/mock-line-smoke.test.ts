@@ -54,9 +54,10 @@ const epochSeconds = Math.floor(Date.now() / 1000);
 //                      get_messages #1 contact-name resolution (1) +
 //                      get_messages #2 contact-name resolution (1) +
 //                      ledger_status catch-up name resolution (1).
-//   recent:9         — get_messages #1 (1) + get_messages #2 (1) + the third
+//   recent:13        — get_messages #1 (1) + get_messages #2 (1) + the third
 //                      cache-backed get_messages repeat (1) + bank
-//                      sample_messages x2 (2) + ledger_status (1) +
+//                      sample_messages (1) + sample_messages with since,
+//                      one read for each of its five pages (5) + ledger_status (1) +
 //                      list_transactions (1) + the first call of the
 //                      manage_templates upsert and delete on the group,
 //                      which refreshes its ledger source (2).
@@ -76,7 +77,7 @@ const SEEDED_COMPOSED_ROUTE_COUNTS = {
   allContactIds: 2,
   chats: 2,
   contacts: 5,
-  recent: 9,
+  recent: 13,
   previous: 2,
 } as const;
 
