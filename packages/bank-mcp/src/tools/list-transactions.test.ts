@@ -535,11 +535,16 @@ describe('list_transactions base amounts', () => {
     expect((await list({ transaction_ids: [snack.id] })).unvalued).toEqual(oneUnvalued);
   });
 
-  it('counts under an account filter', async () => {
+  it('counts under an account or card filter what belongs to it', async () => {
     const account = store.addAccount(owner, { source_id: CARD, name: 'Savings', identifier: 'x1' }, {}).account.id;
-    pay(CARD, '-100 VND 2026-06-05 snack');
+    const card = store.addCard(owner, { account_id: account, name: 'Visa', identifier: 'x2' }, {}).card.id;
+    const none = store.addAccount(owner, { source_id: CARD, name: 'Other', identifier: 'x3' }, {}).account.id;
+    pay(CARD, '-100 VND 2026-06-05 snack FROM x2');
     await list();
-    expect((await list({ filter: { accounts: [account] } })).unvalued).toEqual({ count: 0, totals: [] });
+    for (const filter of [{ accounts: [account] }, { cards: [card] }]) {
+      expect((await list({ filter })).unvalued).toEqual(oneUnvalued);
+    }
+    expect((await list({ filter: { accounts: [none] } })).unvalued).toEqual({ count: 0, totals: [] });
   });
 
   it('follows a revised foreign amount', async () => {

@@ -153,9 +153,9 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
         updated_at INTEGER NOT NULL,
         UNIQUE (source, identifier)
       );
-      `,
-    },
-    {
+    `,
+  },
+  {
     // Step 5: amounts in the base currency. `base_amount` is in minor units and
     // NULL while unvalued; `fx_rate` is the rate applied, NULL when none was.
     // A rate row without a rate records when the pair was last asked for.

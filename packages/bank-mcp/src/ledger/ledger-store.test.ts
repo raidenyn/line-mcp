@@ -240,7 +240,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds only step 4 to a ledger at step 3 and keeps its rows', () => {
+  it('adds steps 4 and 5 to a ledger at step 3 and keeps its rows', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 3), 1000);
@@ -253,8 +253,10 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
       const before = rows();
-      expect(applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 4), 1500)).toEqual([4]);
-      expect(rows()).toEqual(before);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4, 5]);
+      const [sources, [transaction]] = before as object[][];
+      const added = { base_amount: 100, fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null };
+      expect(rows()).toEqual([sources, [{ ...transaction, ...added }]]);
     } finally {
       db.close();
     }
