@@ -113,6 +113,33 @@ function parseDate(captured: string | undefined, format: string | undefined, fal
   return Number.isFinite(d.getTime()) ? d.toISOString() : fallback();
 }
 
+/** The first template that reads a message, with what it captured. */
+export interface TemplateMatch {
+  template: TransactionTemplate;
+  captures: Record<string, string | undefined> & { original_amount: string; original_currency: string };
+}
+
+/**
+ * Finds the first template, in saved order, that captures an original amount
+ * and currency. A template that fails to run throws `RegexExecutionError`.
+ */
+export async function matchTemplate(
+  regex: RegexExecutorPort,
+  text: string,
+  templates: readonly TransactionTemplate[],
+): Promise<TemplateMatch | null> {
+  for (const [index, template] of templates.entries()) {
+    const name = 'name' in template && typeof template.name === 'string' ? ` "${template.name}"` : ` #${index + 1}`;
+    const match = await regex.exec(
+      template.pattern, 's', text, `transaction template${name}`, TRANSACTION_CAPTURES,
+    );
+    const { original_amount, original_currency } = match?.groups ?? {};
+    if (!original_amount || !original_currency) continue;
+    return { template, captures: { ...match?.groups, original_amount, original_currency } };
+  }
+  return null;
+}
+
 export async function parseTransaction(
   regex: RegexExecutorPort,
   message: { id: string; createdTime: string; text?: string; contentType: number },
@@ -121,48 +148,39 @@ export async function parseTransaction(
 ): Promise<Transaction | null> {
   if (message.contentType !== 0 || !message.text) return null;
 
-  for (const [index, tmpl] of templates.entries()) {
-    const name = 'name' in tmpl && typeof tmpl.name === 'string' ? ` "${tmpl.name}"` : ` #${index + 1}`;
-    const match = await regex.exec(
-      tmpl.pattern, 's', message.text, `transaction template${name}`, TRANSACTION_CAPTURES,
-    );
-    if (!match?.groups) continue;
+  const match = await matchTemplate(regex, message.text, templates);
+  if (!match) return null;
+  const { template: tmpl, captures: g } = match;
 
-    const g = match.groups;
-    if (!g.original_amount || !g.original_currency) continue;
-
-    let original_amount = parseNumeric(g.original_amount);
-    if (tmpl.amount_sign && !/^[\s]*[+\-−]/.test(g.original_amount)) {
-      if (tmpl.amount_sign === 'debit') original_amount = -Math.abs(original_amount);
-      else if (tmpl.amount_sign === 'credit') original_amount = Math.abs(original_amount);
-    }
-
-    const rawCurrency = g.original_currency.trim();
-    const tx: Transaction = {
-      id: message.id,
-      date: parseDate(g.date, tmpl.date_format, message.createdTime),
-      original_amount,
-      original_currency: aliases[rawCurrency] ?? rawCurrency,
-      rawText: message.text,
-    };
-
-    if (g.currency) tx.currency = aliases[g.currency.trim()] ?? g.currency.trim();
-    if (g.amount) {
-      let amount = parseNumeric(g.amount);
-      if (tmpl.amount_sign && !/^[\s]*[+\-−]/.test(g.amount)) {
-        if (tmpl.amount_sign === 'debit') amount = -Math.abs(amount);
-        else if (tmpl.amount_sign === 'credit') amount = Math.abs(amount);
-      }
-      tx.amount = amount;
-    }
-    if (g.merchant) tx.merchant = g.merchant.trim();
-    if (g.account) tx.account = g.account.trim();
-    if (g.balance) tx.balance = parseNumeric(g.balance);
-
-    return tx;
+  let original_amount = parseNumeric(g.original_amount);
+  if (tmpl.amount_sign && !/^[\s]*[+\-−]/.test(g.original_amount)) {
+    if (tmpl.amount_sign === 'debit') original_amount = -Math.abs(original_amount);
+    else if (tmpl.amount_sign === 'credit') original_amount = Math.abs(original_amount);
   }
 
-  return null;
+  const rawCurrency = g.original_currency.trim();
+  const tx: Transaction = {
+    id: message.id,
+    date: parseDate(g.date, tmpl.date_format, message.createdTime),
+    original_amount,
+    original_currency: aliases[rawCurrency] ?? rawCurrency,
+    rawText: message.text,
+  };
+
+  if (g.currency) tx.currency = aliases[g.currency.trim()] ?? g.currency.trim();
+  if (g.amount) {
+    let amount = parseNumeric(g.amount);
+    if (tmpl.amount_sign && !/^[\s]*[+\-−]/.test(g.amount)) {
+      if (tmpl.amount_sign === 'debit') amount = -Math.abs(amount);
+      else if (tmpl.amount_sign === 'credit') amount = Math.abs(amount);
+    }
+    tx.amount = amount;
+  }
+  if (g.merchant) tx.merchant = g.merchant.trim();
+  if (g.account) tx.account = g.account.trim();
+  if (g.balance) tx.balance = parseNumeric(g.balance);
+
+  return tx;
 }
 
 export function expandUntilBound(until: string): string {

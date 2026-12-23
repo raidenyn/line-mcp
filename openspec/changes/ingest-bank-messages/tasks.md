@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add `ledger/money.ts` (minor-unit digits, exact amounts) and `ledger/dates.ts` (captured date to day and instant) with tests over currencies with zero, two, three and four digits, half-up rounding, every date form, and three process timezones (design § Reading a message; spec Amount of a transaction, Date of a transaction, Reading a captured date, Fallback to the message time; acceptance criterion 5). (evidence: the Verify command at 37133f8)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/ledger/money.test.ts packages/bank-mcp/src/ledger/dates.test.ts`
-- [ ] 1.2 Append schema step 2 (`ledger_transactions`, `ledger_messages`, `ledger_changes`) to `LEDGER_SCHEMA_STEPS` and move the step assertions of `ledger-store.test.ts` to two steps, with a case that upgrades a database at step 1 and keeps its rows (design § Schema step 2; spec Ledger schema steps).
+- [x] 1.2 Append schema step 2 (`ledger_transactions`, `ledger_messages`, `ledger_changes`) to `LEDGER_SCHEMA_STEPS` and move the step assertions of `ledger-store.test.ts` to two steps, with a case that upgrades a database at step 1 and keeps its rows (design § Schema step 2; spec Ledger schema steps). (evidence: the Verify command at f76c4fb)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/ledger/ledger-store.test.ts`
 - [ ] 1.3 Split `matchTemplate` out of `parseTransaction` with no change to its results; the existing parser and tool tests pass unedited (design § Reading a message).
   Verify: `pnpm exec vitest run packages/bank-mcp/src/transaction-parser.test.ts packages/bank-mcp/src/register-tools.test.ts`
