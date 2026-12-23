@@ -9,6 +9,10 @@ describe('parseFilter', () => {
     ]);
   });
 
+  it('tells that needs_review leaves out marked duplicates', () => {
+    expect(FILTER_SCHEMA.properties.needs_review.description).toContain('duplicate');
+  });
+
   it('brings equal filters into one form', () => {
     const parsed = parseFilter({ sources: ['c-b', 'c-a', 'c-b'], currency: ' thb ', amount_min: 100 });
     expect(parsed).toEqual({ sources: ['c-a', 'c-b'], currency: 'THB', amount_min: '100' });

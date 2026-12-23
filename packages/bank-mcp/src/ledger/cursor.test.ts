@@ -15,6 +15,11 @@ describe('cursor', () => {
     expect(queryHash({ filter: { currency: 'USD' }, order: 'ingest' })).not.toBe(query);
   });
 
+  it('names other arguments also when the other query had a position of another shape', () => {
+    const value = encodeCursor('rows', queryHash({ order: 'date' }), ['2026-01-01', 0, 25]);
+    expect(() => read(value)).toThrowError('other arguments');
+  });
+
   it.each([
     ['another query', encodeCursor('rows', queryHash({}), [25])],
     ['another list', encodeCursor('sources', query, [25])],

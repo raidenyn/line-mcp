@@ -6,7 +6,7 @@
 
 ## Misses
 - The plan's first Verify command for the old tool counts did not match two of the old counts; the plan review found it.
-- Two low findings of the branch review stay open: the `needs_review` schema description, and the cursor message after a changed `order`.
+- The branch review deferred two low findings (the `needs_review` schema description, and the cursor message after a changed `order`); the head review raised them again with one in `docs/ARCHITECTURE.md`, and all three are fixed.
 
 ## Plan deviations
 - Task code came from the copy the plan was generated from, with the tests copied in first and seen to fail.

@@ -52,7 +52,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids. None exists yet, so any value is not_found.'),
     categories: texts(`Categories. "${UNCATEGORISED}" selects transactions without one; no named category exists yet, so a name is not_found.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open and dated on or after the review_from of its source. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source and not a marked duplicate. false: the others.' },
     changed_since: { type: 'string', description: 'Not available yet; answered with invalid_argument.' },
     merchants: texts('Merchants. None exists yet, so any value is not_found.'),
     tags: texts('Tags. None exists yet, so any value is not_found.'),

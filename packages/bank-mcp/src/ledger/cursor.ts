@@ -33,9 +33,14 @@ export function decodeCursor<T extends CursorValue[]>(
   }
   if (Array.isArray(decoded)) {
     const [cursorList, cursorQuery, ...position] = decoded as unknown[];
-    if (cursorList === list && position.length === checks.length && checks.every((check, index) => check(position[index]))) {
-      if (cursorQuery === query) return position as T;
-      throw invalidArgument('cursor', 'cursor belongs to a list with other arguments; repeat them or start without a cursor');
+    if (cursorList === list) {
+      // The query is compared first: another order also has a position of another shape.
+      if (typeof cursorQuery === 'string' && cursorQuery !== query) {
+        throw invalidArgument('cursor', 'cursor belongs to a list with other arguments; repeat them or start without a cursor');
+      }
+      if (cursorQuery === query && position.length === checks.length && checks.every((check, index) => check(position[index]))) {
+        return position as T;
+      }
     }
   }
   throw invalidArgument('cursor', 'cursor must be the next_cursor of an earlier page of this list');
