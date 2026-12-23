@@ -7,19 +7,18 @@
 
 ## State
 
-- Current task: 1.1, not started; the planning is complete
-- Head commit: the commit that adds this file, on `feat/135-report-a-failed-catch-up-and-refresh-hou`
-- Tasks: 0 of 7 complete
+- Current task: none — all tasks done; review and verification next
+- Head commit: `a674f18` on `feat/135-report-a-failed-catch-up-and-refresh-hou`
+- Tasks: 7 of 7 complete
 
 ## Verified
 
-- `pnpm exec openspec validate report-failed-catch-up --strict` — valid
-- Batched review — 2 rounds, clean
-- The plan's code in a throwaway copy at `7f74d8f`: lint clean; the `bank-mcp`, `server`, architecture and seeded smoke tests passed
+- `./verify task-end` — passed at `a674f18`
+- `git diff --shortstat origin/main...HEAD` — 37 files changed, 2201 insertions(+), 120 deletions(-); without `openspec/`: 29 files changed, 917 insertions(+), 120 deletions(-)
 
 ## Remaining
 
-- Tasks 1.1 to 3.2, in order
+- Whole-branch review, receipt, verify, finalize
 
 ## Risks
 

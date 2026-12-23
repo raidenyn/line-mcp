@@ -18,7 +18,7 @@
 
 - [x] 3.1 Update the guides of `ledger_status`, `list_transactions` and `manage_accounts`, both overviews, the two tool descriptions, `README.md` (behaviour and setting) and `docs/ARCHITECTURE.md`. (evidence: verify command, 247 passed and greps ok, at 618d4ef)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q BANK_REFRESH_INTERVAL_MS README.md && grep -q LedgerRefresher docs/ARCHITECTURE.md && ! git grep -n -E 'refreshSources|createSourcePort|always .null. for now' -- docs/ARCHITECTURE.md README.md packages`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout and record the result and the change size in `handoff.md`.
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout and record the result and the change size in `handoff.md`. (evidence: ./verify task-end passed, at a674f18)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
