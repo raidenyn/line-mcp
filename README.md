@@ -61,6 +61,12 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
    possible duplicates, and `include_changes` shows how a row changed after the bank message did.
 
+Every transaction also gets a base amount in the base currency: its own amount, the amount the bank message
+states in that currency, or a conversion at the rate of its date. Those rates come from `api.frankfurter.dev`,
+which receives the date and the two currency codes and nothing else. A transaction for which there is no rate
+stays without a base amount; the list counts these as `unvalued`, with their totals per currency, and values
+them when a rate appears. A converted amount is an estimate, not what the bank charged.
+
 A source without its own timezone follows the owner's, also after later changes. Writes accept an
 `idempotency_key` (retry-safe for 24 hours) and an `expected_revision` (optimistic concurrency).
 Every answer is structured: a result or `{ error: { code, message, action?, details? } }` with one of

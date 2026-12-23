@@ -43,6 +43,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
 
 ```json
 {
+  "base_currency": "THB",
+  "unvalued": { "count": 3, "totals": [{ "currency": "VND", "count": 3, "in": "0", "out": "1200000" }] },
   "period": { "from": "2026-05-30", "to": "2026-06-05", "timezone": "Asia/Bangkok" },
   "transactions": [
     {
@@ -55,6 +57,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "amount": "1234.50",
       "currency": "THB",
       "direction": "out",
+      "base_amount": "1234.50",
+      "rate": null,
+      "converted": false,
+      "balance_mismatch": false,
       "merchant_code": "7-11 BANGKOK",
       "account_identifier": "x1234",
       "state": "unidentified",
@@ -71,6 +77,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
 
 - `occurred_at` is when it happened, `null` when the message states only a day; `first_seen_at` is when the ledger first saw it. Both are epoch milliseconds.
 - `amount` is an exact decimal without a sign; `direction` says which way the money went.
+- `base_amount` is the amount in `base_currency`, without a sign, or `null` when there is none. It is the amount itself, the amount the bank message states in the base currency, or a conversion at the published rate of the transaction's date.
+- `converted` is true exactly when a rate was applied, and `rate` is that rate from one unit of `currency`. A converted amount is an estimate at a daily rate and not what the bank charged; a purchase of today keeps the last published rate.
+- `balance_mismatch` says that the converted amount and the change of the account balance disagree by more than 15%, for example after a missed message. It does not say that the amount is wrong, and it changes nothing.
+- `unvalued` counts the transactions that the query matches and that have no base amount, on every page, with their incoming and outgoing totals per currency. Report it to the owner next to any figure. A rate is asked for again after half an hour, and a transaction that gets one is valued then.
 - `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query. When LINE cannot be read, the stored rows are returned and this time stays as it was.
@@ -83,12 +93,13 @@ With `include_changes`, each row has `changes`, oldest entry first:
 { "kind": "revised", "at": 1780729560000, "old_values": { "amount": "1234.50", "currency": "THB" }, "new_values": { "amount": "1243.50", "currency": "THB" } }
 ```
 
-The example is shortened: the values are `amount`, `currency`, `direction`, `date`, `occurred_at`, `account_identifier`, `merchant_code` and `state`.
+The example is shortened: the values are `amount`, `currency`, `direction`, `date`, `occurred_at`, `account_identifier`, `merchant_code`, `state`, `base_amount` and `rate`. The last two are `null` when there is none, also in entries written before the ledger had base amounts.
 
 | Kind | Meaning | Values |
 |---|---|---|
 | `new` | The transaction was stored. | new |
-| `revised` | The bank message changed, and with it the facts of the transaction. | old and new |
+| `revised` | The bank message changed, and with it the facts or the base amount of the transaction. | old and new |
+| `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
 | `unreadable` | The bank message changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 
 ## Paging
