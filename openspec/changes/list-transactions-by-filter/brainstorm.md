@@ -114,6 +114,7 @@ Batched review: 1 rounds, clean
 - Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - `transaction_ids` is an addition next to the filter set, to answer a request for a transaction by id.
 - `changed_since` is declared but refused with `invalid_argument` until the re-read task; `accounts` and `cards` answer `not_found` until accounts exist.
