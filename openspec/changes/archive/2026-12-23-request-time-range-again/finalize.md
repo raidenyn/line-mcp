@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/139-request-a-time-range-again`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/182`
+- **Archive**: `openspec/changes/archive/2026-12-23-request-time-range-again/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-139-request-a-time-274492e9fa50eb72`
