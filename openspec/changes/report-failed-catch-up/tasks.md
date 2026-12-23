@@ -9,14 +9,14 @@
 
 ## 2. Server and outage proof
 
-- [ ] 2.1 Start the timer in the composed server with `BANK_REFRESH_INTERVAL_MS` and close the refresher first on stop, with tests for the default and a set interval, and for the order of closing during a refresh (design § Timer, Stop; spec Timed refresh, Stop during a refresh; acceptance criterion 4).
+- [x] 2.1 Start the timer in the composed server with `BANK_REFRESH_INTERVAL_MS` and close the refresher first on stop, with tests for the default and a set interval, and for the order of closing during a refresh (design § Timer, Stop; spec Timed refresh, Stop during a refresh; acceptance criterion 4). (evidence: server suite, 96 passed, order test fails with the close moved, at c2ea44d)
   Verify: `pnpm run build && pnpm exec vitest run packages/server`
-- [ ] 2.2 Add the smoke scenario: LINE goes down, the stored rows come with `incomplete`, an export imported during the outage is ingested, LINE comes back and the entry is gone (design § Proof; spec Incomplete transaction list; acceptance criteria 1 and 2).
+- [x] 2.2 Add the smoke scenario: LINE goes down, the stored rows come with `incomplete`, an export imported during the outage is ingested, LINE comes back and the entry is gone (design § Proof; spec Incomplete transaction list; acceptance criteria 1 and 2). (evidence: seeded smoke, 6 passed, and fails without the outage, at bf122ec)
   Verify: `pnpm run build && pnpm exec vitest run tests/smoke/mock-line-smoke.test.ts`
 
 ## 3. Docs and gate
 
-- [ ] 3.1 Update the guides of `ledger_status`, `list_transactions` and `manage_accounts`, both overviews, the two tool descriptions, `README.md` (behaviour and setting) and `docs/ARCHITECTURE.md`.
+- [x] 3.1 Update the guides of `ledger_status`, `list_transactions` and `manage_accounts`, both overviews, the two tool descriptions, `README.md` (behaviour and setting) and `docs/ARCHITECTURE.md`. (evidence: verify command, 247 passed and greps ok, at 618d4ef)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q BANK_REFRESH_INTERVAL_MS README.md && grep -q LedgerRefresher docs/ARCHITECTURE.md && ! git grep -n -E 'refreshSources|createSourcePort|always .null. for now' -- docs/ARCHITECTURE.md README.md packages`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout and record the result and the change size in `handoff.md`.
   Verify: `./verify task-end`
