@@ -267,6 +267,7 @@ export class LedgerStore {
   private db: Database.Database | undefined;
   private readonly now: () => number;
   private readonly running = new Map<string, Promise<unknown>>();
+  private readonly statements = new Map<string, Database.Statement>();
 
   constructor(dbPath: string, options: LedgerStoreOptions = {}) {
     if (dbPath !== ':memory:') {
@@ -291,11 +292,22 @@ export class LedgerStore {
     return this.db;
   }
 
+  /** The statement of a fixed text, prepared once: a template change writes every message of a source. */
+  private prepared(sql: string): Database.Statement {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.database.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+
   /** Idempotent: stopping a composed server twice must not fail. */
   close(): void {
     const db = this.db;
     if (!db) return;
     this.db = undefined;
+    this.statements.clear();
     db.close();
   }
 
@@ -675,16 +687,22 @@ export class LedgerStore {
 
   /** The ledger's own number of a source: safe to log, unlike its chat id. */
   sourceNumber(owner: string, source: SourceRef): number {
-    const row = this.database
-      .prepare('SELECT id FROM ledger_sources WHERE owner = ? AND provider = ? AND source_id = ?')
+    const row = this
+      .prepared('SELECT id FROM ledger_sources WHERE owner = ? AND provider = ? AND source_id = ?')
       .get(owner, source.provider, source.source_id) as { id: number } | undefined;
     if (!row) throw new LedgerError('not_found', 'No such source.');
     return row.id;
   }
 
-  /** Every message the ledger recorded for a source. */
+  /** The template revision last applied to a source, `null` before the first. */
+  templateRevision(owner: string, source: SourceRef): string | null {
+    return this.database.prepare('SELECT template_revision FROM ledger_sources WHERE id = ?')
+      .pluck().get(this.sourceNumber(owner, source)) as string | null;
+  }
+
+  /** Every message the ledger recorded for a source, oldest first. */
   recordedMessages(owner: string, source: SourceRef): RecordedMessage[] {
-    return this.readRecords('WHERE source = ?', this.sourceNumber(owner, source));
+    return this.readRecords('WHERE source = ? ORDER BY created_at_ms, id', this.sourceNumber(owner, source));
   }
 
   /** Messages whose template failed to run, the least recently tried first. */
@@ -697,10 +715,10 @@ export class LedgerStore {
 
   private readRecords(rest: string, ...params: number[]): RecordedMessage[] {
     const rows = this.database.prepare(`
-      SELECT id AS record, message_id AS id, created_at_ms AS createdAtMs, text, imported
+      SELECT id AS record, message_id AS id, created_at_ms AS createdAtMs, text, imported, reread_due AS due
       FROM ledger_messages ${rest}
-    `).all(...params) as Array<Omit<RecordedMessage, 'imported'> & { imported: number }>;
-    return rows.map((row) => ({ ...row, imported: row.imported === 1 }));
+    `).all(...params) as Array<Omit<RecordedMessage, 'imported' | 'due'> & { imported: number; due: number }>;
+    return rows.map((row) => ({ ...row, imported: row.imported === 1, due: row.due === 1 }));
   }
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
@@ -890,8 +908,8 @@ export class LedgerStore {
 
   /**
    * Writes everything one refresh found, in one transaction: the catch-up
-   * times, the rates asked for, the late values of the refreshed sources and
-   * then the outcomes. An outcome whose message is by now recorded elsewhere is
+   * times, the template revisions the outcomes were read with, the rates asked
+   * for, the late values of the refreshed sources and then the outcomes. An outcome whose message is by now recorded elsewhere is
    * dropped.
    */
   publishRefresh(
@@ -901,6 +919,7 @@ export class LedgerStore {
     errors: ReadonlyArray<{ source: SourceRef; error: SourceError | null }> = [],
     rates: readonly RateAnswer[] = [],
     sources: readonly SourceRef[] = [],
+    revisions: ReadonlyArray<{ source: SourceRef; revision: string }> = [],
   ): void {
     const publish = this.database.transaction((): void => {
       const now = this.now();
@@ -918,12 +937,21 @@ export class LedgerStore {
           error: error && JSON.stringify({ ...fetchError(error), at: now }),
         });
       }
+      for (const { source, revision } of revisions) this.applyRevision(this.sourceNumber(owner, source), revision);
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
       for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
       for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, now);
     });
     publish.immediate();
+  }
+
+  /** With another revision every message is due; the outcomes written next take theirs off again. */
+  private applyRevision(sourceNumber: number, revision: string): void {
+    const { changes } = this.database
+      .prepare('UPDATE ledger_sources SET template_revision = @revision WHERE id = @id AND template_revision IS NOT @revision')
+      .run({ id: sourceNumber, revision });
+    if (changes > 0) this.database.prepare('UPDATE ledger_messages SET reread_due = 1 WHERE source = ?').run(sourceNumber);
   }
 
   private storeRates(owner: string, base: string, rates: readonly RateAnswer[], now: number): void {
@@ -937,7 +965,7 @@ export class LedgerStore {
   }
 
   private storedRate(owner: string, date: string, currency: string, base: string): number | null {
-    return (this.database.prepare(
+    return (this.prepared(
       'SELECT rate FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
     ).pluck().get(owner, date, currency, base) as number | null | undefined) ?? null;
   }
@@ -962,8 +990,8 @@ export class LedgerStore {
   private writeOutcome(owner: string, outcome: IngestOutcome, base: string, now: number): void {
     const { source, message, record, possibleDuplicates, result } = outcome;
     const sourceNumber = this.sourceNumber(owner, source);
-    const taken = this.database
-      .prepare('SELECT id FROM ledger_messages WHERE source = ? AND message_id = ?')
+    const taken = this
+      .prepared('SELECT id FROM ledger_messages WHERE source = ? AND message_id = ?')
       .pluck()
       .get(sourceNumber, message.id) as number | undefined;
     if (taken !== undefined && taken !== record) return;
@@ -971,12 +999,12 @@ export class LedgerStore {
     const values = { id: message.id, createdAtMs: message.createdAtMs, text: message.text, imported: message.imported ? 1 : 0 };
     let recordId = record;
     if (recordId === null) {
-      recordId = Number(this.database.prepare(`
+      recordId = Number(this.prepared(`
         INSERT INTO ledger_messages (owner, source, message_id, created_at_ms, text, imported, first_seen_at)
         VALUES (@owner, @source, @id, @createdAtMs, @text, @imported, @now)
       `).run({ ...values, owner, source: sourceNumber, now }).lastInsertRowid);
     } else {
-      this.database.prepare(`
+      this.prepared(`
         UPDATE ledger_messages
            SET message_id = @id, created_at_ms = @createdAtMs, text = @text, imported = @imported
          WHERE id = @recordId
@@ -984,20 +1012,30 @@ export class LedgerStore {
     }
     if (possibleDuplicates.length > 0) this.groupDuplicates([...possibleDuplicates, recordId]);
 
-    let transactionId = this.database
-      .prepare('SELECT transaction_id FROM ledger_messages WHERE id = ?')
-      .pluck()
-      .get(recordId) as string | null;
+    const known = this
+      .prepared('SELECT transaction_id, unreadable FROM ledger_messages WHERE id = ?')
+      .get(recordId) as { transaction_id: string | null; unreadable: number };
+    let transactionId = known.transaction_id;
+    let unreadable = known.unreadable;
     const reread = transactionId !== null;
     if (result !== 'failed') {
-      if (transactionId !== null) this.applyReread(owner, transactionId, result, base, now);
-      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, now);
+      if (transactionId === null) {
+        if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, now);
+      } else if (result !== null) {
+        this.applyReread(owner, transactionId, result, base, now);
+        unreadable = 0;
+      } else if (unreadable === 0) {
+        this.logChange(owner, transactionId, 'unreadable', now, null, null);
+        unreadable = 1;
+      }
     }
     // The schema allows no read_failed_at on a message that has a transaction.
     const failedAt = result === 'failed' ? now : null;
-    this.database
-      .prepare('UPDATE ledger_messages SET transaction_id = ?, read_failed_at = ?, reread_failed_at = ? WHERE id = ?')
-      .run(transactionId, reread ? null : failedAt, reread ? failedAt : null, recordId);
+    this.prepared(`
+      UPDATE ledger_messages
+         SET transaction_id = ?, read_failed_at = ?, reread_failed_at = ?, unreadable = ?, reread_due = 0
+       WHERE id = ?
+    `).run(transactionId, reread ? null : failedAt, reread ? failedAt : null, unreadable, recordId);
   }
 
   /** Puts records into one possible-duplicate group, together with every group they are in already. */
@@ -1016,29 +1054,25 @@ export class LedgerStore {
   }
 
   /**
-   * Applies a new read of a message to its transaction. Facts and the base
-   * amount are replaced only by a successful read that gives others, and never
-   * on a checked transaction.
+   * Applies a successful new read of a message to its transaction. Facts and
+   * the base amount are replaced only by others, and never on a checked
+   * transaction.
    */
-  private applyReread(owner: string, id: string, read: MessageRead | null, base: string, now: number): void {
-    if (read === null) {
-      this.logChange(owner, id, 'unreadable', now, null, null);
-      return;
-    }
-    const before = this.database.prepare(`
+  private applyReread(owner: string, id: string, read: MessageRead, base: string, now: number): void {
+    const before = this.prepared(`
       SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
              base_amount, fx_rate
       FROM ledger_transactions WHERE id = ?
     `).get(id) as LoggedValues;
     if (before.state === 'checked') return;
     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
-    this.database
-      .prepare('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
+    this
+      .prepared('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
       .run(read.account.balance, read.account.currency, id);
     const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
     if (!changed) return;
-    this.database.prepare(`
+    this.prepared(`
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
              account_identifier = @account_identifier, merchant_code = @merchant_code,
@@ -1057,7 +1091,7 @@ export class LedgerStore {
     owner: string, id: string, kind: string, now: number, before: LoggedValues | null, after: LoggedValues | null,
   ): void {
     const text = (values: LoggedValues | null): string | null => values && JSON.stringify(values);
-    this.database.prepare(`
+    this.prepared(`
       INSERT INTO ledger_changes (owner, transaction_id, kind, at, old_values, new_values)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(owner, id, kind, now, text(before), text(after));
@@ -1071,7 +1105,7 @@ export class LedgerStore {
     const state = 'unidentified';
     const value = this.value(owner, read, base);
     const values: LoggedValues = { ...read.facts, state, ...value };
-    this.database.prepare(`
+    this.prepared(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
          account_identifier, merchant_code, state, base_amount, fx_rate, balance, balance_currency, balance_mismatch)
@@ -1101,11 +1135,11 @@ export class LedgerStore {
     const identifier = facts.account_identifier;
     if (identifier === null || account.balance === null || value.fx_rate === null || !value.base_amount) return false;
     // Read from the record: the outcome of a retried read does not carry its duplicates.
-    const record = this.database
-      .prepare('SELECT created_at_ms AS at, duplicate_group FROM ledger_messages WHERE id = ?')
+    const record = this
+      .prepared('SELECT created_at_ms AS at, duplicate_group FROM ledger_messages WHERE id = ?')
       .get(recordId) as { at: number; duplicate_group: number | null };
     if (record.duplicate_group !== null) return false;
-    const earlier = this.database.prepare(`
+    const earlier = this.prepared(`
       SELECT m.created_at_ms AS at, t.date, t.amount, t.currency, t.balance, t.balance_currency
       FROM ledger_transactions t
       JOIN ledger_messages m ON m.transaction_id = t.id

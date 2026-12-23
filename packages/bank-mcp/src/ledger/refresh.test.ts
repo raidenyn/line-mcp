@@ -987,3 +987,260 @@ describe('refresh: balance cross-check', () => {
     expect(flags()).toEqual([0]);
   });
 });
+
+describe('refresh: changed templates', () => {
+  const CREDIT = { ...TEMPLATE, amount_sign: 'credit' as const };
+  const kinds = (): string[] => changes().map((row) => row.kind);
+  const revision = (): string | null =>
+    db.prepare(`SELECT template_revision FROM ledger_sources WHERE source_id = 'c-1'`).pluck().get() as string | null;
+
+  it('reads every recorded message again, also one that is gone, and only once', async () => {
+    hold(message('m1', 'PAY 1 THB', 100), message('m2', 'GET 2 THB', 200), message('m3', 'PAY 3 THB', 300));
+    await refresh();
+    const before = facts();
+    now += 5000;
+    templates.upsert('c-1', { ...TEMPLATE, pattern: 'PAY \\d(?<original_amount>\\d*) (?<original_currency>\\S+)' });
+    templates.upsert('c-1', { ...TEMPLATE, name: 'both', pattern: '(?:PAY|GET) (?<original_amount>\\S+) (?<original_currency>\\S+)', amount_sign: 'credit' });
+    hold(message('m2', 'GET 2 THB', 200), message('m3', 'PAY 3 THB', 300));
+    await refresh();
+
+    expect(transactions()).toEqual([
+      expect.objectContaining({ id: before[0].id, seq: 1, amount: 100, direction: 'in', first_seen_at: START }),
+      expect.objectContaining({ id: before[1].id, seq: 2, amount: 300, direction: 'in', first_seen_at: START }),
+      expect.objectContaining({ seq: 3, amount: 200, direction: 'in', first_seen_at: now }),
+    ]);
+    const log = changes();
+    expect(log.map((row) => [row.transaction_id, row.kind, row.at])).toEqual([
+      [before[0].id, 'revised', now], [before[1].id, 'revised', now],
+    ]);
+    expect(JSON.parse(log[0].old_values!)).toMatchObject({ amount: 100, direction: 'out' });
+    expect(JSON.parse(log[0].new_values!)).toMatchObject({ amount: 100, direction: 'in' });
+
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('gives an open transaction the amount that the edited template reads', async () => {
+    const pattern = 'PAY (?<original_amount>\\S+) of (?<total>\\S+) (?<original_currency>\\S+)';
+    templates.upsert('c-1', { ...TEMPLATE, pattern });
+    hold(message('m1', 'PAY 1 of 2.50 THB'));
+    await refresh();
+    const [before] = facts();
+    templates.upsert('c-1', { ...TEMPLATE, pattern: 'PAY \\S+ of (?<original_amount>\\S+) (?<original_currency>\\S+)' });
+    await refresh();
+    expect(facts()).toEqual([{ ...before, amount: 250 }]);
+    const [entry] = changes();
+    expect(entry.kind).toBe('revised');
+    expect([entry.old_values, entry.new_values].map((values) => (JSON.parse(values!) as { amount: number }).amount)).toEqual([100, 250]);
+  });
+
+  it('keeps the facts of a deactivated template and logs that once', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    const before = facts();
+    templates.setActive('c-1', 'pay', false);
+    await refresh();
+    templates.upsertAlias('c-1', 'x', 'THB');
+    await refresh();
+    hold(message('m1', 'PAY 9 THB'));
+    await refresh();
+    expect(facts()).toEqual(before);
+    expect(kinds()).toEqual(['unreadable']);
+
+    templates.setActive('c-1', 'pay', true);
+    await refresh();
+    expect(facts()).toEqual([{ ...before[0], amount: 900 }]);
+    templates.setActive('c-1', 'pay', false);
+    await refresh();
+    expect(kinds()).toEqual(['unreadable', 'revised', 'unreadable']);
+  });
+
+  it('follows an alias', async () => {
+    hold(message('m1', 'PAY 1 baht'));
+    await refresh();
+    templates.upsertAlias('c-1', 'baht', 'THB');
+    await refresh();
+    expect(transactions()).toEqual([expect.objectContaining({ currency: 'THB', base_amount: 100 })]);
+    expect(kinds()).toEqual(['revised']);
+  });
+
+  it('reads the date of a message in the timezone of its template', async () => {
+    const pattern = `${TEMPLATE.pattern} on (?<date>.+)`;
+    templates.upsert('c-1', { ...TEMPLATE, pattern });
+    hold(message('m1', 'PAY 1 THB on 31 May 2026 23:30'));
+    await refresh();
+    expect(facts()[0].occurred_at).toBe(Date.parse('2026-05-31T16:30:00Z'));
+    templates.upsert('c-1', { ...TEMPLATE, pattern, timezone: 'America/New_York' });
+    await refresh();
+    expect(transactions()).toEqual([
+      expect.objectContaining({ date: '2026-05-31', occurred_at: Date.parse('2026-06-01T03:30:00Z') }),
+    ]);
+  });
+
+  it('applies a write to every owner of the chat, each in their own refresh', async () => {
+    addSource('c-1', 'u-other');
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    await refresh('u-other');
+    templates.upsert('c-1', CREDIT);
+    await refresh();
+    expect(transactions().map((row) => [row.owner, row.direction])).toEqual([['u-other', 'out'], [OWNER, 'in']]);
+    await refresh('u-other');
+    expect(transactions().map((row) => row.direction)).toEqual(['in', 'in']);
+  });
+
+  it('never changes a checked transaction', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    db.exec(`UPDATE ledger_transactions SET state = 'checked'`);
+    const before = transactions();
+    templates.upsert('c-1', CREDIT);
+    await refresh();
+    expect(transactions()).toEqual(before);
+    expect(changes()).toEqual([]);
+  });
+
+  it('goes on where five failures in a row stopped it, after new messages', async () => {
+    const texts = Array.from({ length: 7 }, (_, index) => `PAY ${index + 1} THB`);
+    hold(...texts.map((text, index) => message(`m${index + 1}`, text, 100 + index)));
+    await refresh();
+    for (const text of texts.slice(0, 5)) regex.failing.set(text, 'timeout');
+    templates.upsert('c-1', CREDIT);
+    stored.get('c-1')!.push(message('m8', 'PAY 8 THB', 900));
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual(['PAY 8 THB', ...texts.slice(0, 5)]);
+    expect(transactions().map((row) => row.direction)).toEqual([...Array<string>(7).fill('out'), 'in']);
+
+    regex.failing.clear();
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([...texts.slice(5), ...texts.slice(0, 5)]);
+    expect(transactions().every((row) => row.direction === 'in')).toBe(true);
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('reads a changed message once, and its new text', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    templates.upsert('c-1', CREDIT);
+    hold(message('m1', 'PAY 2 THB'));
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual(['PAY 2 THB']);
+  });
+
+  it('leaves the revision and every message as they were when the write fails', async () => {
+    hold(message('m1', 'PAY 1 THB', 100), message('m2', 'PAY 2 THB', 200));
+    await refresh();
+    const before = [transactions(), messages(), revision()];
+    templates.upsert('c-1', CREDIT);
+    db.exec(`
+      CREATE TRIGGER fail BEFORE INSERT ON ledger_changes WHEN (SELECT COUNT(*) FROM ledger_changes) = 3
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await expect(refresh()).rejects.toThrow('disk full');
+    expect([transactions(), messages(), revision()]).toEqual(before);
+    db.exec('DROP TRIGGER fail');
+    await refresh();
+    expect(transactions().map((row) => row.direction)).toEqual(['in', 'in']);
+    expect(revision()).not.toBe(before[2]);
+  });
+
+  it('skips a source whose template has an unknown timezone, and reads it once that is repaired', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', TEMPLATE);
+    hold(message('m1', 'PAY 1 THB'));
+    stored.set('c-2', [message('m2', 'PAY 2 THB')]);
+    templates.upsert('c-1', { ...TEMPLATE, timezone: 'Mars/Base' });
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['m2']);
+    expect(revision()).toBeNull();
+    expect(logged).toEqual(['ledger source 1: templates could not be loaded']);
+    templates.upsert('c-1', TEMPLATE);
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['m2', 'm1']);
+  });
+
+  it('reads a ledger from before template revisions again once', async () => {
+    hold(message('m1', 'PAY 1 THB', 100), message('m2', 'hello', 200));
+    await refresh();
+    const before = transactions();
+    db.exec('UPDATE ledger_sources SET template_revision = NULL');
+    regex.calls.length = 0;
+    await refresh();
+    await refresh();
+    expect(regex.calls).toEqual(['PAY 1 THB', 'hello']);
+    expect(transactions()).toEqual(before);
+    expect(changes()).toEqual([]);
+  });
+
+  it('uses the timezone the source has now', async () => {
+    const pattern = `${TEMPLATE.pattern} on (?<date>.+)`;
+    templates.upsert('c-1', { ...TEMPLATE, pattern });
+    hold(message('m1', 'PAY 1 THB on 31 May 2026 23:30'));
+    await refresh();
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'America/New_York' }, {});
+    templates.upsert('c-1', { ...CREDIT, pattern });
+    await refresh();
+    expect(facts()[0].occurred_at).toBe(Date.parse('2026-06-01T03:30:00Z'));
+  });
+
+  it('makes every message due again when the templates change before the rest was read', async () => {
+    const texts = Array.from({ length: 6 }, (_, index) => `PAY ${index + 1} THB`);
+    hold(...texts.map((text, index) => message(`m${index + 1}`, text, 100 + index)));
+    await refresh();
+    for (const text of texts.slice(0, 5)) regex.failing.set(text, 'timeout');
+    templates.upsert('c-1', CREDIT);
+    await refresh();
+    regex.failing.clear();
+    templates.upsertAlias('c-1', 'x', 'THB');
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual(texts);
+    expect(transactions().every((row) => row.direction === 'in')).toBe(true);
+  });
+
+  it('reads more than five failed messages in one refresh after the template is repaired', async () => {
+    const texts = Array.from({ length: 7 }, (_, index) => `PAY ${index + 1} THB`);
+    for (const text of texts) regex.failing.set(text, 'timeout');
+    hold(...texts.map((text, index) => message(`m${index + 1}`, text, 100 + index)));
+    await refresh();
+    await refresh();
+    expect(failedIds()).toHaveLength(7);
+    regex.failing.clear();
+    templates.upsert('c-1', CREDIT);
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual(texts);
+    expect(transactions()).toHaveLength(7);
+    expect(failedIds()).toEqual([]);
+  });
+
+  it('keeps the id of an imported message whose fetched copy arrives with the template change', async () => {
+    hold(message('export-a', 'PAY 1 THB', 60_000));
+    await refresh();
+    const [before] = transactions();
+    templates.upsert('c-1', CREDIT);
+    hold(message('f1', 'PAY 1 THB', 72_000));
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual(['PAY 1 THB']);
+    expect(transactions()).toEqual([expect.objectContaining({ id: before.id, direction: 'in' })]);
+  });
+
+  it('logs nothing for a converted transaction that reads the same', async () => {
+    quotes.set('2026-06-01 USD', 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    const before = transactions();
+    expect(before).toEqual([expect.objectContaining({ base_amount: 33835 })]);
+    templates.upsertAlias('c-1', 'x', 'THB');
+    await refresh();
+    expect(transactions()).toEqual(before);
+    expect(changes()).toEqual([]);
+    expect(asked).toHaveLength(1);
+  });
+});
