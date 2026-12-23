@@ -123,6 +123,9 @@ Source: criteria
 - A purchase of today is valued at the latest published rate and keeps it.
 - A foreign transaction stored before this change is converted even when its message states the base amount, because the ledger did not keep it; no release has such a ledger.
 - `getHistoricalRate` gets an optional abort signal; its other behavior is unchanged.
+- #179 merged during apply: the rate lookup is an option of its `LedgerRefresher`, not of `BankToolDeps`, and a server stop ends it.
+- Apply review: whole branch, 2 rounds; round 1 found one high (a stop waited for hanging lookups), fixed and re-reviewed clean.
+- Low 1 of that review (rate waits add to the 15 s wait for LINE) is documented; the time limits are unchanged.
 
 ## Open Questions
 

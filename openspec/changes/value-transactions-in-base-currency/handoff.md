@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: all implemented; next is the whole-branch review, then the apply receipt
+- Current task: all implemented and reviewed (2 rounds, clean); next is verify
 - Head commit: see `git log -1` on `feat/137-value-every-transaction-in-the-base-curr`
 - Tasks: 7 of 7 complete
 - `origin/main` at `7e8c902` (#179) is merged into the branch
@@ -16,6 +16,7 @@
 ## Verified
 
 - `./verify task-end` — passed at `0df8f68` (lint, build, strict OpenSpec validation, tests)
+- `./verify` — passed at `42fbde8`, the review fix
 
 ## For the pull request
 
@@ -41,7 +42,7 @@ Provider coverage (acceptance criterion 4), asked of `api.frankfurter.dev` for t
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify, finalize and the pull request
+- Verify, finalize and the pull request
 
 ## Risks
 
