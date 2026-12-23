@@ -21,6 +21,7 @@ import {
   PresetStore,
   RegexExecutor,
   LedgerStore,
+  createLineSourcePort,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
 import { resolveDataLayout } from './data-layout';
@@ -133,7 +134,8 @@ export function createServer(options: ServerOptions): ComposedServer {
       // did. The bank category + template stores (Task 10) are shared across
       // every principal on this data root — the explicit trusted-tenant model,
       // unlike the owner-scoped line-message cache.
-      cache = new SqliteMessageCache({ dbPath: active.lineDbPath });
+      const messageCache = new SqliteMessageCache({ dbPath: active.lineDbPath });
+      cache = messageCache;
       const categories = new CategoryStore(active.bankDbPath);
       categoryStore = categories;
       // The ledger applies its ordered schema steps on open. Assign it at once
@@ -193,6 +195,12 @@ export function createServer(options: ServerOptions): ComposedServer {
       const lineToolDeps: LineToolDeps = { createRequestClient, importService };
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
+        createSourcePort: (principal) => createLineSourcePort({
+          ownerMid: principal.mid,
+          cache: messageCache,
+          openClient: async () =>
+            (await authProvider.resolveCredentials(principal)) ? (await createRequestClient(principal)).api : null,
+        }),
         templates,
         categories,
         presets,

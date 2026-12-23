@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import Database from 'better-sqlite3';
 import {
   startMockLineServer,
   reserveFreePort,
@@ -15,6 +16,7 @@ import {
   buildMockFixtures,
   MOCK_ACCOUNT_MID,
   MOCK_GROUP_MID,
+  MOCK_LEDGER_MID,
 } from '../support/mock-line-server/fixtures';
 import { loadStoredAuthRecord } from '@raidenyn/line-mcp';
 import {
@@ -46,30 +48,33 @@ const epochSeconds = Math.floor(Date.now() / 1000);
 //                      chat_mid is supplied).
 //   allContactIds:2  — same two listChats calls.
 //   chats:2          — same.
-//   contacts:4       — list_chats (1) + complete_import (1) +
+//   contacts:5       — list_chats (1) + complete_import (1) +
 //                      get_messages #1 contact-name resolution (1) +
-//                      get_messages #2 contact-name resolution (1).
-//   recent:9         — get_messages #1 (1) + get_messages #2 (1) +
+//                      get_messages #2 contact-name resolution (1) +
+//                      ledger_status catch-up name resolution (1).
+//   recent:10        — get_messages #1 (1) + get_messages #2 (1) +
 //                      bank sample_messages (1) + get_transactions x2 (2) +
 //                      get_transactions with `since` (1) +
 //                      summarize_transactions x2 (2) + the third cache-backed
-//                      get_messages repeat (1). (get_messages warms the cache
+//                      get_messages repeat (1) + ledger_status (1).
+//                      (get_messages warms the cache
 //                      for MOCK_GROUP_MID, so bank reads and the repeat hit
 //                      the getRecentMessagesV2 first page only.)
-//   previous:1       — get_messages #1 paginates backwards (cache empty for
+//   previous:2       — get_messages #1 paginates backwards (cache empty for
 //                      MOCK_GROUP_MID, 205 fixture messages > 200 first page).
 //                      Drives getPreviousMessagesV2WithRequest via the real
 //                      MCP -> cache wrapper -> LineClient.getMessagesInRange
-//                      production path.
-// The standalone scenario is identical minus the bank reads (recent:2); the ledger tools make no LINE call.
+//                      production path. The first ledger_status walks the
+//                      whole history again: it was never caught up (1).
+// The standalone scenario is identical minus the bank reads.
 const SEEDED_COMPOSED_ROUTE_COUNTS = {
   refresh: 1,
   allChatMids: 2,
   allContactIds: 2,
   chats: 2,
-  contacts: 4,
-  recent: 9,
-  previous: 1,
+  contacts: 5,
+  recent: 10,
+  previous: 2,
 } as const;
 
 const SEEDED_STANDALONE_ROUTE_COUNTS = {
@@ -80,6 +85,15 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
   contacts: 4,
   recent: 3,
   previous: 1,
+} as const;
+
+// The ledger scenario: one token refresh, then one getRecentMessagesV2 page per
+// ledger_status call. Only the first call finds messages, so only it resolves
+// a sender name.
+const LEDGER_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 1,
+  recent: 2,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -156,11 +170,12 @@ describe.sequential('mock-backed LINE smoke', () => {
       if (target === 'composed') await runComposedBankAssertions(connection.client, fixtures);
 
       // A third get_messages call (another cache-backed repeat) must also NOT
-      // trigger another getPreviousMessagesV2WithRequest call — the previous
-      // count is unchanged relative to after runMessengerAssertions.
+      // trigger another getPreviousMessagesV2WithRequest call. The ledger's
+      // first catch-up walks the history once more, so measure again here.
+      const previousBeforeRepeat = (await mock.report()).routeCounts.previous ?? 0;
       await connection.client.callTool({ name: 'get_messages', arguments: { chatMid: MOCK_GROUP_MID, count: 5 } });
       const previousAfterRepeat = (await mock.report()).routeCounts.previous ?? 0;
-      expect(previousAfterRepeat).toBe(previousAfterHelper);
+      expect(previousAfterRepeat).toBe(previousBeforeRepeat);
 
       const stored = loadStoredAuthRecord(MOCK_ACCOUNT_MID, path.join(dataRoot, 'auth'))!;
       expect(stored.accessToken).toBe(fixtures.tokenFixtures.rotatedAccessToken);
@@ -170,6 +185,86 @@ describe.sequential('mock-backed LINE smoke', () => {
       // verifyFinal compares routeCounts against expectedRouteCounts (set in
       // configure above) and folds any mismatch into verificationErrors, so
       // a missing or duplicate LINE call flips report.ok to false.
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('ledger_status stores each bank message once', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-ledger-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-ingest', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: LEDGER_ROUTE_COUNTS,
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      app = await startApplication({ target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin });
+      connection = await connectMcp(app.mcpUrl, bearer);
+      const { client } = connection;
+
+      const setup = await client.callTool({
+        name: 'manage_accounts',
+        arguments: {
+          action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID,
+          base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-01-01',
+        },
+      });
+      expect(setup.isError).toBeFalsy();
+      await client.callTool({
+        name: 'manage_templates',
+        arguments: {
+          chatMid: MOCK_LEDGER_MID, action: 'upsert',
+          template: {
+            name: 'ledger-tx',
+            pattern: 'LEDGER TX (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)',
+            amount_sign: 'debit',
+          },
+        },
+      });
+
+      // No tool lists transactions yet, so the ids are read from the database.
+      const [generation] = fs.readdirSync(path.join(dataRoot, 'persistence-generations'));
+      const bankDb = path.join(dataRoot, 'persistence-generations', generation, 'bank', 'bank.db');
+      const readLedger = (): { transactions: unknown[]; messages: unknown[] } => {
+        const db = new Database(bankDb, { readonly: true });
+        try {
+          return {
+            transactions: db.prepare('SELECT id, seq, amount, currency FROM ledger_transactions ORDER BY seq').all(),
+            messages: db.prepare('SELECT message_id, transaction_id FROM ledger_messages ORDER BY id').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const counts = async (): Promise<unknown> => {
+        const status = await client.callTool({ name: 'ledger_status', arguments: {} });
+        return (status.structuredContent as { sources: Array<{ transactions: unknown }> }).sources[0].transactions;
+      };
+
+      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      const first = readLedger();
+      expect(first.transactions).toMatchObject([
+        { seq: 1, amount: 10_000, currency: 'THB' },
+        { seq: 2, amount: 123_450, currency: 'THB' },
+        { seq: 3, amount: 7, currency: 'JPY' },
+      ]);
+      expect(first.messages).toHaveLength(4);
+      expect(first.messages[3]).toEqual({ message_id: 'ledger-4', transaction_id: null });
+
+      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      expect(readLedger()).toEqual(first);
+
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);
       expect(finalReport.ok).toBe(true);

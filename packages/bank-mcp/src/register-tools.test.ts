@@ -90,6 +90,10 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
       readerCreations.push(p.subject);
       return fakeReader(messagesByPrincipal[p.subject] ?? []);
     },
+    createSourcePort: () => ({
+      catchUp: () => Promise.resolve({ ok: true, messages: [], caughtUpAt: 0 }),
+      read: () => [],
+    }),
     // Real stores, pointed at throwaway temp locations — deliberately ONE
     // instance each, shared by every principal (trusted-tenant model).
     templates: new TemplateStore(templatesDir),

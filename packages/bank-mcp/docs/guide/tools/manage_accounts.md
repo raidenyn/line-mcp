@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** None for `add_source`; sign in through the same LINE account that owns the chats.
 
-**Next steps:** `ledger_status` to confirm the setup and list the sources.
+**Next steps:** `manage_templates` for the new chat, then `ledger_status` to fetch its messages and list the sources.
 
 ## Actions
 
@@ -26,7 +26,8 @@ Read actions (`get_source`, `list_sources`, `get_settings`) refuse `idempotency_
 ## Setup flow
 
 1. Call `add_source` with `provider: "line"`, `source_id` (the chat MID), `base_currency` (an ISO 4217 code such as `THB`) and `owner_timezone` (an IANA name such as `Asia/Bangkok`). This creates the owner settings and the first source together.
-2. Call `ledger_status` to confirm. Before the first source it answers `setup_required` with an `action`.
+2. Save the chat's templates with `manage_templates` (`list_presets` and `apply_preset`, or `upsert`). Do this before step 3: `ledger_status` reads the whole history of the chat, and a message that no template reads is recorded without a transaction and not read again.
+3. Call `ledger_status`. It fetches the chat, stores its transactions and confirms the setup. Before the first source it answers `setup_required` with an `action`.
 
 **The base currency is set once.** A later `add_source` or `update_settings` with another value is refused with `conflict`; repeating the same value is accepted. Changing it would silently rewrite the meaning of every stored amount.
 
@@ -42,7 +43,7 @@ Optional `label` is free text up to 200 characters. On `update_source`, `label: 
 
 **Review start.** `review_from` is the first date the ledger reviews, written `YYYY-MM-DD`; it can be set and changed. Without a value it defaults to today in the source's effective timezone minus three calendar months, with the day clamped to the month's end (31 May → 28 or 29 February). When an imported history is shorter, pass an explicit date.
 
-**Freshness fields.** `last_caught_up_at` and `last_error` are always `null` for now; later ingestion fills them.
+**Freshness fields.** `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, set by `ledger_status` and `null` before the first one. `last_error` is always `null` for now.
 
 ## Write keys
 

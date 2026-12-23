@@ -1,12 +1,12 @@
 # ledger_status
 
-**When to use:** As the first call of a ledger session, to learn whether the expense ledger is set up and which sources (chats) it covers. It reports the owner settings and every source with its label, effective timezone, review start and revision.
+**When to use:** As the first call of a ledger session, to bring the ledger up to date and learn what it covers. It fetches the new messages of every source (chat) from LINE, stores each bank message that a saved template reads as one transaction, and then reports the owner settings and every source with its label, effective timezone, review start, revision, last successful catch-up and transaction counts.
 
-**Prerequisites:** None. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
+**Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call, because a message that no template reads is recorded and not read again. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
 
 **Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; later ledger tasks use the listed sources.
 
-**Arguments:** None. This is a read tool; its schema advertises no write keys.
+**Arguments:** None. The first call for a chat reads its whole history and can take a while.
 
 **Result:**
 
@@ -22,18 +22,21 @@
       "timezone": "Asia/Bangkok",
       "own_timezone": null,
       "review_from": "2026-02-28",
-      "last_caught_up_at": null,
+      "last_caught_up_at": 1770000300000,
       "last_error": null,
       "revision": 1,
       "created_at": 1770000000000,
-      "updated_at": 1770000000000
+      "updated_at": 1770000000000,
+      "transactions": { "open": 12, "needs_review": 9 }
     }
   ]
 }
 ```
 
 - `timezone` is the effective zone; `own_timezone` is `null` when the source follows the owner timezone.
-- `last_caught_up_at` and `last_error` are `null` until ingestion exists.
+- `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, `null` before the first. When LINE cannot be read, the tool still answers from the stored ledger and this time stays as it was: compare it with the current time before you call the counts complete.
+- `last_error` is always `null` for now.
+- `transactions.open` counts the transactions the owner has not checked. `transactions.needs_review` counts those of them dated on or after `review_from` that are not marked as a duplicate.
 - Sources are ordered by insertion.
 
 **Before setup:** the answer is `isError` with `structuredContent.error = { code: "setup_required", message, action }`. The `action` names `manage_accounts`, `add_source`, `base_currency` and `owner_timezone`. Do not guess a base currency: it can never be changed afterwards.

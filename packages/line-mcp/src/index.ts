@@ -49,6 +49,7 @@ export { parseTrustProxy, resolvePublicOrigin } from './public-url';
 
 export {
   type RequestLineClient,
+  type LineReadRequestClient,
   type RequestClientFactoryOptions,
   createRequestClientFactory,
 } from './request-client';

@@ -1,8 +1,11 @@
+import { randomUUID } from 'crypto';
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import { LedgerError, invalidArgument } from './errors';
+import type { TransactionFacts } from './facts';
+import type { SourceMessage, SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
@@ -63,6 +66,23 @@ export interface UpdateSourcePatch {
 export interface UpdateSettingsPatch {
   timezone?: string;
   base_currency?: string;
+}
+
+/** What a refresh learned about one message, before it is written. */
+export interface IngestOutcome {
+  source: LedgerSource;
+  message: SourceMessage;
+  /** The message was recorded as failed before. */
+  retry: boolean;
+  /** Facts, `null` when no template reads the message, `failed` when one failed to run. */
+  result: TransactionFacts | null | 'failed';
+}
+
+export interface TransactionCounts {
+  /** Every transaction that is not checked. */
+  open: number;
+  /** Open, dated on or after the source's review start, not a marked duplicate. */
+  needs_review: number;
 }
 
 interface SourceRow {
@@ -358,6 +378,117 @@ export class LedgerStore {
       return result;
     });
     return update();
+  }
+
+  /** The ledger's own number of a source: safe to log, unlike its chat id. */
+  sourceNumber(owner: string, source: SourceRef): number {
+    const row = this.database
+      .prepare('SELECT id FROM ledger_sources WHERE owner = ? AND provider = ? AND source_id = ?')
+      .get(owner, source.provider, source.source_id) as { id: number } | undefined;
+    if (!row) throw new LedgerError('not_found', 'No such source.');
+    return row.id;
+  }
+
+  recordedMessageIds(owner: string, source: SourceRef): Set<string> {
+    const ids = this.database
+      .prepare('SELECT message_id FROM ledger_messages WHERE source = ?')
+      .pluck()
+      .all(this.sourceNumber(owner, source)) as string[];
+    return new Set(ids);
+  }
+
+  /** Messages whose template failed to run, the least recently tried first. */
+  failedMessages(owner: string, source: SourceRef, limit: number): SourceMessage[] {
+    const rows = this.database.prepare(`
+      SELECT message_id AS id, created_at_ms AS createdAtMs, text, imported
+      FROM ledger_messages
+      WHERE source = ? AND read_failed_at IS NOT NULL
+      ORDER BY read_failed_at, created_at_ms, id
+      LIMIT ?
+    `).all(this.sourceNumber(owner, source), limit) as Array<Omit<SourceMessage, 'imported'> & { imported: number }>;
+    return rows.map((row) => ({ ...row, imported: row.imported === 1 }));
+  }
+
+  transactionCounts(owner: string, source: SourceRef): TransactionCounts {
+    return this.database.prepare(`
+      SELECT COUNT(*) AS open,
+             COUNT(*) FILTER (WHERE t.date >= s.review_from AND t.duplicate_of IS NULL) AS needs_review
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      WHERE t.owner = ? AND t.source = ? AND t.state <> 'checked'
+    `).get(owner, this.sourceNumber(owner, source)) as TransactionCounts;
+  }
+
+  /**
+   * Writes everything one refresh found, in one transaction. Each outcome is
+   * checked against the record again, because another refresh may have written
+   * since it was planned; one that no longer applies is dropped.
+   */
+  publishRefresh(
+    owner: string,
+    caughtUp: ReadonlyArray<{ source: SourceRef; at: number }>,
+    outcomes: readonly IngestOutcome[],
+  ): void {
+    const publish = this.database.transaction((): void => {
+      const now = this.now();
+      const setCaughtUp = this.database.prepare(`
+        UPDATE ledger_sources SET last_caught_up_at = @at
+        WHERE id = @id AND (last_caught_up_at IS NULL OR last_caught_up_at < @at OR last_caught_up_at > @now)
+      `);
+      for (const { source, at } of caughtUp) {
+        setCaughtUp.run({ id: this.sourceNumber(owner, source), at, now });
+      }
+      for (const outcome of outcomes) this.writeOutcome(owner, outcome, now);
+    });
+    publish.immediate();
+  }
+
+  private writeOutcome(owner: string, { source, message, retry, result }: IngestOutcome, now: number): void {
+    const sourceNumber = this.sourceNumber(owner, source);
+    const row = this.database
+      .prepare('SELECT id, read_failed_at FROM ledger_messages WHERE source = ? AND message_id = ?')
+      .get(sourceNumber, message.id) as { id: number; read_failed_at: number | null } | undefined;
+    // The schema allows no failure mark on a message that has a transaction.
+    if (retry ? !row || row.read_failed_at === null : row) return;
+
+    const failedAt = result === 'failed' ? now : null;
+    const transactionId = result === 'failed' || result === null
+      ? null
+      : this.insertTransaction(owner, sourceNumber, result, now);
+    if (row) {
+      this.database
+        .prepare('UPDATE ledger_messages SET transaction_id = ?, read_failed_at = ? WHERE id = ?')
+        .run(transactionId, failedAt, row.id);
+      return;
+    }
+    this.database.prepare(`
+      INSERT INTO ledger_messages
+        (owner, source, message_id, created_at_ms, text, imported, transaction_id, read_failed_at, first_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      owner, sourceNumber, message.id, message.createdAtMs, message.text, message.imported ? 1 : 0,
+      transactionId, failedAt, now,
+    );
+  }
+
+  /** Until merchants exist, every transaction starts `unidentified` without a category. */
+  private insertTransaction(owner: string, sourceNumber: number, facts: TransactionFacts, now: number): string {
+    const id = randomUUID();
+    const state = 'unidentified';
+    this.database.prepare(`
+      INSERT INTO ledger_transactions
+        (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
+         account_identifier, merchant_code, state)
+      VALUES
+        (@id, @owner, @source,
+         (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
+         @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state)
+    `).run({ ...facts, id, owner, source: sourceNumber, now, state });
+    this.database.prepare(`
+      INSERT INTO ledger_changes (owner, transaction_id, kind, at, old_values, new_values)
+      VALUES (?, ?, 'new', ?, NULL, ?)
+    `).run(owner, id, now, JSON.stringify({ ...facts, state }));
+    return id;
   }
 
   /**

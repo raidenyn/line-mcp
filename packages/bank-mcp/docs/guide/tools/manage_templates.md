@@ -10,6 +10,7 @@
 - `action`: `upsert` | `delete` | `list` | `upsert_alias` | `delete_alias` | `list_aliases` | `list_presets` | `apply_preset`
 - `pattern`: regex with named capture groups. **Required:** `(?<original_amount>...)`, `(?<original_currency>...)`. Optional: `(?<balance>...)`, `(?<merchant>...)`, `(?<date>...)`, `(?<account>...)`, `(?<amount>...)`, `(?<currency>...)`
 - `amount_sign`: `debit` | `credit` — required for `upsert`
+- `date_format`: how `(?<date>...)` is written: `DD/MM`, `DD/MM/YYYY` or `DD/MM/YYYY HH:mm`. See **Dates in the ledger**
 - `valid_from` / `valid_until`: ISO 8601 with timezone offset — use when a bank changes format so old messages use old templates and new messages use new ones
 - `alias`: the raw currency string captured by the regex (required for `upsert_alias` and `delete_alias`)
 - `canonical`: the normalised currency code to map to, e.g. `"THB"` (required for `upsert_alias`)
@@ -23,6 +24,13 @@
 
 **Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied at parse time so `get_transactions` and `summarize_transactions` always return the canonical code. Presets include aliases — `apply_preset` loads them automatically.
 
+**Dates in the ledger:** The expense ledger (`ledger_status`) reads a captured date strictly and in the source's timezone; `get_transactions` and `summarize_transactions` read dates as before. With one of the three `date_format` values the date is read by it, and a time after a full date may have seconds, `AM`/`PM` and an offset. Without one, the whole capture must have one of these forms:
+- day: `2026-05-31`, `2026/05/31`, `31 May [2026]`, `31-May-2026` or `May 31[, 2026]`, with a short or full English month name and an optional weekday in front; next to a month name the year may have two digits (`31 May 26`)
+- then optionally a time: `14:05[:09]`, with `AM`/`PM` if needed
+- then optionally an offset: `Z`, `UTC`, `GMT`, `+07:00`, `+0700`, `+7` or `GMT+7`
+
+A slash date such as `05/11/2026` needs a `date_format`. A day without a year takes the year nearest to the message. When the date cannot be read, or lies more than a year from the message (for example a Buddhist-era year such as `2569`), the ledger uses the time of the message.
+
 **Avoid:** Never use literal spaces in patterns — LINE bank messages frequently contain non-breaking spaces (U+00A0) that look identical but break literal-space matches. Always use `\\s+`. The `s` (dotAll) flag is applied automatically so `.` matches newlines in bilingual messages.
 
-**Regex safety:** Template syntax is validated before save, and every match runs in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`). `apply_preset` validates all preset templates before writing any, so a malformed preset never partially lands. A timed-out or invalid pattern fails the whole tool call rather than returning partial results.
+**Regex safety:** Template syntax is validated before save, and every match runs in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`). `apply_preset` validates all preset templates before writing any, so a malformed preset never partially lands. In `get_transactions` and `summarize_transactions` a timed-out or invalid pattern fails the whole tool call rather than returning partial results. `ledger_status` goes on instead: it records the message as failed and tries at most five such messages per chat again on each later call.

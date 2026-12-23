@@ -5,7 +5,10 @@ import { LineAuthProvider, FileCredentialStore, publicEndpointConfig, type LineP
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { Message } from '@raidenyn/line-client';
+import Database from 'better-sqlite3';
 import * as fs from 'fs';
+import * as path from 'path';
 import { buildComposedFixture, mkdtemp, type ComposedFixture } from './test-support';
 import { buildRegistrations } from './registrations';
 
@@ -145,6 +148,37 @@ describe('composed server — ledger owner isolation', () => {
     expect(body(aliceGet).source?.label).toBe('A');
     const bobGet = await callManage(bobClient, { action: 'get_source', provider: 'line', source_id: SHARED_CHAT });
     expect(body(bobGet).source?.label).toBe('B');
+  });
+
+  it('ingests a shared chat into each owner\u2019s own transactions', async () => {
+    fixture.templates.upsert(SHARED_CHAT, {
+      name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)',
+    });
+    const payment = (id: string, createdAt: string): Message => ({
+      id, from: 'bank', to: SHARED_CHAT, toType: 2, createdTime: String(Date.parse(createdAt)),
+      contentType: 0, hasContent: false, text: 'PAY 10.00 THB',
+    });
+    // Both follow the chat; only Alice's account holds the second message.
+    fixture.cache.upsertMessages('u-alice', SHARED_CHAT, [
+      payment('s1', '2026-05-30T05:00:00Z'), payment('s2', '2026-05-31T05:00:00Z'),
+    ]);
+    fixture.cache.upsertMessages('u-bob', SHARED_CHAT, [payment('s1', '2026-05-30T05:00:00Z')]);
+
+    const open = async (client: Client): Promise<unknown> =>
+      body(await callStatus(client)).sources?.find((source) => source.source_id === SHARED_CHAT)?.transactions;
+    expect(await open(aliceClient)).toMatchObject({ open: 2 });
+    expect(await open(bobClient)).toMatchObject({ open: 1 });
+    expect(await open(aliceClient)).toMatchObject({ open: 2 });
+
+    const db = new Database(path.join(fixture.dataRoot, 'bank', 'bank.db'), { readonly: true });
+    try {
+      const rows = db.prepare('SELECT id, owner, seq FROM ledger_transactions ORDER BY owner, seq')
+        .all() as Array<{ id: string; owner: string; seq: number }>;
+      expect(rows.map(({ owner, seq }) => [owner, seq])).toEqual([['u-alice', 1], ['u-alice', 2], ['u-bob', 1]]);
+      expect(new Set(rows.map((row) => row.id)).size).toBe(3);
+    } finally {
+      db.close();
+    }
   });
 
   it('treats the same idempotency key as a new write for the other owner', async () => {

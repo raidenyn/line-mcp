@@ -5,14 +5,16 @@ import type { CategoryStore } from '../category-store';
 import type { PresetStore } from '../preset-store';
 import type { RegexExecutorPort } from '../regex-executor';
 import type { LedgerStore } from '../ledger/ledger-store';
+import type { SourcePort } from '../ledger/source-port';
 
 /**
  * Everything the seven bank tools need, injected explicitly rather than
  * reached for through module globals.
  *
- * `createMessageReader(principal)` yields a per-principal, cache-backed
- * `MessageReader` — this is the ONLY per-owner seam; two different principals
- * get two isolated readers. The stores, by contrast, are shared across every
+ * Two per-owner seams give two different principals two isolated views:
+ * `createMessageReader(principal)` yields the cache-backed `MessageReader` of
+ * the message tools, and `createSourcePort(principal)` the source port that
+ * only the ledger's refresh calls. The stores, by contrast, are shared across every
  * principal on one data root: bank categories and templates are the explicit
  * trusted-tenant model (one set of spending categories / per-chat templates for
  * the whole server), deliberately unlike the owner-scoped line-message cache.
@@ -22,6 +24,7 @@ import type { LedgerStore } from '../ledger/ledger-store';
  */
 export interface BankToolDeps<P extends Principal> {
   createMessageReader(principal: P): Promise<MessageReader>;
+  createSourcePort(principal: P): SourcePort;
   templates: TemplateStore;
   categories: CategoryStore;
   presets: PresetStore;

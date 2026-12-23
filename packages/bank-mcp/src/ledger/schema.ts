@@ -66,6 +66,62 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
         ON ledger_idempotency(owner, created_at);
     `,
   },
+  {
+    // Step 2: the ingest record, the transactions and their change log.
+    // `category_id` has no foreign key because its table comes with M2, and
+    // `kind` has no CHECK because later tasks add kinds.
+    step: 2,
+    sql: `
+      CREATE TABLE ledger_transactions (
+        id TEXT PRIMARY KEY,                       -- random UUID
+        owner TEXT NOT NULL,
+        source INTEGER NOT NULL REFERENCES ledger_sources(id),
+        seq INTEGER NOT NULL,                      -- per owner, review order
+        first_seen_at INTEGER NOT NULL,
+        amount INTEGER NOT NULL CHECK (amount >= 0),
+        currency TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+        date TEXT NOT NULL,
+        occurred_at INTEGER NULL,
+        account_identifier TEXT NULL,
+        merchant_code TEXT NULL,
+        state TEXT NOT NULL CHECK (state IN ('auto', 'suggested', 'unidentified', 'checked')),
+        category_id INTEGER NULL,
+        reversal INTEGER NOT NULL DEFAULT 0 CHECK (reversal IN (0, 1)),
+        refunded INTEGER NOT NULL DEFAULT 0 CHECK (refunded IN (0, 1)),
+        duplicate_of TEXT NULL REFERENCES ledger_transactions(id),
+        UNIQUE (owner, seq)
+      );
+      CREATE INDEX ledger_transactions_owner_source ON ledger_transactions (owner, source, date);
+
+      CREATE TABLE ledger_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        source INTEGER NOT NULL REFERENCES ledger_sources(id),
+        message_id TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        imported INTEGER NOT NULL CHECK (imported IN (0, 1)),
+        transaction_id TEXT NULL UNIQUE REFERENCES ledger_transactions(id),
+        read_failed_at INTEGER NULL,
+        first_seen_at INTEGER NOT NULL,
+        UNIQUE (source, message_id),
+        CHECK (transaction_id IS NULL OR read_failed_at IS NULL)
+      );
+      CREATE INDEX ledger_messages_read_failed ON ledger_messages (source, read_failed_at) WHERE read_failed_at IS NOT NULL;
+
+      CREATE TABLE ledger_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        old_values TEXT NULL,
+        new_values TEXT NULL
+      );
+      CREATE INDEX ledger_changes_transaction ON ledger_changes (transaction_id);
+    `,
+  },
 ];
 
 /**

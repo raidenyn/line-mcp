@@ -1,0 +1,319 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import Database from 'better-sqlite3';
+import { RegexExecutionError, type RegexErrorCode, type RegexExecutorPort, type RegexMatch } from '../regex-executor';
+import { TemplateStore } from '../template-store';
+import { LedgerStore } from './ledger-store';
+import { refreshSources, type SourceRefresh } from './refresh';
+import type { SourceError, SourceMessage, SourcePort } from './source-port';
+
+const START = Date.parse('2026-06-01T03:00:00Z');
+const OWNER = 'u-owner';
+const TEMPLATE = {
+  name: 'pay',
+  pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)(?: at (?<merchant>[^|]+))?(?:\\| (?<account>\\S+))?',
+  amount_sign: 'debit' as const,
+};
+
+/** Runs patterns in-process; `failing` texts throw, and `calls` records every text tried. */
+class FakeRegex implements RegexExecutorPort {
+  readonly failing = new Map<string, RegexErrorCode>();
+  readonly calls: string[] = [];
+  validate(): Promise<void> { return Promise.resolve(); }
+  test(): Promise<boolean> { return Promise.resolve(false); }
+  exec(pattern: string, flags: string, subject: string): Promise<RegexMatch | null> {
+    this.calls.push(subject);
+    const code = this.failing.get(subject);
+    if (code) return Promise.reject(new RegexExecutionError(code, 'test', pattern, 'x'));
+    const match = new RegExp(pattern, flags).exec(subject);
+    return Promise.resolve(match && { match: match[0], groups: match.groups });
+  }
+}
+
+let dir: string;
+let dbPath: string;
+let db: Database.Database;
+let store: LedgerStore;
+let now: number;
+let templates: TemplateStore;
+let regex: FakeRegex;
+let stored: Map<string, SourceMessage[]>;
+let failures: Map<string, SourceError>;
+let logged: string[];
+
+const port: SourcePort = {
+  catchUp: (source) => {
+    const error = failures.get(source.source_id);
+    return Promise.resolve(error ? { ok: false, error } : { ok: true, messages: [], caughtUpAt: now });
+  },
+  read: (source) => stored.get(source.source_id) ?? [],
+};
+
+function message(id: string, text: string, createdAtMs = START - 1000): SourceMessage {
+  return { id, text, createdAtMs, imported: id.startsWith('export-') };
+}
+
+function addSource(sourceId: string, owner = OWNER): void {
+  store.addSource(owner, { provider: 'line', source_id: sourceId, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
+}
+
+function refresh(owner = OWNER): Promise<SourceRefresh[]> {
+  return refreshSources(
+    { store, port, templates, regex, log: (line) => logged.push(line) },
+    owner,
+    store.listSources(owner).sources,
+  );
+}
+
+interface TransactionRow { id: string; owner: string; seq: number; amount: number; direction: string; state: string }
+const transactions = (): TransactionRow[] =>
+  db.prepare('SELECT * FROM ledger_transactions ORDER BY owner, seq').all() as TransactionRow[];
+const messages = (): Array<{ message_id: string; transaction_id: string | null; read_failed_at: number | null; imported: number }> =>
+  db.prepare('SELECT * FROM ledger_messages ORDER BY id').all() as ReturnType<typeof messages>;
+const failedIds = (): string[] =>
+  messages().filter((row) => row.read_failed_at !== null).map((row) => row.message_id);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ledger-refresh-'));
+  dbPath = join(dir, 'bank.db');
+  now = START;
+  store = new LedgerStore(dbPath, { now: () => now });
+  db = new Database(dbPath);
+  templates = new TemplateStore(join(dir, 'templates'));
+  regex = new FakeRegex();
+  stored = new Map();
+  failures = new Map();
+  logged = [];
+  addSource('c-1');
+  templates.upsert('c-1', TEMPLATE);
+});
+
+afterEach(() => {
+  db.close();
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('refreshSources: ingest', () => {
+  it('stores each readable message once, with its facts and a change entry', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1,234.50 THB at  7-11   BANGKOK | x12'), message('m2', 'hello')]);
+    expect(await refresh()).toEqual([
+      { provider: 'line', source_id: 'c-1', last_caught_up_at: START, error: null, failed_reads: 0 },
+    ]);
+    const facts = {
+      amount: 123450, currency: 'THB', direction: 'out', date: '2026-06-01', occurred_at: START - 1000,
+      account_identifier: 'x12', merchant_code: '7-11 BANGKOK',
+    };
+    const first = transactions();
+    expect(first).toEqual([expect.objectContaining({
+      ...facts, owner: OWNER, seq: 1, first_seen_at: START, state: 'unidentified', category_id: null,
+      reversal: 0, refunded: 0, duplicate_of: null,
+    })]);
+    expect(messages()).toEqual([
+      expect.objectContaining({ message_id: 'm1', transaction_id: first[0].id, created_at_ms: START - 1000 }),
+      expect.objectContaining({ message_id: 'm2', transaction_id: null, read_failed_at: null, text: 'hello' }),
+    ]);
+    const changes = db.prepare('SELECT * FROM ledger_changes').all() as Array<{ new_values: string }>;
+    expect(changes).toEqual([expect.objectContaining({ transaction_id: first[0].id, kind: 'new', at: START, old_values: null })]);
+    expect(JSON.parse(changes[0].new_values)).toEqual({ ...facts, state: 'unidentified' });
+
+    regex.calls.length = 0;
+    await refresh();
+    expect(transactions()).toEqual(first);
+    expect(messages()).toHaveLength(2);
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('takes direction from the sign, then the template, and applies aliases', async () => {
+    templates.upsertAlias('c-1', 'บาท', 'THB');
+    stored.set('c-1', [message('m1', 'PAY 100.00 บาท', 1), message('m2', 'PAY +50.00 thb', 2), message('m3', 'PAY N/A THB', 3)]);
+    await refresh();
+    expect(transactions()).toEqual([
+      expect.objectContaining({ amount: 10000, currency: 'THB', direction: 'out' }),
+      expect.objectContaining({ amount: 5000, currency: 'THB', direction: 'in' }),
+    ]);
+    expect(messages()[2]).toMatchObject({ message_id: 'm3', transaction_id: null, read_failed_at: null });
+  });
+
+  it('numbers by message time within a refresh, and a late message last', async () => {
+    stored.set('c-1', [message('b', 'PAY 2 THB', 200), message('a', 'PAY 1 THB', 100)]);
+    await refresh();
+    stored.get('c-1')!.push(message('c', 'PAY 3 THB', 50));
+    await refresh();
+    expect(transactions().map((row) => [row.seq, row.amount])).toEqual([[1, 100], [2, 200], [3, 300]]);
+  });
+
+  it('keeps two owners of one chat apart', async () => {
+    addSource('c-1', 'u-other');
+    stored.set('c-1', [message('m1', 'PAY 1 THB')]);
+    await refresh();
+    await refresh('u-other');
+    const rows = transactions();
+    expect(rows.map((row) => [row.owner, row.seq])).toEqual([['u-other', 1], [OWNER, 1]]);
+    expect(rows[0].id).not.toBe(rows[1].id);
+    const [source] = store.listSources(OWNER).sources;
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1 });
+  });
+
+  it('keeps stored dates when the timezone changes later', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB')]);
+    await refresh();
+    const before = transactions();
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'America/New_York' }, {});
+    await refresh();
+    expect(transactions()).toEqual(before);
+  });
+});
+
+describe('refreshSources: fetch', () => {
+  it('goes on after a failed fetch and still reads what is stored', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', TEMPLATE);
+    failures.set('c-1', { code: 'session_expired', message: 'expired' });
+    stored.set('c-1', [message('export-1', 'PAY 1 THB')]);
+    stored.set('c-2', [message('m2', 'PAY 2 THB')]);
+    expect(await refresh()).toEqual([
+      { provider: 'line', source_id: 'c-1', last_caught_up_at: null, error: { code: 'session_expired', message: 'expired' }, failed_reads: 0 },
+      { provider: 'line', source_id: 'c-2', last_caught_up_at: START, error: null, failed_reads: 0 },
+    ]);
+    expect(transactions()).toHaveLength(2);
+    expect(messages().map((row) => [row.message_id, row.imported])).toEqual([['export-1', 1], ['m2', 0]]);
+    expect(logged).toEqual(['ledger source 1: catch-up failed (session_expired)']);
+  });
+
+  it('keeps a later catch-up time unless it is in the future, and never the revision', async () => {
+    const [before] = store.listSources(OWNER).sources;
+    const publish = (at: number): number | null => {
+      store.publishRefresh(OWNER, [{ source: before, at }], []);
+      return store.listSources(OWNER).sources[0].last_caught_up_at;
+    };
+    expect(publish(START - 100)).toBe(START - 100);
+    expect(publish(START - 200)).toBe(START - 100);
+    now = START - 1000;
+    expect(publish(START - 1000)).toBe(START - 1000);
+    expect(store.listSources(OWNER).sources[0]).toEqual({ ...before, last_caught_up_at: START - 1000 });
+  });
+});
+
+describe('refreshSources: publish whole', () => {
+  it('leaves nothing behind when the write fails half way', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', TEMPLATE);
+    stored.set('c-1', [message('m1', 'PAY 1 THB', 1)]);
+    stored.set('c-2', [message('m2', 'PAY 2 THB', 2)]);
+    db.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ledger_changes
+      WHEN (SELECT COUNT(*) FROM ledger_changes) = 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    await expect(refresh()).rejects.toThrow('injected');
+    expect(transactions()).toEqual([]);
+    expect(messages()).toEqual([]);
+    expect(db.prepare('SELECT * FROM ledger_changes').all()).toEqual([]);
+    expect(store.listSources(OWNER).sources.map((source) => source.last_caught_up_at)).toEqual([null, null]);
+
+    db.exec('DROP TRIGGER fail_second');
+    await refresh();
+    expect(transactions()).toHaveLength(2);
+  });
+
+  it('stores a message once when two refreshes overlap', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB')]);
+    await Promise.all([refresh(), refresh()]);
+    expect(transactions()).toHaveLength(1);
+    expect(messages()).toHaveLength(1);
+  });
+});
+
+describe('refreshSources: failed reads', () => {
+  it('records a failure without trying later templates, and reads it later', async () => {
+    templates.upsert('c-1', { ...TEMPLATE, name: 'second' });
+    stored.set('c-1', [message('m1', 'PAY 1 THB')]);
+    regex.failing.set('PAY 1 THB', 'timeout');
+    expect((await refresh())[0].failed_reads).toBe(1);
+    expect(regex.calls).toEqual(['PAY 1 THB']);
+    expect(failedIds()).toEqual(['m1']);
+    expect(transactions()).toEqual([]);
+
+    regex.failing.clear();
+    await Promise.all([refresh(), refresh()]);
+    expect(failedIds()).toEqual([]);
+    expect(transactions()).toHaveLength(1);
+    expect(messages()).toEqual([expect.objectContaining({ transaction_id: transactions()[0].id })]);
+  });
+
+  it('clears the mark when the retry finds no template', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB')]);
+    regex.failing.set('PAY 1 THB', 'timeout');
+    await refresh();
+    templates.delete('c-1', TEMPLATE.name);
+    await refresh();
+    expect(messages()).toEqual([expect.objectContaining({ transaction_id: null, read_failed_at: null })]);
+  });
+
+  it('stops after five failures in a row, goes on next time, and lets retries take turns', async () => {
+    const all = Array.from({ length: 7 }, (_, index) => message(`m${index}`, `PAY ${index} THB`, index + 1));
+    for (const { text } of all) regex.failing.set(text, 'timeout');
+    stored.set('c-1', all.slice(0, 6));
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
+
+    now += 1000;
+    stored.set('c-1', all);
+    regex.calls.length = 0;
+    await refresh();
+    // The two never-tried messages come first, then retries until five failed in a row.
+    expect(regex.calls).toEqual(['PAY 5 THB', 'PAY 6 THB', 'PAY 0 THB', 'PAY 1 THB', 'PAY 2 THB']);
+
+    now += 1000;
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls.slice(0, 2)).toEqual(['PAY 3 THB', 'PAY 4 THB']);
+    expect(regex.calls).toHaveLength(5);
+  });
+
+  it('retries at most five recorded failures, also when they succeed', async () => {
+    const all = Array.from({ length: 7 }, (_, index) => message(`m${index}`, `PAY ${index + 1} THB`, index + 1));
+    for (const { text } of all) regex.failing.set(text, 'timeout');
+    stored.set('c-1', all);
+    await refresh();
+    await refresh();
+    expect(failedIds()).toHaveLength(7);
+    regex.failing.clear();
+    await refresh();
+    expect(transactions()).toHaveLength(5);
+    expect(failedIds()).toHaveLength(2);
+  });
+
+  it('reads a new message although five old ones always fail', async () => {
+    const old = Array.from({ length: 5 }, (_, index) => message(`m${index}`, `PAY ${index} THB`, index + 1));
+    for (const { text } of old) regex.failing.set(text, 'timeout');
+    stored.set('c-1', old);
+    await refresh();
+    stored.get('c-1')!.push(message('new', 'PAY 9 THB', 9));
+    await refresh();
+    expect(transactions()).toEqual([expect.objectContaining({ amount: 900 })]);
+  });
+
+  it('writes nothing when the executor was closed', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 2 THB', 2)]);
+    regex.failing.set('PAY 2 THB', 'closed');
+    await expect(refresh()).rejects.toThrow(RegexExecutionError);
+    expect(messages()).toEqual([]);
+    expect(store.listSources(OWNER).sources[0].last_caught_up_at).toBeNull();
+  });
+
+  it('skips a source whose templates cannot be loaded, and logs nothing private', async () => {
+    addSource('c-2');
+    writeFileSync(join(dir, 'templates', 'c-2.json'), '{ "private content');
+    stored.set('c-1', [message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 2 THB', 2), message('m3', 'PAY 3 THB', 3)]);
+    stored.set('c-2', [message('m4', 'PAY 4 THB')]);
+    regex.failing.set('PAY 1 THB', 'timeout').set('PAY 2 THB', 'timeout');
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['m1', 'm2', 'm3']);
+    expect(transactions()).toHaveLength(1);
+    expect(logged).toEqual([
+      'ledger source 1: 2 message(s) could not be read',
+      'ledger source 2: templates could not be loaded',
+    ]);
+  });
+});

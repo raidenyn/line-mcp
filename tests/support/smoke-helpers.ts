@@ -135,7 +135,7 @@ export async function runMessengerAssertions(
 export async function runComposedBankAssertions(client: Client, fixtures: MockFixtures): Promise<void> {
   // The ledger is exercised on the generation's real bankDbPath: a fresh data
   // root starts unconfigured, the first source sets it up, and ledger_status
-  // then lists it. No LINE request is made by either tool.
+  // then fetches the chat's whole history from LINE and lists the source.
   const initialStatus = await client.callTool({ name: 'ledger_status', arguments: {} });
   expect(initialStatus.isError).toBe(true);
   expect((initialStatus.structuredContent as { error?: { code?: string } }).error?.code).toBe('setup_required');

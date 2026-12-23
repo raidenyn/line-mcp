@@ -2,6 +2,8 @@ import type { AuthData, StorageKeyMaterial } from '@raidenyn/line-client';
 
 export const MOCK_ACCOUNT_MID = 'u_mock_account_0001';
 export const MOCK_GROUP_MID = 'c_mock_bank_group_0001';
+/** A bank chat for the ledger: three messages a template reads and one it does not. */
+export const MOCK_LEDGER_MID = 'c_mock_ledger_bank_0001';
 export const MOCK_DIRECT_MID = 'u_mock_alice_0001';
 export const MOCK_BANK_SENDER_MID = 'u_mock_bank_sender_0001';
 export const MOCK_PIN = '592130';
@@ -148,9 +150,20 @@ export function buildMockFixtures(input: { origin: string; epochSeconds: number 
     }),
   ];
 
+  const ledgerMessages = [
+    'LEDGER TX 100.00 THB at Mock Shop A',
+    'LEDGER TX 1,234.50 THB at Mock Shop B',
+    'LEDGER TX 7 JPY at Mock Shop C',
+    'Your monthly statement is ready',
+  ].map((text, index) => rawMessage({
+    id: `ledger-${index + 1}`, from: MOCK_BANK_SENDER_MID, to: MOCK_LEDGER_MID,
+    createdTime: String(Date.UTC(2026, 6, 17, 5, index)), text,
+  }));
+
   const messagesByChat: Record<string, MockRawMessage[]> = {
     [MOCK_GROUP_MID]: groupMessages,
     [MOCK_DIRECT_MID]: directMessages,
+    [MOCK_LEDGER_MID]: ledgerMessages,
   };
 
   const image = {
