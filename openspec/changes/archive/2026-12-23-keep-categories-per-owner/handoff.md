@@ -3,12 +3,12 @@
 ## Change
 
 - Change id: `keep-categories-per-owner`
-- Change folder: `openspec/changes/keep-categories-per-owner/`
+- Change folder: `openspec/changes/archive/2026-12-23-keep-categories-per-owner/`
 
 ## State
 
-- Current task: all tasks done; next is the whole-branch review, then verify and finalize
-- Head commit: `5dd734a` on `feat/189-keep-categories-per-owner-in-manage-cate` (base `eb52aab`)
+- Current task: reviewed, verified and archived; the pull request is https://github.com/raidenyn/line-mcp/pull/201
+- Implementation checked at: `1b74d4c` on `feat/189-keep-categories-per-owner-in-manage-cate` (base `eb52aab`)
 - Tasks: `6` of `6` complete
 
 ## Verified
@@ -29,7 +29,7 @@
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify, finalize
+- Head review, ready and merge of pull request 201
 
 ## Risks
 

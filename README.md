@@ -43,7 +43,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_categories` | Add, list, rename and delete the owner's categories, named by their names; `internal transfer` is built in |
 | `list_transactions` | List the ledger's stored transactions by period, source, account, card, category, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
 
-> **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). No tool returns totals yet. `manage_categories` keeps its name but has a new contract: categories belong to one account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
+> **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). No tool returns totals yet. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
 ### Expense ledger
 
