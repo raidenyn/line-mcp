@@ -3,13 +3,14 @@
 ## Change
 
 - Change id: `classify-by-merchant`
-- Change folder: `openspec/changes/classify-by-merchant/`
+- Change folder: `openspec/changes/archive/2026-12-23-classify-by-merchant/`
+- Pull request: https://github.com/raidenyn/line-mcp/pull/204
 - Issue: https://github.com/raidenyn/line-mcp/issues/191
 
 ## State
 
-- Current task: none — implementation complete; review, verify and finalize remain
-- Head commit: `63980aa` on `feat/191-classify-open-transactions-by-their-merc` (base `cf95108`)
+- Current task: none — change complete, archived; the pull request is being carried to its merge
+- Head commit: see the pull request (base `cf95108`)
 - Tasks: `6` of `6` complete
 
 ## Verified
@@ -31,7 +32,7 @@
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify, finalize and the pull request
+- Head review, ready and merge of the pull request
 
 ## Risks
 
