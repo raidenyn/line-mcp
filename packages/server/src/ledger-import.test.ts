@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as path from 'path';
+import Database from 'better-sqlite3';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { RequestContext } from '@raidenyn/mcp-runtime';
+import type { LinePrincipal } from '@raidenyn/line-mcp';
+import { createLineSourcePort, registerBankTools } from '@raidenyn/bank-mcp';
+import { parseExportFile, type Message } from '@raidenyn/line-client';
+import { buildComposedFixture, type ComposedFixture } from './test-support';
+
+const CHAT = 'c-bank';
+const OWNER = 'u-owner';
+const PAYMENT = 'PAY 10.00 THB';
+
+interface Row { id: string; occurred_at: number; possible_duplicates: string[] }
+
+/** A chat export imported into the real LINE cache, later served by LINE itself. */
+describe('ledger over an imported chat export', () => {
+  let fixture: ComposedFixture;
+  let server: McpServer;
+  let client: Client;
+  /** What LINE returns to the next catch-up. */
+  let served: Message[];
+
+  beforeEach(async () => {
+    fixture = buildComposedFixture(`${__dirname}/../docs/guide`);
+    served = [];
+    server = new McpServer({ name: 'test', version: '0.0.0' });
+    const context = { principal: { subject: OWNER, mid: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<LinePrincipal>;
+    registerBankTools(server, context, {
+      ...fixture.deps.bank,
+      createSourcePort: () => createLineSourcePort({
+        ownerMid: OWNER,
+        cache: fixture.cache,
+        openClient: () => Promise.resolve({
+          getMessagesBetween: () => Promise.resolve({
+            ok: true, value: { messages: served, coverage: 'complete', oldestReachedMs: null },
+          }),
+        }),
+      }),
+    });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    client = new Client({ name: 'test', version: '0.0.0' });
+    await client.connect(clientSide);
+
+    fixture.templates.upsert(CHAT, { name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)' });
+    fixture.ledger.addSource(OWNER, { provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await server.close();
+    await fixture.cleanup();
+  });
+
+  function importExport(...lines: string[]): void {
+    const text = ['Chat history with Bank', 'Saved on: 6/5/2026, 10:00', '', 'Mon, 6/1/2026', ...lines].join('\n');
+    fixture.cache.importMessages(OWNER, CHAT, parseExportFile(text, CHAT, 'Asia/Bangkok'));
+  }
+
+  const fetched = (id: string, createdAt: string): Message => ({
+    id, from: 'bank', to: CHAT, toType: 2, createdTime: String(Date.parse(createdAt)),
+    contentType: 0, hasContent: false, text: PAYMENT,
+  });
+
+  async function list(): Promise<Row[]> {
+    const result = await client.callTool({ name: 'list_transactions', arguments: {} });
+    return (result.structuredContent as { transactions: Row[] }).transactions;
+  }
+
+  function recordedIds(): string[] {
+    const db = new Database(path.join(fixture.dataRoot, 'bank', 'bank.db'), { readonly: true });
+    try {
+      return db.prepare('SELECT message_id FROM ledger_messages ORDER BY id').pluck().all() as string[];
+    } finally {
+      db.close();
+    }
+  }
+
+  it('keeps the transaction id when LINE serves the one imported message', async () => {
+    importExport(`09:30\tBank\t${PAYMENT}`);
+    const [before] = await list();
+    expect(recordedIds()).toEqual([expect.stringMatching(/^export-/)]);
+
+    served = [fetched('4711', '2026-06-01T02:30:12Z')];
+    expect(await list()).toEqual([{ ...before, occurred_at: Date.parse('2026-06-01T02:30:12Z') }]);
+    expect(recordedIds()).toEqual(['4711']);
+  });
+
+  it('keeps and flags every transaction when one of two identical imported messages is served', async () => {
+    importExport(`09:30\tBank\t${PAYMENT}`, `09:30\tBank\t${PAYMENT}`);
+    const before = (await list()).map((row) => row.id);
+    expect(before).toHaveLength(2);
+
+    served = [fetched('4711', '2026-06-01T02:30:12Z')];
+    const after = await list();
+    const ids = after.map((row) => row.id);
+    expect(ids).toHaveLength(3);
+    expect(ids.slice(0, 2)).toEqual(before);
+    for (const row of after) expect(row.possible_duplicates).toEqual(ids.filter((id) => id !== row.id));
+  });
+});
