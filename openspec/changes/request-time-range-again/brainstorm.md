@@ -100,6 +100,7 @@ Catch-up review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: 1 round, 0 critical, 0 high, 2 low. Deferred: a range that runs out of its ten minutes reports the generic "LINE unavailable: aborted" and the guide names no remedy; no test that repeated catch-ups end a re-request as unavailable.
 - Implementation follows the throwaway prototype made during planning; each test was run and failed before its code was added, and tests for found messages in `ledger-store.test.ts` were written anew.
 - Revision: proposal, design, specs, tasks, plan after their per-artifact reviews (PR #181 took schema step 5 and changed the publish)
 - Catch-up review: 1 rounds, clean
