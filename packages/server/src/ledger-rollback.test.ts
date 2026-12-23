@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import Database from 'better-sqlite3';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { parseExportFile } from '@raidenyn/line-client';
+import { SqliteMessageCache } from '@raidenyn/line-client-sqlite';
+import { confirmWrite } from '../../../tests/support/confirm-write';
+import * as previous from '../../../tests/support/template-store-v0.2.0';
+import * as requestClientModule from './request-client';
+import { createServer, type ComposedServer } from './server';
+import { fakeCreateRequestClient, mkdtemp } from './test-support';
+
+const OWNER = `u${'1'.repeat(32)}`;
+const CHAT = `c${'2'.repeat(32)}`;
+const CATEGORIES = [{ id: 3, name: 'Food', pattern: 'Cafe' }, { id: 7, name: 'Rent', pattern: 'Landlord' }];
+const AUTH_DATA = {
+  accessToken: 'access', refreshToken: 'refresh', certificate: 'cert',
+  wrappedNonce: 'nonce', kdfParameter1: 'k1', kdfParameter2: 'k2', mid: OWNER,
+};
+const TEMPLATE = {
+  name: 'spent', amount_sign: 'debit',
+  pattern: 'SPENT (?<original_amount>[\\d.]+) (?<original_currency>\\S+) at (?<merchant>\\w+)',
+};
+
+/** What release v0.2.0 creates in each database, copied from that tag, without the spacing. */
+const V0_2_0 = {
+  cache: {
+    version: 2,
+    schema: [
+      'CREATE INDEX idx_messages_owner_chat_time ON messages (owner_mid, chat_mid, created_time)',
+      'CREATE TABLE messages ( owner_mid TEXT NOT NULL, chat_mid TEXT NOT NULL, message_id TEXT NOT NULL, '
+        + 'created_time INTEGER NOT NULL, raw_json TEXT NOT NULL, PRIMARY KEY (owner_mid, chat_mid, message_id) )',
+    ],
+  },
+  bank: {
+    version: 1,
+    schema: ['CREATE TABLE categories ( id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, pattern TEXT NOT NULL )'],
+  },
+};
+
+function read<T>(file: string, query: (db: Database.Database) => T): T {
+  const db = new Database(file, { readonly: true });
+  try {
+    return query(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** The version and the definitions of a database, without SQLite's own and the ledger's. */
+const schemaOf = (file: string): unknown => read(file, (db) => ({
+  version: db.pragma('user_version', { simple: true }),
+  schema: (db.prepare(`SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+    AND name NOT LIKE 'ledger\\_%' ESCAPE '\\' ORDER BY name`).pluck().all() as string[]).map((sql) => sql.replace(/\s+/g, ' ')),
+}));
+
+describe('a data root after the M1 server, for a rollback to v0.2.0', () => {
+  let dataRoot: string;
+  let server: ComposedServer | undefined;
+  let client: Client | undefined;
+
+  beforeEach(() => {
+    dataRoot = mkdtemp('server-ledger-rollback-');
+    vi.spyOn(requestClientModule, 'createServerRequestClientFactory')
+      .mockImplementation((deps) => fakeCreateRequestClient(deps.cache));
+  });
+
+  afterEach(async () => {
+    await client?.close();
+    await server?.stop();
+    client = server = undefined;
+    vi.restoreAllMocks();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  });
+
+  it('keeps the cache schema, the legacy categories and readable templates', async () => {
+    fs.mkdirSync(path.join(dataRoot, 'cache'), { recursive: true });
+    const legacy = new Database(path.join(dataRoot, 'cache', 'messages.db'));
+    legacy.exec('CREATE TABLE categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, pattern TEXT NOT NULL)');
+    for (const row of CATEGORIES) legacy.prepare('INSERT INTO categories VALUES (@id, @name, @pattern)').run(row);
+    legacy.close();
+
+    server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }] });
+    const { port, active } = await server.start();
+    client = new Client({ name: 'ledger-rollback-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { Authorization: 'Bearer t' } },
+    }));
+    const call = async (name: string, args: Record<string, unknown>): Promise<{ structuredContent?: unknown }> => {
+      const result = await client!.callTool({ name, arguments: args });
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      return result;
+    };
+    const writeTemplates = (args: Record<string, unknown>): Promise<unknown> =>
+      confirmWrite((input) => call('manage_templates', input), { chatMid: CHAT, ...args });
+
+    const cache = new SqliteMessageCache({ dbPath: active.lineDbPath });
+    cache.importMessages(OWNER, CHAT, parseExportFile(
+      ['Chat history with Bank', '', 'Mon, 6/1/2026', '09:30\tBank\tSPENT 100.00 บาท at Cafe'].join('\n'), CHAT, 'Asia/Bangkok',
+    ));
+    cache.close();
+    await call('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    await writeTemplates({ action: 'upsert_alias', alias: 'บาท', canonical: 'THB' });
+    await writeTemplates({ action: 'upsert', template: { ...TEMPLATE, name: 'old', pattern: 'OLD (?<original_amount>\\d+) (?<original_currency>\\w+)' } });
+    await writeTemplates({ action: 'deactivate', name: 'old' });
+    await writeTemplates({ action: 'upsert', template: { ...TEMPLATE, timezone: 'Asia/Bangkok' } });
+    await call('manage_accounts', {
+      action: 'request_range', provider: 'line', source_id: CHAT, date_from: '2026-06-01', date_to: '2026-06-02',
+    });
+    // The ledger did use this data root.
+    expect((await call('list_transactions', {})).structuredContent).toMatchObject({
+      transactions: [{ amount: '100.00', currency: 'THB', merchant_code: 'Cafe' }],
+    });
+    await client.close();
+    client = undefined;
+    await server.stop();
+    server = undefined;
+
+    expect(schemaOf(active.lineDbPath)).toEqual(V0_2_0.cache);
+    expect(schemaOf(active.bankDbPath)).toEqual(V0_2_0.bank);
+    expect(read(active.bankDbPath, (db) => db.prepare('SELECT * FROM categories ORDER BY id').all())).toEqual(CATEGORIES);
+
+    const { templates, currency_aliases } = previous.loadTemplates(CHAT, path.join(dataRoot, 'templates'));
+    expect(templates.map(({ name }) => name)).toEqual(['old', 'spent']);
+    // v0.2.0 asks for the time of each message: the imported one, and one of today.
+    for (const at of [Date.parse('2026-06-01T02:30:00Z'), Date.now()]) {
+      expect(previous.filterByTime(templates, at)).toEqual([{ ...TEMPLATE, timezone: 'Asia/Bangkok' }]);
+    }
+    expect(currency_aliases).toEqual({ 'บาท': 'THB' });
+  });
+});
