@@ -135,11 +135,15 @@ function resolveDay(day: Day, messageDay: number): number | null {
   return nearest;
 }
 
+/** A day further than this from its message is a Buddhist-era or a mistaken year. */
+const MAX_DISTANCE_MS = 366 * DAY_MS;
+
 const FORMATS = new Set(['DD/MM', 'DD/MM/YYYY', 'DD/MM/YYYY HH:mm']);
 
 /**
  * Reads a captured date as wall-clock time in `timezone`, or as an instant
- * when it carries an offset. Only real days in a closed set of forms are read;
+ * when it carries an offset. Only real days in a closed set of forms, within a
+ * year of the message, are read;
  * anything else falls back to the message's own time, because a wrong date
  * stored silently is worse. Never depends on the process timezone.
  */
@@ -161,9 +165,10 @@ export function readDate(
   const unread = read.rest.slice(time?.[0].length ?? 0);
   if (formatted ? time !== null && UNREAD_OFFSET.test(unread) : unread.trim() !== '') return fallback;
 
-  const day = resolveDay(read.day, Math.floor(messageWall / DAY_MS) * DAY_MS);
+  const messageDay = Math.floor(messageWall / DAY_MS) * DAY_MS;
+  const day = resolveDay(read.day, messageDay);
   const clock = readClock(time);
-  if (day === null || clock === undefined) return fallback;
+  if (day === null || clock === undefined || Math.abs(day - messageDay) > MAX_DISTANCE_MS) return fallback;
   if (clock === null) return { date: dayOf(day), occurred_at: null };
 
   const wall = day + ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.ms;

@@ -176,10 +176,14 @@ A template's `date_format` of `DD/MM`, `DD/MM/YYYY` or `DD/MM/YYYY HH:mm` SHALL 
 - **THEN** the date is `2026-12-31`
 
 ### Requirement: Fallback to the message time
-When a template captures no date, or the captured date cannot be read or is not a real day and time, the transaction's date and instant SHALL come from the message's creation time.
+When a template captures no date, or the captured date cannot be read, is not a real day and time, or names a day more than 366 days from the message's day, the transaction's date and instant SHALL come from the message's creation time.
 
 #### Scenario: Date that cannot be read
 - **WHEN** a template without a `date_format` captures `30 Feb 2026`, `05/11/2026` or `31 May 2026 14:30 EST`, or one with `date_format: DD/MM/YYYY` captures `31/05/26`
+- **THEN** the date and the instant come from the message's creation time
+
+#### Scenario: Year of another calendar
+- **WHEN** a template with `date_format: DD/MM/YYYY` captures `31/05/2569` in a message created in 2026
 - **THEN** the date and the instant come from the message's creation time
 
 ### Requirement: Merchant code and account

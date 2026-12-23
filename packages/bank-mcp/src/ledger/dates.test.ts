@@ -26,6 +26,9 @@ describe.each(['UTC', 'America/New_York', 'Asia/Tokyo'])('readDate with the proc
     ['Sunday, May 31, 2026', undefined, '2026-05-31', null],
     ['2026/05/31', undefined, '2026-05-31', null],
     ['31 May', undefined, '2026-05-31', null],
+    // the furthest years that are still believed
+    ['2025-06-01', undefined, '2025-06-01', null],
+    ['2027-06-01', undefined, '2027-06-01', null],
     // wall clock in the source's timezone
     ['31/05/2026 23:30', 'DD/MM/YYYY HH:mm', '2026-05-31', '2026-05-31T16:30:00Z'],
     ['31/05/2026 02:30 PM', 'DD/MM/YYYY HH:mm', '2026-05-31', '2026-05-31T07:30:00Z'],
@@ -66,6 +69,13 @@ describe.each(['UTC', 'America/New_York', 'Asia/Tokyo'])('readDate with the proc
     ['31/05/2026 20:30 (GMT+8)', 'DD/MM/YYYY HH:mm'],
     ['31/05/2026 20:30, GMT+8', 'DD/MM/YYYY HH:mm'],
     ['31/02/2026', 'DD/MM/YYYY'],
+    // more than a year from the message: a Buddhist-era or a mistaken year
+    ['31/05/2569', 'DD/MM/YYYY'],
+    ['31 May 2569', undefined],
+    ['31 May 69', undefined],
+    ['31/05/0026', 'DD/MM/YYYY'],
+    ['2025-05-30', undefined],
+    ['2027-06-04 14:05', undefined],
   ])('takes the message time for %s (%s)', (captured, format) => {
     process.env.TZ = tz;
     expect(readDate(captured, format, MESSAGE, BANGKOK)).toEqual(FROM_MESSAGE);

@@ -29,7 +29,7 @@
 - then optionally a time: `14:05[:09]`, with `AM`/`PM` if needed
 - then optionally an offset: `Z`, `UTC`, `GMT`, `+07:00`, `+0700`, `+7` or `GMT+7`
 
-A slash date such as `05/11/2026` needs a `date_format`. A day without a year takes the year nearest to the message. When the date cannot be read, the ledger uses the time of the message.
+A slash date such as `05/11/2026` needs a `date_format`. A day without a year takes the year nearest to the message. When the date cannot be read, or lies more than a year from the message (for example a Buddhist-era year such as `2569`), the ledger uses the time of the message.
 
 **Avoid:** Never use literal spaces in patterns — LINE bank messages frequently contain non-breaking spaces (U+00A0) that look identical but break literal-space matches. Always use `\\s+`. The `s` (dotAll) flag is applied automatically so `.` matches newlines in bilingual messages.
 

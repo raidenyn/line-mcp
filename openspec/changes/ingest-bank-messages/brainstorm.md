@@ -107,6 +107,7 @@ Source: criteria
 - Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - The ledger reads captured dates and amounts itself instead of taking `parseTransaction`'s result, which the task names as the starting point; see Approach.
+- A captured date more than 366 days from its message (for example the Buddhist-era year 2569) is not stored; the message's own time is used and the year is not converted. From the apply review.
 - A source whose template file cannot be loaded is skipped by the compare of that refresh; the others go on.
 - Messages that are not text are not recorded, an interpretation of the RFC's "a message no template could read is recorded too".
 - Minor-unit digits come from a fixed ISO 4217 table, not from the runtime.

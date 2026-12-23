@@ -164,6 +164,7 @@ Dates give `date` (`YYYY-MM-DD` in the source's effective timezone) and `occurre
     unreadable: an offset is never dropped.
   - Anything else cannot be read. That includes a slash date such as `05/11/2026`, whose field order only a `date_format`
     can tell, and a named zone such as `EST`.
+- A day more than 366 days from the message's day counts as not read: it is a Buddhist-era year (`2569`) or a mistake.
 - The fields must form a real day and time; nothing rolls over (`30 Feb` cannot be read). A date without a year is tried
   in the message's year and the years before and after; of the real days the one nearest to the message's day is taken.
 - With an offset, `occurred_at` is that instant and `date` its day in the source's timezone. With a time and no offset,
