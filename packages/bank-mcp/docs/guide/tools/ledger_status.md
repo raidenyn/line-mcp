@@ -2,7 +2,7 @@
 
 **When to use:** As the first call of a ledger session, to bring the ledger up to date and learn what it covers. It fetches the new messages of every source (chat) from LINE, stores each bank message that a saved template reads as one transaction, and then reports the owner settings and every source with its label, effective timezone, review start, revision, last successful catch-up and transaction counts.
 
-**Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call, because a message that no template reads is recorded and read again only when LINE later serves another text or time for it. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
+**Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call. A message that no template reads is recorded without a transaction, and read again when the chat's templates or aliases change, or when LINE later serves another text or time for it. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
 
 **Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; `list_transactions` for the stored transactions.
 
