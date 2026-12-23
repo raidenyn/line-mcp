@@ -11,7 +11,7 @@ import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+  ACCOUNT_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
 } from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
@@ -159,6 +159,9 @@ export interface LedgerTransaction extends TransactionFacts {
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
   needs_review: boolean;
   counts_in_totals: boolean;
+  /** The account of the transaction, also when it was made with a card of it. */
+  account: { id: string; name: string } | null;
+  card: { id: string; name: string } | null;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** The bank message, when asked for. */
@@ -700,8 +703,10 @@ export class LedgerStore {
           sources: filter.sources.map((sourceId) => this.requireSource(owner, 'line', sourceId)),
         }
       : this.listSources(owner);
+    for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
+    for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
     // The tables of these names come with later tasks, so no name can match yet.
-    for (const field of ['accounts', 'cards', 'categories', 'merchants', 'tags'] as const) {
+    for (const field of ['categories', 'merchants', 'tags'] as const) {
       const unknown = filter[field]?.find((name) => field !== 'categories' || name !== UNCATEGORISED);
       if (unknown !== undefined) {
         throw new LedgerError('not_found', `No such entry in filter.${field}.`, {
@@ -741,10 +746,13 @@ export class LedgerStore {
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
+             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
       WHERE ${conditions.join(' AND ')}
       ORDER BY ${position}
       LIMIT @limit
@@ -754,8 +762,9 @@ export class LedgerStore {
       ...(ids ? { ids: JSON.stringify(ids) } : {}),
       owner,
       limit: limit + 1,
-    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'changes'> & {
+    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'account' | 'card' | 'changes'> & {
       seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string;
+      account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
@@ -763,8 +772,10 @@ export class LedgerStore {
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     return {
-      rows: page.map(({ seq: _seq, ...row }) => ({
+      rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
+        account: accountId === null ? null : { id: accountId, name: accountName },
+        card: cardId === null ? null : { id: cardId, name: ownName },
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],

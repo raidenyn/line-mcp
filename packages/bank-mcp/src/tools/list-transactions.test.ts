@@ -120,7 +120,7 @@ beforeEach(async () => {
     }, {});
     templates.upsert(source, {
       name: 'pay',
-      pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)',
+      pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)(?: FROM (?<account>\\S+))?',
     });
   }
 });
@@ -313,6 +313,87 @@ describe('list_transactions filters', () => {
   });
 });
 
+describe('list_transactions accounts and cards', () => {
+  const addAccount = (name: string, identifier: string | null, source = CARD): string =>
+    store.addAccount(owner, { source_id: source, name, identifier }, {}).account.id;
+  const addCard = (account: string, name: string, identifier: string): string =>
+    store.addCard(owner, { account_id: account, name, identifier }, {}).card.id;
+  const tied = (body: Body): unknown[] => body.transactions.map(({ merchant_code: shop, account, card }) => [shop, account, card]);
+
+  it('shows a card transaction under its card and account, and both filters return it', async () => {
+    const account = addAccount('Savings', 'x1');
+    const [visa, master] = [addCard(account, 'Visa', 'x2'), addCard(account, 'Master', 'x3')];
+    const other = addAccount('Other', 'x4');
+    for (const [shop, from] of [['rent', 'x1'], ['lunch', 'x2'], ['book', 'x3'], ['snack', 'x4'], ['tea', 'X2']]) {
+      pay(CARD, `-1.00 THB 2026-06-05 ${shop} FROM ${from}`);
+    }
+    pay(CARD, '-1.00 THB 2026-06-05 cash');
+    // The same identifier in another chat is another account.
+    pay(BANK, '-1.00 THB 2026-06-05 gift FROM x2');
+
+    const savings = { id: account, name: 'Savings' };
+    expect(tied(await list({ filter: { sources: [CARD] } }))).toEqual([
+      ['rent', savings, null],
+      ['lunch', savings, { id: visa, name: 'Visa' }],
+      ['book', savings, { id: master, name: 'Master' }],
+      ['snack', { id: other, name: 'Other' }, null],
+      ['tea', null, null],
+      ['cash', null, null],
+    ]);
+    expect(tied(await list({ filter: { sources: [BANK] } }))).toEqual([['gift', null, null]]);
+    expect(await shops({ cards: [visa] })).toEqual(['lunch']);
+    expect(await shops({ accounts: [account] })).toEqual(['rent', 'lunch', 'book']);
+    expect(await shops({ accounts: [account, other], cards: [visa, master] })).toEqual(['lunch', 'book']);
+    expect(await shops({ accounts: [other], cards: [visa] })).toEqual([]);
+    expect(await shops({ accounts: [account], sources: [BANK] })).toEqual([]);
+    // Only `sources` narrows what is refreshed.
+    expect((await list({ filter: { accounts: [account] } })).sources).toHaveLength(2);
+  });
+
+  it('ties stored transactions to an account added later, and follows its changes, without a log entry', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch FROM x1');
+    expect(tied(await list())).toEqual([['lunch', null, null]]);
+    const account = addAccount('Savings', 'x1');
+    expect(tied(await list({ filter: { accounts: [account] } }))).toEqual([['lunch', { id: account, name: 'Savings' }, null]]);
+    const [row] = (await list({ include_changes: true })).transactions;
+    expect(row.changes).toMatchObject([{ kind: 'new' }]);
+
+    store.updateAccount(owner, account, { identifier: null }, {});
+    const card = addCard(account, 'Visa', 'x1');
+    expect(tied(await list({ filter: { cards: [card] } }))).toEqual([['lunch', { id: account, name: 'Savings' }, { id: card, name: 'Visa' }]]);
+    const other = addAccount('Other', null);
+    store.updateCard(owner, card, { account_id: other }, {});
+    expect(await shops({ accounts: [account] })).toEqual([]);
+    expect(tied(await list({ filter: { accounts: [other] } }))).toEqual([['lunch', { id: other, name: 'Other' }, { id: card, name: 'Visa' }]]);
+  });
+
+  it('moves a transaction whose message changes to another identifier', async () => {
+    const account = addAccount('Savings', 'x1');
+    const card = addCard(account, 'Visa', 'x2');
+    pay(CARD, '-1.00 THB 2026-06-05 lunch FROM x1');
+    expect(await shops({ cards: [card] })).toEqual([]);
+    messages[CARD][0] = { ...messages[CARD][0], text: 'PAY -1.00 THB 2026-06-05 lunch FROM x2' };
+    expect(await shops({ cards: [card] })).toEqual(['lunch']);
+  });
+
+  it('refuses the id of another owner like an unknown one, and an own id of the other kind, without a fetch', async () => {
+    const account = addAccount('Savings', 'x1');
+    const card = addCard(account, 'Visa', 'x2');
+    fetches = 0;
+    expect((await list({ filter: { accounts: [card] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.accounts' } });
+    expect((await list({ filter: { cards: [account] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.cards' } });
+    owner = 'u-bob';
+    store.addSource(owner, { provider: 'line', source_id: CARD, base_currency: 'USD', owner_timezone: 'UTC' }, {});
+    for (const filter of [{ accounts: [account] }, { cards: [card] }, { accounts: [card] }, { cards: ['nobody'] }]) {
+      expect((await list({ filter })).error?.code).toBe('not_found');
+    }
+    expect(fetches).toBe(0);
+    // Both owners follow the chat; only the one with the account sees it on the row.
+    pay(CARD, '-1.00 THB 2026-06-05 lunch FROM x1');
+    expect(tied(await list())).toEqual([['lunch', null, null]]);
+  });
+});
+
 describe('list_transactions period', () => {
   it('puts a known time on its day in the owner timezone, and a day alone on that day', async () => {
     store.addSource(owner, { provider: 'line', source_id: 'c-tokyo', timezone: 'Asia/Tokyo' }, {});
@@ -337,7 +418,7 @@ describe('list_transactions answer', () => {
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', merchant_code: 'lunch', account_identifier: null, state: 'unidentified', category: null,
+        direction: 'out', merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       next_cursor: null,

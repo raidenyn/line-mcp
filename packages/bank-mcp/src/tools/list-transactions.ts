@@ -23,6 +23,7 @@ const DESCRIPTION =
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
+  'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
@@ -75,6 +76,8 @@ function toRow(
     direction: row.direction,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,
+    account: row.account,
+    card: row.card,
     state: row.state,
     // No category exists yet.
     category: null,
