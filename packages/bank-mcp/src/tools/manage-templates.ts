@@ -167,10 +167,16 @@ export function registerManageTemplates<P extends Principal>(
         if (action === 'list') return listTemplates(chatMid, input, deps);
         if (action === 'list_aliases') return listAliases(chatMid, input, deps);
         const owner = context.principal.subject;
+        if (input.confirm_token === undefined) {
+          const plan = await planWrite(action, input, deps);
+          return showEffect({ action, chatMid, owner, plan, input, deps });
+        }
+        // The key is looked up before anything that depends on the present state.
+        const keys = confirmKeys(input);
+        const replayed = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+        if (replayed !== undefined) return replayed;
         const plan = await planWrite(action, input, deps);
-        return input.confirm_token === undefined
-          ? showEffect({ action, chatMid, owner, plan, input, deps })
-          : saveWrite({ action, chatMid, owner, plan, input, deps });
+        return saveWrite({ action, chatMid, owner, plan, input, deps }, keys);
       });
     },
   );
@@ -235,7 +241,17 @@ async function showEffect<P extends Principal>(write: Write<P>): Promise<Record<
   };
 }
 
-async function saveWrite<P extends Principal>(write: Write<P>): Promise<Record<string, unknown>> {
+/** The idempotency key of a confirming call, with the arguments it stands for: all but `limit`. */
+function confirmKeys(input: Record<string, unknown>): WriteKeys {
+  const idempotencyKey = optionalIdempotencyKey(input.idempotency_key);
+  return {
+    tool: TOOL,
+    idempotencyKey,
+    requestHash: idempotencyKey === undefined ? undefined : requestHash(without(input, ['limit'])),
+  };
+}
+
+async function saveWrite<P extends Principal>(write: Write<P>, keys: WriteKeys): Promise<Record<string, unknown>> {
   const { action, chatMid, owner, input, deps } = write;
   if (input.cursor !== undefined) {
     throw invalidArgument('cursor', 'leave cursor out of the confirming call');
@@ -245,24 +261,18 @@ async function saveWrite<P extends Principal>(write: Write<P>): Promise<Record<s
   const expected = input.expected_revision === undefined
     ? undefined
     : parseText(input.expected_revision, 'expected_revision');
-  const idempotencyKey = optionalIdempotencyKey(input.idempotency_key);
-  const hashed = without(input, ['limit']);
-  const keys: WriteKeys = {
-    tool: TOOL,
-    idempotencyKey,
-    requestHash: idempotencyKey === undefined ? undefined : requestHash(hashed),
-  };
-  const replayed = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
-  if (replayed !== undefined) return replayed;
-
+  // Again, with no await before the first look at the state: a call with the same key may have saved meanwhile.
+  const meanwhile = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+  if (meanwhile !== undefined) return meanwhile;
   /** The state the token was given for, or `conflict`. */
   const unchanged = (): { planned: Loaded; snapshot: WriteSnapshot } => {
     let planned: Loaded;
     try {
       planned = load(write);
     } catch (error) {
-      // The effect was worked out, so the name was there: it was removed since.
-      if (error instanceof LedgerError && error.code === 'not_found' && action !== 'apply_preset') {
+      // The effect was worked out, so the name was there: it was removed since. A missing preset is
+      // found earlier, when the write is planned.
+      if (error instanceof LedgerError && error.code === 'not_found') {
         throw outdated(templateRevision(deps.templates.load(chatMid)));
       }
       throw error;

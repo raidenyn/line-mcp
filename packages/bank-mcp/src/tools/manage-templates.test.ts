@@ -15,6 +15,7 @@ import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage } from '../ledger/source-port';
 import { PresetStore } from '../preset-store';
 import { RegexExecutionError, RegexExecutor, type RegexExecutorPort } from '../regex-executor';
+import { RAW_TEXT_MAX } from './raw-text';
 import { TemplateStore } from '../template-store';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,6 +41,8 @@ let store: LedgerStore;
 let executor: RegexExecutor;
 let regex: RegexExecutorPort;
 let slow: number;
+/** Patterns that always time out. */
+let hung: Set<string>;
 let templates: TemplateStore;
 let server: McpServer;
 let client: Client;
@@ -53,7 +56,7 @@ async function setup(executorOptions?: ConstructorParameters<typeof RegexExecuto
     validate: (...args) => real.validate(...args),
     test: (...args) => real.test(...args),
     exec: (pattern, flags, subject, context, captures) => {
-      if (slow > 0) {
+      if (slow > 0 || hung.has(pattern)) {
         slow -= 1;
         return Promise.reject(new RegexExecutionError('timeout', context, pattern, 'slow'));
       }
@@ -106,6 +109,7 @@ beforeEach(async () => {
   fetches = 0;
   offline = false;
   slow = 0;
+  hung = new Set();
   messages = {};
   store = new LedgerStore(':memory:', { now: () => NOW });
   templates = new TemplateStore(join(root, 'templates'));
@@ -253,6 +257,16 @@ describe('manage_templates: the effect', () => {
     // Only Bob has a message of the other form: it is newly read for him alone.
     expect(mine.effect.newly_read.count).toBe(0);
     expect(theirs.effect.newly_read.count).toBe(1);
+  });
+
+  it('does not block an owner for an overlap in another owner’s messages', async () => {
+    register(BOB);
+    hold(ALICE, ...pays(1));
+    hold(BOB, 'ZAP 2.00 THB 2026-06-01 bob');
+    await confirm(upsert(PAY));
+    expect((await body(upsert(ANY))).blocked_by).toEqual(['overlap']);
+    owner = BOB;
+    expect((await body(upsert(ANY))).blocked_by).toEqual([]);
   });
 
   it('shows what a changed alias changes', async () => {
@@ -492,6 +506,51 @@ describe('manage_templates: errors, presets and lists', () => {
     const again = await body(upsert());
     expect(again.blocked_by).toEqual([]);
     expect((await body(upsert(PAY, { confirm_token: again.confirm_token }))).status).toBe('saved');
+  });
+
+  it('returns the stored answer of a key although the preset is gone', async () => {
+    writePreset();
+    const args = { action: 'apply_preset', preset_name: 'bank' };
+    const { confirm_token } = await body(args);
+    const keyed = { ...args, confirm_token, idempotency_key: 'k' };
+    const saved = await body(keyed);
+    expect(saved.status).toBe('saved');
+    rmSync(join(root, 'presets', 'bank.json'));
+    expect(await body(keyed)).toEqual(saved);
+  });
+
+  it('returns the stored answer of a key although the pattern cannot be checked now', async () => {
+    const { confirm_token } = await body(upsert());
+    const keyed = upsert(PAY, { confirm_token, idempotency_key: 'k' });
+    const saved = await body(keyed);
+    vi.spyOn(regex, 'validate').mockRejectedValue(new RegexExecutionError('timeout', 't', 'p', 'slow'));
+    expect(await body(keyed)).toEqual(saved);
+  });
+
+  it('answers not_found when the preset is gone between the effect and the confirmation', async () => {
+    writePreset();
+    const args = { action: 'apply_preset', preset_name: 'bank' };
+    const { confirm_token } = await body(args);
+    rmSync(join(root, 'presets', 'bank.json'));
+    expect((await body({ ...args, confirm_token })).error.code).toBe('not_found');
+  });
+
+  it('lets one of two templates that time out be deactivated', async () => {
+    const bad = (name: string): Record<string, unknown> => ({ ...PAY, name, pattern: `${name} ${PAY.pattern}` });
+    templates.save(CHAT, { templates: [bad('one'), bad('two')] as never, currency_aliases: {} });
+    hung.add(`one ${PAY.pattern}`);
+    hung.add(`two ${PAY.pattern}`);
+    hold(ALICE, ...pays(8));
+    const first = await body({ action: 'deactivate', name: 'one' });
+    expect(first.effect.failing_templates).toEqual(['two']);
+    expect(first.blocked_by).toEqual([]);
+    expect((await body({ action: 'deactivate', name: 'one', confirm_token: first.confirm_token })).status).toBe('saved');
+  });
+
+  it('shortens the text of a newly read example', async () => {
+    hold(ALICE, `PAY 1.00 THB 2026-06-01 shop ${'x'.repeat(600)}`);
+    const { effect } = await body(upsert());
+    expect(effect.newly_read.examples[0].raw_text).toHaveLength(RAW_TEXT_MAX);
   });
 
   it('works without a ledger', async () => {

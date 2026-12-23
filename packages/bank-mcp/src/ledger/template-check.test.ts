@@ -232,6 +232,26 @@ describe('template check: failing templates', () => {
   });
 });
 
+describe('template check: unknown readings and limits', () => {
+  it('knows nothing of a message whose earlier template failed, although a later one reads it', async () => {
+    messages('PAY 1 THB');
+    await ingest(set());
+    regex.failing.set(PAY.pattern, 'timeout');
+    const effect = await refresher.templateEffect(OWNER, snapshot({ before: set(), after: set(PAY, ANY), written: ['any'] }));
+    expect(effect.newlyRead.count).toBe(0);
+    expect(effect.notChecked).toBe(1);
+  });
+
+  it('shows 15 examples at most', async () => {
+    const currencies = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF'];
+    const all = currencies.map((c) => named(c, `PAY (?<original_amount>\\d+) (?<original_currency>${c})`));
+    messages(...currencies.flatMap((c) => [`PAY 1 ${c}`, `PAY 2 ${c}`, `PAY 3 ${c}`]));
+    const effect = await check(set(), set(...all), currencies);
+    expect(effect.newlyRead.count).toBe(18);
+    expect(effect.newlyRead.examples).toHaveLength(15);
+  });
+});
+
 describe('template check: token and cache', () => {
   it('changes with every input and only then', async () => {
     messages('PAY 1 THB');
