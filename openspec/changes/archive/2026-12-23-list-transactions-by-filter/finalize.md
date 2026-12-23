@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/134-list-transactions-by-filter`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/177`
+- **Archive**: `openspec/changes/archive/2026-12-23-list-transactions-by-filter/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-134-list-transacti-7fddcdf38ab66130`
@@ -20,4 +20,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-- Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+- Continue the ship flow at step 8 (monitor the draft); on a later entry, at the first step not done.
