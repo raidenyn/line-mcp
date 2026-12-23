@@ -67,6 +67,7 @@ describe('LedgerStore merchants', () => {
           amount: 100, currency: 'THB', direction: 'out', date: '2026-06-05', occurred_at: at, account_identifier: null, merchant_code: code,
         },
         account: { amount: null, currency: null, balance: null },
+        reversal: false,
       },
     }]);
     return database().prepare('SELECT id FROM ledger_transactions WHERE owner = ? ORDER BY seq DESC LIMIT 1').pluck().get(owner) as string;

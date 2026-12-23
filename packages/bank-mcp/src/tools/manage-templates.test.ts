@@ -239,6 +239,37 @@ describe('manage_templates: the effect', () => {
     expect(after.map((r) => [r.id, r.amount])).toEqual(rows.map((r) => [r.id, '10.00']));
   });
 
+  it('shows the transactions whose reversal mark the hint changes, and the next refresh sets it', async () => {
+    hold(ALICE, ...pays(2));
+    await confirm(upsert(PAY));
+    const rows = await transactions();
+    const [open, checked] = rows;
+    await client.callTool({ name: 'classify_transactions', arguments: { answers: [{ transaction_id: checked.id, refunded: true }] } });
+    const kept = (await transactions())[1];
+    for (const [template, reversal] of [[{ ...PAY, reversal: true }, true], [PAY, false]] as const) {
+      const before = file();
+      const { effect } = await body(upsert(template));
+      expect(effect.changed_transactions).toMatchObject({
+        count: 1, items: [{ id: open.id, old_values: { reversal: !reversal }, new_values: { reversal } }],
+      });
+      expect(file()).toBe(before);
+      expect((await transactions())[0].reversal).toBe(!reversal);
+      await confirm(upsert(template));
+      expect(await transactions()).toEqual([{ ...open, reversal, counts_in_totals: !reversal }, kept]);
+    }
+  });
+
+  it('lists the hint of a template and refuses one that is no boolean', async () => {
+    await confirm(upsert({ ...PAY, reversal: true }));
+    expect((await body({ action: 'list' })).templates).toMatchObject([{ name: 'pay', reversal: true }]);
+    const before = file();
+    expect((await body(upsert({ ...PAY, reversal: 'yes' }))).error)
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'template.reversal' } });
+    expect(file()).toBe(before);
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'manage_templates')!;
+    expect(tool.inputSchema.properties).toMatchObject({ template: { properties: { reversal: { type: 'boolean' } } } });
+  });
+
   it('shows each owner only their own messages', async () => {
     register(BOB);
     hold(ALICE, 'PAY 1.00 THB 2026-06-01 alice-shop');

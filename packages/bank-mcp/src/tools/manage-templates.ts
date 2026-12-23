@@ -74,6 +74,7 @@ const PATTERN_RULES =
   'valid_from / valid_until: ISO 8601 with timezone offset, e.g. "2025-03-01T00:00:00+07:00". ' +
   'Messages outside this window skip this template — use when the bank changed its message format. ' +
   'timezone: IANA name for dates the message writes without an offset, when it differs from the timezone of the source. ' +
+  'reversal: true when the messages report a cancelled charge: their transactions stay out of the totals, and the owner marks the cancelled charge itself as refunded. ' +
   'active is ignored here: use the actions deactivate and reactivate.';
 
 const DESCRIPTION =

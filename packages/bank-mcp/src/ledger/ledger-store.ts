@@ -169,8 +169,14 @@ export interface TransactionQuery {
   changes: boolean;
 }
 
-/** What a log entry holds of a transaction; entries written before base amounts existed lack the two names. */
-export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] } & Partial<Valuation>;
+/** What a log entry holds of a transaction; entries written before base amounts or reversals existed lack those names. */
+export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state']; reversal?: boolean } & Partial<Valuation>;
+
+/** Logged values as SQLite returns them. */
+type ValuesRow = Omit<LoggedValues, 'reversal'> & { reversal: number };
+const fromValuesRow = <T extends ValuesRow>(row: T): Omit<T, 'reversal'> & { reversal: boolean } => (
+  { ...row, reversal: row.reversal === 1 }
+);
 
 /** One entry of a transaction's change log. */
 export interface TransactionChange {
@@ -205,6 +211,8 @@ export interface LedgerTransaction extends TransactionFacts {
   category: string | null;
   /** The names of the merchant's categories to choose from, only in the state `suggested`. */
   suggested_categories: string[];
+  /** The bank reported a charge as cancelled: its template has the reversal hint. */
+  reversal: boolean;
   /** The owner marked it as refunded in full. */
   refunded: boolean;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
@@ -969,13 +977,21 @@ export class LedgerStore {
     return counts;
   }
 
-  /** Gives an open transaction its classification, with a trace entry when it is another one. A checked one is left alone. */
-  private applyClassification(id: string, { state, merchant, category }: Classification, now: number): boolean {
+  /**
+   * Gives an open transaction its classification, with a trace entry when it is another one. A checked one is left alone.
+   * Only a read of its message knows the reversal mark; without it the mark stays.
+   */
+  private applyClassification(id: string, { state, merchant, category }: Classification, now: number, reversal?: boolean): boolean {
     const { changes } = this.prepared(`
-      UPDATE ledger_transactions AS t SET state = @state, merchant_id = @merchant, category_id = @category
+      UPDATE ledger_transactions AS t
+         SET state = @state, merchant_id = @merchant, category_id = @category, reversal = COALESCE(@reversal, t.reversal)
       WHERE t.id = @id AND ${OPEN}
-        AND (t.state <> @state OR t.merchant_id IS NOT @merchant OR t.category_id IS NOT @category)
-    `).run({ id, state, merchant: merchant?.id ?? null, category: category?.id ?? null });
+        AND (t.state <> @state OR t.merchant_id IS NOT @merchant OR t.category_id IS NOT @category
+             OR t.reversal <> COALESCE(@reversal, t.reversal))
+    `).run({
+      id, state, merchant: merchant?.id ?? null, category: category?.id ?? null,
+      reversal: reversal === undefined ? null : Number(reversal),
+    });
     if (changes > 0) this.traceClassification(id, 'auto', now);
     return changes > 0;
   }
@@ -1097,11 +1113,11 @@ export class LedgerStore {
     const rows = this.database.prepare(`
       SELECT m.message_id AS id, m.created_at_ms AS createdAtMs, m.text, m.imported, m.unreadable,
              t.id AS transaction_id, t.seq, t.amount, t.currency, t.direction, t.date, t.occurred_at,
-             t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate
+             t.account_identifier, t.merchant_code, t.state, t.reversal, t.base_amount, t.fx_rate
       FROM ledger_messages m
       LEFT JOIN ledger_transactions t ON t.id = m.transaction_id
       WHERE m.source = ? ORDER BY m.created_at_ms, m.id
-    `).all(this.sourceNumber(owner, source)) as Array<LoggedValues & {
+    `).all(this.sourceNumber(owner, source)) as Array<ValuesRow & {
       id: string; createdAtMs: number; text: string; imported: number; unreadable: number;
       transaction_id: string | null; seq: number;
     }>;
@@ -1109,7 +1125,7 @@ export class LedgerStore {
       id, createdAtMs, text,
       imported: imported === 1,
       unreadable: unreadable === 1,
-      transaction: transaction_id === null ? null : { id: transaction_id, seq, values },
+      transaction: transaction_id === null ? null : { id: transaction_id, seq, values: fromValuesRow(values) },
     }));
   }
 
@@ -1128,7 +1144,9 @@ export class LedgerStore {
 
   /** What a new transaction of a read holds, with the state that the owner's merchants give it. */
   newValues(owner: string, read: MessageRead, base: string, rules = this.merchantRules(owner)): LoggedValues & Valuation {
-    return { ...read.facts, state: rules.classify(read.facts.merchant_code).state, ...this.value(owner, read, base) };
+    return {
+      ...read.facts, state: rules.classify(read.facts.merchant_code).state, reversal: read.reversal, ...this.value(owner, read, base),
+    };
   }
 
   /** The template revision last applied to a source, `null` before the first. */
@@ -1231,7 +1249,7 @@ export class LedgerStore {
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
-             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.refunded, t.base_amount, t.fx_rate,
+             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
              t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
@@ -1252,10 +1270,10 @@ export class LedgerStore {
       limit: limit + 1,
     }) as Array<Omit<
       LedgerTransaction,
-      'needs_review' | 'counts_in_totals' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
+      'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; refunded: number; possible_duplicates: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
@@ -1272,6 +1290,7 @@ export class LedgerStore {
         suggested_categories: row.state === 'suggested' ? rules!.classify(row.merchant_code).suggested.map(({ name }) => name) : [],
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
+        reversal: row.reversal === 1,
         refunded: row.refunded === 1,
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
@@ -1456,10 +1475,10 @@ export class LedgerStore {
   private valueLate(owner: string, sourceNumber: number, base: string, now: number): void {
     const rows = this.database.prepare(`
       SELECT id, amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
-             base_amount, fx_rate
+             reversal, base_amount, fx_rate
       FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL ORDER BY seq
-    `).all(owner, sourceNumber) as Array<LoggedValues & { id: string }>;
-    for (const { id, ...before } of rows) {
+    `).all(owner, sourceNumber) as Array<ValuesRow & { id: string }>;
+    for (const { id, ...before } of rows.map(fromValuesRow)) {
       const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
       if (value.base_amount === null) continue;
       this.database
@@ -1538,14 +1557,14 @@ export class LedgerStore {
   /**
    * Applies a successful new read of a message to its transaction. Facts and
    * the base amount are replaced only by others, and never on a checked
-   * transaction; the classification follows the merchant code.
+   * transaction; the classification follows the merchant code and the hint of the template.
    */
   private applyReread(owner: string, id: string, read: MessageRead, base: string, rules: MerchantRules, now: number): void {
-    const before = this.prepared(`
+    const before = fromValuesRow(this.prepared(`
       SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
-             base_amount, fx_rate
+             reversal, base_amount, fx_rate
       FROM ledger_transactions WHERE id = ?
-    `).get(id) as LoggedValues;
+    `).get(id) as ValuesRow);
     if (before.state === 'checked') return;
     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
     this
@@ -1560,7 +1579,7 @@ export class LedgerStore {
              base_amount = @base_amount, fx_rate = @fx_rate
        WHERE id = @id
     `).run({ ...after, id });
-    this.applyClassification(id, rules.classify(after.merchant_code), now);
+    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
     this.logChange(owner, id, 'revised', now, before, after);
   }
 
@@ -1588,17 +1607,18 @@ export class LedgerStore {
     this.prepared(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
-         account_identifier, merchant_code, state, merchant_id, category_id, base_amount, fx_rate, balance, balance_currency,
+         account_identifier, merchant_code, state, merchant_id, category_id, reversal, base_amount, fx_rate, balance, balance_currency,
          balance_mismatch)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @merchant_id, @category_id, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
     `).run({
       ...values, id, owner, source: sourceNumber, now,
       merchant_id: merchant?.id ?? null,
       category_id: category?.id ?? null,
+      reversal: read.reversal ? 1 : 0,
       balance: read.account.balance,
       balance_currency: read.account.currency,
       balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,

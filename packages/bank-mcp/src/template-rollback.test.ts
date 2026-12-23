@@ -46,6 +46,20 @@ describe('template files after a rollback to v0.2.0', () => {
     });
   });
 
+  it('gives the old loader a template with a reversal hint, which it reads as before', async () => {
+    const hinted = { ...PAY, reversal: true };
+    store.upsert(CHAT, hinted);
+    const { templates } = previous.loadTemplates(CHAT, dir);
+    const active = previous.filterByTime(templates, AT);
+    expect(active).toEqual([hinted]);
+    expect(await matchTemplate(regex, 'PAY 12.50 THB on 31/05/2026', active)).toMatchObject({
+      template: { name: 'pay' }, captures: { original_amount: '12.50', original_currency: 'THB', date: '31/05/2026' },
+    });
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'x' }, dir);
+    expect(store.load(CHAT).templates).toEqual([hinted, { name: 'other', pattern: 'x' }]);
+  });
+
   it('keeps timezone, deactivation and own end when the old release writes the file', () => {
     store.upsert(CHAT, { ...PAY, valid_until: '2030-01-01T00:00:00Z' });
     store.setActive(CHAT, 'pay', false);
