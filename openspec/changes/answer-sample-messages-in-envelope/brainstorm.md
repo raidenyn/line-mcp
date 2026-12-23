@@ -103,6 +103,7 @@ Re-check: holds (apply)
 - An unknown argument, a day that does not exist and a date that is not ISO 8601 are refused; before, the first was dropped and the others were read by the runtime's rules.
 - `@raidenyn/line-client` exports three more names, and a missing LINE credential is a `LineNotAuthenticatedError` with the same text.
 - Two existing tests expected the answer of a failed preset check to be no JSON; they now check the typed error. The smoke test follows the cursor, so its pinned count of LINE reads grows from 9 to 13.
+- Apply review by claude-opus-5-6 at medium: 1 round, 0 critical, 0 high, 5 low. Deferred: no tool test for a rejecting reader; the guide advises deactivating a failing template, which does not help; a time without an offset is read in the server's zone and odd time text is accepted; `until` with a bare year ends on 1 January.
 
 ## Open Questions
 

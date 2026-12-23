@@ -7,19 +7,20 @@
 
 ## State
 
-- Current task: `1.1` (planning is complete; implementation waits for the apply instruction)
-- Head commit: the planning commit on `feat/143-answer-sample-messages-in-the-tool-envel`
-- Tasks: 0 of 4 complete
+- Current task: `none — change complete`; verify and finalize follow, and their receipts in this folder record them
+- Head commit: `47472f3` on `feat/143-answer-sample-messages-in-the-tool-envel`
+- Tasks: 4 of 4 complete
 
 ## Verified
 
-- `openspec validate answer-sample-messages-in-envelope --strict` — valid
-- Batched planning review — 1 round, 0 critical, 0 high, 3 low, all fixed
+- `./verify task-end` — passed
+- `pnpm exec vitest run tests/artifacts/line-client-pack.test.ts` — 7 passed
+- Apply review by claude-opus-5-6 at medium — 1 round, 0 critical, 0 high, 5 low
 
 ## Remaining
 
-- Tasks 1.1, 1.2, 2.1, 3.1 in this order
+- Verify, archive, pull request, head review, merge
 
 ## Risks
 
-- None beyond `design.md`
+- The deferred low findings listed in `brainstorm.md`; otherwise `design.md`
