@@ -7,18 +7,18 @@
 
 ## State
 
-- Current task: `none — tasks complete; apply reviews next`
-- Head commit: `18d8e49` on `feat/141-show-the-effect-of-a-template-write-befo`
+- Current task: `finalize — draft PR, head review, merge`
+- Head commit: see the branch; `origin/main` merged after #184
 - Tasks: `6` of `6` complete
 
 ## Verified
 
-- `./verify task-end` — passed at ca8a287
-- `pnpm exec vitest run packages/bank-mcp packages/server` and `pnpm run test:smoke` — passed at the commits named in `tasks.md`
+- `./verify task-end` — passed after the merge
+- Apply review, 2 rounds, clean; `verify.md`: PASS_WITH_WARNINGS (before the merge)
 
 ## Remaining
 
-- The apply reviews, verification and finalize
+- The finalize flow from its first step not done
 
 ## Risks
 
@@ -30,6 +30,8 @@
 - `trusted-tenant.test.ts`, `ledger-isolation.test.ts`: writes are confirmed; the template list is read from `structuredContent`.
 - `tests/support/smoke-helpers.ts`: `status: saved` instead of the old answer texts; templates and presets from `structuredContent`.
 - `tests/smoke/mock-line-smoke.test.ts`: `recent` 11 → 13, 4 → 5 and 2 → 3, because the first call of a write refreshes a registered chat.
+
+- `legacy-categories.test.ts` (from #184): its template write is confirmed.
 
 ## Size
 
