@@ -2,17 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegexExecutorPort } from '../regex-executor';
 import { parseFilter } from './filter';
 import { LedgerStore, type LedgerSource } from './ledger-store';
-import { FETCH_STAGGER_MS, FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type SourceRefresh } from './refresh';
-import type { CatchUpResult, SourceMessage } from './source-port';
+import { ANSWER_KEEP_MS, FETCH_LIMIT_MS, FETCH_STAGGER_MS, FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type RangeRequestResult, type SourceRefresh } from './refresh';
+import type { CatchUpResult, RangeResult, SourceMessage } from './source-port';
 
 const START = Date.parse('2026-06-01T03:00:00Z');
 const OWNER = 'u-owner';
 
+interface RangeCall { source: string; since: number; until: number; deadlineMs: number | null; signal: AbortSignal; end(result?: RangeResult): void; fail(error: Error): void }
 interface Call { source: string; signal?: AbortSignal; end(result?: CatchUpResult): void; fail(error: Error): void }
 
 let store: LedgerStore;
 let refresher: LedgerRefresher;
 let calls: Call[];
+let ranges: RangeCall[];
 let stored: SourceMessage[];
 let logged: string[];
 const exec = vi.fn<RegexExecutorPort['exec']>();
@@ -28,6 +30,15 @@ function openPort() {
           source: source.source_id,
           signal,
           end: (result = { ok: true, messages: [], caughtUpAt: startedAt }) => resolve(result),
+          fail: reject,
+        });
+      }),
+    fetchRange: (source: { source_id: string }, since: number, until: number, deadlineMs: number | null, signal?: AbortSignal) =>
+      new Promise<RangeResult>((resolve, reject) => {
+        signal!.addEventListener('abort', () => resolve({ ok: false, error: { code: 'unavailable', message: 'aborted' } }));
+        ranges.push({
+          source: source.source_id, since, until, deadlineMs, signal: signal!,
+          end: (result = { ok: true, messages: stored, reachedStart: true }) => resolve(result),
           fail: reject,
         });
       }),
@@ -47,6 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: START });
   store = new LedgerStore(':memory:');
   calls = [];
+  ranges = [];
   logged = [];
   exec.mockReset().mockResolvedValue(null);
   stored = [{ id: 'm1', createdAtMs: START - 1000, text: 'hello', imported: false }];
@@ -292,5 +304,173 @@ describe('refresh: close', () => {
     await tick(120_000);
     expect((await refresh())[0].error).toMatchObject({ code: 'unavailable' });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('requestRange', () => {
+  const RANGE = { sinceMs: 1000, untilMs: 2000 };
+  const DONE = { ok: true, messagesFound: 1, transactionsAdded: 0, reachedStart: true };
+  const request = (range = RANGE, source = 0): Promise<RangeRequestResult | null> =>
+    refresher.requestRange(OWNER, sources()[source], range);
+
+  it('fetches exactly the range and leaves the times and errors of the source alone', async () => {
+    const [before] = sources();
+    const asked = request();
+    await tick();
+    expect(ranges).toMatchObject([{ source: 'c-1', since: 1000, until: 2000, deadlineMs: FETCH_LIMIT_MS }]);
+    expect(calls).toEqual([]);
+    ranges[0].end();
+    expect(await asked).toEqual(DONE);
+    expect(recorded()).toBe(1);
+
+    const failing = request();
+    await tick();
+    stored = [...stored, { id: 'export-1', createdAtMs: START, text: 'imported', imported: true }];
+    ranges[1].end({ ok: false, error: { code: 'session_expired', message: 'sign in' } });
+    expect(await failing).toEqual({ ok: false, error: { code: 'session_expired', message: 'sign in' } });
+    expect(sources()).toEqual([before]);
+    expect(recorded()).toBe(2);
+    expect(logged).toEqual(['ledger source 1: re-request failed (session_expired)']);
+  });
+
+  it('goes on after the wait and gives its result to the next same call, once', async () => {
+    const first = request();
+    await tick(FETCH_WAIT_MS);
+    expect(await first).toBeNull();
+    const second = request();
+    await tick(FETCH_WAIT_MS);
+    expect(await second).toBeNull();
+    expect(ranges).toHaveLength(1);
+
+    ranges[0].end();
+    await tick();
+    expect(recorded()).toBe(1);
+    expect(await request()).toEqual(DONE);
+
+    void request();
+    await tick();
+    expect(ranges).toHaveLength(2);
+  });
+
+  it('gives a late failure to the next same call only', async () => {
+    void request();
+    await tick(FETCH_WAIT_MS);
+    ranges[0].end({ ok: false, error: { code: 'unavailable', message: 'down' } });
+    await tick();
+    expect(await request()).toEqual({ ok: false, error: { code: 'unavailable', message: 'down' } });
+    expect(sources()[0].last_error).toBeNull();
+    void request();
+    await tick();
+    expect(ranges).toHaveLength(2);
+  });
+
+  it('drops a result that nobody takes', async () => {
+    void request();
+    await tick(FETCH_WAIT_MS);
+    ranges[0].end();
+    await tick(ANSWER_KEEP_MS);
+    void request();
+    await tick();
+    expect(ranges).toHaveLength(2);
+  });
+
+  it('lets a catch-up of the source go first, then starts again', async () => {
+    const asked = request();
+    await tick(1000);
+    const caughtUp = refresh();
+    await tick();
+    expect(ranges[0].signal.aborted).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(ranges).toHaveLength(1);
+    calls[0].end();
+    expect(await caughtUp).toMatchObject([{ error: null }]);
+    await tick();
+    expect(ranges).toHaveLength(2);
+    expect(ranges[1]).toMatchObject({ since: 1000, until: 2000, deadlineMs: FETCH_LIMIT_MS - 1000 });
+    ranges[1].end();
+    expect(await asked).toEqual(DONE);
+  });
+
+  it('waits for a running catch-up of the source', async () => {
+    void refresh();
+    await tick();
+    const asked = request();
+    await tick(FETCH_STAGGER_MS);
+    expect(ranges).toEqual([]);
+    calls[0].end();
+    await tick();
+    expect(ranges).toMatchObject([{ deadlineMs: FETCH_LIMIT_MS }]);
+    ranges[0].end();
+    expect(await asked).toEqual(DONE);
+  });
+
+  it('gives way also before its fetch has started', async () => {
+    addSource('c-2');
+    void refresher.refresh(OWNER, [sources()[1]]);
+    await tick();
+    const asked = request();
+    await tick();
+    const caughtUp = refresher.refresh(OWNER, [sources()[0]]);
+    await tick(FETCH_STAGGER_MS);
+    expect(ranges).toEqual([]);
+    expect(calls.map((call) => call.source)).toEqual(['c-2', 'c-1']);
+    calls[1].end();
+    await caughtUp;
+    await tick();
+    ranges[0].end();
+    expect(await asked).toEqual(DONE);
+  });
+
+  it('fetches one range of an owner at a time', async () => {
+    addSource('c-2');
+    void request();
+    void request({ sinceMs: 5, untilMs: 6 }, 1);
+    await tick(FETCH_WAIT_MS);
+    expect(ranges.map((range) => range.source)).toEqual(['c-1']);
+    ranges[0].end();
+    await tick();
+    expect(ranges.map((range) => range.source)).toEqual(['c-1', 'c-2']);
+  });
+
+  it('counts and marks what another refresh stored during the re-request', async () => {
+    exec.mockResolvedValue({ match: 'PAY', groups: { original_amount: '1.00', original_currency: 'THB' } });
+    stored = [];
+    const asked = request();
+    await tick();
+    const caughtUp = refresh();
+    await tick();
+    // An old message, older than the review start, reaches the ledger through the other refresh.
+    stored = [{ id: 'm1', createdAtMs: START - 200 * 86_400_000, text: 'PAY', imported: false }];
+    calls[0].end();
+    await caughtUp;
+    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 0 });
+    await tick();
+    ranges[1].end();
+    expect(await asked).toEqual({ ...DONE, transactionsAdded: 1 });
+    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 1 });
+  });
+
+  it('rejects when the port throws, and logs it when nobody waits', async () => {
+    const broken = request().catch((error: Error) => error.message);
+    await tick();
+    ranges[0].fail(new Error('disk'));
+    expect(await broken).toBe('disk');
+    expect(logged).toEqual([]);
+
+    void request();
+    await tick(FETCH_WAIT_MS);
+    ranges[1].fail(new TypeError('private text'));
+    await tick();
+    expect(logged).toEqual(['ledger refresh in the background failed (TypeError)']);
+    await expect(request()).rejects.toThrow('private text');
+  });
+
+  it('ends with the refresher', async () => {
+    const asked = request();
+    await tick();
+    await refresher.close();
+    expect(await asked).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await request()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(ranges).toHaveLength(1);
   });
 });
