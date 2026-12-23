@@ -3,13 +3,13 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
-import { LedgerError, invalidArgument } from './errors';
+import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import { COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, filterConditions } from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
-import type { SourceMessage, SourceRef } from './source-port';
+import type { SourceError, SourceMessage, SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
@@ -233,6 +233,11 @@ export class LedgerStore {
 
   getSettings(owner: string): LedgerSettings {
     return this.requireSettings(owner);
+  }
+
+  /** Every owner with a source, sorted. */
+  owners(): string[] {
+    return this.database.prepare('SELECT DISTINCT owner FROM ledger_sources ORDER BY owner').pluck().all() as string[];
   }
 
   listSources(owner: string): { settings: LedgerSettings; sources: LedgerSource[] } {
@@ -569,6 +574,7 @@ export class LedgerStore {
     owner: string,
     caughtUp: ReadonlyArray<{ source: SourceRef; at: number }>,
     outcomes: readonly IngestOutcome[],
+    errors: ReadonlyArray<{ source: SourceRef; error: SourceError | null }> = [],
   ): void {
     const publish = this.database.transaction((): void => {
       const now = this.now();
@@ -578,6 +584,13 @@ export class LedgerStore {
       `);
       for (const { source, at } of caughtUp) {
         setCaughtUp.run({ id: this.sourceNumber(owner, source), at, now });
+      }
+      const setError = this.database.prepare('UPDATE ledger_sources SET last_error = @error WHERE id = @id');
+      for (const { source, error } of errors) {
+        setError.run({
+          id: this.sourceNumber(owner, source),
+          error: error && JSON.stringify({ ...fetchError(error), at: now }),
+        });
       }
       for (const outcome of outcomes) this.writeOutcome(owner, outcome, now);
     });

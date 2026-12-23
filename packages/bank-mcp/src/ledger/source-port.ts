@@ -32,11 +32,12 @@ export interface SourcePort {
   /**
    * Fetches from the source's last successful catch-up to now and stores the
    * result where `read` finds it. `deadlineMs` is the longest time the fetch
-   * may take; `null` means no limit.
+   * may take; `null` means no limit. An aborted `signal` ends it early.
    */
   catchUp(
     source: SourceRef & { last_caught_up_at: number | null },
     deadlineMs: number | null,
+    signal?: AbortSignal,
   ): Promise<CatchUpResult>;
   /** Stored messages, oldest first, without any network call. */
   read(source: SourceRef, range: { sinceMs?: number; untilMs?: number }): SourceMessage[];

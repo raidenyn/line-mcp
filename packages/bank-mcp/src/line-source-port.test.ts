@@ -89,3 +89,17 @@ describe('LINE source port, read', () => {
     expect(openClient).not.toHaveBeenCalled();
   });
 });
+
+describe('LINE source port, stop', () => {
+  it.each([null, 5000])('ends the fetch and stores nothing when stopped, with a deadline of %s', async (deadlineMs) => {
+    const { port, cache, getMessagesBetween } = setup({
+      ok: true, value: { messages: [message('m1')], coverage: 'complete', oldestReachedMs: 1 },
+    });
+    const stop = new AbortController();
+    const running = port.catchUp({ ...SOURCE, last_caught_up_at: null }, deadlineMs, stop.signal);
+    stop.abort();
+    expect(await running).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(getMessagesBetween).toHaveBeenCalledTimes(1);
+    expect(cache.upsertMessages).not.toHaveBeenCalled();
+  });
+});
