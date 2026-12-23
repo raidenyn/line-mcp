@@ -5,20 +5,22 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+  type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
-import { defaultReviewFrom, normalizeTimezone } from './validation';
+import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
@@ -28,7 +30,7 @@ export const SETUP_ACTION =
 /** How long an idempotency record is remembered. */
 export const IDEMPOTENCY_TTL_MS = 86_400_000;
 
-/** The one tool whose writes carry idempotency keys in this task. */
+/** The tool of an idempotency key that names none. */
 export const MANAGE_ACCOUNTS_TOOL = 'manage_accounts';
 
 /** How long a pair that had no rate waits before it is asked for again. */
@@ -137,6 +139,8 @@ export interface ResolvedFilter {
   filter: TransactionFilter;
   /** The sources the filter covers: the named ones, else all of the owner. */
   sources: LedgerSource[];
+  /** The categories the filter names, `null` when it names none. */
+  categories: CategoryChoice | null;
   period: Period;
   timezone: string;
 }
@@ -188,6 +192,8 @@ export interface LedgerTransaction extends TransactionFacts {
   /** The account of the transaction, also when it was made with a card of it. */
   account: { id: string; name: string } | null;
   card: { id: string; name: string } | null;
+  /** The name of its category, `null` without one. */
+  category: string | null;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** Minor units of the base currency, without a sign; `null` while unvalued. */
@@ -413,6 +419,7 @@ export class LedgerStore {
           `INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
            VALUES (?, ?, ?, 1, ?, ?)`,
         ).run(owner, input.base_currency, input.owner_timezone, now, now);
+        this.insertCategory(owner, INTERNAL_TRANSFER, true, now);
         settings = {
           base_currency: input.base_currency,
           timezone: input.owner_timezone,
@@ -691,6 +698,89 @@ export class LedgerStore {
     }
   }
 
+  addCategory(owner: string, name: string, keys: WriteKeys): { category: LedgerCategory } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeCategoryName(owner, name);
+      this.insertCategory(owner, name, false, this.now());
+      return { category: toCategory(this.findCategory(owner, name)!) };
+    });
+  }
+
+  renameCategory(owner: string, name: string, newName: string, keys: WriteKeys): { category: LedgerCategory } {
+    return this.write(owner, keys, () => {
+      const current = this.requireOwnCategory(owner, name, keys);
+      if (newName === current.name) return { category: toCategory(current) };
+      this.requireFreeCategoryName(owner, newName, current.id);
+      this.database.prepare(`
+        UPDATE ledger_categories SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(newName, labelKey(newName), this.now(), current.id);
+      return { category: toCategory(this.findCategory(owner, newName)!) };
+    });
+  }
+
+  /** Deletes a category that no transaction is in. Returns its name as the owner wrote it. */
+  deleteCategory(owner: string, name: string, keys: WriteKeys): { deleted: string } {
+    return this.write(owner, keys, () => {
+      const current = this.requireOwnCategory(owner, name, keys);
+      const transactions = this.database
+        .prepare('SELECT COUNT(*) FROM ledger_transactions WHERE owner = ? AND category_id = ?')
+        .pluck().get(owner, current.id) as number;
+      if (transactions > 0) {
+        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', {
+          details: { uses: { transactions } },
+        });
+      }
+      this.database.prepare('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
+      return { deleted: current.name };
+    });
+  }
+
+  /** One page of the owner's categories, the built-in one first, then in the order they were added. */
+  categoryPage(owner: string, limit: number, after = 0): { categories: LedgerCategory[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as CategoryRow[];
+    const rows = found.slice(0, limit);
+    return { categories: rows.map(toCategory), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  private insertCategory(owner: string, name: string, builtIn: boolean, now: number): void {
+    this.database.prepare(`
+      INSERT INTO ledger_categories (owner, name, name_key, built_in, revision, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?)
+    `).run(owner, name, labelKey(name), builtIn ? 1 : 0, now, now);
+  }
+
+  private findCategory(owner: string, name: string): CategoryRow | undefined {
+    return this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND name_key = ?`)
+      .get(owner, labelKey(name)) as CategoryRow | undefined;
+  }
+
+  /** The category a rename or deletion is for; the built-in one is refused. */
+  private requireOwnCategory(owner: string, name: string, keys: WriteKeys): CategoryRow {
+    this.requireSettings(owner);
+    const row = this.findCategory(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such category.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    if (row.built_in === 1) {
+      throw new LedgerError('conflict', 'A built-in category cannot be renamed or deleted.', {
+        details: { category: toCategory(row) },
+      });
+    }
+    return row;
+  }
+
+  /** `except` is the category being renamed, which may change the case of its own name. */
+  private requireFreeCategoryName(owner: string, name: string, except?: number): void {
+    const taken = this.findCategory(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A category with this name already exists.', {
+        details: { category: toCategory(taken) },
+      });
+    }
+  }
+
   /** The stored answer of an idempotency key, `undefined` when there is none. */
   replayed<T>(owner: string, keys: WriteKeys): T | undefined {
     return this.replay<T>(owner, keys, this.now());
@@ -811,22 +901,33 @@ export class LedgerStore {
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
     // The tables of these names come with later tasks, so no name can match yet.
-    for (const field of ['categories', 'merchants', 'tags'] as const) {
-      const unknown = filter[field]?.find((name) => field !== 'categories' || name !== UNCATEGORISED);
-      if (unknown !== undefined) {
-        throw new LedgerError('not_found', `No such entry in filter.${field}.`, {
-          details: { field: `filter.${field}`, value: unknown },
-        });
-      }
+    for (const field of ['merchants', 'tags'] as const) {
+      const unknown = filter[field]?.[0];
+      if (unknown !== undefined) throw this.unknownName(field, unknown);
     }
     return {
       filter,
       sources,
+      categories: filter.categories ? this.resolveCategories(owner, filter.categories) : null,
       period: period ?? (filter.period
         ? presetPeriod(filter.period, settings.timezone, this.now())
         : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
       timezone: settings.timezone,
     };
+  }
+
+  private resolveCategories(owner: string, names: readonly string[]): CategoryChoice {
+    const named = names.filter((name) => labelKey(name) !== UNCATEGORISED);
+    const ids = named.map((name) => {
+      const row = this.findCategory(owner, name);
+      if (!row) throw this.unknownName('categories', name);
+      return row.id;
+    });
+    return { ids, uncategorised: named.length < names.length };
+  }
+
+  private unknownName(field: 'categories' | 'merchants' | 'tags', value: string): LedgerError {
+    return new LedgerError('not_found', `No such entry in filter.${field}.`, { details: { field: `filter.${field}`, value } });
   }
 
   /** Throws `not_found` for the first id that is not a transaction of the owner. */
@@ -850,12 +951,13 @@ export class LedgerStore {
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate, t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
-             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name,
+             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, g.name AS category,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
+      ${CATEGORY_JOIN}
       WHERE ${conditions.join(' AND ')}
       ORDER BY ${position}
       LIMIT @limit
@@ -917,7 +1019,7 @@ export class LedgerStore {
     conditions: string[];
     params: Record<string, unknown>;
   } {
-    const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
+    const { where, params } = filterConditions(resolved.filter, resolved.categories, resolved.period, resolved.timezone);
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
     return { conditions, params: { ...params, ...(ids ? { ids: JSON.stringify(ids) } : {}), owner } };

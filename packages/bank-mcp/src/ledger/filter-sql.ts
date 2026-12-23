@@ -24,6 +24,9 @@ export const ACCOUNT_JOIN = `
   LEFT JOIN ledger_accounts a ON a.source = t.source AND a.identifier = t.account_identifier
   LEFT JOIN ledger_accounts p ON p.id = a.parent`;
 
+/** Ties a transaction `t` to its category `g`; one without a category has none. */
+export const CATEGORY_JOIN = 'LEFT JOIN ledger_categories g ON g.id = t.category_id AND g.owner = t.owner';
+
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
@@ -33,6 +36,13 @@ export const POSSIBLE_DUPLICATES = `(
 
 /** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
 export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
+
+/** The categories a filter names, by their ids. */
+export interface CategoryChoice {
+  ids: readonly number[];
+  /** Also the transactions without a category. */
+  uncategorised: boolean;
+}
 
 export interface SqlConditions {
   /** Joined with AND; `true` when the filter is empty. */
@@ -46,7 +56,9 @@ export interface SqlConditions {
  * belongs to the day of its instant in the owner's timezone; one that states
  * only a day belongs to that day.
  */
-export function filterConditions(filter: TransactionFilter, period: Period, timezone: string): SqlConditions {
+export function filterConditions(
+  filter: TransactionFilter, categories: CategoryChoice | null, period: Period, timezone: string,
+): SqlConditions {
   const where: string[] = [];
   const params: SqlConditions['params'] = {};
 
@@ -73,8 +85,10 @@ export function filterConditions(filter: TransactionFilter, period: Period, time
     where.push('a.parent IS NOT NULL AND a.id IN (SELECT value FROM json_each(@cards))');
     params.cards = JSON.stringify(filter.cards);
   }
-  // Named categories were refused, so what is left is the value "uncategorised".
-  if (filter.categories) where.push('t.category_id IS NULL');
+  if (categories) {
+    where.push(`(t.category_id IN (SELECT value FROM json_each(@category_ids))${categories.uncategorised ? ' OR t.category_id IS NULL' : ''})`);
+    params.category_ids = JSON.stringify(categories.ids);
+  }
   if (filter.state === 'open') {
     where.push(OPEN);
   } else if (filter.state !== undefined) {

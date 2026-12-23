@@ -129,12 +129,12 @@ afterEach(async () => {
 });
 
 describe('registerBankTools', () => {
-  it('registers exactly the five bank tools', () => {
+  it('registers exactly the six bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
-        'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'list_transactions',
+        'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
       ].sort(),
     );
   });
@@ -340,10 +340,10 @@ describe('registerBankTools', () => {
 });
 
 describe('registerBankResources', () => {
-  it('registers the shared overview plus five tool guides by default', () => {
+  it('registers the shared overview plus six tool guides by default', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(server.resources.size).toBe(6);
+    expect(server.resources.size).toBe(7);
     expect([...server.resources.keys()]).toContain('line://guide');
   });
 
@@ -351,14 +351,14 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = [...server.resources.keys()];
-    expect(uris).toHaveLength(5);
+    expect(uris).toHaveLength(6);
     expect(uris).not.toContain('line://guide');
   });
 
   it('reads the ledger guides without a missing-file placeholder', async () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    for (const uri of ['ledger_status', 'manage_accounts', 'list_transactions'].map((name) => `line://guide/tools/${name}`)) {
+    for (const uri of ['ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions'].map((name) => `line://guide/tools/${name}`)) {
       const reader = server.readers.get(uri);
       expect(reader, uri).toBeDefined();
       const read = await reader!(new URL(uri));

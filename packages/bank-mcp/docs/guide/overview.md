@@ -10,11 +10,13 @@ These tools keep an expense ledger of the bank notification messages in LINE cha
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
+| Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
 | Write templates for a chat | `sample_messages` → `manage_templates` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `list_transactions` |
 
 ## Key Facts
 
-- **The ledger is per account:** `ledger_status`, `manage_accounts` and `list_transactions` work on one owner's settings and sources; another account on the same server never sees them. The base currency is set once with the first source.
+- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories` and `list_transactions` work on one owner's settings, sources and categories; another account on the same server never sees them. The base currency is set once with the first source.
+- **Categories have no id:** use their names, in any case. Every owner has the built-in `internal transfer`, and `uncategorised` is reserved for transactions without a category.
 - **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save and confirm a chat's templates before the first call; after a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Templates persist per chat:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
 - **Templates are shared, not per-account:** on one data root every account sees the same saved templates — the intentional trusted-tenant model.
@@ -29,4 +31,5 @@ Read these resources for workflow context on each tool:
 - `line://guide/tools/manage_templates`
 - `line://guide/tools/ledger_status`
 - `line://guide/tools/manage_accounts`
+- `line://guide/tools/manage_categories`
 - `line://guide/tools/list_transactions`

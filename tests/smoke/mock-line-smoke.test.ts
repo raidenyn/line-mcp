@@ -263,6 +263,13 @@ describe.sequential('mock-backed LINE smoke', () => {
         expectedRouteCounts: LEDGER_ROUTE_COUNTS,
       });
       const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      // Categories of a release before the ledger, which the first start copies into bank/bank.db.
+      const legacyRows = [{ id: 3, name: 'Food', pattern: 'Cafe' }, { id: 7, name: 'Rent', pattern: 'Landlord' }];
+      fs.mkdirSync(path.join(dataRoot, 'cache'), { recursive: true });
+      const legacy = new Database(path.join(dataRoot, 'cache', 'messages.db'));
+      legacy.exec('CREATE TABLE categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, pattern TEXT NOT NULL)');
+      for (const row of legacyRows) legacy.prepare('INSERT INTO categories VALUES (@id, @name, @pattern)').run(row);
+      legacy.close();
       app = await startApplication({
         target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: OFFLINE_RATES,
       });
@@ -328,6 +335,24 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(secondPage).toMatchObject({
         transactions: [{ amount: '7', currency: 'JPY', base_amount: '1.51', rate: '0.215', converted: true }], next_cursor: null,
       });
+
+      // The new manage_categories: its own arguments, none of the legacy rows.
+      const tool = (await client.listTools()).tools.find(({ name }) => name === 'manage_categories');
+      expect(Object.keys(tool?.inputSchema.properties ?? {}).sort())
+        .toEqual(['action', 'cursor', 'expected_revision', 'idempotency_key', 'limit', 'name', 'new_name']);
+      const categories = async (args: Record<string, unknown>): Promise<unknown> =>
+        (await client.callTool({ name: 'manage_categories', arguments: args })).structuredContent;
+      expect(await categories({ action: 'list_categories' })).toMatchObject({
+        categories: [{ name: 'internal transfer', built_in: true }], next_cursor: null,
+      });
+      expect(await categories({ action: 'add_category', name: 'Food' })).toMatchObject({ category: { name: 'Food', built_in: false } });
+      expect(await categories({ action: 'delete_category', name: 'Food' })).toEqual({ deleted: 'Food' });
+      const db = new Database(bankDb, { readonly: true });
+      try {
+        expect(db.prepare('SELECT * FROM categories ORDER BY id').all()).toEqual(legacyRows);
+      } finally {
+        db.close();
+      }
 
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);
