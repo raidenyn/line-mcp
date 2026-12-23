@@ -16,7 +16,7 @@
 
 - [x] 3.1 Update the guides of `manage_accounts`, `ledger_status` and `list_transactions`, both overview guides, `README.md` and `docs/ARCHITECTURE.md`. (evidence: lint, composition and release tests, doc greps at d435509)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && for f in README.md docs/ARCHITECTURE.md packages/server/docs/guide/overview.md packages/bank-mcp/docs/guide/overview.md packages/bank-mcp/docs/guide/tools/manage_accounts.md packages/bank-mcp/docs/guide/tools/ledger_status.md packages/bank-mcp/docs/guide/tools/list_transactions.md; do grep -q request_range "$f" || exit 1; done && grep -q ledger_found_messages docs/ARCHITECTURE.md`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout and record the result and the change size in `handoff.md`.
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout and record the result and the change size in `handoff.md`. (evidence: ./verify task-end passed at 9a40d96)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
