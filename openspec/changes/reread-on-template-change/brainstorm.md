@@ -118,6 +118,9 @@ Source: criteria
 - `upsert` and `apply_preset` do not reactivate a deactivated template.
 - A template file with an unknown timezone makes the refresh skip that source, like a file that is not valid JSON.
 - The write path of the ledger reuses its prepared statements, because a template change writes every message of a source.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: deferred low: `ledger_status.md` says only a changed message can change the facts of an open transaction, not a template change.
+- Apply, whole-branch review: deferred low: `get_transactions` still warns about an unreadable validity date of a deactivated template.
 
 ## Open Questions
 
