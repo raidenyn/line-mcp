@@ -101,6 +101,9 @@ Batched review: 2 rounds, clean
 - The compare measurement is a script in `plan.md`, not a file of the repository.
 - The rollback is proved with the loader and the schemas of v0.2.0, not by running that release.
 - The main spec gains one requirement for the two databases after a rollback.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: 1 round, 0 critical, 0 high, 2 low. Deferred: `contracts.test.ts` does not compare the lists of `manage_templates` with its action table, nor require a table for every tool with an `action` argument; the RFC's FX coverage sentence names no date or source (rates to THB for 2026-12-01, PR #181).
+- The composed server's guide overview keeps the words "bank transaction", which `composition.test.ts` asserts; the planned wording dropped them.
 
 ## Open Questions
 
