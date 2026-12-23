@@ -3,12 +3,13 @@
 ## Change
 
 - Change id: `tag-transactions`
-- Change folder: `openspec/changes/tag-transactions/`
+- Change folder: `openspec/changes/archive/2026-12-23-tag-transactions/` (archived)
+- Pull request: https://github.com/raidenyn/line-mcp/pull/206
 - Issue: https://github.com/raidenyn/line-mcp/issues/193
 
 ## State
 
-- Current task: none — tasks done; whole-branch review, verify and the pull request follow
+- Current task: none — tasks, whole-branch review, verify, archive and head review are done
 - Head commit: see the branch (base `a7d3cc7`)
 - Tasks: `5` of `5` complete
 
@@ -33,7 +34,7 @@
 
 ## Remaining
 
-- Head review, ready and merge of the pull request
+- Ready and merge of the pull request
 
 ## Risks
 

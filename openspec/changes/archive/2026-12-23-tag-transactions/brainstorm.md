@@ -103,6 +103,7 @@ Source: criteria
 - Whole-branch review: clean in round 2; the one low finding of round 1 (the more-than-one-page test matched exactly 200 rows) is fixed.
 - The internal method `LedgerStore.classify` takes one request object instead of the list of answers; seven calls in existing tests change their form, not what they assert.
 - The code and tests were prototyped during planning, outside the worktree. The plan holds the tested diffs, which makes it longer than the plan skill advises, as in #190 to #192.
+- Head review low, not fixed: a call with hundreds of filter entries blocks the server (400 entries over 20,000 transactions took 48 s); limiting entries or matches would need a spec change.
 
 ## Open Questions
 
