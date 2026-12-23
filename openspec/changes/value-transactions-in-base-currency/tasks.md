@@ -16,7 +16,7 @@
 
 ## 3. Docs and gate
 
-- [ ] 3.1 Update the guides of `list_transactions` and `manage_templates`, the tool descriptions, `README.md` and `docs/ARCHITECTURE.md` for base amounts, rates, the two flags, the unvalued remainder, and what the captures `amount`, `currency` and `balance` do in the ledger.
+- [x] 3.1 Update the guides of `list_transactions` and `manage_templates`, the tool descriptions, `README.md` and `docs/ARCHITECTURE.md` for base amounts, rates, the two flags, the unvalued remainder, and what the captures `amount`, `currency` and `balance` do in the ledger. (evidence: lint, build, composition and release tests, doc greps at 4598a5d)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'valuation.ts' docs/ARCHITECTURE.md && grep -q 'ledger_fx_rates' docs/ARCHITECTURE.md && grep -q 'balance_mismatch' packages/bank-mcp/docs/guide/tools/list_transactions.md && grep -q 'base amount' packages/bank-mcp/docs/guide/tools/manage_templates.md && grep -q 'unvalued gives' packages/bank-mcp/src/tools/list-transactions.ts && grep -q 'unvalued' README.md`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record in `handoff.md` its result, the change size, the changed existing assertions and the provider coverage table of `brainstorm.md` for the pull request (acceptance criteria 4 and 5).
   Verify: `./verify task-end`
