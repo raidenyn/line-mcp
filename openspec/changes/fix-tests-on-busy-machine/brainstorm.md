@@ -58,12 +58,15 @@ Source: criteria
 
 Re-check: holds
 Batched review: 1 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
 - Review mode `batch` (criteria).
 - Re-check: holds
 - Batched review: 1 rounds, clean
+- Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The fix changes the product too: the regex executor has two faults that report a timeout for a match that was fast enough.
 - Eight other test files use the default limit of 100 ms. They gain from the product fix and are otherwise left alone, because the issue names three files.
