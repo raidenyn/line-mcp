@@ -29,7 +29,7 @@
 - `register-tools.test.ts`: saves confirm their writes; the deactivate, "still deactivated" and timezone checks read `structuredContent` instead of answer texts.
 - `trusted-tenant.test.ts`, `ledger-isolation.test.ts`: writes are confirmed; the template list is read from `structuredContent`.
 - `tests/support/smoke-helpers.ts`: `status: saved` instead of the old answer texts; templates and presets from `structuredContent`.
-- `tests/smoke/mock-line-smoke.test.ts`: `recent` 11 → 13, 4 → 5 and 2 → 3, because the first call of a write refreshes a registered chat.
+- `tests/smoke/mock-line-smoke.test.ts`: `recent` 7 → 9 (11 → 13 before `origin/main` was merged), 4 → 5 and 2 → 3, because the first call of a write refreshes a registered chat.
 
 - `legacy-categories.test.ts` (from #184): its template write is confirmed.
 

@@ -484,10 +484,9 @@ describe('manage_templates: errors, presets and lists', () => {
   });
 
   it('refuses a template that times out on recorded messages', async () => {
-    await teardown();
-    await setup({ timeoutMs: 10 });
-    hold(ALICE, ...Array.from({ length: 6 }, () => `${'a'.repeat(40)}!`));
-    const bad = { ...PAY, name: 'bad', pattern: '(?<original_amount>(a|aa)+)(?<original_currency>x)$' };
+    hold(ALICE, ...pays(6));
+    const bad = { ...PAY, name: 'bad', pattern: `bad ${PAY.pattern}` };
+    hung.add(bad.pattern);
     const first = await body(upsert(bad));
     expect(first.blocked_by).toEqual(['failing_template']);
     expect(first.effect.failing_templates).toEqual(['bad']);
