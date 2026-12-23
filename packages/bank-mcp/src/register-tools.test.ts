@@ -244,6 +244,58 @@ describe('registerBankTools', () => {
     );
   });
 
+  describe('manage_templates: deactivation and timezone', () => {
+    let deps: BankToolDeps<Principal>;
+    let manage: (args: Record<string, unknown>) => ReturnType<ToolHandler>;
+    let get: ToolHandler;
+    beforeEach(() => {
+      const server = new FakeServer();
+      deps = makeDeps();
+      registerBankTools(server as unknown as McpServer, makeContext(), deps);
+      get = server.tools.get('get_transactions')!;
+      manage = (args) => server.tools.get('manage_templates')!({ chatMid: 'chatX', ...args });
+    });
+
+    it('deactivates and reactivates a template, and a save does neither', async () => {
+      await manage({ action: 'upsert', template: SHARED_TEMPLATE });
+      expect((await manage({ action: 'deactivate', name: 't1' })).content[0].text).toBe(`Template 't1' deactivated for chat chatX.`);
+      const listed = await manage({ action: 'list' });
+      expect(JSON.parse(listed.content[0].text)).toEqual([{ ...SHARED_TEMPLATE, active: false }]);
+
+      const saved = await manage({ action: 'upsert', template: SHARED_TEMPLATE });
+      expect(saved.content[0].text).toContain(`Still deactivated: 't1'`);
+      writeFileSync(join(presetsDir, 'bank.json'), JSON.stringify({ templates: [SHARED_TEMPLATE, { ...SHARED_TEMPLATE, name: 't2' }] }));
+      const applied = await manage({ action: 'apply_preset', preset_name: 'bank' });
+      expect(applied.content[0].text).toContain(`Still deactivated: 't1'. `);
+
+      expect((await manage({ action: 'reactivate', name: 't1' })).isError).toBeFalsy();
+      expect(deps.templates.list('chatX').map((t) => t.active)).toEqual([undefined, undefined]);
+    });
+
+    it('leaves a deactivated template out of get_transactions', async () => {
+      const pattern = 'SPENT (?<original_currency>\\w+) (?<original_amount>[\\d.]+)';
+      await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, pattern } });
+      const read = async (): Promise<string> => (await get({ chatMid: 'chatX' })).content[0].text;
+      expect(await read()).toContain('original_amount');
+      await manage({ action: 'deactivate', name: 't1' });
+      expect(await read()).not.toContain('original_amount');
+    });
+
+    it.each(['deactivate', 'reactivate'])('refuses %s without a name or with an unknown one', async (action) => {
+      expect(await manage({ action })).toMatchObject({ isError: true });
+      expect(await manage({ action, name: 'nope' })).toMatchObject({ isError: true });
+    });
+
+    it('stores the canonical timezone and refuses one that is not an IANA name', async () => {
+      await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, timezone: 'asia/tokyo' } });
+      expect(deps.templates.list('chatX')).toEqual([{ ...SHARED_TEMPLATE, timezone: 'Asia/Tokyo' }]);
+      const refused = await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, timezone: '+09:00' } });
+      expect(refused).toMatchObject({ isError: true });
+      expect(refused.content[0].text).toContain('template.timezone must be an IANA timezone name');
+      expect(deps.templates.list('chatX')).toEqual([{ ...SHARED_TEMPLATE, timezone: 'Asia/Tokyo' }]);
+    });
+  });
+
   describe('persistence validation', () => {
     it('rejects an invalid template before persistence', async () => {
       const server = new FakeServer();

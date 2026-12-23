@@ -80,6 +80,13 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     );
   });
 
+  it('tells the agent to add a template for a new message format', async () => {
+    const { tools } = await client.listTools();
+    const description = tools.find((tool) => tool.name === 'manage_templates')?.description;
+    expect(description).toContain('add a new template with valid_from');
+    expect(description).toContain('edit a template only to repair a mistake');
+  });
+
   it('lists exactly fourteen resources: one composed overview + thirteen tool guides, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
