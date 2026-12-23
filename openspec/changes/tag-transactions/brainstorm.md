@@ -100,6 +100,7 @@ Source: criteria
 - `uncategorised` is reserved as a tag name too.
 - An empty filter in an entry of `tags` matches every transaction.
 - A tag change raises the classification revision and is not in the change log, so `changed_since` does not find it.
+- Whole-branch review: clean in round 2; the one low finding of round 1 (the more-than-one-page test matched exactly 200 rows) is fixed.
 - The internal method `LedgerStore.classify` takes one request object instead of the list of answers; seven calls in existing tests change their form, not what they assert.
 - The code and tests were prototyped during planning, outside the worktree. The plan holds the tested diffs, which makes it longer than the plan skill advises, as in #190 to #192.
 
