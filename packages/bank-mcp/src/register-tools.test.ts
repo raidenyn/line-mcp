@@ -129,12 +129,13 @@ afterEach(async () => {
 });
 
 describe('registerBankTools', () => {
-  it('registers exactly the six bank tools', () => {
+  it('registers exactly the seven bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
         'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+        'classify_transactions',
       ].sort(),
     );
   });
@@ -340,10 +341,10 @@ describe('registerBankTools', () => {
 });
 
 describe('registerBankResources', () => {
-  it('registers the shared overview plus six tool guides by default', () => {
+  it('registers the shared overview plus seven tool guides by default', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(server.resources.size).toBe(7);
+    expect(server.resources.size).toBe(8);
     expect([...server.resources.keys()]).toContain('line://guide');
   });
 
@@ -351,7 +352,7 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = [...server.resources.keys()];
-    expect(uris).toHaveLength(6);
+    expect(uris).toHaveLength(7);
     expect(uris).not.toContain('line://guide');
   });
 

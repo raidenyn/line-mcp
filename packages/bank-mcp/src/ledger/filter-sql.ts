@@ -13,7 +13,9 @@ const FOUND = `EXISTS (
   JOIN ledger_found_messages f ON f.source = m.source AND f.message_id = m.message_id
   WHERE m.transaction_id = t.id AND t.seq > f.after_seq)`;
 export const NEEDS_REVIEW = `(${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL)`;
-export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
+/** False for each mark and for the built-in category, internal transfer, whatever the state. */
+export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
+  SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
 
 /**
  * Ties a transaction `t` to the record `a` of its source that holds its account

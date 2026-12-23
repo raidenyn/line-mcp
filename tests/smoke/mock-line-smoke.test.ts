@@ -97,7 +97,7 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
 const LEDGER_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 5,
+  recent: 7,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -347,6 +347,15 @@ describe.sequential('mock-backed LINE smoke', () => {
       });
       expect(await categories({ action: 'add_category', name: 'Food' })).toMatchObject({ category: { name: 'Food', built_in: false } });
       expect(await categories({ action: 'delete_category', name: 'Food' })).toEqual({ deleted: 'Food' });
+
+      const answered = await client.callTool({
+        name: 'classify_transactions',
+        arguments: { answers: [{ transaction_id: stored[0].id, category: 'internal transfer' }, { transaction_id: stored[1].id, refunded: true }] },
+      });
+      expect(answered.structuredContent).toEqual({ checked: 2, changed: 0, open: 1, classification_revision: 2 });
+      expect((await list({ filter: { counts_in_totals: false } })).transactions)
+        .toMatchObject(stored.slice(0, 2).map(({ id }) => ({ id, state: 'checked', needs_review: false })));
+      expect(await counts()).toEqual({ open: 1, needs_review: 1 });
       const db = new Database(bankDb, { readonly: true });
       try {
         expect(db.prepare('SELECT * FROM categories ORDER BY id').all()).toEqual(legacyRows);

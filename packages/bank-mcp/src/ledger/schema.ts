@@ -243,6 +243,31 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       FROM ledger_owners ORDER BY owner;
     `,
   },
+  {
+    // Step 9: the owner's answers. The revision of an owner rises with each
+    // call that changed a classification. The trace has one entry each time one
+    // is set or changed, with what resulted; it keeps the names of that moment,
+    // since a category can be renamed or deleted. Nothing is decided by it.
+    step: 9,
+    sql: `
+      ALTER TABLE ledger_owners ADD COLUMN classification_revision INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE ledger_classification_trace (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        set_by TEXT NOT NULL CHECK (set_by IN ('auto', 'owner')),
+        at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('auto', 'suggested', 'unidentified', 'checked')),
+        merchant TEXT NULL,
+        category TEXT NULL,
+        reversal INTEGER NOT NULL CHECK (reversal IN (0, 1)),
+        refunded INTEGER NOT NULL CHECK (refunded IN (0, 1)),
+        duplicate_of TEXT NULL
+      );
+      CREATE INDEX ledger_classification_trace_transaction ON ledger_classification_trace (transaction_id);
+    `,
+  },
 ];
 
 /**

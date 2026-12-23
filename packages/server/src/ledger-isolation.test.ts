@@ -212,18 +212,12 @@ describe('composed server — ledger owner isolation', () => {
     const [first, second] = (await list(aliceClient)).transactions.map(({ id }) => id);
     const [bobs] = (await list(bobClient)).transactions.map(({ id }) => id);
 
-    // No tool gives a transaction a category yet, so the test writes it.
-    const db = new Database(path.join(fixture.dataRoot, 'bank', 'bank.db'));
-    try {
-      const put = db.prepare(`
-        UPDATE ledger_transactions SET category_id =
-          (SELECT id FROM ledger_categories c WHERE c.owner = ledger_transactions.owner AND c.name = ?)
-        WHERE id = ?`);
-      put.run('Groceries', first);
-      put.run('groceries', bobs);
-    } finally {
-      db.close();
-    }
+    const answer = async (client: Client, id: string): Promise<unknown> => (await client.callTool({
+      name: 'classify_transactions', arguments: { answers: [{ transaction_id: id, category: 'Groceries' }] },
+    })).structuredContent;
+    expect(await answer(bobClient, first)).toMatchObject({ error: { code: 'not_found', details: { transaction_id: first } } });
+    expect(await answer(aliceClient, first)).toMatchObject({ checked: 1, classification_revision: 2 });
+    expect(await answer(bobClient, bobs)).toMatchObject({ checked: 1, classification_revision: 2 });
 
     const rows = async (client: Client, categories: string[]): Promise<unknown[]> =>
       (await list(client, categories)).transactions.map(({ id, category }) => [id, category]);

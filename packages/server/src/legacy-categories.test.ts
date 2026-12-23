@@ -131,6 +131,7 @@ describe('composed server — legacy categories table', () => {
     await ok('manage_categories', { action: 'rename_category', name: 'Food', new_name: 'Rent' });
     expect(await categories()).toEqual(['internal transfer', 'Rent']);
     await ok('manage_categories', { action: 'delete_category', name: 'Rent' });
+    await ok('classify_transactions', { answers: [{ transaction_id: listed.transactions[0].id, category: 'internal transfer' }] });
 
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());

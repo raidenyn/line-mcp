@@ -62,7 +62,7 @@ export const FILTER_SCHEMA = {
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
-    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending.' },
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers and refunded ones.' },
   },
 };
 

@@ -4,7 +4,7 @@
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
-**Next steps:** Follow `next_cursor` for more rows. When the answer has `incomplete`, tell the owner that the list may not be full.
+**Next steps:** Follow `next_cursor` for more rows. Store what the owner says about a row with `classify_transactions`. When the answer has `incomplete`, tell the owner that the list may not be full.
 
 ## Arguments
 
@@ -36,7 +36,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
-| `counts_in_totals` | `false`: rows left out of income and spending. |
+| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones, reversals and marked duplicates. |
 | `merchants`, `tags` | Declared, but none can exist yet: any name is answered with `not_found`. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
@@ -69,11 +69,13 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "card": { "id": "a7f0de0e-52f7-4b53-93c5-5e0a3f1b2c22", "name": "Visa" },
       "state": "unidentified",
       "category": null,
+      "refunded": false,
       "needs_review": true,
       "counts_in_totals": true,
       "possible_duplicates": []
     }
   ],
+  "classification_revision": 4,
   "next_cursor": null,
   "sources": [{ "provider": "line", "source_id": "C0123456789abcdef", "last_caught_up_at": 1780643160000 }]
 }
@@ -90,6 +92,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
 - `category` is the name of the transaction's category, `null` without one. A category renamed with `manage_categories` shows its new name on every row.
+- `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row and one in `internal transfer` have `counts_in_totals: false`.
+- `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
 ## When LINE cannot be read
 

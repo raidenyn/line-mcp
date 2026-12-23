@@ -83,7 +83,7 @@ function pay(chat: string, text: string): void {
   held.push({ id: `${chat}-${held.length}`, createdAtMs: NOW - 1_000_000 + held.length, text: `PAY ${text}`, imported: false });
 }
 
-/** No tool sets states and marks yet, so the test writes them. */
+/** Writes a state or a mark past the tools. */
 function mark(shop: string, column: string, value: unknown): void {
   (store as unknown as { db: Database }).db
     .prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE merchant_code = ?`).run(value, shop);
@@ -366,6 +366,14 @@ describe('list_transactions filters', () => {
     expect(await shops({ counts_in_totals: false, currency: 'THB', sources: [CARD] })).toEqual(['lunch']);
   });
 
+  it('does not count an internal transfer in the totals, also in the remainder without a base amount', async () => {
+    for (const shop of ['lunch', 'book']) mark(shop, 'category_id', categoryId('internal transfer'));
+    // The rent is refunded already.
+    expect(await shops({ counts_in_totals: false })).toEqual(['lunch', 'book', 'rent']);
+    expect((await list({ filter: { counts_in_totals: false } })).unvalued.totals).toMatchObject([{ currency: 'USD', count: 1 }]);
+    expect((await list({ filter: { counts_in_totals: true } })).unvalued.totals).not.toContainEqual(expect.objectContaining({ currency: 'USD' }));
+  });
+
   it.each(['accounts', 'cards', 'categories', 'merchants', 'tags'])('answers a name in %s with not_found, without a fetch', async (field) => {
     fetches = 0;
     const error = await refused({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
@@ -499,9 +507,10 @@ describe('list_transactions answer', () => {
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null,
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null, refunded: false,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
+      classification_revision: 1,
       next_cursor: null,
       sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
     });
