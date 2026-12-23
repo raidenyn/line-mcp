@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: `2.2` (strict dates, from the apply review and verify)
-- Head commit: `47472f3` on `feat/143-answer-sample-messages-in-the-tool-envel`
-- Tasks: 4 of 5 complete
+- Current task: `none — change complete`; verify and finalize follow
+- Head commit: `51917cb` on `feat/143-answer-sample-messages-in-the-tool-envel`
+- Tasks: 5 of 5 complete
 
 ## Verified
 
@@ -19,8 +19,8 @@
 
 ## Remaining
 
-- Task 2.2 (date rule, guide correction, rejecting-reader test), then receipt 2, verify, archive, pull request, head review, merge
+- Verify, archive, pull request, head review, merge
 
 ## Risks
 
-- The deferred low findings listed in `brainstorm.md`; otherwise `design.md`
+- None beyond `design.md`
