@@ -32,12 +32,17 @@ and `gh pr merge --disable-auto` MUST stay allowed.
 
 ### Requirement: A conductor run hands off its phase
 A turn end SHALL be held, once per phase, in a checkout whose conductor run mark has an open phase, unless another
-session owns the run. In such a run, a Claude Code subagent call MUST be denied unless it runs in the foreground. A
+session owns the run. In such a run, a subagent call of the main Claude Code agent that is not isolated
+in a worktree or remotely MUST be denied unless it sets `run_in_background: false`. A
 checkout without a run mark MUST NOT be affected.
 
 #### Scenario: Open phase
 - **WHEN** the session that owns the run mark ends its turn while the phase has no hand-off
 - **THEN** the turn is held once with the text of the `conductor-run` rule
+
+#### Scenario: Background subagent
+- **WHEN** the main agent of a conductor run on Claude Code starts a subagent in the background
+- **THEN** the call is denied and the text says to make it in the foreground
 
 #### Scenario: Ordinary session
 - **WHEN** a session ends its turn in a checkout without a run mark

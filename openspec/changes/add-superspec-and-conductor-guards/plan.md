@@ -58,14 +58,21 @@ with `parseRule`. `gh pr ready 5` and `gh pr merge 5 --auto` match a gate and no
 
 **Files:** modify `docs/ARCHITECTURE.md`: the "Agent hooks" bullet and the OpenSpec bullets.
 
-- [ ] **Step 1:** "six" becomes "eight" with both names. Add: the turn-end holds for an unfinished Superspec change and an open conductor phase, and the head review gate on ready and merge.
+- [ ] **Step 1:** "six" becomes "eight" with both names. Add: the turn-end holds for an unfinished Superspec change and an open conductor phase, the head review gate on ready and merge, the denial of a second writing subagent, and the denial of background subagents in a conductor run.
 - [ ] **Step 2:** In the OpenSpec bullets name the schema's source (`raidenyn/superspec` v6, stamp `.superspec-source.yaml`, updated with `superspec-setup`), `openspec/decision-policy.md` and `openspec/superspec-updates/`.
 - [ ] **Step 3:** run the task's `Verify:` command and commit `docs: describe the new guards and the Superspec source`.
 
 ## Task 3: Proof (tasks.md 2.2)
 
-**Files:** none; results go to `verify.md`.
+**Files:** create `handoff.md` in this folder from `openspec/templates/handoff.md`, with the results.
 
-- [ ] **Step 1:** in a copy of the checkout outside the repository append a line to one file of each new tool; each tool's `check` must exit 1 and name the file.
+- [ ] **Step 1:** run the loop of the task's `Verify:` line: in a copy of `.agents` outside the repository, `check` of each tampered tool fails and names the file.
 - [ ] **Step 2:** `head-review --pr 172` exits 0 with a notice: that pull request has no OpenSpec change. `head-review --pr 173` exits 1: it has a change and no review line.
-- [ ] **Step 3:** `node .agents/harness/hook-runtime/cli.mjs check` exits 0, and the turn ends of this session, whose checkout has no run mark, are not held by the conductor stop.
+- [ ] **Step 3:** the finalize stop's predicate, on a scratch folder that is a git repository with `openspec/changes/demo/apply.md` (`**Iteration**: 1`): `FINALIZE_CALL` below names `demo`; after adding `finalize.md` it names nothing. The hold itself needs a session that applied a change; it is shown live by this change after `apply.md` is written and recorded in `verify.md` or the pull request, not in this task.
+- [ ] **Step 4:** `node .agents/harness/hook-runtime/cli.mjs check` exits 0, and the turn ends of this session, whose checkout has no run mark, are not held by the conductor stop.
+
+`FINALIZE_CALL`, run from the repository root with the scratch folder in `$d`:
+
+```bash
+node --input-type=module -e 'const { finalizePending } = await import(process.cwd() + "/.agents/harness/superspec-guards/lib/finalize.mjs"); console.log(finalizePending([process.argv[1]], ["demo"]));' "$d"
+```
