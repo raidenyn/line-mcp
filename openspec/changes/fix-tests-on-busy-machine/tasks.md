@@ -10,7 +10,7 @@
 
 ## 3. Smoke harness
 
-- [ ] 3.1 The five cases of `process-harness.test.ts` with a 500 ms limit wait for the child's output first, and a child without output fails with `expected output missing`, proven by two new tests.
+- [x] 3.1 The five cases of `process-harness.test.ts` with a 500 ms limit wait for the child's output first, and a child without output fails with `expected output missing`, proven by two new tests. (evidence: process-harness.test.ts 14/14 and ./verify at 209516c)
   Verify: `pnpm exec vitest run tests/smoke/process-harness.test.ts`
 
 ## 4. Proof under load
