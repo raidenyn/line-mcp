@@ -14,6 +14,7 @@ import {
   ACCOUNT_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
 } from './filter-sql';
 import { minorDigits } from './money';
+import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
@@ -63,6 +64,8 @@ export interface WriteKeys {
   idempotencyKey?: string;
   requestHash?: string;
   expectedRevision?: number;
+  /** The tool the key belongs to; `manage_accounts` when omitted. */
+  tool?: string;
 }
 
 export interface AddSourceInput {
@@ -165,6 +168,13 @@ export interface TransactionChange {
   at: number;
   old_values: LoggedValues | null;
   new_values: LoggedValues | null;
+}
+
+/** One recorded message with what was read from it, for the check of a template write. */
+export interface CheckedRecord extends SourceMessage {
+  transaction: { id: string; seq: number; values: LoggedValues } | null;
+  /** The last read found no facts and was logged. */
+  unreadable: boolean;
 }
 
 export interface LedgerTransaction extends TransactionFacts {
@@ -681,8 +691,13 @@ export class LedgerStore {
     }
   }
 
+  /** The stored answer of an idempotency key, `undefined` when there is none. */
+  replayed<T>(owner: string, keys: WriteKeys): T | undefined {
+    return this.replay<T>(owner, keys, this.now());
+  }
+
   /** Runs one write in a transaction, or returns the stored answer of its idempotency key. */
-  private write<T>(owner: string, keys: WriteKeys, work: () => T): T {
+  write<T>(owner: string, keys: WriteKeys, work: () => T): T {
     return this.database.transaction((): T => {
       const now = this.now();
       const replayed = this.replay<T>(owner, keys, now);
@@ -700,6 +715,48 @@ export class LedgerStore {
       .get(owner, source.provider, source.source_id) as { id: number } | undefined;
     if (!row) throw new LedgerError('not_found', 'No such source.');
     return row.id;
+  }
+
+  /** The owner's source of a chat, `undefined` when the chat is none, without `setup_required`. */
+  findOwnSource(owner: string, sourceId: string): LedgerSource | undefined {
+    return this.findSource(owner, 'line', sourceId);
+  }
+
+  /** Every recorded message of a source with its transaction, oldest first. */
+  checkedRecords(owner: string, source: SourceRef): CheckedRecord[] {
+    const rows = this.database.prepare(`
+      SELECT m.message_id AS id, m.created_at_ms AS createdAtMs, m.text, m.imported, m.unreadable,
+             t.id AS transaction_id, t.seq, t.amount, t.currency, t.direction, t.date, t.occurred_at,
+             t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate
+      FROM ledger_messages m
+      LEFT JOIN ledger_transactions t ON t.id = m.transaction_id
+      WHERE m.source = ? ORDER BY m.created_at_ms, m.id
+    `).all(this.sourceNumber(owner, source)) as Array<LoggedValues & {
+      id: string; createdAtMs: number; text: string; imported: number; unreadable: number;
+      transaction_id: string | null; seq: number;
+    }>;
+    return rows.map(({ id, createdAtMs, text, imported, unreadable, transaction_id, seq, ...values }) => ({
+      id, createdAtMs, text,
+      imported: imported === 1,
+      unreadable: unreadable === 1,
+      transaction: transaction_id === null ? null : { id: transaction_id, seq, values },
+    }));
+  }
+
+  /**
+   * The values a successful re-read would store for a transaction, or `null`
+   * when it would change nothing: a checked one is never changed.
+   */
+  rereadValues(owner: string, before: LoggedValues, read: MessageRead, base: string): LoggedValues | null {
+    if (before.state === 'checked') return null;
+    const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
+    const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
+    return changed ? after : null;
+  }
+
+  /** What a new transaction of a read holds. Until merchants exist, it starts `unidentified`. */
+  newValues(owner: string, read: MessageRead, base: string): LoggedValues & Valuation {
+    return { ...read.facts, state: 'unidentified', ...this.value(owner, read, base) };
   }
 
   /** The template revision last applied to a source, `null` before the first. */
@@ -1100,9 +1157,8 @@ export class LedgerStore {
     this
       .prepared('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
       .run(read.account.balance, read.account.currency, id);
-    const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
-    const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
-    if (!changed) return;
+    const after = this.rereadValues(owner, before, read, base);
+    if (after === null) return;
     this.prepared(`
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
@@ -1128,14 +1184,11 @@ export class LedgerStore {
     `).run(owner, id, kind, now, text(before), text(after));
   }
 
-  /** Until merchants exist, every transaction starts `unidentified` without a category. */
   private insertTransaction(
     owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, now: number,
   ): string {
     const id = randomUUID();
-    const state = 'unidentified';
-    const value = this.value(owner, read, base);
-    const values: LoggedValues = { ...read.facts, state, ...value };
+    const values = this.newValues(owner, read, base);
     this.prepared(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
@@ -1149,7 +1202,7 @@ export class LedgerStore {
       ...values, id, owner, source: sourceNumber, now,
       balance: read.account.balance,
       balance_currency: read.account.currency,
-      balance_mismatch: this.crossCheck(sourceNumber, read, recordId, value, base) ? 1 : 0,
+      balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,
     });
     this.logChange(owner, id, 'new', now, null, values);
     return id;
@@ -1201,7 +1254,7 @@ export class LedgerStore {
     const row = this.database.prepare(
       `SELECT request_hash, response FROM ledger_idempotency
         WHERE owner = ? AND tool = ? AND key = ?`,
-    ).get(owner, MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey) as
+    ).get(owner, keys.tool ?? MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey) as
       | { request_hash: string; response: string }
       | undefined;
     if (!row) return undefined;
@@ -1219,7 +1272,7 @@ export class LedgerStore {
     this.database.prepare(
       `INSERT INTO ledger_idempotency (owner, tool, key, request_hash, response, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(owner, MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey, keys.requestHash, JSON.stringify(response), now);
+    ).run(owner, keys.tool ?? MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey, keys.requestHash, JSON.stringify(response), now);
   }
 
   private findSettings(owner: string): LedgerSettings | undefined {

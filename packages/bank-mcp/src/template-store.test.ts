@@ -28,6 +28,13 @@ import {
   listAliases,
   setTemplateActive,
   templateRevision,
+  TemplateStore,
+  withTemplate,
+  withTemplateActive,
+  withoutTemplate,
+  withAlias,
+  withoutAlias,
+  type TemplateSet,
   NamedTemplate,
 } from './template-store';
 
@@ -508,5 +515,63 @@ describe('templateRevision', () => {
     const reversed = Object.fromEntries(Object.entries(TMPL_A).reverse()) as NamedTemplate;
     expect(templateRevision({ templates: [reversed, TMPL_B], currency_aliases: { b: 'B', a: 'A' } })).toBe(templateRevision(set));
     expect(templateRevision({ ...set, templates: [TMPL_B, TMPL_A] })).not.toBe(templateRevision(set));
+  });
+});
+
+describe('changes of a template set', () => {
+  const A = { name: 'a', pattern: 'PAY (?<original_amount>\\d+)', type: 'purchase' as const };
+  const B = { name: 'b', pattern: 'GET (?<original_amount>\\d+)', type: 'income' as const };
+  const frozen = (): TemplateSet => Object.freeze({
+    templates: Object.freeze([Object.freeze({ ...A }), Object.freeze({ ...B })]) as TemplateSet['templates'],
+    currency_aliases: Object.freeze({ a: 'THB' }) as Record<string, string>,
+  });
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'template-sets-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  const viaFiles = (change: (store: TemplateStore) => void): TemplateSet => {
+    const store = new TemplateStore(dir);
+    store.save('c1', frozen());
+    change(store);
+    return store.load('c1');
+  };
+
+  it('returns a new set and leaves the given one alone', () => {
+    const set = frozen();
+    const edited = { ...A, pattern: 'PAY (?<original_amount>\\d+) THB' };
+    expect(withTemplate(set, edited)).toEqual(viaFiles((s) => s.upsert('c1', edited)));
+    expect(withTemplateActive(set, 'a', false)).toEqual(viaFiles((s) => s.setActive('c1', 'a', false)));
+    expect(withoutTemplate(set, 'a')).toEqual(viaFiles((s) => s.delete('c1', 'a')));
+    expect(withAlias(set, 'b', 'USD')).toEqual(viaFiles((s) => s.upsertAlias('c1', 'b', 'USD')));
+    expect(withoutAlias(set, 'a')).toEqual(viaFiles((s) => s.deleteAlias('c1', 'a')));
+    expect(set).toEqual(frozen());
+  });
+
+  it('returns null for an unknown template or alias', () => {
+    expect(withTemplateActive(frozen(), 'x', false)).toBeNull();
+    expect(withoutTemplate(frozen(), 'x')).toBeNull();
+    expect(withoutAlias(frozen(), 'x')).toBeNull();
+    expect(withoutAlias(frozen(), 'toString')).toBeNull();
+  });
+
+  it('gives a saved set the revision it is read back with', () => {
+    const legacy = { name: 'l', pattern: 'PAY (?<amount>[\\d.]+) (?<currency>[A-Z]+)', type: 'purchase' as const };
+    const deactivated = withTemplateActive(
+      withTemplate(frozen(), { ...legacy, valid_until: '2026-01-01T00:00:00Z' }), 'l', false,
+    )!;
+    for (const set of [withTemplate(frozen(), legacy), deactivated]) {
+      const store = new TemplateStore(dir);
+      store.save('c1', set);
+      const loaded = store.load('c1');
+      expect(templateRevision(loaded)).toBe(templateRevision(set));
+      expect(loaded.templates.find((t) => t.name === 'l')!.pattern)
+        .toBe('PAY (?<original_amount>[\\d.]+) (?<original_currency>[A-Z]+)');
+    }
+  });
+
+  it('saves a whole set at once', () => {
+    const set = withTemplateActive(withTemplate(frozen(), { ...A, valid_until: '2026-02-01T00:00:00Z' }), 'a', false)!;
+    const store = new TemplateStore(dir);
+    store.save('chat', set);
+    expect(store.load('chat')).toEqual(set);
   });
 });

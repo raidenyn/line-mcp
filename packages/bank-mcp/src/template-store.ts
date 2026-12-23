@@ -83,16 +83,8 @@ export function loadTemplates(
   const rawAliases: Record<string, string> = raw.currency_aliases ?? {};
   const rawTemplates = (raw.templates ?? []).map(fromStored);
   const migrated = rawTemplates.map((t) => {
-    let newPattern = t.pattern;
-    // Only rename old group names to new ones if the new name isn't already present,
-    // otherwise we'd create duplicate named capture groups (invalid regex).
-    if (!/\(\?<original_amount>/.test(newPattern)) {
-      newPattern = newPattern.replace(/\(\?<amount>/g, '(?<original_amount>');
-    }
-    if (!/\(\?<original_currency>/.test(newPattern)) {
-      newPattern = newPattern.replace(/\(\?<currency>/g, '(?<original_currency>');
-    }
-    return newPattern === t.pattern ? t : { ...t, pattern: newPattern };
+    const pattern = currentPattern(t.pattern);
+    return pattern === t.pattern ? t : { ...t, pattern };
   });
   if (migrated.some((t, i) => t !== rawTemplates[i])) {
     writeTemplates(chatMid, migrated, rawAliases, storeDir);
@@ -101,6 +93,58 @@ export function loadTemplates(
     );
   }
   return { templates: migrated, currency_aliases: rawAliases };
+}
+
+/**
+ * A pattern as it is read back: the old group names `amount` and `currency` are
+ * renamed, unless the new name is already there, which would make the regex invalid.
+ */
+export function currentPattern(pattern: string): string {
+  let renamed = pattern;
+  if (!/\(\?<original_amount>/.test(renamed)) renamed = renamed.replace(/\(\?<amount>/g, '(?<original_amount>');
+  if (!/\(\?<original_currency>/.test(renamed)) renamed = renamed.replace(/\(\?<currency>/g, '(?<original_currency>');
+  return renamed;
+}
+
+/*
+ * Changes of a set. Each returns a new set in the form that `load` gives after
+ * `save`, so that its revision is the one the chat will have.
+ */
+
+/** Replaces the template of that name in place, keeping whether it is deactivated, else adds it. */
+export function withTemplate(set: TemplateSet, template: NamedTemplate): TemplateSet {
+  const idx = set.templates.findIndex((t) => t.name === template.name);
+  const current = { ...template, pattern: currentPattern(template.pattern) };
+  const templates = [...set.templates];
+  if (idx >= 0) templates[idx] = withActive(current, set.templates[idx].active !== false);
+  else templates.push(current);
+  return { templates, currency_aliases: { ...set.currency_aliases } };
+}
+
+/** `null` when the set has no template of that name. */
+export function withTemplateActive(set: TemplateSet, name: string, active: boolean): TemplateSet | null {
+  const idx = set.templates.findIndex((t) => t.name === name);
+  if (idx < 0) return null;
+  const templates = [...set.templates];
+  templates[idx] = withActive(templates[idx], active);
+  return { templates, currency_aliases: { ...set.currency_aliases } };
+}
+
+export function withoutTemplate(set: TemplateSet, name: string): TemplateSet | null {
+  const templates = set.templates.filter((t) => t.name !== name);
+  if (templates.length === set.templates.length) return null;
+  return { templates, currency_aliases: { ...set.currency_aliases } };
+}
+
+export function withAlias(set: TemplateSet, alias: string, canonical: string): TemplateSet {
+  return { templates: [...set.templates], currency_aliases: { ...set.currency_aliases, [alias]: canonical } };
+}
+
+export function withoutAlias(set: TemplateSet, alias: string): TemplateSet | null {
+  if (!Object.hasOwn(set.currency_aliases, alias)) return null;
+  const currency_aliases = { ...set.currency_aliases };
+  delete currency_aliases[alias];
+  return { templates: [...set.templates], currency_aliases };
 }
 
 function writeTemplates(
@@ -130,13 +174,17 @@ function writeTemplates(
   }
 }
 
+/** Loads a chat's set, applies a change and saves it. Returns false when the change found nothing. */
+function changeSet(chatMid: string, storeDir: string, change: (set: TemplateSet) => TemplateSet | null): boolean {
+  const set = change(loadTemplates(chatMid, storeDir));
+  if (set === null) return false;
+  writeTemplates(chatMid, set.templates, set.currency_aliases, storeDir);
+  return true;
+}
+
 /** Saves a template under its name. Only `setTemplateActive` changes whether a saved one is active. */
 export function upsertTemplate(chatMid: string, template: NamedTemplate, storeDir: string): void {
-  const { templates, currency_aliases } = loadTemplates(chatMid, storeDir);
-  const idx = templates.findIndex((t) => t.name === template.name);
-  if (idx >= 0) templates[idx] = withActive(template, templates[idx].active !== false);
-  else templates.push(template);
-  writeTemplates(chatMid, templates, currency_aliases, storeDir);
+  changeSet(chatMid, storeDir, (set) => withTemplate(set, template));
 }
 
 function withActive({ active: _active, ...template }: NamedTemplate, active: boolean): NamedTemplate {
@@ -145,21 +193,11 @@ function withActive({ active: _active, ...template }: NamedTemplate, active: boo
 
 /** Returns false when the chat has no template of that name. */
 export function setTemplateActive(chatMid: string, name: string, active: boolean, storeDir: string): boolean {
-  const { templates, currency_aliases } = loadTemplates(chatMid, storeDir);
-  const idx = templates.findIndex((t) => t.name === name);
-  if (idx < 0) return false;
-  templates[idx] = withActive(templates[idx], active);
-  writeTemplates(chatMid, templates, currency_aliases, storeDir);
-  return true;
+  return changeSet(chatMid, storeDir, (set) => withTemplateActive(set, name, active));
 }
 
 export function deleteTemplate(chatMid: string, name: string, storeDir: string): boolean {
-  const { templates, currency_aliases } = loadTemplates(chatMid, storeDir);
-  const idx = templates.findIndex((t) => t.name === name);
-  if (idx < 0) return false;
-  templates.splice(idx, 1);
-  writeTemplates(chatMid, templates, currency_aliases, storeDir);
-  return true;
+  return changeSet(chatMid, storeDir, (set) => withoutTemplate(set, name));
 }
 
 export function listTemplates(chatMid: string, storeDir: string): NamedTemplate[] {
@@ -172,9 +210,7 @@ export function upsertAlias(
   canonical: string,
   storeDir: string,
 ): void {
-  const { templates, currency_aliases } = loadTemplates(chatMid, storeDir);
-  currency_aliases[alias] = canonical;
-  writeTemplates(chatMid, templates, currency_aliases, storeDir);
+  changeSet(chatMid, storeDir, (set) => withAlias(set, alias, canonical));
 }
 
 export function deleteAlias(
@@ -182,11 +218,7 @@ export function deleteAlias(
   alias: string,
   storeDir: string,
 ): boolean {
-  const { templates, currency_aliases } = loadTemplates(chatMid, storeDir);
-  if (!(alias in currency_aliases)) return false;
-  delete currency_aliases[alias];
-  writeTemplates(chatMid, templates, currency_aliases, storeDir);
-  return true;
+  return changeSet(chatMid, storeDir, (set) => withoutAlias(set, alias));
 }
 
 export function listAliases(
@@ -226,6 +258,11 @@ export class TemplateStore {
 
   load(chatMid: string): TemplateSet {
     return loadTemplates(chatMid, this.storeDir);
+  }
+
+  /** Replaces the chat's templates and aliases in one atomic step. */
+  save(chatMid: string, { templates, currency_aliases }: TemplateSet): void {
+    writeTemplates(chatMid, templates, currency_aliases, this.storeDir);
   }
 
   upsert(chatMid: string, template: NamedTemplate): void {
