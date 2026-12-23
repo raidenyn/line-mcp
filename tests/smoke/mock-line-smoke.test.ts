@@ -53,11 +53,9 @@ const epochSeconds = Math.floor(Date.now() / 1000);
 //                      get_messages #1 contact-name resolution (1) +
 //                      get_messages #2 contact-name resolution (1) +
 //                      ledger_status catch-up name resolution (1).
-//   recent:10        — get_messages #1 (1) + get_messages #2 (1) +
-//                      bank sample_messages (1) + get_transactions x2 (2) +
-//                      get_transactions with `since` (1) +
-//                      summarize_transactions x2 (2) + the third cache-backed
-//                      get_messages repeat (1) + ledger_status (1) +
+//   recent:7         — get_messages #1 (1) + get_messages #2 (1) + the third
+//                      cache-backed get_messages repeat (1) + bank
+//                      sample_messages x2 (2) + ledger_status (1) +
 //                      list_transactions (1).
 //                      (get_messages warms the cache
 //                      for MOCK_GROUP_MID, so bank reads and the repeat hit
@@ -75,7 +73,7 @@ const SEEDED_COMPOSED_ROUTE_COUNTS = {
   allContactIds: 2,
   chats: 2,
   contacts: 5,
-  recent: 11,
+  recent: 7,
   previous: 2,
 } as const;
 
@@ -210,7 +208,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       const previousAfterHelper = (await mock.report()).routeCounts.previous ?? 0;
       expect(previousAfterHelper - previousBefore).toBe(1);
 
-      if (target === 'composed') await runComposedBankAssertions(connection.client, fixtures);
+      if (target === 'composed') await runComposedBankAssertions(connection.client);
 
       // A third get_messages call (another cache-backed repeat) must also NOT
       // trigger another getPreviousMessagesV2WithRequest call. The ledger's
