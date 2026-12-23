@@ -18,7 +18,7 @@
 
 - [x] 3.1 Update the guides of the two paged tools and of `manage_templates`, both overviews, `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, and the tool count in comments (`Dockerfile`, `docker-compose.yml`, `ci.yml`, `packages/server`).
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'filter-sql' docs/ARCHITECTURE.md && ! git grep -n -i -E '\btwelve\b|seven (bank|tool)' -- README.md AGENTS.md Dockerfile docker-compose.yml .github docs/ARCHITECTURE.md packages tests` (evidence: lint, composition, release tests and count grep at 4832e66)
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, then the Docker and packaging checks that a changed `Dockerfile` needs, and record both results and the change size in `handoff.md`.
-  Verify: `./verify task-end && pnpm run verify:all`
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, then the Docker and packaging checks that a changed `Dockerfile` needs, and record both results and the change size in `handoff.md`.
+  Verify: `./verify task-end && pnpm run verify:all` (evidence: ./verify task-end and pnpm run verify:all at 0f0b7cb)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

@@ -8,20 +8,22 @@
 
 ## State
 
-- Current step: apply — tasks 1.1 to 3.1 done, task 3.2 (gate) running.
+- Current step: apply — tasks 1.1 to 3.1 done, task 3.2 (gate) done. Next: apply review.
 - Branch: `feat/134-list-transactions-by-filter`
-- Tasks: 6 of 7 complete
+- Tasks: 7 of 7 complete
 
 ## Verified
 
 - `openspec validate list-transactions-by-filter --strict` — valid
 - The tests of `plan.md` were run in a throwaway copy at `32a4157`, task by task from 1.1 to 2.3: they failed before the task's code and passed after it. The LINE route counts were measured against the mock.
 - Batched planning review by claude-opus-5-6 at medium: 1 round, clean; its three low findings are fixed.
-- Not run yet: `./verify task-end`, `pnpm run verify:all` (Docker smoke and pack check). They are task 3.2.
+- `./verify task-end` at 0f0b7cb on a clean checkout — passed
+- `pnpm run verify:all` at 0f0b7cb — passed (unit, smoke, Docker smoke of both targets, packed line-client)
+- Change size at 0f0b7cb: 48 files changed, 1550 insertions(+), 120 deletions(-) without the planning files; 56 files changed, 3214 insertions(+), 120 deletions(-) with them
 
 ## Remaining
 
-- Tasks 1.1 to 3.2, then apply review, verify, archive, pull request, head review, merge.
+- Apply review, verify, archive, pull request, head review, merge.
 
 ## Risks
 
