@@ -87,13 +87,13 @@ Source: criteria
 - Downstream cost: holds — the change adds tests and text, and every material assumption was tested with a prototype.
 - Reversible: holds — no product code, data or requirement is changed or removed; a revert removes the tests.
 - No staged review required: holds — no Stop or Ask row of the policy names the planned work, and the owner answered the one question.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
