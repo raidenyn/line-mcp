@@ -4,6 +4,7 @@ import { matchTemplate } from '../transaction-parser';
 import { compareMessages, type RecordedMessage } from './compare';
 import { readFacts } from './facts';
 import type { FoundMessages, IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
+import { FAILURE_LIMIT, checkWrite, type TemplateEffect, type WriteSnapshot } from './template-check';
 import { askRates, type RateKey, type RateLookup } from './rates';
 import type { RangeResult, SourceError, SourcePort } from './source-port';
 import { normalizeTimezone } from './validation';
@@ -11,8 +12,8 @@ import { needsRate } from './valuation';
 
 /** Recorded failures tried again per source and refresh. */
 export const RETRY_LIMIT = 5;
-/** Failed reads in a row that end the reading of a source for this refresh. */
-export const FAILURE_LIMIT = 5;
+
+export { FAILURE_LIMIT };
 
 /** The longest time one tool call waits for LINE, over all its sources. */
 export const FETCH_WAIT_MS = 15_000;
@@ -141,6 +142,8 @@ export class LedgerRefresher {
   private readonly active = new Set<Promise<unknown>>();
   private readonly stopping = new AbortController();
   private readonly log: (line: string) => void;
+  /** The last effect of each owner, so that a confirmation and a page do not check again. */
+  private readonly effects = new Map<string, { token: string; effect: TemplateEffect }>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private timedRun: Promise<void> | undefined;
   private lastOrder = 0;
@@ -189,6 +192,22 @@ export class LedgerRefresher {
         request.waiting -= 1;
         if (taken) this.forgetRequest(id, request);
       }
+    })());
+  }
+
+  /**
+   * Checks a template write against the recorded messages. `retryFailed` works
+   * out a kept effect with failing templates again: a timeout can come from a busy machine.
+   */
+  templateEffect(owner: string, snapshot: WriteSnapshot, { retryFailed = false } = {}): Promise<TemplateEffect> {
+    const kept = this.effects.get(owner);
+    if (kept?.token === snapshot.token && !(retryFailed && kept.effect.failing.length > 0)) {
+      return Promise.resolve(kept.effect);
+    }
+    return this.track((async () => {
+      const effect = await checkWrite(this.options.store, this.options.regex, owner, snapshot);
+      this.effects.set(owner, { token: snapshot.token, effect });
+      return effect;
     })());
   }
 

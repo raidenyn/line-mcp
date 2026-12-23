@@ -4,7 +4,7 @@
 
 **Prerequisites:** `list_chats` to get the `chatMid`.
 
-**Next steps:** If the response includes a `preset_suggestions` field with entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert).
+**Next steps:** If the response includes a `preset_suggestions` field with entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 
 **Key parameters:**
 - `since` / `until` (ISO 8601 date strings) — critical for reaching older messages if a bank changed its format months ago. Without `since`, only the latest messages are returned.

@@ -1007,3 +1007,98 @@ describe('LedgerStore found messages', () => {
     store.close();
   });
 });
+
+describe('LedgerStore template check', () => {
+  const facts = {
+    amount: 100, currency: 'THB', direction: 'out' as const, date: '2026-01-05', occurred_at: null,
+    account_identifier: null, merchant_code: null,
+  };
+  const account = { amount: null, currency: null, balance: null };
+  const read = { facts, account };
+  function setup() {
+    const store = makeStore();
+    for (const owner of [ALICE, BOB]) {
+      store.addSource(owner, { provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: 'UTC' }, {});
+    }
+    const publish = (owner: string, id: string, at: number, result: IngestOutcome['result'], record: number | null = null) => {
+      const [source] = store.listSources(owner).sources;
+      store.publishRefresh(owner, [], [{
+        source, message: { id, createdAtMs: at, text: `PAY ${id}`, imported: false }, record, possibleDuplicates: [], result,
+      }]);
+    };
+    const [source] = store.listSources(ALICE).sources;
+    const rows = () => store.checkedRecords(ALICE, source);
+    return { store, source, publish, rows };
+  }
+
+  it('checkedRecords gives the messages of one owner with their transactions', () => {
+    const { store, publish, rows } = setup();
+    publish(ALICE, 'm2', 2, null);
+    publish(ALICE, 'm1', 1, read);
+    publish(BOB, 'b1', 1, read);
+    const records = rows();
+    expect(records.map((r) => r.id)).toEqual(['m1', 'm2']);
+    const [first] = records;
+    const change = store.listTransactions(ALICE, {
+      resolved: store.resolveFilter(ALICE, {}), order: 'ingest', limit: 10, text: false, changes: true,
+    } as never).rows[0].changes!;
+    expect(first.transaction).toMatchObject({ seq: 1, values: change[0].new_values });
+    expect(records[1].transaction).toBeNull();
+    expect(records[1].unreadable).toBe(false);
+    store.close();
+  });
+
+  it('rereadValues finds what a re-read would change', () => {
+    const { store, publish, rows } = setup();
+    publish(ALICE, 'm1', 1, read);
+    const before = rows()[0].transaction!.values;
+    expect(store.rereadValues(ALICE, before, { facts: { ...facts, amount: 200 }, account }, 'THB'))
+      .toMatchObject({ amount: 200, state: before.state });
+    expect(store.rereadValues(ALICE, before, read, 'THB')).toBeNull();
+    expect(store.rereadValues(ALICE, { ...before, state: 'checked' }, { facts: { ...facts, amount: 200 }, account }, 'THB'))
+      .toBeNull();
+    const usd = { facts: { ...facts, currency: 'USD' }, account };
+    store.publishRefresh(ALICE, [], [], [], [{ date: facts.date, currency: 'USD', rate: 33 }]);
+    publish(ALICE, 'm2', 2, usd);
+    expect(store.rereadValues(ALICE, rows()[1].transaction!.values, usd, 'THB')).toBeNull();
+    store.close();
+  });
+
+  it('a re-read leaves the balance of a checked transaction alone', () => {
+    const { store, publish, rows } = setup();
+    const balanced = (balance: string) => ({ facts, account: { amount: null, currency: 'THB', balance } });
+    publish(ALICE, 'm1', 1, balanced('10'));
+    const db = (store as unknown as { database: import('better-sqlite3').Database }).database;
+    db.prepare("UPDATE ledger_transactions SET state = 'checked'").run();
+    const record = (db.prepare('SELECT id FROM ledger_messages WHERE message_id = ?').pluck().get('m1')) as number;
+    publish(ALICE, 'm1', 1, balanced('20'), record);
+    expect(db.prepare('SELECT balance, balance_currency FROM ledger_transactions').get())
+      .toEqual({ balance: '10', balance_currency: 'THB' });
+    expect(rows()[0].transaction!.values.state).toBe('checked');
+    store.close();
+  });
+
+  it('keeps one key per tool', () => {
+    const { store, source } = setup();
+    store.updateSource(ALICE, 'line', 'c-1', { review_from: '2026-02-01' },
+      { idempotencyKey: 'k', requestHash: 'h' });
+    const keys = { idempotencyKey: 'k', requestHash: 'h', tool: 'manage_templates' };
+    const work = vi.fn(() => ({ n: 1 }));
+    expect(store.write(ALICE, keys, work)).toEqual({ n: 1 });
+    expect(store.write(ALICE, keys, work)).toEqual({ n: 1 });
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(store.replayed(ALICE, keys)).toEqual({ n: 1 });
+    expect(ledgerError(() => store.replayed(ALICE, { ...keys, requestHash: 'other' })).code).toBe('conflict');
+    expect(source.source_id).toBe('c-1');
+    store.close();
+  });
+
+  it('findOwnSource returns undefined without a ledger and for another owner’s chat', () => {
+    const { store } = setup();
+    expect(store.findOwnSource('u-none', 'c-1')).toBeUndefined();
+    store.addSource(BOB, { provider: 'line', source_id: 'c-2', base_currency: 'THB', owner_timezone: 'UTC' }, {});
+    expect(store.findOwnSource(ALICE, 'c-2')).toBeUndefined();
+    expect(store.findOwnSource(ALICE, 'c-1')!.source_id).toBe('c-1');
+    store.close();
+  });
+});

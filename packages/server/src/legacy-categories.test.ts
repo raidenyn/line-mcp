@@ -105,13 +105,15 @@ describe('composed server — legacy categories table', () => {
     await ok('manage_accounts', {
       action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'UTC',
     });
-    await ok('manage_templates', {
+    const write = {
       chatMid: CHAT, action: 'upsert',
       template: {
         name: 'spent', amount_sign: 'debit',
         pattern: 'SPENT (?<original_amount>[\\d.]+) (?<original_currency>THB) at (?<merchant>\\w+)',
       },
-    });
+    };
+    const { confirm_token } = JSON.parse(await ok('manage_templates', write));
+    await ok('manage_templates', { ...write, confirm_token });
     expect(await ok('sample_messages', { chatMid: CHAT })).toContain('Cafe');
     await ok('ledger_status', {});
     const listed = JSON.parse(await ok('list_transactions', { filter: { categories: ['uncategorised'] } }));
