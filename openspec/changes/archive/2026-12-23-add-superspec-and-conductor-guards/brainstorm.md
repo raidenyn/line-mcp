@@ -27,7 +27,7 @@ second approach: a repository copy of a shipped rule would drift from the releas
 
 - 2026-12-23, the owner on the reconcile table, which lists the guards and `head-review-ready` for pull requests that touch `openspec/changes/`: "I agree to the table and all losses, go ahead".
 - 2026-12-23, the owner chose "Yes, all of them" for the placement of the Superspec rules and "Yes, approval merges" for auto-merge.
-- Enabled: rules `conductor-run` and `head-review-ready`, stop `conductor-phase-open`. Not enabled: `superspec-finalize`, because the reminder file already covers its stop and its text.
+- Enabled: rules `conductor-run` and `head-review-ready`, stop `conductor-phase-open`. Not enabled: `superspec-finalize`, because the reminder file has the same stop; its text is more general, and the closing line of `tasks.md` carries the rest.
 
 ## Work decisions
 
@@ -57,7 +57,8 @@ Batched review: 3 rounds, clean
 - `tests/release/npm-sweep.test.ts` exempts the reminder rule: an unchanged template whose pattern must match legacy commands.
 - Apply, whole-branch review round 1: 2 high (that test; the spec ignored the reminder's one-time denial) and 2 low, all fixed. Round 2: 1 high (when the reminder denies) and 1 low, both fixed.
 - Apply, whole-branch review round 3: 1 low, open: `docs/ARCHITECTURE.md` leaves out that a compaction resets the reminder; fixed with the head review.
-- The shipped rule `superspec-finalize` stays off; the reminder file covers it.
+- The shipped rule `superspec-finalize` stays off; the reminder file has the same stop.
+- Head review: 1 round, 2 low, both fixed (this wording; a count in `retrospective.md`).
 
 ## Open Questions
 
