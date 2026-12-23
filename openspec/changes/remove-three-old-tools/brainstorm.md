@@ -114,6 +114,8 @@ Source: criteria
 - Files outside the task's list that named a removed tool or counted tools are updated too: the `line-mcp` guides, `AGENTS.md`, the Docker files, a CI comment, the live e2e suite and the skill `regex-from-messages`.
 - The guides now say to save every template before the chat becomes a ledger source, because the ledger does not read an old message again when a template is added.
 - A comment in `persistence-migration.ts` still names `CategoryStore`, because the task says not to touch the file.
+- The apply review found no code defect; its findings were in the setup texts and two sentences about failed templates, all fixed in three rounds.
+- Not changed, noted by the re-review as outside the fix: the `ledger_status` guide does not repeat the template order where it names `add_source`, and no text says that five failed reads in a row stop a source for that refresh (specified behaviour of the ledger).
 
 ## Open Questions
 

@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: none — all tasks done; next is the apply review
+- Current task: none — all tasks done; the apply review ended clean at round 3 of 5; next is verify
 - Head commit: see `git log -1` on `feat/142-remove-the-three-old-tools`
 - Tasks: 6 of 6 complete
 
@@ -21,7 +21,7 @@
 
 ## Remaining
 
-- The apply review, verify and finalize
+- Verify and finalize
 
 ## Risks
 
