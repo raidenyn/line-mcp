@@ -12,6 +12,11 @@ export const FAILURE_LIMIT = 5;
 
 /** The longest time one tool call waits for LINE, over all its sources. */
 export const FETCH_WAIT_MS = 15_000;
+/**
+ * How long a fetch holds back the next one of its owner. A token refresh, the
+ * first thing a fetch may do, is over or still shared by then.
+ */
+export const FETCH_STAGGER_MS = 5_000;
 /** The longest time one fetch may take, so a hung connection ends. */
 export const FETCH_LIMIT_MS = 10 * 60_000;
 const LATE_MESSAGE = 'LINE did not answer in time; ask again later';
@@ -81,8 +86,8 @@ interface RunningFetch {
  */
 export class LedgerRefresher {
   private readonly fetches = new Map<string, RunningFetch>();
-  /** The last fetch of each owner; the next one starts after it. */
-  private readonly queues = new Map<string, Promise<unknown>>();
+  /** Per owner, when the fetch after the last one may start. */
+  private readonly queues = new Map<string, Promise<void>>();
   /** The order number of the last news stored per source. */
   private readonly published = new Map<string, number>();
   /** Everything that may still use the stores. */
@@ -139,7 +144,11 @@ export class LedgerRefresher {
     }
   }
 
-  /** The running fetch of the source, or a new one behind the owner's other fetches. */
+  /**
+   * The running fetch of the source, or a new one. It starts when the owner's
+   * fetch before it has ended or has run for the stagger, so one slow chat does
+   * not keep the others from being fetched.
+   */
   private fetch(owner: string, source: LedgerSource, port: SourcePort): RunningFetch {
     const key = JSON.stringify([owner, source.provider, source.source_id]);
     const running = this.fetches.get(key);
@@ -148,11 +157,14 @@ export class LedgerRefresher {
     this.lastOrder += 2;
     const order = this.lastOrder;
     const before = this.queues.get(owner) ?? Promise.resolve();
+    let letNextStart!: () => void;
+    this.queues.set(owner, new Promise<void>((resolve) => { letNextStart = resolve; }));
     const fetch: RunningFetch = {
       key,
       order,
       waiting: 0,
       done: this.track(before.then(async () => {
+        const stagger = setTimeout(letNextStart, FETCH_STAGGER_MS);
         try {
           let state: FetchState;
           try {
@@ -173,12 +185,13 @@ export class LedgerRefresher {
           }
           return state;
         } finally {
+          clearTimeout(stagger);
+          letNextStart();
           this.fetches.delete(key);
         }
       })),
     };
     this.fetches.set(key, fetch);
-    this.queues.set(owner, fetch.done.catch(() => undefined));
     return fetch;
   }
 
@@ -221,10 +234,12 @@ export class LedgerRefresher {
   private async ingest(
     owner: string,
     port: SourcePort,
-    sources: readonly LedgerSource[],
+    asked: readonly LedgerSource[],
     states: readonly FetchState[],
   ): Promise<SourceRefresh[]> {
     const { store } = this.options;
+    // Read again: the owner may have changed a source while its fetch ran.
+    const sources = asked.map(({ provider, source_id }) => store.getSource(owner, provider, source_id).source);
     states.forEach(({ result, keep }, index) => {
       if (!result.ok && keep) {
         this.log(`ledger source ${store.sourceNumber(owner, sources[index])}: catch-up failed (${result.error.code})`);

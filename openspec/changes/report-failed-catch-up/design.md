@@ -34,7 +34,10 @@ FETCH_WAIT_MS = 15_000; FETCH_LIMIT_MS = 600_000; normalizeRefreshIntervalMs(val
 ### A fetch
 
 - Running fetches are kept by owner and source. A refresh that needs a source joins the running fetch, else starts one.
-- The fetches of one owner run one after another; those of different owners independently.
+- A fetch of an owner starts when that owner's fetch before it has ended or has run for `FETCH_STAGGER_MS` (5 s), so a slow chat
+  does not make the others look failed. A token refresh, the first thing a fetch may do, is over or still shared by then.
+  Fetches of different owners are independent.
+- A late result is read with the source as it is when the fetch ends, not when it started.
 - Each fetch has the limit `FETCH_LIMIT_MS`, counted from its own start, and the refresher's stop signal:
   `SourcePort.catchUp(source, deadlineMs, signal?)`. The LINE adapter combines both into one abort signal.
 - A fetch counts the refreshes that still wait for it. When it ends and the count is zero, it runs compare and publish for
@@ -93,7 +96,8 @@ between `close()` and the end of HTTP starts no fetch and still answers from the
 ## Risks / Trade-offs
 
 - [The first call for a long chat answers with an empty list after 15 seconds] → the entry says that the source was never read to the end and to ask again; the next call has the rows.
-- [LINE hangs for an owner with many sources, whose fetches queue for up to 10 minutes each] → every call still answers at its deadline.
+- [LINE hangs for an owner with many sources] → their fetches start five seconds apart and each ends after 10 minutes; every call
+  still answers at its deadline.
 - [The hourly fetch and the daily sync can meet at one account] → as tool calls and the sync can today; the token refresh is shared while it runs.
 - [Hourly fetches could displace or annoy the LINE session] → an accepted assumption of the RFC, checked by the owner in the closing task.
 - [A stop abandons a LINE token refresh that a fetch has just started, so a rotated token may not be saved and the owner may have to sign in again] → accepted: the window is the seconds of that one request, and `line-client` is out of scope. Whether LINE rejects the old token is not known.

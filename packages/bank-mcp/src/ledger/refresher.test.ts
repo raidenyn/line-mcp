@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegexExecutorPort } from '../regex-executor';
+import { parseFilter } from './filter';
 import { LedgerStore, type LedgerSource } from './ledger-store';
-import { FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type SourceRefresh } from './refresh';
+import { FETCH_STAGGER_MS, FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type SourceRefresh } from './refresh';
 import type { CatchUpResult, SourceMessage } from './source-port';
 
 const START = Date.parse('2026-06-01T03:00:00Z');
@@ -143,11 +144,49 @@ describe('refresh: deadline', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('does not report a source as failed because another chat of the owner is slow', async () => {
+    addSource('c-2');
+    const slow = refresh();
+    await tick(FETCH_STAGGER_MS - 1);
+    expect(calls.map((call) => call.source)).toEqual(['c-1']);
+    await tick(1);
+    expect(calls.map((call) => call.source)).toEqual(['c-1', 'c-2']);
+    calls[1].end();
+    await tick(FETCH_WAIT_MS);
+    expect((await slow).map((entry) => entry.error?.code ?? null)).toEqual(['unavailable', null]);
+    expect(sources()[1].last_error).toBeNull();
+
+    // The slow chat is still being fetched; the other one is asked for again.
+    const again = refresher.refresh(OWNER, [sources()[1]]);
+    await tick();
+    expect(calls.map((call) => call.source)).toEqual(['c-1', 'c-2', 'c-2']);
+    calls[2].end();
+    expect((await again)[0].error).toBeNull();
+  });
+
+  it('reads a late result with the source as it is when the fetch ends', async () => {
+    stored = [];
+    exec.mockResolvedValue({ match: 'PAY', groups: { original_amount: '1.00', original_currency: 'THB' } });
+    void refresh();
+    await tick(FETCH_WAIT_MS);
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'Asia/Bangkok' }, {});
+    // 20:00 UTC is the next day in Bangkok.
+    stored = [{ id: 'm1', createdAtMs: Date.parse('2026-05-31T20:00:00Z'), text: 'PAY', imported: false }];
+    calls[0].end();
+    await tick();
+    const { rows } = store.listTransactions(OWNER, {
+      resolved: store.resolveFilter(OWNER, parseFilter(undefined)), order: 'ingest', limit: 10, text: false,
+    });
+    expect(rows.map((row) => row.date)).toEqual(['2026-06-01']);
+  });
+
   it('holds one deadline over all sources, which are fetched one after another', async () => {
     addSource('c-2');
     const result = refresh();
-    await tick(FETCH_WAIT_MS - 1000);
+    await tick(FETCH_STAGGER_MS - 1);
     expect(calls.map((call) => call.source)).toEqual(['c-1']);
+    await tick(FETCH_WAIT_MS - FETCH_STAGGER_MS - 999);
+    expect(calls.map((call) => call.source)).toEqual(['c-1', 'c-2']);
     calls[0].end();
     await tick(1000);
     expect((await result).map((entry) => entry.error?.code ?? null)).toEqual([null, 'unavailable']);

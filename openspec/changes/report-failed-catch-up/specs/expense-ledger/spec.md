@@ -23,11 +23,15 @@ The stored `last_error` SHALL reflect the latest news of a source: a result SHAL
 - **THEN** `last_caught_up_at` is set and `last_error` keeps the passed deadline
 
 ### Requirement: One fetch per source
-At most one fetch SHALL run per owner and source at a time. A refresh that needs a source whose fetch is running SHALL share that fetch. The fetches of one owner SHALL run one after another. A fetch SHALL end after ten minutes at the latest, as `unavailable`.
+At most one fetch SHALL run per owner and source at a time. A refresh that needs a source whose fetch is running SHALL share that fetch. A fetch of an owner SHALL start when that owner's fetch before it has ended or has run for five seconds. A fetch SHALL end after ten minutes at the latest, as `unavailable`.
 
 #### Scenario: Second call during a fetch
 - **WHEN** a second tool call needs a source while its fetch is still running
 - **THEN** no second fetch starts for that source
+
+#### Scenario: One slow chat
+- **WHEN** the fetch of one source has run for five seconds and a call needs another source of the owner
+- **THEN** the other fetch starts, and that source is not reported as failed because of the slow one
 
 #### Scenario: After the fetch
 - **WHEN** the fetch has ended and another call needs the source
