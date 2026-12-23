@@ -90,6 +90,8 @@ Re-check: holds (apply)
 - Low findings of the batched review, all fixed: wrong sums in the example of the guide, an example in `design.md` not marked as shortened, no test for the order by name.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews and head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Whole-branch review: clean in round 1, no findings.
 - The summary is asked for with `include_summary` and comes with each page that asks for it.
 - At most 20 categories are named, by income plus outcome; `uncategorised` is always named besides them.
 - A left-out row with several reasons is under the first of duplicate, reversal, refunded, internal transfer.
