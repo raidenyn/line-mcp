@@ -15,10 +15,11 @@ import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
+import type { FigureGroup } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES,
-  TAG_NAMES,
+  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
+  POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -1455,6 +1456,30 @@ export class LedgerStore {
     return rows.map(({ currency, count, incoming, outgoing }) => (
       { currency, count, in: BigInt(incoming), out: BigInt(outgoing) }
     ));
+  }
+
+  /**
+   * The one calculation of figures: income, outcome and count of all that a
+   * query matches, whatever its page, per category for the transactions that
+   * count in totals and per reason for the others.
+   */
+  figures(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): FigureGroup[] {
+    const { conditions, params } = this.matching(owner, resolved, ids);
+    const rows = this.database.prepare(`
+      SELECT found.left_out, CASE WHEN found.left_out IS NULL THEN found.category END AS category, COUNT(*) AS count,
+             CAST(SUM(CASE found.direction WHEN 'in' THEN found.base_amount ELSE 0 END) AS TEXT) AS income,
+             CAST(SUM(CASE found.direction WHEN 'out' THEN found.base_amount ELSE 0 END) AS TEXT) AS outcome
+      FROM (
+        SELECT ${LEFT_OUT_REASON} AS left_out, g.name AS category, t.direction, COALESCE(t.base_amount, 0) AS base_amount
+        FROM ledger_transactions t
+        JOIN ledger_sources s ON s.id = t.source
+        ${ACCOUNT_JOIN}
+        ${CATEGORY_JOIN}
+        WHERE ${conditions.join(' AND ')}
+      ) found
+      GROUP BY 1, 2
+    `).all(params) as Array<Pick<FigureGroup, 'left_out' | 'category' | 'count'> & { income: string; outcome: string }>;
+    return rows.map(({ income, outcome, ...group }) => ({ ...group, income: BigInt(income), outcome: BigInt(outcome) }));
   }
 
   /** The ids of every transaction that a filter matches, whatever the pages of its list. */

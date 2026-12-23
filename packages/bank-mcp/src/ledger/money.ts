@@ -39,8 +39,9 @@ export function parseAmount(captured: string, digits: number): ParsedAmount | nu
   return { amount: Number(minor), sign };
 }
 
-/** The exact decimal text of a stored amount: 123450 THB is `1234.50`. */
+/** The exact decimal text of a stored amount or a sum: 123450 THB is `1234.50`, and -5 is `-0.05`. */
 export function formatAmount(amount: number | bigint, digits: number): string {
+  if (amount < 0) return `-${formatAmount(-amount, digits)}`;
   if (digits === 0) return String(amount);
   const text = String(amount).padStart(digits + 1, '0');
   return `${text.slice(0, -digits)}.${text.slice(-digits)}`;

@@ -1,6 +1,6 @@
 # list_transactions
 
-**When to use:** To see the stored transactions of the signed-in owner: a period, one chat, everything that needs review, or the rows behind a question. It fetches new messages of the queried sources from LINE first, then answers from the stored ledger. It returns rows and never totals: do not add the amounts up.
+**When to use:** To see the stored transactions of the signed-in owner: a period, one chat, everything that needs review, or the rows behind a question. It fetches new messages of the queried sources from LINE first, then answers from the stored ledger. It returns rows, and with `include_summary` the figures by category. Never add amounts up yourself.
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
@@ -17,6 +17,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `order` | `ingest` (default): the order in which the ledger stored them, so new rows always come last. `date`: by transaction date. |
 | `limit` | Rows per page, 1 to 200, default 50. |
 | `cursor` | The `next_cursor` of the page before. |
+| `include_summary` | `true` adds `summary`: income, outcome, net and count by category over everything the query matches. See [Summary](#summary). |
 | `include_changes` | `true` adds the change log of each row as `changes`. |
 | `include_raw_text` | `true` adds the bank message as `raw_text`, at most 500 characters; a shortened text ends with `…`. |
 
@@ -105,6 +106,36 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
+## Summary
+
+With `include_summary`, the answer has `summary`, computed over everything that `filter` and `transaction_ids` match and not only over the page. It is the same on every page as long as nothing changes, so ask for it once:
+
+```json
+"summary": {
+  "total": { "income": "52120.00", "outcome": "9120.50", "net": "42999.50", "count": 61 },
+  "groups": [
+    { "category": "Salary", "income": "52000.00", "outcome": "0.00", "net": "52000.00", "count": 1 },
+    { "category": "Groceries", "income": "120.00", "outcome": "7240.50", "net": "-7120.50", "count": 38 },
+    { "category": "uncategorised", "income": "0.00", "outcome": "1880.00", "net": "-1880.00", "count": 22 }
+  ],
+  "other": null,
+  "left_out": [
+    { "reason": "refunded", "income": "0.00", "outcome": "890.00", "net": "-890.00", "count": 1 },
+    { "reason": "internal_transfer", "income": "0.00", "outcome": "15000.00", "net": "-15000.00", "count": 2 }
+  ]
+}
+```
+
+- All amounts are exact decimals in `base_currency`. `net` is `income` minus `outcome` and has a `-` when more went out.
+- `groups` names at most 20 categories, the ones with the most money moved in and out first. `uncategorised`, the transactions without a category, comes last and is always named when there are any. Open transactions count with the category they have now.
+- `other` sums the categories beyond those 20 and says how many they are in `categories`; it is `null` when all are named. Narrow the filter with `categories` to see one of them.
+- `total` sums all groups, `other` included.
+- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `duplicate` (marked as the copy of another transaction), `reversal`, `refunded`, `internal_transfer`.
+- The `count` of `total` and those of `left_out` together are the number of transactions that the query matches.
+- A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included: report it next to the figures. When a rate arrives, the figures include the transaction.
+
+To see the rows behind a figure, repeat the call with the category in `categories` and `counts_in_totals: true`.
+
 ## When LINE cannot be read
 
 A call waits at most 15 seconds for LINE and then answers from the stored ledger; asking for exchange rates can add up to about 15 seconds. For each source of the query that could not be caught up, the answer also has an entry in `incomplete`:
@@ -140,7 +171,7 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 
 ## Paging
 
-Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit`, `include_changes` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it, and a row whose date is revised between two pages can appear twice or be missed, while `ingest` order is not affected. The days of a `period` stay those of the first page.
+Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit`, `include_summary`, `include_changes` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it, and a row whose date is revised between two pages can appear twice or be missed, while `ingest` order is not affected. The days of a `period` stay those of the first page.
 
 ## Errors
 

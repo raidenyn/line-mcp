@@ -16,6 +16,13 @@ export const NEEDS_REVIEW = `(${OPEN} AND (t.date >= s.review_from OR ${FOUND}) 
 /** False for each mark and for the built-in category, internal transfer, whatever the state. */
 export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
+/** Why a transaction is in no total, as one of `LEFT_OUT_REASONS`; null exactly when it counts. */
+export const LEFT_OUT_REASON = `CASE
+  WHEN ${COUNTS_IN_TOTALS} THEN NULL
+  WHEN t.duplicate_of IS NOT NULL THEN 'duplicate'
+  WHEN t.reversal = 1 THEN 'reversal'
+  WHEN t.refunded = 1 THEN 'refunded'
+  ELSE 'internal_transfer' END`;
 
 /**
  * Ties a transaction `t` to the record `a` of its source that holds its account

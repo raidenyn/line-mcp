@@ -42,6 +42,9 @@ describe('formatAmount', () => {
     [1234, 'KWD', '1.234'],
     [12345, 'CLF', '1.2345'],
     [123450n, 'THB', '1234.50'],
+    [-5, 'THB', '-0.05'],
+    [-123450n, 'THB', '-1234.50'],
+    [-7n, 'JPY', '-7'],
   ])('writes %i %s as %s', (amount, currency, text) => {
     expect(formatAmount(amount, minorDigits(currency))).toBe(text);
   });

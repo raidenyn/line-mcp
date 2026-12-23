@@ -9,6 +9,7 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_templates` for the chat → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
+| Report figures by category | `list_transactions` with `include_summary` and a `filter`, such as `needs_review` or a `period` → report `summary` with `unvalued` |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
 | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |

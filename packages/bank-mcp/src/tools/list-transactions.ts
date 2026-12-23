@@ -3,7 +3,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
-import { FILTER_SCHEMA, comparedFilter, parseFilter } from '../ledger/filter';
+import { summarise, type CategorySummary, type Figures } from '../ledger/figures';
+import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
@@ -24,7 +25,9 @@ const DESCRIPTION =
   'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
   'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
   'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
-  'The answer has rows and no totals of the valued ones: do not add amounts up. ' +
+  'Never add amounts up: include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
+  'the query matches, not only the page. summary.other sums the categories beyond the largest, and summary.left_out gives what is in no ' +
+  'category figure, by reason. Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
@@ -48,6 +51,9 @@ const INPUT = {
   }),
   order: z.unknown().optional().meta({
     type: 'string', enum: [...ORDERS], description: '"ingest" (default): new rows always come last. "date": by transaction date.',
+  }),
+  include_summary: z.unknown().optional().meta({
+    type: 'boolean', description: 'Add summary: figures by category over everything the query matches. One page is enough: it is the same on each.',
   }),
   include_changes: z.unknown().optional().meta({ type: 'boolean', description: 'Add the change log of each row, oldest entry first.' }),
   include_raw_text: z.unknown().optional().meta({ type: 'boolean', description: 'Add the shortened bank message to each row.' }),
@@ -111,6 +117,22 @@ function toRow(
   };
 }
 
+function toFigures({ income, outcome, count }: Figures, base: string): Record<string, unknown> {
+  const digits = minorDigits(base);
+  return {
+    income: formatAmount(income, digits), outcome: formatAmount(outcome, digits), net: formatAmount(income - outcome, digits), count,
+  };
+}
+
+function toSummary({ total, groups, other, left_out: leftOut }: CategorySummary, base: string): Record<string, unknown> {
+  return {
+    total: toFigures(total, base),
+    groups: groups.map((group) => ({ category: group.category ?? UNCATEGORISED, ...toFigures(group, base) })),
+    other: other && { categories: other.categories, ...toFigures(other, base) },
+    left_out: leftOut.map((group) => ({ reason: group.reason, ...toFigures(group, base) })),
+  };
+}
+
 /** Says, for each source whose catch-up failed, that the list may not be full. */
 function incompleteEntries(refreshed: readonly SourceRefresh[]): Array<Record<string, unknown>> {
   return refreshed.flatMap(({ provider, source_id, last_caught_up_at, error }) => error
@@ -150,6 +172,7 @@ export function registerListTransactions<P extends Principal>(
       const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
       const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
       const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
+      const withSummary = optionalBoolean(input.include_summary, 'include_summary') ?? false;
       const limit = parseLimit(input.limit);
       const query = queryHash({ filter: comparedFilter(filter), ids, order });
       const cursor = readCursor(input.cursor, query, order);
@@ -161,14 +184,16 @@ export function registerListTransactions<P extends Principal>(
       const { rows, last } = store.listTransactions(owner, {
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
-      // Read with no await after the page, so both show one state.
+      // Read with no await after the page, so all show one state.
       const unvalued = store.unvalued(owner, { resolved, ids });
+      const summary = withSummary ? summarise(store.figures(owner, { resolved, ids })) : undefined;
       const classificationRevision = store.classificationRevision(owner);
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
       const base = store.getSettings(owner).base_currency;
       return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
+        ...(summary ? { summary: toSummary(summary, base) } : {}),
         transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
         classification_revision: classificationRevision,
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
