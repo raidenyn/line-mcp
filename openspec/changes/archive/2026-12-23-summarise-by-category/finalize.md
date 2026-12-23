@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/194-summarise-the-transaction-list-by-catego`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/207`
+- **Archive**: `openspec/changes/archive/2026-12-23-summarise-by-category/`, specs synced: `yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-194-summarise-the--6865a041e9992e61`
