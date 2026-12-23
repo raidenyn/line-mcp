@@ -8,7 +8,7 @@
 
 ## State
 
-- Current step: apply — tasks 1.1 to 3.1 done, task 3.2 (gate) done. Next: apply review.
+- Current step: apply — tasks 1.1 to 3.1 done, task 3.2 (gate) done. Apply review clean (1 round, 0 critical, 0 high, 2 low, deferred). Next: verify.
 - Branch: `feat/134-list-transactions-by-filter`
 - Tasks: 7 of 7 complete
 
@@ -23,7 +23,7 @@
 
 ## Remaining
 
-- Apply review, verify, archive, pull request, head review, merge.
+- Verify, archive, pull request, head review, merge.
 
 ## Risks
 
