@@ -90,16 +90,17 @@ Source: criteria
 - Reversible: holds — no schema step, no migration, no removed or renamed requirement; nothing is released before the end of M4.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
 
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The source port's `catchUp` gets an optional third argument, a stop signal. Additive.
 - `BankToolDeps.createSourcePort` is replaced by `refresher`; the wiring of existing test fixtures changes, their assertions do not.
 - A fetch continues after the tool call's deadline, for at most 10 minutes, and its result is stored later. If it cannot be stored, that is logged and shown as `unavailable`.
