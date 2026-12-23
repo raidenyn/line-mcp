@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/142-remove-the-three-old-tools`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/184`
+- **Archive**: `openspec/changes/archive/2026-12-23-remove-three-old-tools/`; specs synced
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-142-remove-the-thr-dfc943d8985c2ad9`
@@ -24,4 +24,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-- "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
+- "Continue the ship flow at step 8 (monitor the draft), then head review and ready."
