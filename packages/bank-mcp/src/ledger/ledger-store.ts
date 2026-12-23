@@ -199,6 +199,7 @@ export interface LedgerStoreOptions {
 export class LedgerStore {
   private db: Database.Database | undefined;
   private readonly now: () => number;
+  private readonly running = new Map<string, Promise<unknown>>();
 
   constructor(dbPath: string, options: LedgerStoreOptions = {}) {
     if (dbPath !== ':memory:') {
@@ -229,6 +230,18 @@ export class LedgerStore {
     if (!db) return;
     this.db = undefined;
     db.close();
+  }
+
+  /** Runs `work` once every earlier work of this owner has ended, whatever its result. */
+  async oneAtATime<T>(owner: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.running.get(owner) ?? Promise.resolve();
+    const current = previous.then(work, work);
+    this.running.set(owner, current);
+    try {
+      return await current;
+    } finally {
+      if (this.running.get(owner) === current) this.running.delete(owner);
+    }
   }
 
   getSettings(owner: string): LedgerSettings {
