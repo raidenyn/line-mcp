@@ -122,6 +122,10 @@ Source: criteria
 - A second gone message with the same text and minute, also a fetched one, prevents carrying the id over; the transactions are flagged instead.
 - Two overlapping refreshes of one owner compare one after the other; the second waits for the first.
 - A re-read whose template fails to run keeps the facts and is retried, with its own mark, since the existing one is not allowed on a message with a transaction.
+- A refresh that waited for its turn reads the source timezone again (whole-branch review, low; fixed and re-reviewed).
+- A record keeps its `duplicate_group` after its text changes, so two groups can join through it (whole-branch review, low; deferred).
+- The code and tests were prototyped during planning; apply took each task's tests first, saw them fail, then applied the implementation.
+- Specs are synced by the archive step ("Sync now").
 
 ## Open Questions
 
