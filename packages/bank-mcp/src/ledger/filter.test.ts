@@ -19,6 +19,7 @@ describe('parseFilter', () => {
     expect(parseFilter({ amount_min: '100', currency: 'THB', sources: ['c-a', 'c-b'] })).toEqual(parsed);
     expect(parseFilter({ amount_min: '0100.00', amount_max: '100.50' })).toEqual({ amount_min: '100', amount_max: '100.5' });
     expect(parseFilter(undefined)).toEqual({});
+    expect(parseFilter({ changed_since: '2026-01-01' })).toEqual({ changed_since: '2026-01-01' });
     expect(parseFilter({ currency: 'บาท' })).toEqual({ currency: 'บาท' });
   });
 
@@ -27,7 +28,8 @@ describe('parseFilter', () => {
     ['filter', []],
     ['filter', 'today'],
     ['filter.currencies', { currencies: ['THB'] }],
-    ['filter.changed_since', { changed_since: '2026-01-01' }],
+    ['filter.changed_since', { changed_since: '2026-02-30' }],
+    ['filter.changed_since', { changed_since: 1767225600000 }],
     ['filter.period', { period: 'last_week' }],
     ['filter.period', { period: 'today', date_from: '2026-01-01' }],
     ['filter.period', { period: 'today', date_to: '2026-01-01' }],

@@ -10,6 +10,13 @@ export const OPEN = `t.state <> 'checked'`;
 export const NEEDS_REVIEW = `(${OPEN} AND t.date >= s.review_from AND t.duplicate_of IS NULL)`;
 export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
 
+/** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
+export const POSSIBLE_DUPLICATES = `(
+  SELECT json_group_array(other.transaction_id ORDER BY other.id)
+  FROM ledger_messages own
+  JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
+  WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
+
 /** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
 export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
 
@@ -52,6 +59,10 @@ export function filterConditions(filter: TransactionFilter, period: Period, time
   }
   if (filter.needs_review !== undefined) where.push(filter.needs_review ? NEEDS_REVIEW : `NOT ${NEEDS_REVIEW}`);
   if (filter.counts_in_totals !== undefined) where.push(filter.counts_in_totals ? COUNTS_IN_TOTALS : `NOT ${COUNTS_IN_TOTALS}`);
+  if (filter.changed_since !== undefined) {
+    where.push('EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)');
+    params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));
+  }
   if (filter.currency !== undefined) {
     where.push('t.currency = @currency');
     params.currency = filter.currency;

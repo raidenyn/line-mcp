@@ -7,7 +7,9 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, invalidArgument } from './errors';
 import type { TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
-import { COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, filterConditions } from './filter-sql';
+import {
+  COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+} from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
 import type { SourceRef } from './source-port';
@@ -109,10 +111,21 @@ export interface TransactionQuery {
   after?: ListPosition;
   /** Read the message text too. */
   text: boolean;
+  /** Read the change log too. */
+  changes: boolean;
 }
 
 /** What a log entry holds of a transaction. */
 export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] };
+
+/** One entry of a transaction's change log. */
+export interface TransactionChange {
+  /** `new`, `revised` or `unreadable`; later tasks add kinds. */
+  kind: string;
+  at: number;
+  old_values: LoggedValues | null;
+  new_values: LoggedValues | null;
+}
 
 export interface LedgerTransaction extends TransactionFacts {
   id: string;
@@ -122,8 +135,12 @@ export interface LedgerTransaction extends TransactionFacts {
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
   needs_review: boolean;
   counts_in_totals: boolean;
+  /** Ids of the transactions that may be the same payment; nothing is decided about them. */
+  possible_duplicates: string[];
   /** The bank message, when asked for. */
   text: string | null;
+  /** The change log, oldest entry first, when asked for. */
+  changes: TransactionChange[];
 }
 
 interface SourceRow {
@@ -538,7 +555,7 @@ export class LedgerStore {
 
   /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
   listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
-    const { resolved, ids, order, limit, after, text } = query;
+    const { resolved, ids, order, limit, after, text, changes } = query;
     const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     const conditions = ['t.owner = @owner', where];
@@ -548,6 +565,7 @@ export class LedgerStore {
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
@@ -560,19 +578,41 @@ export class LedgerStore {
       ...(ids ? { ids: JSON.stringify(ids) } : {}),
       owner,
       limit: limit + 1,
-    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals'> & {
-      seq: number; needs_review: number; counts_in_totals: number;
+    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'changes'> & {
+      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
     let last: ListPosition | null = null;
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
+    const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({ seq: _seq, ...row }) => ({
-        ...row, needs_review: row.needs_review === 1, counts_in_totals: row.counts_in_totals === 1,
+        ...row,
+        needs_review: row.needs_review === 1,
+        counts_in_totals: row.counts_in_totals === 1,
+        possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
+        changes: log?.get(row.id) ?? [],
       })),
       last,
     };
+  }
+
+  private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {
+    const rows = this.database.prepare(`
+      SELECT transaction_id, kind, at, old_values, new_values
+      FROM ledger_changes
+      WHERE transaction_id IN (SELECT value FROM json_each(?))
+      ORDER BY id
+    `).all(JSON.stringify(ids)) as Array<{
+      transaction_id: string; kind: string; at: number; old_values: string | null; new_values: string | null;
+    }>;
+    const values = (text: string | null): LoggedValues | null => text === null ? null : JSON.parse(text) as LoggedValues;
+    const log = new Map<string, TransactionChange[]>(ids.map((id) => [id, []]));
+    for (const { transaction_id: id, kind, at, old_values: before, new_values: after } of rows) {
+      log.get(id)!.push({ kind, at, old_values: values(before), new_values: values(after) });
+    }
+    return log;
   }
 
   /**
