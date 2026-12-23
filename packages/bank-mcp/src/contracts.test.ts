@@ -442,9 +442,12 @@ describe('contract: Ledger data model', () => {
     ledger_messages: ['source', 'message_id', 'created_at_ms', 'text', 'imported', 'transaction_id'],
     ledger_accounts: ['source', 'parent', 'name', 'identifier'],
     ledger_categories: ['name', 'built_in', 'revision'],
+    ledger_merchants: ['name', 'revision'],
+    ledger_merchant_patterns: ['merchant_id', 'pattern'],
+    ledger_merchant_categories: ['merchant_id', 'category_id'],
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
-      'base_amount', 'fx_rate', 'state', 'category_id', 'reversal', 'refunded', 'duplicate_of',
+      'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of',
     ],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [

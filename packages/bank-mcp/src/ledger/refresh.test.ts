@@ -122,7 +122,7 @@ describe('refresh: ingest', () => {
     };
     const first = transactions();
     expect(first).toEqual([expect.objectContaining({
-      ...facts, owner: OWNER, seq: 1, first_seen_at: START, state: 'unidentified', category_id: null,
+      ...facts, owner: OWNER, seq: 1, first_seen_at: START, state: 'unidentified', merchant_id: null, category_id: null,
       reversal: 0, refunded: 0, duplicate_of: null,
     })]);
     expect(messages()).toEqual([
@@ -1262,7 +1262,9 @@ describe('refresh: the answers of the owner', () => {
     expect(before).toMatchObject([{ state: 'checked', refunded: 0 }, { state: 'checked', category_id: null, refunded: 1 }]);
     const entries = [[first, 'Food', 0], [second, null, 1], [first, 'internal transfer', 0]]
       .map(([id, category, refunded]) => ({ transaction_id: id, set_by: 'owner', state: 'checked', category, refunded }));
-    expect(trace()).toEqual(entries);
+    const ingested = [first, second, open]
+      .map((id) => ({ transaction_id: id, set_by: 'auto', state: 'unidentified', category: null, refunded: 0 }));
+    expect(trace()).toEqual([...ingested, ...entries]);
 
     stored.set('c-1', [message('m1', 'PAY 10 THB'), message('m2', 'PAY 20 THB'), message('m3', 'PAY 30 THB')]);
     await refresh();
@@ -1274,10 +1276,95 @@ describe('refresh: the answers of the owner', () => {
     await refresh();
 
     expect(checked()).toEqual(before);
-    expect(trace()).toEqual(entries);
+    expect(trace()).toEqual([...ingested, ...entries]);
     expect(store.classificationRevision(OWNER)).toBe(3);
     // The open one followed both changes.
     expect(transactions().find(({ id }) => id === open)).toMatchObject({ state: 'unidentified', amount: 3000, direction: 'in' });
+  });
+});
+
+describe('refresh: merchants', () => {
+  const classified = (): unknown[] => db.prepare(`
+    SELECT t.merchant_code AS code, t.state, m.name AS merchant, c.name AS category
+    FROM ledger_transactions t LEFT JOIN ledger_merchants m ON m.id = t.merchant_id LEFT JOIN ledger_categories c ON c.id = t.category_id
+    ORDER BY t.seq
+  `).all();
+  const trace = (): unknown[] =>
+    db.prepare('SELECT set_by, state, merchant, category FROM ledger_classification_trace ORDER BY id').all();
+  const row = (code: string | null, state: string, merchant: string | null = null, category: string | null = null): unknown =>
+    ({ code, state, merchant, category });
+  const entry = (state: string, merchant: string | null = null, category: string | null = null): unknown =>
+    ({ set_by: 'auto', state, merchant, category });
+
+  beforeEach(() => {
+    for (const name of ['Food', 'Taxi']) store.addCategory(OWNER, name, {});
+    store.addMerchant(OWNER, { name: 'Cafe', patterns: ['cafe*'], categories: ['Food'] }, {});
+    store.addMerchant(OWNER, { name: 'Grab', patterns: ['grab*'], categories: ['Taxi', 'Food'] }, {});
+    store.addMerchant(OWNER, { name: 'Card bill', patterns: ['card payment'], categories: ['internal transfer'] }, {});
+    for (const name of ['One', 'Two']) store.addMerchant(OWNER, { name, patterns: ['both'], categories: ['Food'] }, {});
+  });
+
+  it('classifies what arrives by its merchant code, with one trace entry each', async () => {
+    stored.set('c-1', ['Cafe 12', 'GRAB_1234', 'Card  Payment', 'BOTH', 'Elsewhere', null]
+      .map((code, index) => message(`m${index}`, `PAY ${index + 1} THB${code === null ? '' : ` at ${code}`}`, START - 1000 + index)));
+    await refresh();
+    const expected: Array<[string | null, string, (string | null)?, (string | null)?]> = [
+      ['Cafe 12', 'auto', 'Cafe', 'Food'], ['GRAB_1234', 'suggested', 'Grab'], ['Card Payment', 'auto', 'Card bill', 'internal transfer'],
+      ['BOTH', 'unidentified'], ['Elsewhere', 'unidentified'], [null, 'unidentified'],
+    ];
+    expect(classified()).toEqual(expected.map((values) => row(...values)));
+    expect(trace()).toEqual(expected.map(([, ...values]) => entry(...values)));
+    const states = db.prepare("SELECT new_values ->> 'state' FROM ledger_changes ORDER BY id").pluck().all();
+    expect(states).toEqual(expected.map(([, state]) => state));
+
+    await refresh();
+    expect(trace()).toHaveLength(6);
+  });
+
+  it('follows another merchant code of a changed message and of a changed template', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB at Cafe | GRAB_1')]);
+    await refresh();
+    stored.set('c-1', [message('m1', 'PAY 1 THB at Nowhere | GRAB_1')]);
+    await refresh();
+    expect(classified()).toEqual([row('Nowhere', 'unidentified')]);
+    templates.upsert('c-1', { ...TEMPLATE, pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) at [^|]+\\| (?<merchant>\\S+)' });
+    await refresh();
+    expect(classified()).toEqual([row('GRAB_1', 'suggested', 'Grab')]);
+    expect(trace()).toEqual([entry('auto', 'Cafe', 'Food'), entry('unidentified'), entry('suggested', 'Grab')]);
+    const log = db.prepare("SELECT kind, old_values ->> 'state' AS before, new_values ->> 'state' AS after FROM ledger_changes ORDER BY id").all();
+    expect(log).toEqual([
+      { kind: 'new', before: null, after: 'auto' },
+      { kind: 'revised', before: 'auto', after: 'unidentified' },
+      { kind: 'revised', before: 'unidentified', after: 'suggested' },
+    ]);
+  });
+
+  it('writes no trace entry when other facts leave the classification as it is', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB at Cafe 1')]);
+    await refresh();
+    stored.set('c-1', [message('m1', 'PAY 2 THB at Cafe 2')]);
+    await refresh();
+    expect(transactions()).toMatchObject([{ amount: 200, state: 'auto' }]);
+    expect(trace()).toEqual([entry('auto', 'Cafe', 'Food')]);
+  });
+
+  it('leaves a checked transaction alone when its merchant code changes', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB at GRAB_1')]);
+    await refresh();
+    store.classify(OWNER, [{ transaction_id: transactions()[0].id, category: 'Taxi' }], {});
+    const before = [transactions(), trace()];
+    stored.set('c-1', [message('m1', 'PAY 1 THB at Cafe')]);
+    await refresh();
+    expect([transactions(), trace()]).toEqual(before);
+    expect(classified()).toEqual([row('GRAB_1', 'checked', 'Grab', 'Taxi')]);
+  });
+
+  it('uses only the merchants of the owner who follows the chat', async () => {
+    addSource('c-1', 'u-other');
+    stored.set('c-1', [message('m1', 'PAY 1 THB at Cafe')]);
+    await refresh();
+    await refresh('u-other');
+    expect(transactions().map(({ owner, state }) => [owner, state])).toEqual([['u-other', 'unidentified'], [OWNER, 'auto']]);
   });
 });
 

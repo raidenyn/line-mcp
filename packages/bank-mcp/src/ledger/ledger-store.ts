@@ -7,14 +7,18 @@ import {
 } from './accounts';
 import type { Answer, ClassifyResult } from './answers';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
+import {
+  MERCHANT_ROWS, MerchantRules, type Classification, type LabelRef, type LedgerMerchant, type MerchantInput, type MerchantRow,
+  type Reclassified,
+} from './merchants';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
-  type CategoryChoice,
+  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES,
+  filterConditions, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
@@ -726,17 +730,19 @@ export class LedgerStore {
     });
   }
 
-  /** Deletes a category that no transaction is in. Returns its name as the owner wrote it. */
+  /** Deletes a category that no transaction and no merchant uses. Returns its name as the owner wrote it. */
   deleteCategory(owner: string, name: string, keys: WriteKeys): { deleted: string } {
     return this.write(owner, keys, () => {
       const current = this.requireOwnCategory(owner, name, keys);
-      const transactions = this.database
-        .prepare('SELECT COUNT(*) FROM ledger_transactions WHERE owner = ? AND category_id = ?')
-        .pluck().get(owner, current.id) as number;
-      if (transactions > 0) {
-        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', {
-          details: { uses: { transactions } },
-        });
+      const uses = Object.fromEntries(
+        [['transactions', 'ledger_transactions'], ['merchants', 'ledger_merchant_categories']]
+          .map(([kind, table]) => [kind, this.database
+            .prepare(`SELECT COUNT(*) FROM ${table} WHERE owner = ? AND category_id = ?`)
+            .pluck().get(owner, current.id) as number] as const)
+          .filter(([, count]) => count > 0),
+      );
+      if (Object.keys(uses).length > 0) {
+        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', { details: { uses } });
       }
       this.database.prepare('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
       return { deleted: current.name };
@@ -786,6 +792,186 @@ export class LedgerStore {
         details: { category: toCategory(taken) },
       });
     }
+  }
+
+  /** Adds a merchant and applies it to every open transaction of the owner. */
+  addMerchant(owner: string, input: MerchantInput, keys: WriteKeys): { merchant: LedgerMerchant; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeMerchantName(owner, input.name);
+      const categories = this.merchantCategories(owner, input.categories);
+      const now = this.now();
+      const id = Number(this.database.prepare(`
+        INSERT INTO ledger_merchants (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+      `).run(owner, input.name, labelKey(input.name), now, now).lastInsertRowid);
+      this.setPatterns(owner, id, input.patterns);
+      this.setMerchantCategories(owner, id, categories);
+      return { merchant: this.merchantNamed(owner, input.name), transactions: this.reclassify(owner, now) };
+    });
+  }
+
+  /** Changes what `patch` gives and applies the result to every open transaction of the owner. */
+  updateMerchant(
+    owner: string, name: string, patch: Partial<MerchantInput>, keys: WriteKeys,
+  ): { merchant: LedgerMerchant; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      const row = this.requireMerchant(owner, name, keys);
+      const current = this.toMerchants([row])[0];
+      const next = { name: patch.name ?? row.name, patterns: patch.patterns ?? current.patterns };
+      if (next.name !== row.name) this.requireFreeMerchantName(owner, next.name, row.id);
+      const categories = this.merchantCategories(owner, patch.categories ?? current.categories);
+      const same = (a: readonly string[], b: readonly string[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+      if (next.name === row.name && same(next.patterns, current.patterns)
+        && same(categories.map((category) => category.name), current.categories)) {
+        return { merchant: current, transactions: { changed: 0, auto: 0, suggested: 0, unidentified: 0 } };
+      }
+      const now = this.now();
+      this.database.prepare(`
+        UPDATE ledger_merchants SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(next.name, labelKey(next.name), now, row.id);
+      this.setPatterns(owner, row.id, next.patterns);
+      this.setMerchantCategories(owner, row.id, categories);
+      return { merchant: this.merchantNamed(owner, next.name), transactions: this.reclassify(owner, now) };
+    });
+  }
+
+  /** Deletes a merchant that no checked transaction has; the open ones are classified again without it. */
+  deleteMerchant(owner: string, name: string, keys: WriteKeys): { deleted: string; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      const row = this.requireMerchant(owner, name, keys);
+      const checked = this.database
+        .prepare(`SELECT COUNT(*) FROM ledger_transactions t WHERE t.merchant_id = ? AND NOT ${OPEN}`)
+        .pluck().get(row.id) as number;
+      if (checked > 0) {
+        throw new LedgerError('conflict', 'A checked transaction has this merchant, so it cannot be deleted. It can be renamed.', {
+          details: { uses: { transactions: checked } },
+        });
+      }
+      // Without a pattern it matches nothing, so no transaction refers to it when its row goes.
+      this.setPatterns(owner, row.id, []);
+      this.setMerchantCategories(owner, row.id, []);
+      const transactions = this.reclassify(owner, this.now());
+      this.database.prepare('DELETE FROM ledger_merchants WHERE id = ?').run(row.id);
+      return { deleted: row.name, transactions };
+    });
+  }
+
+  /** One page of the owner's merchants, in the order they were added. */
+  merchantPage(owner: string, limit: number, after = 0): { merchants: LedgerMerchant[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as MerchantRow[];
+    const rows = found.slice(0, limit);
+    return { merchants: this.toMerchants(rows), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  /** The owner's merchants as they are now, as the rule for open transactions. */
+  merchantRules(owner: string): MerchantRules {
+    const rows = this.prepared(`${MERCHANT_ROWS} WHERE owner = ? ORDER BY id`).all(owner) as MerchantRow[];
+    const { patterns, categories } = this.merchantParts(rows);
+    return new MerchantRules(rows.map(({ id, name }) => (
+      { id, name, patterns: patterns.get(id) ?? [], categories: categories.get(id) ?? [] }
+    )));
+  }
+
+  private toMerchants(rows: readonly MerchantRow[]): LedgerMerchant[] {
+    const { patterns, categories } = this.merchantParts(rows);
+    return rows.map(({ id, name, ...times }) => (
+      { name, patterns: patterns.get(id) ?? [], categories: (categories.get(id) ?? []).map((category) => category.name), ...times }
+    ));
+  }
+
+  /** The patterns and categories of merchants, each in the order of the owner. */
+  private merchantParts(rows: readonly MerchantRow[]): { patterns: Map<number, string[]>; categories: Map<number, LabelRef[]> } {
+    const ids = JSON.stringify(rows.map(({ id }) => id));
+    const patterns = new Map<number, string[]>();
+    const categories = new Map<number, LabelRef[]>();
+    const add = <T>(map: Map<number, T[]>, id: number, value: T): void => { map.set(id, [...map.get(id) ?? [], value]); };
+    for (const { merchant_id: id, pattern } of this.prepared(`
+      SELECT merchant_id, pattern FROM ledger_merchant_patterns
+      WHERE merchant_id IN (SELECT value FROM json_each(?)) ORDER BY id
+    `).all(ids) as Array<{ merchant_id: number; pattern: string }>) add(patterns, id, pattern);
+    for (const { merchant_id: id, ...category } of this.prepared(`
+      SELECT mc.merchant_id, g.id, g.name FROM ledger_merchant_categories mc
+      JOIN ledger_categories g ON g.id = mc.category_id
+      WHERE mc.merchant_id IN (SELECT value FROM json_each(?)) ORDER BY mc.id
+    `).all(ids) as Array<LabelRef & { merchant_id: number }>) add(categories, id, category);
+    return { patterns, categories };
+  }
+
+  private setPatterns(owner: string, merchant: number, patterns: readonly string[]): void {
+    this.database.prepare('DELETE FROM ledger_merchant_patterns WHERE merchant_id = ?').run(merchant);
+    const insert = this.database.prepare('INSERT INTO ledger_merchant_patterns (owner, merchant_id, pattern) VALUES (?, ?, ?)');
+    for (const pattern of patterns) insert.run(owner, merchant, pattern);
+  }
+
+  private setMerchantCategories(owner: string, merchant: number, categories: readonly LabelRef[]): void {
+    this.database.prepare('DELETE FROM ledger_merchant_categories WHERE merchant_id = ?').run(merchant);
+    const insert = this.database.prepare('INSERT INTO ledger_merchant_categories (owner, merchant_id, category_id) VALUES (?, ?, ?)');
+    for (const { id } of categories) insert.run(owner, merchant, id);
+  }
+
+  private merchantCategories(owner: string, names: readonly string[]): LabelRef[] {
+    return names.map((name) => {
+      const category = this.findCategory(owner, name);
+      if (!category) throw new LedgerError('not_found', 'No such category.', { details: { field: 'categories', value: name } });
+      return { id: category.id, name: category.name };
+    });
+  }
+
+  private findMerchant(owner: string, name: string): MerchantRow | undefined {
+    return this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND name_key = ?`)
+      .get(owner, labelKey(name)) as MerchantRow | undefined;
+  }
+
+  private merchantNamed(owner: string, name: string): LedgerMerchant {
+    return this.toMerchants([this.findMerchant(owner, name)!])[0];
+  }
+
+  /** The merchant an update or deletion is for. */
+  private requireMerchant(owner: string, name: string, keys: WriteKeys): MerchantRow {
+    this.requireSettings(owner);
+    const row = this.findMerchant(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such merchant.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    return row;
+  }
+
+  /** `except` is the merchant being renamed, which may change the case of its own name. */
+  private requireFreeMerchantName(owner: string, name: string, except?: number): void {
+    const taken = this.findMerchant(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A merchant with this name already exists.', {
+        details: { merchant: this.toMerchants([taken])[0] },
+      });
+    }
+  }
+
+  /** Applies the owner's merchants to every open transaction. Call it in the transaction that changed one. */
+  private reclassify(owner: string, now: number): Reclassified {
+    const rules = this.merchantRules(owner);
+    const open = this.database
+      .prepare(`SELECT t.id, t.merchant_code FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} ORDER BY t.seq`)
+      .all(owner) as Array<{ id: string; merchant_code: string | null }>;
+    const counts: Reclassified = { changed: 0, auto: 0, suggested: 0, unidentified: 0 };
+    for (const { id, merchant_code: code } of open) {
+      const classification = rules.classify(code);
+      if (!this.applyClassification(id, classification, now)) continue;
+      counts.changed += 1;
+      counts[classification.state] += 1;
+    }
+    return counts;
+  }
+
+  /** Gives an open transaction its classification, with a trace entry when it is another one. A checked one is left alone. */
+  private applyClassification(id: string, { state, merchant, category }: Classification, now: number): boolean {
+    const { changes } = this.prepared(`
+      UPDATE ledger_transactions AS t SET state = @state, merchant_id = @merchant, category_id = @category
+      WHERE t.id = @id AND ${OPEN}
+        AND (t.state <> @state OR t.merchant_id IS NOT @merchant OR t.category_id IS NOT @category)
+    `).run({ id, state, merchant: merchant?.id ?? null, category: category?.id ?? null });
+    if (changes > 0) this.traceClassification(id, 'auto', now);
+    return changes > 0;
   }
 
   /** Rises with each `classify` that changed something. */
@@ -862,9 +1048,9 @@ export class LedgerStore {
   private traceClassification(id: string, setBy: 'auto' | 'owner', now: number): void {
     this.prepared(`
       INSERT INTO ledger_classification_trace
-        (owner, transaction_id, set_by, at, state, category, reversal, refunded, duplicate_of)
-      SELECT t.owner, t.id, @setBy, @now, t.state, g.name, t.reversal, t.refunded, t.duplicate_of
-      FROM ledger_transactions t ${CATEGORY_JOIN}
+        (owner, transaction_id, set_by, at, state, merchant, category, reversal, refunded, duplicate_of)
+      SELECT t.owner, t.id, @setBy, @now, t.state, h.name, g.name, t.reversal, t.refunded, t.duplicate_of
+      FROM ledger_transactions t ${CATEGORY_JOIN} ${MERCHANT_JOIN}
       WHERE t.id = @id
     `).run({ id, setBy, now });
   }
@@ -925,16 +1111,18 @@ export class LedgerStore {
    * The values a successful re-read would store for a transaction, or `null`
    * when it would change nothing: a checked one is never changed.
    */
-  rereadValues(owner: string, before: LoggedValues, read: MessageRead, base: string): LoggedValues | null {
+  rereadValues(
+    owner: string, before: LoggedValues, read: MessageRead, base: string, rules = this.merchantRules(owner),
+  ): LoggedValues | null {
     if (before.state === 'checked') return null;
-    const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
+    const after: LoggedValues = this.newValues(owner, read, base, rules);
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
     return changed ? after : null;
   }
 
-  /** What a new transaction of a read holds. Until merchants exist, it starts `unidentified`. */
-  newValues(owner: string, read: MessageRead, base: string): LoggedValues & Valuation {
-    return { ...read.facts, state: 'unidentified', ...this.value(owner, read, base) };
+  /** What a new transaction of a read holds, with the state that the owner's merchants give it. */
+  newValues(owner: string, read: MessageRead, base: string, rules = this.merchantRules(owner)): LoggedValues & Valuation {
+    return { ...read.facts, state: rules.classify(read.facts.merchant_code).state, ...this.value(owner, read, base) };
   }
 
   /** The template revision last applied to a source, `null` before the first. */
@@ -1204,7 +1392,8 @@ export class LedgerStore {
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
       for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
-      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, now);
+      const rules = this.merchantRules(owner);
+      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, rules, now);
       return found ? this.markFound(owner, found) : 0;
     });
     return publish.immediate();
@@ -1265,7 +1454,7 @@ export class LedgerStore {
     }
   }
 
-  private writeOutcome(owner: string, outcome: IngestOutcome, base: string, now: number): void {
+  private writeOutcome(owner: string, outcome: IngestOutcome, base: string, rules: MerchantRules, now: number): void {
     const { source, message, record, possibleDuplicates, result } = outcome;
     const sourceNumber = this.sourceNumber(owner, source);
     const taken = this
@@ -1298,9 +1487,9 @@ export class LedgerStore {
     const reread = transactionId !== null;
     if (result !== 'failed') {
       if (transactionId === null) {
-        if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, now);
+        if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, rules, now);
       } else if (result !== null) {
-        this.applyReread(owner, transactionId, result, base, now);
+        this.applyReread(owner, transactionId, result, base, rules, now);
         unreadable = 0;
       } else if (unreadable === 0) {
         this.logChange(owner, transactionId, 'unreadable', now, null, null);
@@ -1334,9 +1523,9 @@ export class LedgerStore {
   /**
    * Applies a successful new read of a message to its transaction. Facts and
    * the base amount are replaced only by others, and never on a checked
-   * transaction.
+   * transaction; the classification follows the merchant code.
    */
-  private applyReread(owner: string, id: string, read: MessageRead, base: string, now: number): void {
+  private applyReread(owner: string, id: string, read: MessageRead, base: string, rules: MerchantRules, now: number): void {
     const before = this.prepared(`
       SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
              base_amount, fx_rate
@@ -1347,7 +1536,7 @@ export class LedgerStore {
     this
       .prepared('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
       .run(read.account.balance, read.account.currency, id);
-    const after = this.rereadValues(owner, before, read, base);
+    const after = this.rereadValues(owner, before, read, base, rules);
     if (after === null) return;
     this.prepared(`
       UPDATE ledger_transactions
@@ -1356,6 +1545,7 @@ export class LedgerStore {
              base_amount = @base_amount, fx_rate = @fx_rate
        WHERE id = @id
     `).run({ ...after, id });
+    this.applyClassification(id, rules.classify(after.merchant_code), now);
     this.logChange(owner, id, 'revised', now, before, after);
   }
 
@@ -1375,26 +1565,31 @@ export class LedgerStore {
   }
 
   private insertTransaction(
-    owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, now: number,
+    owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, rules: MerchantRules, now: number,
   ): string {
     const id = randomUUID();
-    const values = this.newValues(owner, read, base);
+    const values = this.newValues(owner, read, base, rules);
+    const { merchant, category } = rules.classify(values.merchant_code);
     this.prepared(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
-         account_identifier, merchant_code, state, base_amount, fx_rate, balance, balance_currency, balance_mismatch)
+         account_identifier, merchant_code, state, merchant_id, category_id, base_amount, fx_rate, balance, balance_currency,
+         balance_mismatch)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+         @merchant_id, @category_id, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
     `).run({
       ...values, id, owner, source: sourceNumber, now,
+      merchant_id: merchant?.id ?? null,
+      category_id: category?.id ?? null,
       balance: read.account.balance,
       balance_currency: read.account.currency,
       balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,
     });
     this.logChange(owner, id, 'new', now, null, values);
+    this.traceClassification(id, 'auto', now);
     return id;
   }
 

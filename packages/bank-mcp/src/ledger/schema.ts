@@ -268,6 +268,44 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_classification_trace_transaction ON ledger_classification_trace (transaction_id);
     `,
   },
+  {
+    // Step 10: the owner's merchants. The ids of patterns and categories keep
+    // the order in which the owner gave them. `merchant_id` is the merchant
+    // that classified an open transaction, or did when it was checked.
+    step: 10,
+    sql: `
+      CREATE TABLE ledger_merchants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,      -- list order
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (owner, name_key)
+      );
+
+      CREATE TABLE ledger_merchant_patterns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        merchant_id INTEGER NOT NULL REFERENCES ledger_merchants(id),
+        pattern TEXT NOT NULL
+      );
+      CREATE INDEX ledger_merchant_patterns_merchant ON ledger_merchant_patterns (merchant_id);
+
+      CREATE TABLE ledger_merchant_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        merchant_id INTEGER NOT NULL REFERENCES ledger_merchants(id),
+        category_id INTEGER NOT NULL REFERENCES ledger_categories(id),
+        UNIQUE (merchant_id, category_id)
+      );
+      CREATE INDEX ledger_merchant_categories_category ON ledger_merchant_categories (category_id);
+
+      ALTER TABLE ledger_transactions ADD COLUMN merchant_id INTEGER NULL REFERENCES ledger_merchants(id);
+      CREATE INDEX ledger_transactions_merchant ON ledger_transactions (merchant_id);
+    `,
+  },
 ];
 
 /**

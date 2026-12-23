@@ -29,6 +29,9 @@ export const ACCOUNT_JOIN = `
 /** Ties a transaction `t` to its category `g`; one without a category has none. */
 export const CATEGORY_JOIN = 'LEFT JOIN ledger_categories g ON g.id = t.category_id AND g.owner = t.owner';
 
+/** Ties a transaction `t` to its merchant `h`; one without a merchant has none. */
+export const MERCHANT_JOIN = 'LEFT JOIN ledger_merchants h ON h.id = t.merchant_id AND h.owner = t.owner';
+
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
