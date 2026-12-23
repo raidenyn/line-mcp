@@ -126,6 +126,7 @@ Source: criteria
 - #179 merged during apply: the rate lookup is an option of its `LedgerRefresher`, not of `BankToolDeps`, and a server stop ends it.
 - Apply review: whole branch, 2 rounds; round 1 found one high (a stop waited for hanging lookups), fixed and re-reviewed clean.
 - Low 1 of that review (rate waits add to the 15 s wait for LINE) is documented; the time limits are unchanged.
+- #180 merged before the pull request: it took schema step 4, so this change's step is 5; its accounts test now applies steps up to 4; the unvalued count joins the accounts, so the account and card filters work there.
 
 ## Open Questions
 
