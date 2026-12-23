@@ -171,10 +171,10 @@ export function parseText(value: unknown, field: string): string {
 }
 
 /** Rows on one page of a list. */
-export function parseLimit(value: unknown): number {
-  if (value === undefined) return PAGE_DEFAULT;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > PAGE_MAX) {
-    throw invalidArgument('limit', `limit must be an integer from 1 to ${PAGE_MAX}`);
+export function parseLimit(value: unknown, field = 'limit', fallback = PAGE_DEFAULT, max = PAGE_MAX): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    throw invalidArgument(field, `${field} must be an integer from 1 to ${max}`);
   }
   return value;
 }

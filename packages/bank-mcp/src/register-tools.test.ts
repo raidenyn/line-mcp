@@ -301,8 +301,10 @@ describe('registerBankTools', () => {
         );
         const result = await server.tools.get('sample_messages')!({ chatMid: 'chatX', count: 20 });
         expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('sample messages');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
+        expect(result.structuredContent.error).toMatchObject({
+          code: 'internal_error', message: expect.stringContaining('timeout'), details: { reason: 'template_check_failed' },
+        });
+        expect(result.structuredContent).not.toHaveProperty('messages');
       } finally {
         await executor.close();
       }
@@ -326,8 +328,10 @@ describe('registerBankTools', () => {
         );
         const result = await server.tools.get('sample_messages')!({ chatMid: 'chatX', count: 20 });
         expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('sample messages');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
+        expect(result.structuredContent.error).toMatchObject({
+          code: 'internal_error', message: expect.stringContaining('timeout'), details: { reason: 'template_check_failed' },
+        });
+        expect(result.structuredContent).not.toHaveProperty('messages');
       } finally {
         await executor.close();
       }
