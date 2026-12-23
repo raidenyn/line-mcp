@@ -61,7 +61,7 @@ export function classifyLineReadError(err: unknown, context?: { refreshFailedTra
 **Interfaces, produced:**
 
 ```ts
-// sample-messages.ts; parseSampleUntilBound stays as it is
+// sample-messages.ts; parseSampleUntilBound also ends a bare year with it (task 2.2)
 export type SamplePosition = [number, string]; // time in epoch ms, message id
 export function parseSampleDate(value: unknown, field: 'since' | 'until'): number | undefined;
 export function filterSampleMessages(messages: Message[], untilMs?: number): Message[]; // now sorted by time, then id
@@ -77,7 +77,7 @@ export function parseLimit(value: unknown, field = 'limit', fallback = PAGE_DEFA
   - `pageSampleMessages` of five messages of one time by two gives 2, 2, 1; `last` is `[time, id]` of the last message of the page and `null` on the last page, also when that page is full; an empty list gives `{ page: [], last: null }`.
   - `parseLimit(undefined, 'count', 20, 50)` is 20; `51` throws with `details.field: 'count'` and the text `count must be an integer from 1 to 50`; `parseLimit(200)` stays 200.
 - [ ] **Step 2: Run them** — fail: the functions do not exist.
-- [ ] **Step 3: Implement.** Ids compare with `<`, in code unit order, not `localeCompare`. A date must match the pattern in `design.md` § Arguments, and its first ten characters, when it names a day, must pass `isDay`, because the runtime reads 31 February as 3 March.
+- [ ] **Step 3: Implement.** Ids compare with `<`, in code unit order, not `localeCompare`. A date must follow the grammar in `design.md` § Arguments, and its first ten characters, when it names a day, must pass `isDay`, because the runtime reads 31 February as 3 March.
 - [ ] **Step 4: Verify** with the command of task 1.2 — passes.
 - [ ] **Step 5: Commit** `feat(bank-mcp): check the dates of a message sample and cut it into pages`.
 
@@ -114,6 +114,22 @@ export function parseLimit(value: unknown, field = 'limit', fallback = PAGE_DEFA
 - [ ] **Step 5: Rewrite the guide**: arguments, answer fields, that templates read the full text, one suggestion list per page, and the error table of `design.md`.
 - [ ] **Step 6: Verify** with the command of task 2.1 — passes. The timing tests of the smoke suites can fail when other suites run at the same time; run them alone.
 - [ ] **Step 7: Commit** `feat(bank-mcp)!: answer sample_messages in the tool envelope`.
+
+## Task 2.2: Strict dates
+
+**Files:** modify `packages/bank-mcp/src/sample-messages.ts` and its test, `packages/bank-mcp/src/tools/sample-messages.test.ts`, the guide `packages/bank-mcp/docs/guide/tools/sample_messages.md`.
+
+**Interfaces:** `parseSampleDate` and `parseSampleUntilBound` keep their signatures. Grammar: `design.md` § Arguments (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, after a day `[T ]hh:mm[:ss[.fff]]` with optional `Z` or `±hh:mm`; hour 00-23, minute and second 00-59, offset at most `±23:59`).
+
+- [ ] **Step 1: Failing tests**, run with `TZ=Asia/Bangkok` so that the server's zone is not UTC:
+  - `parseSampleDate('2026-05-01T07:00', 'since')` and `'2026-05-01 07:00'` give `Date.UTC(2026, 4, 1, 7)`; `'2026-05-01T07:00+07:00'` gives `Date.UTC(2026, 4, 1)`; `'2026-05-01T07:00:00.500Z'` is kept.
+  - `parseSampleDate('2026', 'until')` is `Date.UTC(2026, 11, 31, 23, 59, 59, 999)`; `'2026'` as `since` is `Date.UTC(2026, 0, 1)`.
+  - `invalid_argument` for `'2026-13'`, `'2026-05-01T25:00Z'`, `'2026-05-01T24:00'`, `'2026-05-01T07:00+99:99'`, `'2026-05-01Tfoo'`, `'2026-05-01 07:00 PM'`, `'2026-05-01 (x)'`.
+  - Tool test: `createMessageReader` itself rejects with `LineNotAuthenticatedError`; the answer is `line_session_expired` without the account id.
+- [ ] **Step 2: Implement.** Append `Z` to a time without an offset before the runtime reads it; expand a bare year in `parseSampleUntilBound`; a date-only `since` and `until` keep their instants.
+- [ ] **Step 3: Guide.** A failing saved template is corrected or deleted, not deactivated, because every saved template is run.
+- [ ] **Step 4: Verify** with the command of task 2.2 — passes.
+- [ ] **Step 5: Commit** `fix(bank-mcp): accept only ISO 8601 dates in sample_messages`.
 
 ## Task 3.1: Docs and gate
 

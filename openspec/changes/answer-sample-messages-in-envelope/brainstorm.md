@@ -70,6 +70,9 @@ All of these are the agent's calls inside the open choices of the task.
 - **Day that does not exist** (31 February): `invalid_argument`; it was read as 3 March before. So is a date that is not
   ISO 8601, such as `2026/02/28`; the argument was always described as an ISO date.
 
+- **Time without an offset**: UTC, as the guide says; the runtime would use the server's zone.
+- **Bare year in `until`**: the whole year, like a month or a day.
+
 ## Work decisions
 
 Design: detailed — the row, the bound, the cursor and the error mapping allow incompatible readings of the task's text.

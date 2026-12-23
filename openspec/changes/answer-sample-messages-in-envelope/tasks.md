@@ -10,6 +10,9 @@
 - [x] 2.1 Answer `sample_messages` in the envelope with pages, shortened text, suggestions as a field and typed errors, with tool tests; adapt the two timeout tests and the smoke scenario with its LINE route count; rewrite the guide of the tool (design; every requirement of the spec delta; acceptance criteria 1 to 3).
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server/src/legacy-categories.test.ts tests/architecture && pnpm exec vitest run tests/smoke/mock-line-smoke.test.ts` (evidence: bank-mcp, architecture and mock smoke tests at afc92d7)
 
+- [ ] 2.2 Accept only ISO 8601 dates, read a time without an offset as UTC, end a bare year in `until` with it, test a rejecting reader, and correct the guide's advice on a failing template (design § Arguments; spec Arguments of a message sample).
+  Verify: `pnpm run build && TZ=Asia/Bangkok pnpm exec vitest run packages/bank-mcp`
+
 ## 3. Docs and gate
 
 - [x] 3.1 Update `README.md`, the bank overview, the guide of `get_messages` and `docs/ARCHITECTURE.md`, and pass the full gate on the committed tree (acceptance criterion 4).

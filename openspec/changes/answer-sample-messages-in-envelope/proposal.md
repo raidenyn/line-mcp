@@ -20,7 +20,9 @@ and the cursor of the other bank tools, so that M1 can close with every bank too
   included), `line_session_expired` for a displaced session or missing credentials, `internal_error` with a reason for another
   failed read or a template that cannot be run.
 
-Unchanged: the purpose, the arguments, which messages are selected, the read through the LINE cache. The tool does not read
+- **Dates** follow ISO 8601 strictly: a time without an offset is read as UTC and not in the server's zone, and a bare year in `until` includes all of it (before, only 1 January). This corrects which messages such a call selects.
+
+Unchanged: the purpose, the arguments, the read through the LINE cache, and the selection for a day or a time with an offset. The tool does not read
 the ledger.
 
 ## Capabilities
