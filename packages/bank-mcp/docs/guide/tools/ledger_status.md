@@ -4,9 +4,9 @@
 
 **Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call, because a message that no template reads is recorded and not read again. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
 
-**Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; later ledger tasks use the listed sources.
+**Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; `list_transactions` for the stored transactions.
 
-**Arguments:** None. The first call for a chat reads its whole history and can take a while.
+**Arguments:** `limit` (sources per page, 1 to 200, default 50) and `cursor` (the `next_cursor` of the page before), both optional. The first call for a chat reads its whole history and can take a while.
 
 **Result:**
 
@@ -29,7 +29,8 @@
       "updated_at": 1770000000000,
       "transactions": { "open": 12, "needs_review": 9 }
     }
-  ]
+  ],
+  "next_cursor": null
 }
 ```
 
@@ -37,8 +38,8 @@
 - `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, `null` before the first. When LINE cannot be read, the tool still answers from the stored ledger and this time stays as it was: compare it with the current time before you call the counts complete.
 - `last_error` is always `null` for now.
 - `transactions.open` counts the transactions the owner has not checked. `transactions.needs_review` counts those of them dated on or after `review_from` that are not marked as a duplicate.
-- Sources are ordered by insertion.
+- Sources are ordered by insertion. Repeat the call with `cursor` until `next_cursor` is `null`; every call refreshes all sources.
 
 **Before setup:** the answer is `isError` with `structuredContent.error = { code: "setup_required", message, action }`. The `action` names `manage_accounts`, `add_source`, `base_currency` and `owner_timezone`. Do not guess a base currency: it can never be changed afterwards.
 
-**Errors:** `setup_required` before the first source, `internal_error` for an unexpected failure. The answer is always structured, with the same JSON in the text content.
+**Errors:** `setup_required` before the first source, `invalid_argument` for a bad `limit` or `cursor`, `internal_error` for an unexpected failure. The answer is always structured, with the same JSON in the text content.
