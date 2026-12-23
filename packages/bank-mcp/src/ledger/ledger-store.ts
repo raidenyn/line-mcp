@@ -5,7 +5,7 @@ import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, invalidArgument } from './errors';
-import type { TransactionFacts } from './facts';
+import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
@@ -78,8 +78,8 @@ export interface UpdateSettingsPatch {
 /** What a refresh learned about one message, before it is written. */
 export interface IngestOutcome extends PlannedRead {
   source: LedgerSource;
-  /** Facts, `null` when no template reads the message, `failed` when one failed to run. */
-  result: TransactionFacts | null | 'failed';
+  /** What was read, `null` when no template reads the message, `failed` when one failed to run. */
+  result: MessageRead | null | 'failed';
 }
 
 export interface TransactionCounts {
@@ -669,8 +669,8 @@ export class LedgerStore {
       .get(recordId) as string | null;
     const reread = transactionId !== null;
     if (result !== 'failed') {
-      if (transactionId !== null) this.applyReread(owner, transactionId, result, now);
-      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, now);
+      if (transactionId !== null) this.applyReread(owner, transactionId, result?.facts ?? null, now);
+      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result.facts, now);
     }
     // The schema allows no read_failed_at on a message that has a transaction.
     const failedAt = result === 'failed' ? now : null;

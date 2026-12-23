@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import type { TemplateMatch } from '../transaction-parser';
+import { readFacts } from './facts';
+
+function match(captures: Record<string, string> = {}): TemplateMatch {
+  return {
+    template: { pattern: 'x', amount_sign: 'debit' },
+    captures: { original_amount: '10', original_currency: 'USD', ...captures },
+  };
+}
+
+const read = (captures?: Record<string, string>) =>
+  readFacts(match(captures), { บาท: 'THB' }, Date.parse('2026-06-01T03:00:00Z'), 'Asia/Bangkok');
+
+describe('readFacts: account figures', () => {
+  it('reads the amount, currency and balance of the account', () => {
+    expect(read({ amount: '352.00', currency: 'บาท', balance: '10,000.00' })?.account)
+      .toEqual({ amount: 35200, currency: 'THB', balance: '10000.00' });
+  });
+
+  it('keeps the amount without its sign and writes the currency in upper case', () => {
+    expect(read({ amount: '-352', currency: 'thb' })?.account).toEqual({ amount: 35200, currency: 'THB', balance: null });
+  });
+
+  it.each([
+    [{ amount: '352' }, { amount: null, currency: null, balance: null }],
+    [{ currency: ' THB ' }, { amount: null, currency: 'THB', balance: null }],
+    [{ currency: '  ', amount: '1' }, { amount: null, currency: null, balance: null }],
+    [{ currency: 'THB', amount: 'N/A', balance: 'n/a' }, { amount: null, currency: 'THB', balance: null }],
+  ])('reads %j', (captures, account) => {
+    expect(read(captures)?.account).toEqual(account);
+  });
+
+  it('leaves the facts as they are without the three captures', () => {
+    expect(read({ amount: '352', currency: 'THB', balance: '1' })?.facts).toEqual(read()?.facts);
+  });
+});
