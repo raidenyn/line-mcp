@@ -50,11 +50,12 @@ checkout without a run mark MUST NOT be affected.
 - **THEN** the conductor stop does nothing
 
 ### Requirement: The Superspec reminder arrives at its steps
-The rule engine SHALL deliver the Superspec reminder at the OpenSpec skills and after `openspec instructions` and
-`git push`, and SHALL deny the first `gh pr create` or `gh pr ready` of a session once to deliver it.
+The rule engine SHALL deliver the Superspec reminder at the OpenSpec skills its rule lists and after
+`openspec instructions` and `git push`. It SHALL deny a `gh pr create` or `gh pr ready` once when the reminder has not
+reached that agent context since its last compaction.
 
-#### Scenario: First pull request command
-- **WHEN** an agent that has not seen the reminder runs `gh pr ready` twice
+#### Scenario: Pull request command without the reminder
+- **WHEN** an agent whose context has not had the reminder runs `gh pr ready` twice
 - **THEN** the first call is denied with the reminder and the second is not denied by it
 
 ### Requirement: One writer at a time

@@ -55,7 +55,7 @@ Batched review: 3 rounds, clean
 - No `head-review` CI workflow: the agreed table does not have it, and `main` already drops an approval when a new commit is pushed. The gate for agents is on.
 - Review round 1: 1 high (the finalize stop needs the receipt, not the ticks) and 3 low, all fixed. Round 2: 1 high (the plan missed the round 1 fixes) and 1 low, both fixed. Round 3: 1 low, fixed.
 - `tests/release/npm-sweep.test.ts` exempts the reminder rule: an unchanged template whose pattern must match legacy commands.
-- Apply, whole-branch review round 1: 2 high (that test; the spec ignored the reminder's one-time denial) and 2 low, all fixed.
+- Apply, whole-branch review round 1: 2 high (that test; the spec ignored the reminder's one-time denial) and 2 low, all fixed. Round 2: 1 high (when the reminder denies) and 1 low, both fixed.
 - The shipped rule `superspec-finalize` stays off; the reminder file covers it.
 
 ## Open Questions
