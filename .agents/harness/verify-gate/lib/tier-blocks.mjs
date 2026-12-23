@@ -103,5 +103,6 @@ const CAUSE_TRACES = {
 /** The local trace name of a result. */
 export const traceOf = (r) => {
   if (r.cause) return CAUSE_TRACES[r.cause];
+  if (r.status === 'flagged') return 'flagged';
   return r.status === 'skipped' ? 'no-change' : 'ran';
 };

@@ -143,8 +143,8 @@ The tools in `.agents/harness/` are copies of a published release (settings in
 Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) they:
 
 - run the fast level after a ticked task in `openspec/changes/*/tasks.md` and at
-  every turn end; a failing turn end blocks up to three times per failure, and an
-  unchanged tree runs nothing. An edit alone starts no check;
+  every turn end (a failure blocks up to three times; an unchanged tree or an edit
+  alone runs nothing). A pass reached by changing tests must be accepted first;
 - deliver the rules below at their moments, and deny what a rule gates.
 
 `.claude/hooks/session-context.mjs` adds up to 30 lines at session start
