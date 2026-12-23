@@ -5,9 +5,13 @@ import {
   normalizeRegexTimeoutMs,
 } from './regex-executor';
 import type { WorkerFactory } from './regex-executor';
+import { REGEX_WORKER_SOURCE } from './regex-worker-source';
+
+/** Blocks the thread that runs it. */
+const SPIN = 'const spin = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };';
 
 const executors: RegexExecutor[] = [];
-function createExecutor(timeoutMs = 100, workerFactory?: WorkerFactory): RegexExecutor {
+function createExecutor(timeoutMs = 1000, workerFactory?: WorkerFactory): RegexExecutor {
   const executor = new RegexExecutor({ timeoutMs, workerFactory });
   executors.push(executor);
   return executor;
@@ -102,7 +106,7 @@ describe('RegexExecutor', () => {
   );
 
   it('keeps the main event loop responsive during catastrophic matching', async () => {
-    const executor = createExecutor(10);
+    const executor = createExecutor(1000);
     await executor.validate('safe', 's', 'warm worker');
     let timerFired = false;
     const match = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'responsive test');
@@ -113,7 +117,7 @@ describe('RegexExecutor', () => {
   });
 
   it('replaces a timed-out worker and runs the next normal job', async () => {
-    const executor = createExecutor(10);
+    const executor = createExecutor(1000);
     await expect(executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad'))
       .rejects.toMatchObject({ code: 'timeout' });
     await expect(executor.test('safe', 's', 'safe', 'good')).resolves.toBe(true);
@@ -131,12 +135,36 @@ describe('RegexExecutor', () => {
     await Promise.all(jobs);
   });
 
+  it('does not count the start of a worker against the limit', async () => {
+    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: `${SPIN} spin(1500);\n${REGEX_WORKER_SOURCE}` });
+    executors.push(executor);
+    await expect(executor.test('safe', 's', 'safe', 'slow start')).resolves.toBe(true);
+  });
+
+  it('uses a reply that arrived while the main thread was blocked', async () => {
+    const executor = createExecutor(1000);
+    await executor.validate('safe', 's', 'warm worker');
+    // From here the timer runs before the waiting reply is read.
+    await new Promise((resolve) => setImmediate(resolve));
+    const match = executor.test('safe', 's', 'safe', 'blocked');
+    const end = performance.now() + 1500;
+    while (performance.now() < end);
+    await expect(match).resolves.toBe(true);
+  });
+
+  it('rejects a waiting job when a worker fails before it is ready', async () => {
+    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: "throw new Error('start failed');" });
+    executors.push(executor);
+    await expect(executor.test('safe', 's', 'safe', 'failed start')).rejects.toMatchObject({ code: 'worker_failure' });
+  });
+
   it('reports a worker crash', async () => {
     const crashSource = `
       const { parentPort } = require('node:worker_threads');
       parentPort.once('message', () => process.exit(9));
+      parentPort.postMessage({ ready: true });
     `;
-    const executor = new RegexExecutor({ workerSource: crashSource });
+    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: crashSource });
     executors.push(executor);
     await expect(executor.test('a', 's', 'a', 'crash'))
       .rejects.toMatchObject({ code: 'worker_failure' });
@@ -188,7 +216,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(10, factory) as unknown as {
+    const executor = createExecutor(1000, factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -213,7 +241,7 @@ describe('RegexExecutor', () => {
     await vi.waitFor(() => {
       const threadIds = executor.slots.map((s) => s.worker.threadId);
       expect(threadIds.some((id) => !initialThreadIds.has(id))).toBe(true);
-    });
+    }, { timeout: 10_000 });
     await expect(executor.test('safe', 's', 'safe', 'good')).resolves.toBe(true);
 
     for (const d of deferreds) d.resolve();
@@ -245,7 +273,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(10, factory) as unknown as {
+    const executor = createExecutor(1000, factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -294,7 +322,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(10, factory) as unknown as {
+    const executor = createExecutor(1000, factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -346,7 +374,7 @@ describe('RegexExecutor', () => {
       await executor.validate('warm2', 's', 'warm2');
       await vi.waitFor(() => {
         expect(executor.slots.every((slot) => slot.ready)).toBe(true);
-      });
+      }, { timeout: 10_000 });
       expect(factoryCalls).toBe(2);
       const workers = executor.slots.map((slot) => slot.worker);
 
@@ -403,10 +431,10 @@ describe('RegexExecutor', () => {
 
     try {
       executor.replace(0, workers[0]);
-      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      await vi.waitFor(() => expect(pending).toHaveLength(1), { timeout: 10_000 });
       pending[0]();
-      await vi.waitFor(() => expect(executor.degraded).toBe(true));
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      await vi.waitFor(() => expect(executor.degraded).toBe(true), { timeout: 10_000 });
+      await vi.waitFor(() => expect(pending).toHaveLength(2), { timeout: 10_000 });
 
       // A worker can deliver a queued error (for example on heap exhaustion)
       // before its termination settles. Without a listener Node rethrows it as
@@ -437,7 +465,7 @@ describe('RegexExecutor', () => {
 
     const closing = executor.close();
     try {
-      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0), { timeout: 10_000 });
       expect(worker.listenerCount('error')).toBe(1);
       expect(() => worker.emit('error', new Error('late worker error'))).not.toThrow();
     } finally {

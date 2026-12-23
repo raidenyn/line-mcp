@@ -109,6 +109,8 @@ export interface SpawnOptions {
   env?: NodeJS.ProcessEnv;
   readyLine?: (line: string) => boolean;
   readyTimeoutMs?: number;
+  /** Starts the readiness clock when `seen` returns true, not at the spawn. Fails after `timeoutMs` (default 30 s) without it. */
+  expectedOutput?: { seen: (stdout: string, stderr: string) => boolean; timeoutMs?: number };
   stdioCap?: number;
   onSpawn?: (child: ChildProcess) => void;
 }
@@ -160,6 +162,20 @@ export function spawnManagedNode(options: SpawnOptions): Promise<ManagedProcess>
       if (timer) { clearTimeout(timer); timer = null; }
     };
 
+    const startReadyClock = () => {
+      timer = setTimeout(() => {
+        failSpawn(`readiness timeout after ${readyTimeoutMs}ms`);
+      }, readyTimeoutMs);
+    };
+
+    let awaited = options.readyLine ? options.expectedOutput : undefined;
+    const checkExpectedOutput = () => {
+      if (settled || !awaited?.seen(stdoutBuf, stderrBuf)) return;
+      awaited = undefined;
+      cleanupEarly();
+      startReadyClock();
+    };
+
     const failSpawn = async (reason: string) => {
       if (settled) return;
       settled = true;
@@ -179,6 +195,7 @@ export function spawnManagedNode(options: SpawnOptions): Promise<ManagedProcess>
     if (child.stdout) {
       child.stdout.on('data', (chunk: Buffer) => {
         if (stdoutBuf.length < cap) stdoutBuf += chunk.toString('utf8').slice(0, cap - stdoutBuf.length);
+        checkExpectedOutput();
         if (options.readyLine) {
           pendingLines += chunk.toString('utf8');
           let nl: number;
@@ -198,6 +215,7 @@ export function spawnManagedNode(options: SpawnOptions): Promise<ManagedProcess>
     if (child.stderr) {
       child.stderr.on('data', (chunk: Buffer) => {
         if (stderrBuf.length < cap) stderrBuf += chunk.toString('utf8').slice(0, cap - stderrBuf.length);
+        checkExpectedOutput();
       });
     }
 
@@ -224,10 +242,13 @@ export function spawnManagedNode(options: SpawnOptions): Promise<ManagedProcess>
       failSpawn(`spawn error: ${err.message}`);
     });
 
-    if (options.readyLine) {
+    if (awaited) {
+      const waitMs = awaited.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
       timer = setTimeout(() => {
-        failSpawn(`readiness timeout after ${readyTimeoutMs}ms`);
-      }, readyTimeoutMs);
+        failSpawn(`expected output missing after ${waitMs}ms`);
+      }, waitMs);
+    } else if (options.readyLine) {
+      startReadyClock();
     } else {
       settled = true;
       resolve(makeManaged(child, () => stdoutBuf, () => stderrBuf));

@@ -54,10 +54,24 @@ async function call(tool: string, args?: Record<string, unknown>): Promise<CallT
   return client.callTool({ name: tool, arguments: args }) as Promise<CallToolResult>;
 }
 
-async function list(args?: Record<string, unknown>): Promise<Body> {
+async function answer(args?: Record<string, unknown>): Promise<Body> {
   const result = await call('list_transactions', args);
   expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
   return result.structuredContent as unknown as Body;
+}
+
+/** A call that must succeed. */
+async function list(args?: Record<string, unknown>): Promise<Body> {
+  const body = await answer(args);
+  expect(body.error, 'list_transactions returned an error').toBeUndefined();
+  return body;
+}
+
+/** A call that must fail: the error it returns. */
+async function refused(args?: Record<string, unknown>): Promise<NonNullable<Body['error']>> {
+  const { error } = await answer(args);
+  expect(error, `no error for ${JSON.stringify(args)}`).toBeDefined();
+  return error!;
 }
 
 const names = (body: Body): string[] => body.transactions.map((row) => row.merchant_code);
@@ -91,7 +105,8 @@ beforeEach(async () => {
   asked = 0;
   messages = {};
   store = new LedgerStore(':memory:', { now: () => now });
-  regex = new RegexExecutor();
+  // These tests do not test the time limit, so load must not reach it.
+  regex = new RegexExecutor({ timeoutMs: 1000 });
   const templates = new TemplateStore(join(root, 'templates'));
   const context = {
     get principal(): Principal { return { subject: owner, scopes: [] }; },
@@ -205,10 +220,12 @@ describe('list_transactions paging', () => {
     pay(CARD, '-1.00 THB 2026-06-05 one');
     pay(CARD, '-1.00 THB 2026-06-05 two');
     const { next_cursor: cursor } = await list({ limit: 1 });
+    // A missing row would leave no cursor, which the loop below also sees refused.
+    expect(typeof cursor).toBe('string');
     const { next_cursor: sources } = (await call('ledger_status', { limit: 1 })).structuredContent as unknown as Body;
     expect(typeof sources).toBe('string');
     for (const args of [{ cursor, filter: { state: 'open' } }, { cursor, order: 'date' }, { cursor: sources }, { cursor: 'x' }]) {
-      expect((await list(args)).error, JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+      expect(await refused(args), JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
     }
     // The page size and the raw text may change between pages.
     expect(names(await list({ cursor, limit: 5, include_raw_text: true }))).toEqual(['two']);
@@ -329,7 +346,7 @@ describe('list_transactions filters', () => {
     expect((await list({ include_changes: true })).transactions)
       .toEqual(before.map((row) => (row.category === 'Food' ? { ...row, category: 'Meals' } : row)));
     expect(await shops({ categories: ['Meals'] })).toEqual(['lunch', 'snack']);
-    expect((await list({ filter: { categories: ['Food'] } })).error?.code).toBe('not_found');
+    expect((await refused({ filter: { categories: ['Food'] } })).code).toBe('not_found');
   });
 
   it('keeps a category that transactions are in, and deletes it once they are not', async () => {
@@ -351,7 +368,7 @@ describe('list_transactions filters', () => {
 
   it.each(['accounts', 'cards', 'categories', 'merchants', 'tags'])('answers a name in %s with not_found, without a fetch', async (field) => {
     fetches = 0;
-    const { error } = await list({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
+    const error = await refused({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
     expect(error).toMatchObject({ code: 'not_found', details: { field: `filter.${field}`, value: 'Food' } });
     expect(fetches).toBe(0);
   });
@@ -370,7 +387,7 @@ describe('list_transactions filters', () => {
     const { transactions } = await list();
     const ids = transactions.slice(0, 2).map((row) => row.id);
     expect((await list({ transaction_ids: ids })).transactions.map((row) => row.id)).toEqual(ids);
-    expect((await list({ transaction_ids: [ids[0], 'nope'] })).error)
+    expect(await refused({ transaction_ids: [ids[0], 'nope'] }))
       .toMatchObject({ code: 'not_found', details: { transaction_id: 'nope' } });
   });
 });
@@ -442,12 +459,12 @@ describe('list_transactions accounts and cards', () => {
     const account = addAccount('Savings', 'x1');
     const card = addCard(account, 'Visa', 'x2');
     fetches = 0;
-    expect((await list({ filter: { accounts: [card] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.accounts' } });
-    expect((await list({ filter: { cards: [account] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.cards' } });
+    expect(await refused({ filter: { accounts: [card] } })).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.accounts' } });
+    expect(await refused({ filter: { cards: [account] } })).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.cards' } });
     owner = 'u-bob';
     store.addSource(owner, { provider: 'line', source_id: CARD, base_currency: 'USD', owner_timezone: 'UTC' }, {});
     for (const filter of [{ accounts: [account] }, { cards: [card] }, { accounts: [card] }, { cards: ['nobody'] }]) {
-      expect((await list({ filter })).error?.code).toBe('not_found');
+      expect((await refused({ filter })).code).toBe('not_found');
     }
     expect(fetches).toBe(0);
     // Both owners follow the chat; only the one with the account sees it on the row.
@@ -506,7 +523,7 @@ describe('list_transactions answer', () => {
     expect((await list()).transactions).toEqual([]);
     fetches = 0;
     owner = 'u-fresh';
-    expect((await list()).error?.code).toBe('setup_required');
+    expect((await refused()).code).toBe('setup_required');
     expect(fetches).toBe(0);
   });
 
@@ -540,8 +557,8 @@ describe('list_transactions answer', () => {
     store.addSource(owner, { provider: 'line', source_id: 'c-bob', base_currency: 'USD', owner_timezone: 'UTC' }, {});
     expect((await list()).transactions).toEqual([]);
     expect((await list({ cursor })).transactions).toEqual([]);
-    expect((await list({ filter: { sources: [CARD] } })).error?.code).toBe('not_found');
-    expect((await list({ transaction_ids: [mine.id] })).error?.code).toBe('not_found');
+    expect((await refused({ filter: { sources: [CARD] } })).code).toBe('not_found');
+    expect((await refused({ transaction_ids: [mine.id] })).code).toBe('not_found');
   });
 });
 
@@ -751,7 +768,7 @@ describe('list_transactions arguments', () => {
     ['page', { page: 2 }],
   ])('refuses %s: %j, also before setup', async (field, args) => {
     owner = 'u-fresh';
-    expect((await list(args)).error).toMatchObject({ code: 'invalid_argument', details: { field } });
+    expect(await refused(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
   });
 
   it('advertises every filter field', async () => {
