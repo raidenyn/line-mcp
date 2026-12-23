@@ -1,5 +1,6 @@
 import { invalidArgument } from './errors';
 import { UNCATEGORISED } from './filter';
+import type { TagEntry, TagResult } from './tags';
 import { labelKey, optionalBoolean, parseText } from './validation';
 
 /** The owner's answer for one transaction; what is not given stays as it is. A reversal may be named by its id alone. */
@@ -10,6 +11,12 @@ export interface Answer {
   refunded?: boolean;
 }
 
+/** One call of `classify_transactions`, stored whole or not at all. */
+export interface ClassifyRequest {
+  answers?: readonly Answer[];
+  tags?: readonly TagEntry[];
+}
+
 export interface ClassifyResult {
   /** Transactions that were open and are checked now. */
   checked: number;
@@ -17,6 +24,8 @@ export interface ClassifyResult {
   changed: number;
   /** The owner's transactions that are still open, over all sources, without marked duplicates. */
   open: number;
+  /** One result per entry of `tags`, only when the call has them. */
+  tags?: TagResult[];
   classification_revision: number;
 }
 

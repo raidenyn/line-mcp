@@ -1,10 +1,10 @@
 # classify_transactions
 
-**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. Send only answers the owner gave, never a guess.
+**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. Send only answers the owner gave, never a guess. Also to put tags, such as a trip, on transactions or take them off, by id or by filter.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
-**Prerequisites:** Stored transactions (`list_transactions` with `needs_review: true` in `filter` gives the ones to ask about) and the owner's categories (`manage_categories`).
+**Prerequisites:** Stored transactions (`list_transactions` with `needs_review: true` in `filter` gives the ones to ask about) and the owner's categories and tags (`manage_categories`).
 
 **Next steps:** `list_transactions` with `needs_review: true` for what is left. When the answer holds for every transaction of a merchant, `manage_merchants` applies it to the other open ones and to new ones.
 
@@ -12,9 +12,12 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 | Argument | Meaning |
 |---|---|
-| `answers` | **Required.** A list with one entry per transaction, which may be named only once. Their number has no limit of its own, but the server refuses a request over 100 kB: send at most about 700 answers in one call, fewer when the category names are long. |
+| `answers` | A list with one entry per transaction, which may be named only once. Their number has no limit of its own, but the server refuses a request over 100 kB: send at most about 700 answers in one call, fewer when the category names are long. |
+| `tags` | A list of entries that add or remove tags, see [Tags](#tags). |
 | `idempotency_key` | 1–200 characters. Makes the call safe to retry: a repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`. |
 | `expected_revision` | The `classification_revision` you worked from. When it is no longer the current one, the call is refused with `conflict` and `details.current_revision`. |
+
+At least one of `answers` and `tags` is **required**.
 
 An entry of `answers`:
 
@@ -37,23 +40,47 @@ An entry of `answers`:
 - An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
 - A transaction with `reversal: true`, a message in which the bank reports a cancelled charge, needs neither: an entry with only its `transaction_id` checks it with the category it has. It stays out of the totals. The cancelled charge itself is another transaction, which the ledger does not look for: the owner marks that one with `refunded: true`.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
-- All or nothing: when one entry is refused, none is stored.
+- All or nothing: when one entry of `answers` or `tags` is refused, nothing of the call is stored.
 - An internal transfer, a reversal and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
 - A `suggested` transaction lists its likely categories in `suggested_categories`; the owner may choose any other.
 - **Changing an answer:** send another one for the same transaction. One call changes at most one transaction that was already checked, beside any number of open ones. An entry that repeats the stored answer changes nothing and does not count.
 - No transaction becomes open again. Taking the refunded mark off a transaction without a category needs a category in the same entry, unless it is a reversal. No answer changes the `reversal` mark.
 - Partial refunds and one transaction in several categories are not supported.
 
+## Tags
+
+An entry of `tags`:
+
+| Field | Meaning |
+|---|---|
+| `add`, `remove` | Names of tags of `manage_categories`, in any case. One of the two or both, but no tag in both. A tag that does not exist is `not_found`; it is not created. |
+| `transaction_ids` | The transactions, each once. About 2,000 ids fit into one request: use a filter for more. |
+| `filter` | Instead of `transaction_ids`: a filter with the fields of `list_transactions`. The entry is about every stored transaction that the list returns for it, on all its pages. `{}` means every transaction. |
+
+```json
+{ "tags": [
+  { "add": ["Japan 2026"], "filter": { "currency": "JPY", "period": "previous_month" } },
+  { "remove": ["Japan 2026"], "transaction_ids": ["6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10"] }
+] }
+```
+
+- One filter does in one call what would take many ids. List with the same filter first to see what it matches: the call itself does not read LINE.
+- Every filter matches the state before the call, also when the call has answers. The entries then apply in their order.
+- A tag is a label and no answer: it fits a transaction in any state, a checked one included, and changes no state, category, mark or total. It is not in the change log.
+- A transaction carries at most 20 tags. More is `conflict`, and nothing is stored.
+- The server never sets a tag by itself.
+
 ## Result
 
 ```json
-{ "checked": 3, "changed": 0, "open": 12, "classification_revision": 5 }
+{ "checked": 3, "changed": 0, "open": 12, "tags": [{ "matched": 240, "changed": 238 }], "classification_revision": 5 }
 ```
 
 - `checked`: open transactions that this call checked.
 - `changed`: transactions that were checked before and have another answer now, 0 or 1.
 - `open`: the owner's transactions that are still open, over all sources and dates. Those from before the `review_from` of their source count here and do not need review.
-- `classification_revision`: rises by one with each call that changed something. `list_transactions` returns it too.
+- `tags`: only when the call has `tags`, one result per entry in the same order. `matched` is the number of transactions it named or its filter matched, `changed` how many of them got or lost a tag by it. A repeated call changes none.
+- `classification_revision`: rises by one with each call that changed something, a tag included. `list_transactions` returns it too.
 
 The call works on the stored ledger and does not read LINE. Answers are not in the change log of `list_transactions`, which is about the facts of a transaction.
 
@@ -62,7 +89,7 @@ The call works on the stored ledger and does not read LINE. Answers are not in t
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. The `action` field says how to set up. |
-| `invalid_argument` | An empty list, a transaction named twice, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
-| `not_found` | This account has no such transaction (`details.transaction_id`) or category (`details.value`). |
-| `conflict` | A stale `expected_revision`, or an idempotency key reused with other arguments. |
+| `invalid_argument` | Neither `answers` nor `tags`, an empty list, a transaction named twice, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category` or `tags[0].filter.period`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
+| `not_found` | This account has no such transaction (`details.transaction_id`) or category, tag or name in a filter (`details.value`, with the place in `details.field`). |
+| `conflict` | A stale `expected_revision`, more than 20 tags on a transaction (`details.transactions` counts them), or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |

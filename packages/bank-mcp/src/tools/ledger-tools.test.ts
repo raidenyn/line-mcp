@@ -33,6 +33,8 @@ interface ToolBody {
   card?: Record<string, unknown>;
   cards?: Array<Record<string, unknown>>;
   category?: Record<string, unknown>;
+  tag?: Record<string, unknown>;
+  tags?: Array<Record<string, unknown>>;
   categories?: Array<Record<string, unknown>>;
   error?: { code: string; message: string; action?: string; details?: Record<string, unknown> };
 }
@@ -707,6 +709,94 @@ describe('manage_categories', () => {
       { action: 'rename_category', name: 'a', new_name: 'b' }, { action: 'delete_category', name: 'a' },
     ]) {
       expect((await manage(args)).error, args.action).toMatchObject({ code: 'setup_required', action: expect.stringContaining('add_source') as string });
+    }
+  });
+});
+
+describe('manage_categories tags', () => {
+  const manage = async (args: Record<string, unknown>): Promise<ToolBody> => body(await call(args, 'manage_categories'));
+  const list = async (): Promise<unknown[]> => ((await manage({ action: 'list_tags' })).tags ?? []).map(({ name, revision }) => [name, revision]);
+
+  it('adds, renames and deletes, apart from the categories', async () => {
+    await setupLedger('u-alice');
+    expect(await manage({ action: 'list_tags' })).toEqual({ tags: [], next_cursor: null });
+    expect(await manage({ action: 'add_tag', name: ' Trip ' }))
+      .toEqual({ tag: { name: 'Trip', revision: 1, created_at: currentNow, updated_at: currentNow } });
+    expect((await manage({ action: 'add_tag', name: 'TRIP' })).error).toMatchObject({ code: 'conflict', details: { tag: { name: 'Trip' } } });
+    // A category may have the name of a tag.
+    expect((await manage({ action: 'add_category', name: 'Trip' })).error).toBeUndefined();
+    await manage({ action: 'add_tag', name: 'AI' });
+    for (const args of [{ action: 'add_tag', name: 'Uncategorised' }, { action: 'rename_tag', name: 'AI', new_name: 'uncategorised' }]) {
+      expect((await manage(args)).error, args.action).toMatchObject({ code: 'invalid_argument' });
+    }
+    expect((await manage({ action: 'rename_tag', name: 'ai', new_name: 'trip' })).error?.code).toBe('conflict');
+    expect((await manage({ action: 'rename_tag', name: 'trip', new_name: 'TRIP' })).tag).toMatchObject({ name: 'TRIP', revision: 2 });
+    expect((await manage({ action: 'rename_tag', name: 'trip', new_name: 'TRIP' })).tag).toMatchObject({ revision: 2 });
+    expect(await list()).toEqual([['TRIP', 2], ['AI', 1]]);
+    expect(await manage({ action: 'delete_tag', name: 'trip' })).toEqual({ deleted: 'TRIP' });
+    expect((await manage({ action: 'delete_tag', name: 'trip' })).error).toMatchObject({ code: 'not_found', details: { field: 'name', value: 'trip' } });
+    expect(await list()).toEqual([['AI', 1]]);
+  });
+
+  it('applies a repeated write once and refuses a stale expected_revision', async () => {
+    await setupLedger('u-alice');
+    for (const args of [
+      { action: 'add_tag', name: 'Trip', idempotency_key: 'a', expected_revision: 1 },
+      { action: 'rename_tag', name: 'Trip', new_name: 'Japan', idempotency_key: 'b', expected_revision: 1 },
+      { action: 'delete_tag', name: 'Japan', idempotency_key: 'c', expected_revision: 2 },
+    ]) {
+      expect((await manage({ ...args, idempotency_key: undefined, expected_revision: 9 })).error, args.action)
+        .toMatchObject({ code: 'conflict', details: { current_revision: args.expected_revision } });
+      const answer = await manage(args);
+      expect(answer.error, args.action).toBeUndefined();
+      expect(await manage(args), args.action).toEqual(answer);
+    }
+    expect(await list()).toEqual([]);
+  });
+
+  it('keeps the tags of two owners apart', async () => {
+    await setupLedger('u-alice');
+    await manage({ action: 'add_tag', name: 'Trip' });
+    await setupLedger('u-bob');
+    expect(await list()).toEqual([]);
+    for (const args of [{ action: 'rename_tag', new_name: 'Mine' }, { action: 'delete_tag' }]) {
+      const theirs = (await manage({ ...args, name: 'Trip' })).error;
+      const nobodys = (await manage({ ...args, name: 'None' })).error;
+      expect(theirs?.code).toBe('not_found');
+      expect({ ...theirs, details: null }).toEqual({ ...nobodys, details: null });
+    }
+    await manage({ action: 'add_tag', name: 'trip' });
+    asOwner('u-alice');
+    expect(await list()).toEqual([['Trip', 1]]);
+  });
+
+  it('pages in the order added and refuses a cursor of the categories', async () => {
+    await setupLedger('u-alice');
+    const added = Array.from({ length: 51 }, (_, index) => `n${index}`);
+    for (const name of added) await manage({ action: 'add_tag', name });
+    const first = await manage({ action: 'list_tags' });
+    await manage({ action: 'add_tag', name: 'late' });
+    await manage({ action: 'delete_tag', name: 'n3' });
+    const second = await manage({ action: 'list_tags', cursor: first.next_cursor });
+    expect(first.tags).toHaveLength(50);
+    expect([...first.tags!, ...second.tags!].map(({ name }) => name)).toEqual([...added, 'late']);
+    expect(second.next_cursor).toBeNull();
+    expect((await manage({ action: 'list_categories', cursor: first.next_cursor })).error)
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+  });
+
+  it('checks every argument first, then asks for the setup', async () => {
+    asOwner('u-fresh');
+    for (const [field, args] of [
+      ['name', { action: 'add_tag' }], ['name', { action: 'add_tag', name: 'x'.repeat(201) }], ['new_name', { action: 'add_tag', name: 'a', new_name: 'b' }],
+      ['new_name', { action: 'rename_tag', name: 'a' }], ['name', { action: 'delete_tag' }], ['name', { action: 'list_tags', name: 'a' }],
+    ] as const) {
+      expect((await manage(args)).error, JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
+    }
+    for (const args of [
+      { action: 'add_tag', name: 'a' }, { action: 'list_tags' }, { action: 'rename_tag', name: 'a', new_name: 'b' }, { action: 'delete_tag', name: 'a' },
+    ]) {
+      expect((await manage(args)).error?.code, args.action).toBe('setup_required');
     }
   });
 });

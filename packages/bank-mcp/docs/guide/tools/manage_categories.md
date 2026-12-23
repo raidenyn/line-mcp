@@ -1,12 +1,12 @@
 # manage_categories
 
-**When to use:** To keep the owner's categories, such as "Groceries" or "Rent": add, list, rename and delete them. A transaction has at most one category; `list_transactions` shows it on the row and filters by it.
+**When to use:** To keep the owner's categories, such as "Groceries" or "Rent": add, list, rename and delete them. A transaction has at most one category; `list_transactions` shows it on the row and filters by it. Also to keep the owner's tags: free labels such as "Japan 2026" or "AI", of which a transaction can carry several.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`). Before the first one every action answers `setup_required`.
 
-**Next steps:** `classify_transactions` to put a transaction in a category, `manage_merchants` to categorise by merchant, `list_transactions` with `categories` in `filter`.
+**Next steps:** `classify_transactions` to put a transaction in a category or tags on transactions, `manage_merchants` to categorise by merchant, `list_transactions` with `categories` or `tags` in `filter`.
 
 ## Actions
 
@@ -18,8 +18,18 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `list_categories` | — | `limit`, `cursor` | `{ categories, next_cursor }` |
 | `rename_category` | `name`, `new_name` | `idempotency_key`, `expected_revision` | `{ category }` |
 | `delete_category` | `name` | `idempotency_key`, `expected_revision` | `{ deleted }`, the name of the deleted category |
+| `add_tag` | `name` | `idempotency_key`, `expected_revision` | `{ tag }` |
+| `list_tags` | — | `limit`, `cursor` | `{ tags, next_cursor }` |
+| `rename_tag` | `name`, `new_name` | `idempotency_key`, `expected_revision` | `{ tag }` |
+| `delete_tag` | `name` | `idempotency_key`, `expected_revision` | `{ deleted }`, the name of the deleted tag |
 
 A category is `{ name, built_in, revision, created_at, updated_at }`, with the times in epoch milliseconds. `list_categories` returns up to `limit` rows (1 to 200, default 50), the built-in category first and then in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
+
+## Tags
+
+A tag is `{ name, revision, created_at, updated_at }`. The rules for names, paging and write keys below hold for tags too; a tag may have the name of a category, and there is no built-in one. A tag name that is taken is `conflict`, with the existing tag in `details.tag`.
+
+A rename shows on every transaction with the tag at once. A tag that a transaction carries cannot be deleted: `conflict`, with the number in `details.uses.transactions`. Rename it, or take it off first: `classify_transactions` with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"] } }]`.
 
 ## Names
 
@@ -41,7 +51,7 @@ A category that a transaction is in, or that a merchant has, cannot be deleted. 
 ## Write keys
 
 - `idempotency_key` (1–200 characters) makes a write safe to retry: a repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`.
-- `expected_revision` refuses the write with `conflict` and `details.current_revision` when it does not match: the category's `revision` for `rename_category` and `delete_category`, the revision of the owner settings (`manage_accounts`, `get_settings`) for `add_category`.
+- `expected_revision` refuses the write with `conflict` and `details.current_revision` when it does not match: the `revision` of the category or tag for a rename and a deletion, the revision of the owner settings (`manage_accounts`, `get_settings`) for `add_category` and `add_tag`.
 
 ## Errors
 
@@ -49,6 +59,6 @@ A category that a transaction is in, or that a merchant has, cannot be deleted. 
 |---|---|
 | `setup_required` | No source exists yet. The `action` field says how to set up. |
 | `invalid_argument` | A wrong JSON type, a missing or unknown `action`, an empty or too long name, the reserved name `uncategorised`, or a field the action does not use. `details.field` names the argument. |
-| `not_found` | This account has no category with that name. |
-| `conflict` | A name that is taken, the built-in category, a category in use, a stale `expected_revision`, or an idempotency key reused with other arguments. |
+| `not_found` | This account has no category or tag with that name. |
+| `conflict` | A name that is taken, the built-in category, a category or tag in use, a stale `expected_revision`, or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |

@@ -251,8 +251,8 @@ describe('contract: Tool envelope', () => {
     },
     manage_categories: {
       reads: [],
-      lists: ['list_categories'],
-      writes: ['add_category', 'rename_category', 'delete_category'],
+      lists: ['list_categories', 'list_tags'],
+      writes: ['add_category', 'rename_category', 'delete_category', 'add_tag', 'rename_tag', 'delete_tag'],
     },
     manage_merchants: {
       reads: [],
@@ -287,6 +287,7 @@ describe('contract: Tool envelope', () => {
     for (const name of ['Cafe', 'Grab']) {
       await ok('manage_merchants', { action: 'add_merchant', name, patterns: [`${name}*`], categories: ['Food'] });
     }
+    for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
@@ -297,6 +298,7 @@ describe('contract: Tool envelope', () => {
       ['manage_accounts', { action: 'list_accounts' }, (body) => body, 'accounts'],
       ['manage_accounts', { action: 'list_cards' }, (body) => body, 'cards'],
       ['manage_categories', { action: 'list_categories' }, (body) => body, 'categories'],
+      ['manage_categories', { action: 'list_tags' }, (body) => body, 'tags'],
       ['manage_merchants', { action: 'list_merchants' }, (body) => body, 'merchants'],
       ['manage_templates', { action: 'list', chatMid: BANK }, (body) => body, 'templates'],
       ['manage_templates', { action: 'list_aliases', chatMid: BANK }, (body) => body, 'aliases'],
@@ -350,6 +352,9 @@ describe('contract: Tool envelope', () => {
       { action: 'add_category', name: 'Food' },
       { action: 'rename_category', name: 'Food', new_name: 'Meals' },
       { action: 'delete_category', name: 'Meals' },
+      { action: 'add_tag', name: 'Trip' },
+      { action: 'rename_tag', name: 'Trip', new_name: 'Japan' },
+      { action: 'delete_tag', name: 'Japan' },
     ];
     const merchantWrites: Args[] = [
       { action: 'add_merchant', name: 'Cafe', patterns: ['cafe*'], categories: ['internal transfer'] },
@@ -462,6 +467,8 @@ describe('contract: Ledger data model', () => {
     ledger_merchants: ['name', 'revision'],
     ledger_merchant_patterns: ['merchant_id', 'pattern'],
     ledger_merchant_categories: ['merchant_id', 'category_id'],
+    ledger_tags: ['name', 'revision'],
+    ledger_transaction_tags: ['transaction_id', 'tag_id'],
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of',

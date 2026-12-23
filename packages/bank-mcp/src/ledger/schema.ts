@@ -306,6 +306,31 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_transactions_merchant ON ledger_transactions (merchant_id);
     `,
   },
+  {
+    // Step 11: the owner's tags and the transactions that carry them. A tag is
+    // no part of the classification, so the trace does not know it.
+    step: 11,
+    sql: `
+      CREATE TABLE ledger_tags (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,      -- list order
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (owner, name_key)
+      );
+
+      CREATE TABLE ledger_transaction_tags (
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        tag_id INTEGER NOT NULL REFERENCES ledger_tags(id),
+        PRIMARY KEY (transaction_id, tag_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX ledger_transaction_tags_tag ON ledger_transaction_tags (tag_id);
+    `,
+  },
 ];
 
 /**

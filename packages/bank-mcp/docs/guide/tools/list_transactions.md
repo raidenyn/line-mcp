@@ -38,7 +38,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
 | `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones, reversals and marked duplicates. |
-| `tags` | Declared, but none can exist yet: any name is answered with `not_found`. |
+| `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -74,6 +74,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "suggested_categories": ["Groceries", "Snacks"],
       "reversal": false,
       "refunded": false,
+      "tags": ["Japan 2026"],
       "needs_review": true,
       "counts_in_totals": true,
       "possible_duplicates": []
@@ -101,6 +102,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `category` is the name of the transaction's category, `null` without one. A category or merchant that was renamed shows its new name on every row.
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal and one in `internal transfer` have `counts_in_totals: false`.
+- `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
 ## When LINE cannot be read

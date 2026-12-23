@@ -40,10 +40,10 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_templates` | Save, update, delete, list regex templates + currency aliases; discover/apply built-in bank presets. A write is two calls: its effect, then the confirmation |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
-| `manage_categories` | Add, list, rename and delete the owner's categories, named by their names; `internal transfer` is built in |
+| `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
-| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
-| `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark |
+| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
+| `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. Also puts tags on transactions or takes them off, by id or for everything a filter matches |
 
 > **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). No tool returns totals yet. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
@@ -74,6 +74,8 @@ ledger feature:
 9. `classify_transactions` — store the owner's answer for each transaction: a category, `refunded: true` or both. It is
    then `checked` and off the review list, and no later message or template changes it. Internal transfers, reversals and refunded
    transactions are left out of income and spending (`counts_in_totals: false`).
+   The same tool puts tags of `manage_categories` (`add_tag`), such as a trip, on given transactions or on everything a
+   filter matches.
 10. `manage_accounts` (`request_range`) — optional: fetch a range of days of a chat again, to close a gap in history.
     Transactions it adds need review whatever their date; stored ones keep their id. A long range answers `running`,
     and repeating the call takes the result.

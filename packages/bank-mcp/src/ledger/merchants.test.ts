@@ -167,7 +167,7 @@ describe('LedgerStore merchants', () => {
       .toEqual({ merchant, transactions: counts() });
     expect(store.merchantPage(ALICE, 10).merchants).toEqual([merchant]);
     // An answer after the rename is traced with the new name.
-    store.classify(ALICE, [{ transaction_id: id, category: 'Food' }], {});
+    store.classify(ALICE, { answers: [{ transaction_id: id, category: 'Food' }] }, {});
     expect(trace(id)).toEqual([...before, { set_by: 'owner', at: now, state: 'checked', merchant: 'GRAB', category: 'Food' }]);
   });
 
@@ -175,10 +175,10 @@ describe('LedgerStore merchants', () => {
     add('Grab', ['grab*'], ['Taxi']);
     add('Cafe', ['cafe*'], ['Food', 'Taxi']);
     const ids = ['GRAB_1', 'CAFE', 'BOTH', null].map((code) => pay(code));
-    store.classify(ALICE, [
+    store.classify(ALICE, { answers: [
       { transaction_id: ids[0], refunded: true }, { transaction_id: ids[1], category: 'internal transfer' },
       { transaction_id: ids[2], category: 'Food' }, { transaction_id: ids[3], category: 'Food' },
-    ], {});
+    ] }, {});
     expect(ids.map(row)).toEqual([
       { ...AUTO, state: 'checked' }, { state: 'checked', merchant: 'Cafe', category: 'internal transfer' },
       { state: 'checked', merchant: null, category: 'Food' }, { state: 'checked', merchant: null, category: 'Food' },

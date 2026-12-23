@@ -53,6 +53,7 @@ const classify = (answers: unknown, keys: Args = {}): Promise<Body> => call('cla
 const rows = async (filter: Args = {}): Promise<Row[]> => (await call('list_transactions', { filter })).transactions;
 const shops = async (filter: Args): Promise<string[]> => (await rows(filter)).map((row) => row.merchant_code);
 const row = async (shop: string): Promise<Row> => (await rows()).find((entry) => entry.merchant_code === shop)!;
+const addTag = (name: string): Promise<Body> => call('manage_categories', { action: 'add_tag', name });
 const addCategory = (name: string): Promise<Body> => call('manage_categories', { action: 'add_category', name });
 
 /** Everything an answer may change, over all owners. */
@@ -61,6 +62,7 @@ const written = (): unknown[] => [
   database().prepare('SELECT * FROM ledger_classification_trace ORDER BY id').all(),
   database().prepare('SELECT owner, revision, classification_revision FROM ledger_owners ORDER BY owner').all(),
   database().prepare('SELECT * FROM ledger_changes ORDER BY id').all(),
+  database().prepare('SELECT * FROM ledger_transaction_tags ORDER BY transaction_id, tag_id').all(),
 ];
 const trace = (shop: string): unknown[] => database().prepare(`
   SELECT set_by, at, state, merchant, category, reversal, refunded, duplicate_of
@@ -238,7 +240,7 @@ describe('classify_transactions refusals', () => {
     for (const subject of [ALICE, 'u-fresh']) {
       owner = subject;
       for (const answers of [undefined, [], {}, null]) await refused(answers, { code: 'invalid_argument', details: { field: 'answers' } });
-      for (const name of ['tags', 'acknowledge', 'corrections', 'duplicates', 'filter']) {
+      for (const name of ['acknowledge', 'corrections', 'duplicates', 'filter']) {
         await refused(good, { code: 'invalid_argument', details: { field: name } }, { [name]: [] });
       }
       await refused(good, { code: 'invalid_argument', details: { field: 'expected_revision' } }, { expected_revision: '1' });
@@ -383,5 +385,226 @@ describe('classify_transactions write keys', () => {
     expect(listed.transactions.map(({ state }) => state)).toEqual(Array(4).fill('unidentified'));
     expect(await classify([{ transaction_id: listed.transactions[0].id, refunded: true }], { expected_revision: 1 }))
       .toEqual({ checked: 1, changed: 0, open: 3, classification_revision: 2 });
+  });
+});
+
+describe('classify_transactions tags', () => {
+  const tag = (tags: unknown, rest: Args = {}): Promise<Body> => call('classify_transactions', { tags, ...rest });
+  const tagsOf = async (filter: Args = {}): Promise<Record<string, unknown>> =>
+    Object.fromEntries((await rows(filter)).map((entry) => [entry.merchant_code, entry.tags]));
+  const refusedTags = async (tags: unknown, error: Args, rest: Args = {}): Promise<void> => {
+    const before = written();
+    expect((await tag(tags, rest)).error, JSON.stringify(tags)).toMatchObject(error);
+    expect(written(), JSON.stringify(tags)).toEqual(before);
+  };
+
+  beforeEach(async () => {
+    for (const name of ['Trip', 'AI']) await addTag(name);
+  });
+
+  it('tags exactly what the list returns for a filter, over all its pages, and a second call changes nothing', async () => {
+    const add = database().prepare(`
+      INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, state, base_amount)
+      VALUES (?, ?, ?, ?, 1, ?, ?, 'out', ?, 'unidentified', 100)`);
+    const source = database().prepare('SELECT id FROM ledger_sources WHERE owner = ?').pluck();
+    for (const subject of [ALICE, BOB]) {
+      for (let index = 0; index < 900; index += 1) {
+        add.run(
+          `${subject}-${index}`, subject, source.get(subject), 100 + index, index * 100, index % 2 ? 'THB' : 'JPY',
+          index % 3 ? '2026-05-20' : '2026-04-20',
+        );
+      }
+    }
+    const listed = async (filter: Args): Promise<string[]> => {
+      const found: string[] = [];
+      let cursor: unknown;
+      do {
+        const page = await call('list_transactions', { filter, limit: 50, ...(cursor ? { cursor } : {}) });
+        found.push(...page.transactions.map(({ id }) => id));
+        cursor = page.next_cursor;
+      } while (cursor);
+      return found.sort();
+    };
+    const filter = { period: 'previous_month', currency: 'JPY', amount_min: '50' };
+    const expected = await listed(filter);
+    expect(expected.length).toBeGreaterThan(200);
+    fetches = 0;
+    const entries = [{ add: ['trip'], filter }];
+    expect(await tag(entries)).toEqual({
+      checked: 0, changed: 0, open: 904, tags: [{ matched: expected.length, changed: expected.length }], classification_revision: 2,
+    });
+    expect(fetches).toBe(0);
+    expect(await listed({ tags: ['Trip'] })).toEqual(expected);
+
+    const before = written();
+    expect(await tag(entries)).toMatchObject({ tags: [{ matched: expected.length, changed: 0 }], classification_revision: 2 });
+    expect(written()).toEqual(before);
+    owner = BOB;
+    await addTag('Trip');
+    expect(await listed({ tags: ['Trip'] })).toEqual([]);
+  });
+
+  it('puts several tags on transactions of every state and takes them off, and changes nothing else', async () => {
+    await addCategory('Travel');
+    await call('manage_merchants', { action: 'add_merchant', name: 'Lunch', patterns: ['lunch'], categories: ['Food'] });
+    await call('manage_merchants', { action: 'add_merchant', name: 'Shoes', patterns: ['shoes'], categories: ['Food', 'Travel'] });
+    await classify([{ transaction_id: ids.taxi, category: 'Travel', refunded: true }]);
+    const before = await rows();
+    expect(before.map(({ state }) => state)).toEqual(['auto', 'unidentified', 'suggested', 'checked']);
+    const stored = written();
+    const all = Object.values(ids);
+
+    // The order of a row is the order in which the owner added the tags.
+    expect(await tag([{ add: ['ai', 'TRIP', 'Ai'], transaction_ids: all }])).toMatchObject({
+      checked: 0, changed: 0, open: 3, tags: [{ matched: 4, changed: 4 }], classification_revision: 3,
+    });
+    expect(await rows()).toEqual(before.map((entry) => ({ ...entry, tags: ['Trip', 'AI'] })));
+    expect(await tag([{ remove: ['Trip'], transaction_ids: [ids.lunch, ids.taxi] }, { remove: ['trip'], transaction_ids: [ids.lunch] }]))
+      .toMatchObject({ tags: [{ matched: 2, changed: 2 }, { matched: 1, changed: 0 }], classification_revision: 4 });
+    expect(await tagsOf()).toEqual({ lunch: ['AI'], 'card-bill': ['Trip', 'AI'], shoes: ['Trip', 'AI'], taxi: ['AI'] });
+    await tag([{ remove: ['Trip', 'AI'], filter: {} }]);
+    expect(await rows()).toEqual(before);
+    // Transactions, trace, settings and change log: only the classification revision rose.
+    const after = written();
+    expect([after[0], after[1], after[3], after[4]]).toEqual([stored[0], stored[1], stored[3], []]);
+  });
+
+  it('matches the filters on the state before the call and applies the entries in their order', async () => {
+    await tag([{ add: ['Trip'], transaction_ids: [ids.lunch] }]);
+    expect(await tag([
+      { add: ['AI'], remove: ['Trip'], filter: { tags: ['Trip'] } },
+      { add: ['Trip'], filter: { needs_review: true } },
+      { remove: ['Trip'], filter: { tags: ['AI'] } },
+      { remove: ['AI'], filter: { tags: ['Trip'] } },
+    ], { answers: [{ transaction_id: ids.taxi, category: 'Food' }] })).toEqual({
+      checked: 1, changed: 0, open: 3, classification_revision: 3,
+      tags: [{ matched: 1, changed: 1 }, { matched: 4, changed: 4 }, { matched: 0, changed: 0 }, { matched: 1, changed: 1 }],
+    });
+    // The answered taxi needed review before the call.
+    expect(await tagsOf()).toEqual({ lunch: ['Trip'], 'card-bill': ['Trip'], shoes: ['Trip'], taxi: ['Trip'] });
+    // Each entry counts what it changed, also when a later one takes it back.
+    const lunch = { transaction_ids: [ids.lunch] };
+    expect(await tag([{ add: ['AI'], ...lunch }, { remove: ['AI'], ...lunch }])).toMatchObject({
+      tags: [{ matched: 1, changed: 1 }, { matched: 1, changed: 1 }], classification_revision: 4,
+    });
+    expect((await row('lunch')).tags).toEqual(['Trip']);
+    // An entry counts only the transactions it changed.
+    await tag([{ add: ['AI'], ...lunch }]);
+    expect(await tag([{ add: ['AI'], transaction_ids: [ids.lunch, ids.shoes, ids.taxi] }]))
+      .toMatchObject({ checked: 0, changed: 0, tags: [{ matched: 3, changed: 2 }] });
+    // A row keeps the order of the tags of the owner, not that in which they were put on.
+    await tag([{ remove: ['Trip'], ...lunch }]);
+    await tag([{ add: ['Trip'], ...lunch }]);
+    expect((await row('lunch')).tags).toEqual(['Trip', 'AI']);
+  });
+
+  it('stores nothing of a call with answers when one entry of tags is bad', async () => {
+    owner = BOB;
+    const [bobs] = await rows();
+    await addTag('Secret');
+    owner = ALICE;
+    const answers = [{ transaction_id: ids.lunch, category: 'Food' }];
+    const good = { add: ['Trip'], transaction_ids: [ids.lunch] };
+    for (const value of ['Secret', 'Nothing']) {
+      await refusedTags([good, { add: ['AI', value], transaction_ids: [ids.taxi] }], {
+        code: 'not_found', message: 'No such tag.', details: { field: 'tags[1].add', value },
+      }, { answers });
+      await refusedTags([good, { remove: [value], filter: {} }], { code: 'not_found', details: { field: 'tags[1].remove', value } }, { answers });
+      await refusedTags([good, { add: ['AI'], filter: { tags: [value] } }], {
+        code: 'not_found', details: { field: 'tags[1].filter.tags', value },
+      }, { answers });
+    }
+    for (const id of [bobs.id, 'nope']) {
+      await refusedTags([good, { add: ['AI'], transaction_ids: [ids.taxi, id] }], { code: 'not_found', details: { transaction_id: id } }, { answers });
+    }
+    const taxi = { transaction_ids: [ids.taxi] };
+    for (const [entry, field] of [
+      [{ add: ['AI'], ...taxi, filter: {} }, 'tags[1]'],
+      [{ add: ['AI'] }, 'tags[1]'],
+      [taxi, 'tags[1]'],
+      ['Trip', 'tags[1]'],
+      [{ add: [], ...taxi }, 'tags[1].add'],
+      [{ add: 'AI', ...taxi }, 'tags[1].add'],
+      [{ add: ['AI', ' '], ...taxi }, 'tags[1].add'],
+      [{ add: ['AI'], remove: ['Trip', 'ai'], ...taxi }, 'tags[1].remove'],
+      [{ add: ['AI'], transaction_ids: [] }, 'tags[1].transaction_ids'],
+      [{ add: ['AI'], transaction_ids: [ids.taxi, ` ${ids.taxi}`] }, 'tags[1].transaction_ids'],
+      [{ add: ['AI'], filter: null }, 'tags[1].filter'],
+      [{ add: ['AI'], filter: { period: 'someday' } }, 'tags[1].filter.period'],
+      [{ add: ['AI'], filter: { shop: 'x' } }, 'tags[1].filter.shop'],
+      [{ add: ['AI'], period: 'today' }, 'tags[1].period'],
+    ] as const) {
+      await refusedTags([good, entry], { code: 'invalid_argument', details: { field } }, { answers });
+    }
+    // And a bad answer stores no tag.
+    await refusedTags([good], { code: 'not_found' }, { answers: [{ transaction_id: 'nope', category: 'Food' }] });
+    expect(await tag([good], { answers })).toMatchObject({ checked: 1, tags: [{ matched: 1, changed: 1 }] });
+  });
+
+  it('checks the arguments before the setup', async () => {
+    owner = 'u-fresh';
+    for (const tags of [[], {}, null, 'Trip']) await refusedTags(tags, { code: 'invalid_argument', details: { field: 'tags' } });
+    await refusedTags(undefined, { code: 'invalid_argument', details: { field: 'answers' } });
+    await refusedTags([{ add: ['Trip'], filter: {} }], { code: 'setup_required' });
+  });
+
+  it('refuses more tags on a transaction than it can carry, counted after the whole call', async () => {
+    const many = Array.from({ length: 21 }, (_value, index) => `t${index}`);
+    for (const name of many) await addTag(name);
+    const taxi = { transaction_ids: [ids.taxi] };
+    await refusedTags([{ add: many, filter: {} }], { code: 'conflict', details: { field: 'tags', limit: 20, transactions: 4 } });
+    await tag([{ add: many.slice(1), ...taxi }]);
+    await refusedTags([{ add: ['t0'], ...taxi }], { code: 'conflict', details: { transactions: 1 } });
+    await tag([{ add: ['t0'], ...taxi }, { remove: ['t20'], ...taxi }]);
+    expect((await row('taxi')).tags).toEqual(many.slice(0, 20));
+  });
+
+  it('applies a repeated call once and compares the classification revision', async () => {
+    const entries = [{ add: ['Trip'], transaction_ids: [ids.lunch] }];
+    const keys = { idempotency_key: 'k1', expected_revision: 1 };
+    const first = await tag(entries, keys);
+    expect(first).toMatchObject({ classification_revision: 2 });
+    await tag([{ remove: ['Trip'], transaction_ids: [ids.lunch] }]);
+    const before = written();
+    expect(await tag(entries, keys)).toEqual(first);
+    expect(written()).toEqual(before);
+    await refusedTags(entries, { code: 'conflict', details: { current_revision: 3 } }, { expected_revision: 2 });
+  });
+
+  it('filters by any of the named tags, shows a new name, and keeps a tag that is in use', async () => {
+    await tag([{ add: ['Trip'], transaction_ids: [ids.lunch, ids.taxi] }, { add: ['AI'], transaction_ids: [ids.taxi, ids.shoes] }]);
+    expect(await shops({ tags: ['trip'] })).toEqual(['lunch', 'taxi']);
+    expect(await shops({ tags: ['Trip', 'AI'] })).toEqual(['lunch', 'shoes', 'taxi']);
+    expect(await shops({ tags: ['Trip', 'AI'], amount_min: '400' })).toEqual(['taxi']);
+    const first = await call('list_transactions', { filter: { tags: ['Trip', 'AI'] }, limit: 1 });
+    const second = await call('list_transactions', { filter: { tags: ['ai', 'TRIP'] }, cursor: first.next_cursor });
+    expect(second.transactions.map(({ merchant_code: shop }) => shop)).toEqual(['shoes', 'taxi']);
+
+    await call('manage_categories', { action: 'rename_tag', name: 'Trip', new_name: 'Japan' });
+    expect(await tagsOf({ tags: ['japan'] })).toEqual({ lunch: ['Japan'], taxi: ['Japan', 'AI'] });
+    expect((await call('list_transactions', {})).classification_revision).toBe(first.classification_revision);
+    expect(await call('manage_categories', { action: 'delete_tag', name: 'Japan' }))
+      .toMatchObject({ error: { code: 'conflict', details: { uses: { transactions: 2 } } } });
+    await tag([{ remove: ['Japan'], filter: { tags: ['Japan'] } }]);
+    expect(await call('manage_categories', { action: 'delete_tag', name: 'Japan' })).toEqual({ deleted: 'Japan' });
+
+    owner = BOB;
+    expect((await call('list_transactions', { filter: { tags: ['Own'] } })).error).toMatchObject({ code: 'not_found' });
+    await addTag('Own');
+    expect(await shops({ tags: ['Own'] })).toEqual([]);
+    for (const value of ['AI', 'Nothing']) {
+      expect((await call('list_transactions', { filter: { tags: ['Own', value] } })).error)
+        .toMatchObject({ code: 'not_found', details: { field: 'filter.tags', value } });
+    }
+  });
+
+  it('shows the shape of an entry in tools/list', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'classify_transactions')!;
+    expect(tool.inputSchema.properties).toMatchObject({
+      tags: { type: 'array', items: { properties: {
+        add: { type: 'array' }, remove: { type: 'array' }, transaction_ids: { type: 'array' },
+        filter: { type: 'object', properties: { period: { type: 'string' }, tags: { type: 'array' } } },
+      } } },
+    });
   });
 });
