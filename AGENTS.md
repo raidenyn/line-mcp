@@ -17,7 +17,9 @@ pnpm run clean       # tsc -b --clean
 pnpm start           # composed server: node packages/server/dist/cli.js (HTTP MCP on localhost:3000)
 node packages/line-mcp/dist/cli.js                            # standalone messenger server
 pnpm run lint        # eslint .
-pnpm run verify      # pre-PR gate: lint, one tsc -b, strict OpenSpec validation, then unit/architecture/release/smoke
+./verify             # after each logical step: the fast level, verify:changed
+./verify task-end    # pre-PR gate, on a clean checkout: the fast level, then everything in `verify`
+pnpm run verify      # the same checks without the gate: lint, one tsc -b, strict OpenSpec validation, then unit/architecture/release/smoke
 pnpm run verify:changed  # inner loop: changed/untracked .ts lint + affected tests
 pnpm run verify:all  # verify + Docker smoke + packed line-client artifact check
 pnpm run test:unit   # in-process unit / contract / migration + import-boundary tests
@@ -26,7 +28,7 @@ pnpm run test:e2e    # live LINE e2e (requires .line-auth.json; manual, pre-rele
 pnpm exec vitest run <file>                                    # single test file
 pnpm exec vitest run tests/docker/docker-smoke.test.ts         # both Docker targets: healthz, tools/list, image layout
 pnpm exec vitest run tests/artifacts/line-client-pack.test.ts  # packed line-client artifact check
-pnpm exec commitlint # validate a commit message/range with commitlint
+node .agents/harness/commits/cli.mjs lint --range origin/main..HEAD   # validate the branch's commit messages
 ```
 
 **Setup.** pnpm is the package manager, pinned exactly by `packageManager` in
@@ -82,18 +84,22 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
   `test`, `docs`, `chore`, `ci`, `build`, `perf`.
 - Breaking changes: `!` after the type/scope, or a `BREAKING CHANGE:` footer.
 - Semver mapping: `feat` → minor, `fix` / `perf` → patch, breaking → major.
-- A Husky `commit-msg` hook checks local commits; CI checks every PR commit and
-  the PR title, so `--no-verify` cannot bypass repository enforcement.
+- The `commit-msg` hook in `.githooks/` (switched on by `pnpm install`) checks
+  local commits; CI checks every PR commit and the PR title, so `--no-verify`
+  cannot bypass repository enforcement.
 - **Name every PR in the identical format** — squash-merge turns the PR
   title into the commit subject on `main`.
 
 **Pre-PR gate (mandatory)**
 
-- Always, before creating or updating any PR: `pnpm run verify` — lint, one
-  `tsc -b`, strict OpenSpec validation, then the unit/architecture/release
-  suites and the mock-backed smoke suite. It never triggers a second build.
+- Run `./verify` after each logical step; ticked tasks and turn ends run it too.
+- Before creating any PR, a draft included: commit, run `./verify task-end` on
+  the clean checkout (shell timeout at least 320 s), push that commit, and check
+  that the remote branch holds it and the PR targets `main`. Run it again before
+  you update a PR. Agents cannot push without a current fast pass, nor run
+  `gh pr create` without a full one.
 - Touched `Dockerfile` or `docker-compose.yml`, or line-client packaging,
-  vendoring, or `assets` → run `pnpm run verify:all` instead: it adds the Docker
+  vendoring, or `assets` → also run `pnpm run verify:all`: it adds the Docker
   smoke and the packed-artifact checks.
 - The live e2e suite is manual-only; never required for a PR.
 
@@ -101,8 +107,8 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 
 | Rung | Command | When | Measured wall time |
 | --- | --- | --- | --- |
-| 0 | `pnpm run verify:changed` | Every edit: lint changed/untracked JS/TS files, rebuild with `tsc -b` when package sources changed, then only the tests affected by the diff vs `origin/main` | ~19 s with changes; ~0.3 s with no changes |
-| 1 | `pnpm run verify` | Before opening or updating a PR | ~40–65 s (warm cache) |
+| 0 | `./verify` (`pnpm run verify:changed`) | Each logical step: lint changed/untracked JS/TS files, rebuild with `tsc -b` when package sources changed, then only the tests affected by the diff vs `origin/main` | ~19 s with changes; ~0.3 s with no changes |
+| 1 | `./verify task-end` (`pnpm run verify`) | Before opening or updating a PR | ~40–65 s (warm cache) |
 | 2 | `pnpm run verify:all` | `Dockerfile`/`docker-compose.yml` or line-client packaging/vendoring/`assets` changed | Always rebuilds both images (fails without a daemon), then runs the smoke and pack checks; pack rung ~35 s |
 | 3 | `pnpm run test:e2e` | Manual, pre-release only (needs `.line-auth.json`) | not measured |
 
@@ -128,42 +134,37 @@ Linux container with a warm `node_modules`. CI keeps the existing verbose jobs
   comments anchored to the relevant lines of that PR; report in chat only
   when there is no PR.
 
-## Code search
-
-If `repo-search` exists, use it for where/why questions; fall back to grep
-(always grep for exact identifiers and strings).
-
 ## Code style
 
 `pnpm run lint` must pass. Match the conventions of the file you are editing.
 
 ## Agent hooks
 
-The verify command is `node scripts/verify-changed.mjs`, run by the copied agent
-harness tools in `.agents/harness/` (settings in `.agents/harness.json`; never
-edit the copies, `update` from the published catalog brings new versions). On
-Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) it runs:
+The tools in `.agents/harness/` are copies of a published release (settings in
+`.agents/harness.json`; never edit the copies, `update` brings new versions). On
+Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) they:
 
-- after an edit of a `.ts`, `.mts` or `.cts` file — `eslint --fix` on that file
-  only; up to 20 lines of remaining errors are added to the tool result, and a
-  note when `--fix` rewrote the file. Other edits start no check.
-- after a ticked task in `openspec/changes/*/tasks.md`, and at every turn end —
-  the `verify:changed` rung; a failing turn end blocks up to three times per
-  failure, and a turn end on a tree unchanged since the last pass runs nothing.
-- by hand: `node .agents/harness/verify-gate/cli.mjs run`.
+- run the fast level after a ticked task in `openspec/changes/*/tasks.md` and at
+  every turn end; a failing turn end blocks up to three times per failure, and an
+  unchanged tree runs nothing. An edit alone starts no check;
+- deliver the rules below at the moments they name, and deny commands and edits
+  that a rule gates.
 
 `.claude/hooks/session-context.mjs` adds up to 30 lines at session start
 (branch, status, diff vs `origin/main`, active OpenSpec changes, last CI run);
 on OpenCode through `.opencode/plugin/line-mcp-harness.ts`.
 
+`.claude/settings.json` only allow-lists safe commands; it has no `ask` or `deny`
+rules. Personal overrides go in the untracked `.claude/settings.local.json`.
+
 Before starting an agent in a clone you do not trust, read
 `.claude/settings.json`, `opencode.json`, `.agents/harness.json`,
-`.agents/harness/` and `scripts/verify-changed.mjs`: they run on every tool call
-and turn end.
+`.agents/harness/`, `.agents/hooked-rules/` and `scripts/verify-changed.mjs`: they
+run on every tool call and turn end.
 
 ## Hard rules
 
-- Never edit `packages/line-client/assets/ltsm/*` (proprietary LINE artifacts).
+- Never edit `packages/line-client/assets/ltsm/*` (proprietary LINE artifacts); edit tools are denied there.
 - Never `npm publish` or `pnpm publish` any package — public npm distribution is not approved.
   Public **container images** are approved: the owner accepted the LINE LTSM
   redistribution risk permanently on 2026-11-16 (see
@@ -178,10 +179,22 @@ and turn end.
 - `docs/ARCHITECTURE.md` — packages, guides, auth, persistence, Docker, test
   details. **Update it in the same PR as any structural change.**
 - `specs/*.md` — reverse-engineered LINE protocol reference.
-- `openspec/specs/` — behavioral source of truth, validated in CI with `pnpm exec openspec validate --all --strict`.
-- `openspec/changes/` — active designs and implementation plans; new designs go here; keep each change's `handoff.md` current before ending a session (template: `openspec/templates/handoff.md`).
+- `openspec/specs/*` — behavioral source of truth, validated in CI with `pnpm exec openspec validate --all --strict`.
+- `openspec/changes/*` — active designs and implementation plans; new designs go here; keep each change's `handoff.md` current before ending a session (template: `openspec/templates/handoff.md`).
 - `docs/superpowers/specs/` + `docs/superpowers/plans/` — frozen archive; do not add new designs here.
 - `.agents/skills/` + `.claude/skills/` — `openspec-*` skills; the latter links the former for Claude Code.
 - `packages/line-client/THIRD_PARTY_NOTICES.md` — LTSM distribution policy.
 - `docs/RELEASING.md` — commit enforcement, version policy, release workflow,
   and the one-time `v0.1.0` bootstrap runbook.
+
+## Hook-delivered rules
+<!-- hooked-rules:begin -->
+- Conventional Commits for commits and PR titles — .agents/hooked-rules/commit-types.md
+- Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
+- Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
+- A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
+- Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
+- Verify the committed head before creating a PR — .agents/hooked-rules/repo-pr-verified.md
+- Never edit LTSM assets, credentials, `.git/` or `data/` — .agents/hooked-rules/repo-protected-paths.md
+- Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/harness/hooked-rules/rules/search-first.md
+<!-- hooked-rules:end -->

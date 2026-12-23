@@ -202,7 +202,7 @@ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/l
     it('ships no development-only packages', () => {
       const dev = shellIn(image, 'ls /app/node_modules/.pnpm')
         .split('\n')
-        .filter((entry) => /^(typescript|vitest|eslint|semantic-release)@|^@commitlint\+/.test(entry));
+        .filter((entry) => /^(typescript|vitest|eslint|semantic-release)@/.test(entry));
       expect(dev).toEqual([]);
     }, 60_000);
   });

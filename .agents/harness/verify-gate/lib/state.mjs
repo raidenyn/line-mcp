@@ -1,4 +1,4 @@
-// Generated from src/shared/lib/state.mts by scripts/build.mts. Do not edit.
+// Generated from modules/hook-runtime/api/lib/state.mts by scripts/build.mts. Do not edit.
 import { execFileSync } from 'node:child_process';
 import {
   linkSync,
@@ -17,25 +17,62 @@ const LOCK_RE = /^gate\.lock\.(\d+)$/;
 const PRUNE_AGE_MS = 3600 * 1000;
 let tmpCounter = 0;
 
-export function gitDir(repoRoot) {
-  return execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
-    cwd: repoRoot,
+// The git calls that only locate the repository, as a swappable seam. Tests install a file-system
+// lookup (tests/support/git.mts) instead of running git; with nothing installed the defaults below
+// run git exactly as before.
+
+// `timeoutMs` preserves the old per-call bounds: gitDir and isWorkTree had none, the common dir and
+// the OpenCode repo-root lookup had 2 s. A timeout throws (for gitDir) or falls back (showToplevel).
+const run = (args, dir, timeoutMs) =>
+  execFileSync('git', args, {
+    cwd: dir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    ...(timeoutMs ? { timeout: timeoutMs } : {}),
   }).trim();
+
+const defaultLookup = {
+  gitDir: (repoRoot) => run(['rev-parse', '--absolute-git-dir'], repoRoot),
+  // No --path-format: older git echoes an unknown option and exits 0; the common dir prints
+  // relative in a main checkout.
+  gitCommonDir: (repoRoot) => realpathSync(resolve(repoRoot, run(['rev-parse', '--git-common-dir'], repoRoot, 2000))),
+  showToplevel: (dir) => {
+    try {
+      return run(['rev-parse', '--show-toplevel'], dir, 2000) || null;
+    } catch {
+      return null;
+    }
+  },
+  isWorkTree: (dir) => {
+    try {
+      return run(['rev-parse', '--is-inside-work-tree'], dir) === 'true';
+    } catch {
+      return false;
+    }
+  },
+};
+
+let lookup = defaultLookup;
+
+/** Merges a fake over the current lookup; the returned restore puts the previous lookup back. */
+export function setGitLookup(fake = {}) {
+  const previous = lookup;
+  lookup = { ...lookup, ...fake };
+  return () => {
+    lookup = previous;
+  };
 }
 
-// The git directory every worktree of the repository shares. No --path-format: older git echoes
-// an unknown option and exits 0; the common dir prints relative in a main checkout.
-export function gitCommonDir(repoRoot) {
-  const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 2000,
-  }).trim();
-  return realpathSync(resolve(repoRoot, out));
+export function gitDir(repoRoot) {
+  return lookup.gitDir(repoRoot);
 }
+
+export function gitCommonDir(repoRoot) {
+  return lookup.gitCommonDir(repoRoot);
+}
+
+export const showToplevel = (dir) => lookup.showToplevel(dir);
+export const isWorkTree = (dir) => lookup.isWorkTree(dir);
 
 export function toolStateDir(repoRoot, tool) {
   return join(gitDir(repoRoot), 'agent-harness', tool);
@@ -46,22 +83,36 @@ const clean = (id) => {
   return s === '' || /^\.+$/.test(s) ? `_${s}` : s;
 };
 
-export function rootSessionStateDir({ repoRoot, tool, host, sessionId }) {
-  const dir = join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
+export function rootSessionStatePath({ repoRoot, tool, host, sessionId }) {
+  return join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
+}
+
+export function rootSessionStateDir(key) {
+  const dir = rootSessionStatePath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 // <git common dir>/agent-harness/<tool>/sessions/<host>-<session>: session state that follows the
-// session across the repository's worktrees. In a main checkout it is rootSessionStateDir.
-export function commonSessionDir({ repoRoot, tool, host, sessionId }) {
-  const dir = join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
+// session across the repository's worktrees. In a main checkout it is rootSessionStatePath.
+export function commonSessionPath({ repoRoot, tool, host, sessionId }) {
+  return join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
+}
+
+export function commonSessionDir(key) {
+  const dir = commonSessionPath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-export function sessionStateDir({ repoRoot, tool, host, sessionId, agentId }) {
-  const dir = join(rootSessionStateDir({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
+// The `*Path` helpers never create the directory: use them for existence and removal checks, so a
+// session that never had state leaves no directory behind. The `*Dir` helpers create it for a write.
+export function sessionStatePath({ repoRoot, tool, host, sessionId, agentId }) {
+  return join(rootSessionStatePath({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
+}
+
+export function sessionStateDir(key) {
+  const dir = sessionStatePath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }

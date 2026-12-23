@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Guards the pnpm workspace contract from
- * openspec/changes/migrate-to-pnpm/specs/workspace-package-management.
+ * openspec/specs/workspace-package-management.
  *
  * Every file is read inside the test that needs it, so a missing file fails
  * that test's assertion instead of breaking collection of the whole suite.
