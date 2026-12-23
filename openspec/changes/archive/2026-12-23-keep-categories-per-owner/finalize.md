@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/189-keep-categories-per-owner-in-manage-cate`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/201`
+- **Archive**: `openspec/changes/archive/2026-12-23-keep-categories-per-owner/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-189-keep-categorie-5b4906d612009815`
