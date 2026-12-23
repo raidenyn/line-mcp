@@ -1,6 +1,6 @@
 ## 1. Values (`packages/bank-mcp`)
 
-- [ ] 1.1 Add the exact conversion helpers to `ledger/money.ts`, the optional abort signal to `getHistoricalRate`, and `ledger/rates.ts` with `askRates` and its time limits, each with unit tests; no test waits in real time or uses the network (design § Base amount, Rates; spec Conversion, Bounded rate lookup).
+- [x] 1.1 Add the exact conversion helpers to `ledger/money.ts`, the optional abort signal to `getHistoricalRate`, and `ledger/rates.ts` with `askRates` and its time limits, each with unit tests; no test waits in real time or uses the network (design § Base amount, Rates; spec Conversion, Bounded rate lookup). (evidence: money, rates and fx-rates tests 69/69 and ./verify at 47b0922)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger/money.test.ts packages/bank-mcp/src/ledger/rates.test.ts packages/bank-mcp/src/fx-rates.test.ts`
 - [ ] 1.2 Make `readFacts` return the account figures next to the facts, and add the pure `ledger/valuation.ts` with `valueOf` and `balanceDisagrees`, with a test for every row of the base-amount table and every condition of the cross-check; the refresh behaves as before (design § Reading a message, Base amount, Balance cross-check; spec Base amount, Balance cross-check, Transactions that can be cross-checked, Currency of a balance).
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger`
