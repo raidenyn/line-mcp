@@ -7,17 +7,18 @@
 
 ## State
 
-- Current task: `3.2 pre-PR gate`
+- Current task: `none — tasks complete; apply reviews next`
 - Head commit: `18d8e49` on `feat/141-show-the-effect-of-a-template-write-befo`
-- Tasks: `5` of `6` complete
+- Tasks: `6` of `6` complete
 
 ## Verified
 
+- `./verify task-end` — passed at ca8a287
 - `pnpm exec vitest run packages/bank-mcp packages/server` and `pnpm run test:smoke` — passed at the commits named in `tasks.md`
 
 ## Remaining
 
-- The gate of task 3.2, the apply reviews, verification and finalize
+- The apply reviews, verification and finalize
 
 ## Risks
 

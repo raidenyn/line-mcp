@@ -16,7 +16,7 @@
 
 - [x] 3.1 Update the guide of `manage_templates`, the guides and overviews that describe a template save, `README.md` and `docs/ARCHITECTURE.md` for the two calls, the effect, the refusals and `template-check.ts`. (evidence: lint, 254 tests and the greps of the Verify command at 18d8e49)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts tests/release && grep -q 'confirm_token' packages/bank-mcp/docs/guide/tools/manage_templates.md && grep -q 'template-check.ts' docs/ARCHITECTURE.md && grep -q 'confirm' README.md`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`.
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`. (evidence: ./verify task-end passed at ca8a287)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
