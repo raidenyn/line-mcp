@@ -21,7 +21,20 @@ interface Row extends Record<string, unknown> {
   id: string;
   merchant_code: string;
 }
+interface Figures {
+  income: string;
+  outcome: string;
+  net: string;
+  count: number;
+}
+interface Summary {
+  total: Figures;
+  groups: Array<Figures & { category: string }>;
+  other: (Figures & { categories: number }) | null;
+  left_out: Array<Figures & { reason: string }>;
+}
 interface Body {
+  summary?: Summary;
   unvalued: { count: number; totals: Array<Record<string, unknown>> };
   period: { from: string | null; to: string | null; timezone: string } | null;
   transactions: Row[];
@@ -669,6 +682,166 @@ describe('list_transactions base amounts', () => {
   });
 });
 
+describe('list_transactions summary', () => {
+  const figures = (income: string, outcome: string, net: string, count: number): Figures => ({ income, outcome, net, count });
+  const NOTHING = figures('0.00', '0.00', '0.00', 0);
+
+  const summary = async (args: Record<string, unknown> = {}): Promise<Summary> => {
+    const body = await list({ ...args, include_summary: true });
+    expect(body.summary).toBeDefined();
+    return body.summary!;
+  };
+
+  /** Puts stored transactions into a category, which is created when the owner does not have it. */
+  function categorise(category: string, ...shopNames: string[]): void {
+    if (categoryId(category) === undefined) store.addCategory(owner, category, {});
+    for (const shop of shopNames) mark(shop, 'category_id', categoryId(category));
+  }
+
+  it('gives the figures by category over every page, open and checked, in and out', async () => {
+    pay(CARD, '-100.10 THB 2026-06-01 lunch');
+    pay(CARD, '-50.05 THB 2026-06-02 dinner');
+    pay(BANK, '+20.00 THB 2026-06-03 cashback');
+    pay(BANK, '+1000.00 THB 2026-06-03 salary');
+    pay(BANK, '-3.00 THB 2026-06-04 fee');
+    pay(CARD, '-7.00 THB 2026-06-05 kiosk');
+    pay(CARD, '+0.50 THB 2026-06-05 found');
+    await list();
+    categorise('Food', 'lunch', 'dinner', 'cashback');
+    categorise('Work', 'salary', 'fee');
+    mark('lunch', 'state', 'checked');
+    mark('salary', 'state', 'checked');
+    mark('dinner', 'state', 'auto');
+
+    const expected: Summary = {
+      total: figures('1020.50', '160.15', '860.35', 7),
+      groups: [
+        { category: 'Work', ...figures('1000.00', '3.00', '997.00', 2) },
+        { category: 'Food', ...figures('20.00', '150.15', '-130.15', 3) },
+        { category: 'uncategorised', ...figures('0.50', '7.00', '-6.50', 2) },
+      ],
+      other: null,
+      left_out: [],
+    };
+    const pages: Body[] = [];
+    let cursor: string | null | undefined;
+    do {
+      pages.push(await list({ limit: 3, include_summary: true, cursor: cursor ?? undefined }));
+      cursor = pages[pages.length - 1].next_cursor;
+    } while (cursor !== null);
+    expect(pages.map((page) => page.transactions.length)).toEqual([3, 3, 1]);
+    for (const page of pages) expect(page.summary).toEqual(expected);
+  });
+
+  it('follows the filter and transaction_ids, and is not there unless asked for', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    pay(CARD, '-2.00 THB 2026-06-05 book');
+    pay(BANK, '-4.00 THB 2026-05-05 rent');
+    const body = await list({ limit: 1 });
+    expect(body).not.toHaveProperty('summary');
+    expect((await summary({ filter: { sources: [CARD] } })).total).toEqual(figures('0.00', '3.00', '-3.00', 2));
+    expect((await summary({ transaction_ids: [body.transactions[0].id] })).total).toEqual(figures('0.00', '1.00', '-1.00', 1));
+    expect(await summary({ filter: { period: 'today', direction: 'in' } })).toEqual({ total: NOTHING, groups: [], other: null, left_out: [] });
+    // It may be asked for on a later page only.
+    expect((await summary({ limit: 1, cursor: body.next_cursor })).total.count).toBe(3);
+  });
+
+  it('leaves out what does not count in totals, each row once with its reason', async () => {
+    for (const [amount, shop] of [['-1.00', 'lunch'], ['-2.00', 'card-bill'], ['+4.00', 'cancelled'], ['-8.00', 'returned'], ['-16.00', 'copy']]) {
+      pay(CARD, `${amount} THB 2026-06-05 ${shop}`);
+    }
+    for (const shop of ['all', 'no-copy', 'refunded-transfer']) pay(CARD, `-32.00 THB 2026-06-05 ${shop}`);
+    const { transactions } = await list();
+    categorise('Food', 'lunch', 'returned', 'copy', 'cancelled');
+    categorise('internal transfer', 'card-bill', 'all', 'no-copy', 'refunded-transfer');
+    for (const shop of ['cancelled', 'all', 'no-copy']) mark(shop, 'reversal', 1);
+    for (const shop of ['returned', 'all', 'no-copy', 'refunded-transfer']) mark(shop, 'refunded', 1);
+    for (const shop of ['copy', 'all']) mark(shop, 'duplicate_of', transactions[0].id);
+
+    const all = await summary();
+    expect(all).toEqual({
+      total: figures('0.00', '1.00', '-1.00', 1),
+      groups: [{ category: 'Food', ...figures('0.00', '1.00', '-1.00', 1) }],
+      other: null,
+      left_out: [
+        { reason: 'duplicate', ...figures('0.00', '48.00', '-48.00', 2) },
+        { reason: 'reversal', ...figures('4.00', '32.00', '-28.00', 2) },
+        { reason: 'refunded', ...figures('0.00', '40.00', '-40.00', 2) },
+        { reason: 'internal_transfer', ...figures('0.00', '2.00', '-2.00', 1) },
+      ],
+    });
+    expect([all.total, ...all.left_out].reduce((sum, { count }) => sum + count, 0)).toBe(transactions.length);
+    expect(await summary({ filter: { counts_in_totals: true } })).toEqual({ ...all, left_out: [] });
+    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [] });
+  });
+
+  it('counts an unvalued transaction without its amount until its rate arrives', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-2.00 THB 2026-06-05 two');
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    await list();
+    categorise('Food', 'one', 'two', 'book');
+    const before = await list({ limit: 1, include_summary: true });
+    expect(names(before)).toEqual(['one']);
+    expect(before.unvalued).toEqual({ count: 1, totals: [{ currency: 'USD', count: 1, in: '0.00', out: '10.00' }] });
+    expect(before.summary!.groups).toEqual([{ category: 'Food', ...figures('0.00', '3.00', '-3.00', 3) }]);
+
+    rate = 33.835;
+    now += 30 * 60_000;
+    const after = await list({ limit: 1, include_summary: true });
+    expect(after.unvalued.count).toBe(0);
+    expect(after.summary!.groups).toEqual([{ category: 'Food', ...figures('0.00', '341.35', '-341.35', 3) }]);
+  });
+
+  it('names the 20 largest categories and uncategorised, and sums the rest as other', async () => {
+    // cat01 is the smallest; the size of cat00 is money moved both ways, its net is 0.
+    for (let index = 1; index <= 22; index += 1) pay(CARD, `-${index}.00 THB 2026-06-05 shop${index}`);
+    pay(CARD, '-50.00 THB 2026-06-05 paid');
+    pay(CARD, '+50.00 THB 2026-06-05 returned');
+    pay(CARD, '-0.01 THB 2026-06-05 unknown');
+    await list();
+    for (let index = 1; index <= 22; index += 1) categorise(`cat${String(index).padStart(2, '0')}`, `shop${index}`);
+    categorise('cat00', 'paid', 'returned');
+
+    const { total, groups, other } = await summary();
+    expect(groups.map(({ category }) => category)).toEqual([
+      'cat00', ...Array.from({ length: 19 }, (_, index) => `cat${String(22 - index).padStart(2, '0')}`), 'uncategorised',
+    ]);
+    // cat01, cat02 and cat03
+    expect(other).toEqual({ categories: 3, ...figures('0.00', '6.00', '-6.00', 3) });
+    // 1 + 2 + ... + 22 = 253
+    expect(total).toEqual(figures('50.00', '303.01', '-253.01', 25));
+
+    // cat00 and cat04 to cat22: exactly as many as are named.
+    const within = await summary({ filter: { amount_min: '4.00' } });
+    expect(within.groups).toHaveLength(20);
+    expect(within.other).toBeNull();
+  });
+
+  it('orders categories of the same size by count, then by name', async () => {
+    for (const [amount, shop] of [['-2.00', 'b'], ['-2.00', 'a'], ['-1.00', 'c'], ['+1.00', 'd']]) pay(CARD, `${amount} THB 2026-06-05 ${shop}`);
+    await list();
+    categorise('B', 'b');
+    categorise('A', 'a');
+    categorise('C', 'c', 'd');
+    expect((await summary()).groups.map(({ category }) => category)).toEqual(['C', 'A', 'B']);
+  });
+
+  it('sums only the rows of the owner', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    await list();
+    categorise('Food', 'lunch');
+    owner = 'u-bob';
+    store.addSource(owner, {
+      provider: 'line', source_id: CARD, base_currency: 'JPY', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
+    }, {});
+    messages[CARD] = [{ ...messages[CARD][0], text: 'PAY -5 JPY 2026-06-05 lunch' }];
+    expect(await summary()).toEqual({
+      total: figures('0', '5', '-5', 1), groups: [{ category: 'uncategorised', ...figures('0', '5', '-5', 1) }], other: null, left_out: [],
+    });
+  });
+});
+
 describe('list_transactions changes', () => {
   const change = (chat: string, index: number, text: string): void => {
     messages[chat][index] = { ...messages[chat][index], text };
@@ -794,6 +967,7 @@ describe('list_transactions arguments', () => {
     ['order', { order: 'newest' }],
     ['include_raw_text', { include_raw_text: 1 }],
     ['include_changes', { include_changes: 'yes' }],
+    ['include_summary', { include_summary: 'category' }],
     ['transaction_ids', { transaction_ids: [] }],
     ['cursor', { cursor: null }],
     ['filter', { filter: 'today' }],
