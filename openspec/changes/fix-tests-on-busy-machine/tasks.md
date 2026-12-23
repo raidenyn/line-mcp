@@ -1,0 +1,23 @@
+## 1. Regex executor
+
+- [ ] 1.1 The start of a worker and a blocked main thread no longer cause a timeout, proven by one new test each; a worker that fails before it is ready rejects a waiting job; the limits in `regex-executor.test.ts` leave room for load; `docs/ARCHITECTURE.md` says what the limit counts.
+  Verify: `pnpm exec vitest run packages/bank-mcp/src/regex-executor.test.ts`
+
+## 2. List tests
+
+- [ ] 2.1 `list` in `list-transactions.test.ts` fails with the returned error, `refused` returns an expected one, and the executor uses a limit of 1000 ms.
+  Verify: `pnpm exec vitest run packages/bank-mcp/src/tools/list-transactions.test.ts`
+
+## 3. Smoke harness
+
+- [ ] 3.1 The five cases of `process-harness.test.ts` with a 500 ms limit wait for the child's output first, and a child without output fails with `expected output missing`, proven by two new tests.
+  Verify: `pnpm exec vitest run tests/smoke/process-harness.test.ts`
+
+## 4. Proof under load
+
+- [ ] 4.1 The three files pass 20 times in a row while 18 busy loops run; the command and the result are in `handoff.md` for the pull request.
+  Verify: `bash openspec/changes/fix-tests-on-busy-machine/tools/loaded-runs.sh 20 18`
+- [ ] 4.2 Lint, build, specs and all suites pass.
+  Verify: `pnpm run verify`
+
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
