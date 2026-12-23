@@ -16,7 +16,7 @@
 
 ## 3. Docs and gate
 
-- [ ] 3.1 Update the guides of `manage_templates`, `ledger_status`, `list_transactions` and `manage_accounts`, the guide overviews of the bank package and of the composed server, `README.md` and `docs/ARCHITECTURE.md` for the rescan, deactivation, the template timezone, the template revision and schema step 6.
+- [x] 3.1 Update the guides of `manage_templates`, `ledger_status`, `list_transactions` and `manage_accounts`, the guide overviews of the bank package and of the composed server, `README.md` and `docs/ARCHITECTURE.md` for the rescan, deactivation, the template timezone, the template revision and schema step 6. (evidence: Verify of 3.1 passed at 18d9649)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'reactivate' packages/bank-mcp/docs/guide/tools/manage_templates.md && grep -q 'templateRevision' docs/ARCHITECTURE.md && ! git grep -n -i 'only when LINE later serves' -- README.md docs packages`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`.
   Verify: `./verify task-end`
