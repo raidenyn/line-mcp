@@ -1,4 +1,4 @@
-# Default service is the COMPOSED server (eleven tools: five messenger + six
+# Default service is the COMPOSED server (twelve tools: five messenger + seven
 # bank/ledger). The standalone messenger-only server is defined under the "min"
 # profile and MUST use its own data volume — the two servers never share a data
 # root on the same host (the composed server owns bank data the

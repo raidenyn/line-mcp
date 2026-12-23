@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`). Before the first one every action answers `setup_required`.
 
-**Next steps:** `list_transactions` with `categories` in `filter`.
+**Next steps:** `classify_transactions` to put a transaction in a category, `list_transactions` with `categories` in `filter`.
 
 ## Actions
 
@@ -30,7 +30,7 @@ A category is `{ name, built_in, revision, created_at, updated_at }`, with the t
 
 ## Built-in category
 
-Every owner has `internal transfer` from the start (`built_in: true`), for money moved between their own accounts, such as the bank debit that pays the card bill. It cannot be renamed or deleted: `conflict`.
+Every owner has `internal transfer` from the start (`built_in: true`), for money moved between their own accounts, such as the bank debit that pays the card bill. Its transactions are left out of income and spending. It cannot be renamed or deleted: `conflict`.
 
 ## Rename and delete
 
