@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `fix/200-fix-the-tests-that-fail-on-a-busy-machin`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/202`
+- **Archive**: `openspec/changes/archive/2026-12-23-fix-tests-on-busy-machine/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/fix-200-fix-the-tests-t-144ec8fa4fd195a8`
