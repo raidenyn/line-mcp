@@ -1,4 +1,5 @@
 import {
+  LineNotAuthenticatedError,
   createLineClient,
   withMessageCache,
   type AuthData,
@@ -52,7 +53,7 @@ export function createRequestClientFactory(
   return async (principal: LinePrincipal): Promise<LineReadRequestClient> => {
     const authData = await options.resolveCredentials(principal);
     if (!authData) {
-      throw new Error(`No LINE credentials available for ${principal.mid}`);
+      throw new LineNotAuthenticatedError(`No LINE credentials available for ${principal.mid}`);
     }
     const api = createLineClient(authData, {
       onAuthRefreshed: options.onAuthRefreshed,

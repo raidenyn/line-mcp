@@ -4,7 +4,7 @@
 // filesystem reads, no timers, no sockets. Everything WASM/sandbox-related
 // (in ./signer) is lazy and only initializes on the first real signing call.
 
-export { LineClient } from './client';
+export { LineClient, LineHttpError, LineNotAuthenticatedError, classifyLineReadError } from './client';
 export type {
   AuthData,
   Chat,
