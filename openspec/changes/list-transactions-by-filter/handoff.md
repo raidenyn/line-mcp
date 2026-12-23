@@ -8,9 +8,9 @@
 
 ## State
 
-- Current step: planning is written; implementation has not started. Next is apply, task 1.1, after the conductor's instruction.
+- Current step: apply — tasks 1.1 to 3.1 done, task 3.2 (gate) running.
 - Branch: `feat/134-list-transactions-by-filter`
-- Tasks: 0 of 7 complete
+- Tasks: 6 of 7 complete
 
 ## Verified
 
