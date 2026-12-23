@@ -114,6 +114,7 @@ Source: criteria
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Planning reviews: proposal 2 rounds, design 2, specs 1, tasks 1, plan 1, all ended clean; the low findings are fixed.
 - An amount the bank states in the base currency is used instead of a conversion.
 - The balance is stored as text, since its currency is often unknown.
