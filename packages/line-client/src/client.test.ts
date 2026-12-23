@@ -385,10 +385,7 @@ describe('LineClient — JWT expiry', () => {
     const mockFetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes('tokenRefresh'))
         return Promise.resolve(
-          new Response(JSON.stringify({ accessToken: newToken }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
+          apiOk({ accessToken: newToken }),
         );
       if (url.includes('getAllChatMids')) return Promise.resolve(apiOk({ memberChatMids: [], invitedChatMids: [] }));
       if (url.includes('getAllContactIds')) return Promise.resolve(apiOk([]));
@@ -693,10 +690,7 @@ describe('LineClient.getMessagesBetween', () => {
   const flush = () => new Promise(r => setTimeout(r, 0));
 
   function refreshOk(accessToken = makeFakeJwt()): Response {
-    return new Response(JSON.stringify({ accessToken }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
+    return apiOk({ accessToken });
   }
 
   function makeFetch(routes: { recent?: Route; previous?: Route; contacts?: Route; refresh?: Route } = {}) {
@@ -1060,7 +1054,9 @@ describe('LineClient.getMessagesBetween', () => {
     const signerEntered = deferred<void>();
     const signerGate = deferred<string>();
     let signedToken: string | undefined;
-    vi.mocked(signForAccount).mockImplementationOnce((_account, input) => {
+    // Hold back only read A's history request; the refresh is signed too.
+    vi.mocked(signForAccount).mockImplementation((_account, input) => {
+      if (signedToken !== undefined || !input.path.includes('getRecentMessagesV2')) return Promise.resolve('fake-hmac');
       signedToken = input.accessToken;
       signerEntered.resolve();
       return signerGate.promise;
@@ -1078,6 +1074,7 @@ describe('LineClient.getMessagesBetween', () => {
     expect(signedToken).toBe(auth.accessToken);
     // B sent the refreshed token; A must send the token it signed, not B's.
     expect(headerTokens.sort()).toEqual([signedToken, newToken].sort());
+    vi.mocked(signForAccount).mockResolvedValue('fake-hmac');
   });
 
   it('fails whole range when a later page fails', async () => {
@@ -1279,10 +1276,7 @@ describe('LineClient — concurrent refresh deduplication', () => {
   function makeRefreshFetch() {
     return vi.fn().mockImplementation((url: string) => {
       if (url.includes('tokenRefresh'))
-        return Promise.resolve(new Response(JSON.stringify({ accessToken: makeFakeJwt() }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }));
+        return Promise.resolve(apiOk({ accessToken: makeFakeJwt() }));
       if (url.includes('getAllChatMids')) return Promise.resolve(apiOk({ memberChatMids: [], invitedChatMids: [] }));
       if (url.includes('getAllContactIds')) return Promise.resolve(apiOk([]));
       return Promise.resolve(apiOk(null));
@@ -1310,6 +1304,255 @@ describe('LineClient — concurrent refresh deduplication', () => {
     await client.listChats();
 
     expect(callback).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ───────────────────────────────────────────────────────────
+// Token refresh
+// ───────────────────────────────────────────────────────────
+
+describe('LineClient — token refresh', () => {
+  type Route = (url: string, init?: RequestInit) => Response | Promise<Response>;
+
+  const REFRESH_PATH = '/api/auth/tokenRefresh';
+  const headerToken = (init?: RequestInit) => (init?.headers as Record<string, string>)['x-line-access'];
+  const demand = (status = 400) =>
+    httpErr(status, JSON.stringify({ code: 10051, message: 'RESPONSE_ERROR', data: { code: 119 } }));
+
+  function makeFetch(routes: { refresh?: Route; recent?: Route; other?: Route }) {
+    return vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+      const route = url.includes(REFRESH_PATH) ? routes.refresh : url.includes('getRecentMessagesV2') ? routes.recent : routes.other;
+      if (route) return Promise.resolve(route(url, init));
+      if (url.includes('getAllChatMids')) return Promise.resolve(apiOk({ memberChatMids: [], invitedChatMids: [] }));
+      return Promise.resolve(apiOk([]));
+    });
+  }
+
+  function callsTo(fetchFn: ReturnType<typeof makeFetch>, name: string) {
+    return fetchFn.mock.calls.filter(([url]) => url.includes(name));
+  }
+
+  function captureLog() {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      lines.push(String(chunk));
+      return true;
+    });
+    return { text: () => lines.join(''), restore: () => spy.mockRestore() };
+  }
+
+  describe('request', () => {
+    it.each([['close to expiry', 3600], ['already expired', -3600]])('is authorized and signed (%s)', async (label, offset) => {
+      const auth = { ...baseAuth, mid: `refresh-signed-${label}`, accessToken: makeFakeJwt(offset) };
+      const fetchFn = makeFetch({ refresh: () => apiOk({ accessToken: 'new-access', refreshToken: 'new-refresh' }) });
+      const onTokenRefreshed = vi.fn();
+      vi.mocked(signForAccount).mockClear();
+
+      await new LineClient(auth, fetchFn, onTokenRefreshed).getMessages('g1');
+
+      const [[, init]] = callsTo(fetchFn, REFRESH_PATH);
+      expect(init?.headers).toMatchObject({ 'x-line-access': auth.accessToken, 'x-hmac': 'fake-hmac' });
+      expect(init?.body).toBe('{"refreshToken":"rt"}');
+      expect(vi.mocked(signForAccount).mock.calls[0]).toEqual([
+        { mid: auth.mid, wrappedNonce: 'wn', kdfParameter1: 'k1', kdfParameter2: 'k2' },
+        { accessToken: auth.accessToken, path: REFRESH_PATH, body: '{"refreshToken":"rt"}' },
+      ]);
+      expect(headerToken(callsTo(fetchFn, 'getRecentMessagesV2')[0][1])).toBe('new-access');
+      expect(onTokenRefreshed).toHaveBeenCalledExactlyOnceWith({
+        ...auth, accessToken: 'new-access', refreshToken: 'new-refresh',
+      });
+    });
+
+    it('keeps the refresh token when LINE returns none', async () => {
+      const auth = soonAuth('refresh-keep');
+      const onTokenRefreshed = vi.fn();
+      await new LineClient(auth, makeFetch({ refresh: () => apiOk({ accessToken: 'new-access' }) }), onTokenRefreshed)
+        .getMessages('g1');
+      expect(onTokenRefreshed).toHaveBeenCalledWith({ ...auth, accessToken: 'new-access' });
+    });
+
+    it.each<[string, () => Response, number]>([
+      ['no token', () => apiOk({}), 502],
+      ['null data', () => apiOk(null), 502],
+      ['empty token', () => apiOk({ accessToken: '' }), 502],
+      ['bad refresh token', () => apiOk({ accessToken: 'x', refreshToken: 1 }), 502],
+      ['no envelope', () => new Response(JSON.stringify({ accessToken: 'x' })), 502],
+      ['non-JSON body', () => new Response('<html>'), 502],
+      ['null body', () => new Response('null'), 502],
+      ['retry required, HTTP 400', () => httpErr(400, JSON.stringify({ code: 10202, message: 'AUTH_RETRY_REQUIRED' })), 503],
+      ['retry required, HTTP 200', () => apiErr(10202, 'AUTH_RETRY_REQUIRED'), 503],
+      ['refused, HTTP 200', () => apiErr(10201, 'AUTH_INVALID_REQUEST'), 400],
+      ['refused, HTTP 401', () => httpErr(401, JSON.stringify({ code: 10004, message: 'REQUEST_NEED_LOGIN' })), 401],
+    ])('leaves the credentials alone: %s', async (label, refresh, status) => {
+      const auth = soonAuth(`refresh-bad-${label}`);
+      const fetchFn = makeFetch({ refresh });
+      const onTokenRefreshed = vi.fn();
+      const client = new LineClient(auth, fetchFn, onTokenRefreshed);
+
+      await expect(authenticateForRead(client)).resolves.toEqual({ refreshFailedStatus: status });
+      await client.getMessages('g1');
+
+      expect(onTokenRefreshed).not.toHaveBeenCalled();
+      expect(headerToken(callsTo(fetchFn, 'getRecentMessagesV2')[0][1])).toBe(auth.accessToken);
+    });
+
+    it('logs the outcome without credentials', async () => {
+      const failing = soonAuth('refresh-log-failure');
+      const working = soonAuth('refresh-log-success');
+      const renewed = makeFakeJwt(7 * 86400);
+      const log = captureLog();
+      try {
+        await new LineClient(failing, makeFetch({ refresh: () => httpErr(401, failing.refreshToken) })).getMessages('g1');
+        await new LineClient(working, makeFetch({ refresh: () => apiOk({ accessToken: renewed }) })).getMessages('g1');
+      } finally {
+        log.restore();
+      }
+      expect(log.text()).toContain('[LINE] Token refresh failed: status 401\n');
+      expect(log.text()).toMatch(/\[LINE\] Token refreshed, valid for 16[78] h\n/);
+      for (const secret of [failing.accessToken, working.accessToken, renewed, failing.mid, working.mid]) {
+        expect(log.text()).not.toContain(secret);
+      }
+    });
+
+    it('sends the token it signed when a refresh finishes during signing', async () => {
+      const auth = { ...baseAuth, mid: 'refresh-during-signing' };
+      const fetchFn = makeFetch({});
+      const client = new LineClient(auth, fetchFn);
+      let release!: (hmac: string) => void;
+      vi.mocked(signForAccount).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+
+      const read = client.getMessages('g1');
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+      (client as unknown as { auth: AuthData }).auth.accessToken = 'renewed-meanwhile';
+      release('fake-hmac');
+      await read;
+
+      expect(headerToken(callsTo(fetchFn, 'getRecentMessagesV2')[0][1])).toBe(auth.accessToken);
+    });
+  });
+
+  describe('demanded by LINE', () => {
+    const refreshOk = () => apiOk({ accessToken: 'new-access', refreshToken: 'new-refresh' });
+    const demandUntilRenewed = (answer: () => Response, first: () => Response = demand): Route =>
+      (_url, init) => (headerToken(init) === 'new-access' ? answer() : first());
+
+    it.each<[string, () => Response]>([
+      ['HTTP 400', () => demand()],
+      ['HTTP 200', () => apiErr(10051, 'RESPONSE_ERROR', { code: 119 })],
+    ])('renews and repeats the request (%s)', async (label, first) => {
+      const fetchFn = makeFetch({
+        refresh: refreshOk,
+        recent: demandUntilRenewed(() => apiOk([
+          { id: 'm1', from: 'u1', to: 'g1', toType: 2, createdTime: '1', contentType: 0, hasContent: false },
+        ]), first),
+      });
+      const onTokenRefreshed = vi.fn();
+      const client = new LineClient({ ...baseAuth, mid: `demand-${label}` }, fetchFn, onTokenRefreshed);
+
+      const messages = await client.getMessages('g1', 50, false);
+
+      expect(messages.map(m => m.id)).toEqual(['m1']);
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(1);
+      expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(2);
+      expect(onTokenRefreshed).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up after a second demand', async () => {
+      const fetchFn = makeFetch({ refresh: refreshOk, recent: () => demand() });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-twice' }, fetchFn);
+
+      await expect(client.getMessages('g1')).rejects.toBeInstanceOf(LineHttpError);
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(1);
+      expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(2);
+    });
+
+    it('answers parallel demands with one refresh', async () => {
+      const fetchFn = makeFetch({
+        refresh: refreshOk,
+        other: (url, init) => headerToken(init) !== 'new-access' ? demand()
+          : url.includes('getAllChatMids') ? apiOk({ memberChatMids: [], invitedChatMids: [] }) : apiOk([]),
+      });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-parallel' }, fetchFn);
+
+      await expect(client.listChats()).resolves.toEqual([]);
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(1);
+    });
+
+    it('asks for a new login when the refresh is refused', async () => {
+      const fetchFn = makeFetch({ refresh: () => httpErr(400), recent: () => demand(), other: () => demand() });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-refused' }, fetchFn);
+
+      await expect(client.listChats()).rejects.toThrow('LINE session expired; log in again');
+      expect(await client.getMessagesBetween('g1', 0, 5000)).toEqual({
+        ok: false, error: { kind: 'session_expired', message: 'LINE session expired; log in again' },
+      });
+    });
+
+    it.each<[string, number, Route]>([
+      ['HTTP 500', 400, () => httpErr(500)],
+      ['HTTP 500 after a 401 demand', 401, () => httpErr(500)],
+      ['network failure', 400, () => Promise.reject(new TypeError('fetch failed'))],
+    ])('is unavailable when the refresh fails for a moment (%s)', async (label, status, refresh) => {
+      const fetchFn = makeFetch({ refresh, recent: () => demand(status) });
+      const client = new LineClient({ ...baseAuth, mid: `demand-transient-${label}` }, fetchFn);
+
+      const result = await client.getMessagesBetween('g1', 0, 5000);
+      expect(result).toMatchObject({ ok: false, error: { kind: 'unavailable' } });
+      expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(1);
+    });
+
+    it('lets a late client take over a finished refresh', async () => {
+      const auth = soonAuth('demand-late-client');
+      const fetchFn = makeFetch({ refresh: refreshOk });
+      const first = new LineClient(auth, fetchFn);
+      const late = new LineClient(auth, fetchFn);
+
+      await first.getMessages('g1');
+      await late.getMessages('g1');
+
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(1);
+      expect(callsTo(fetchFn, 'getRecentMessagesV2').map(([, init]) => headerToken(init))).toEqual(['new-access', 'new-access']);
+    });
+
+    it('does not repeat a read aborted during the refresh', async () => {
+      const controller = new AbortController();
+      let answer!: (r: Response) => void;
+      const fetchFn = makeFetch({
+        refresh: () => new Promise<Response>(resolve => { answer = resolve; }),
+        recent: () => demand(),
+      });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-abort' }, fetchFn);
+
+      const read = client.getMessagesBetween('g1', 0, 5000, { signal: controller.signal });
+      await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+      controller.abort();
+      expect(await read).toMatchObject({ ok: false, error: { message: 'LINE unavailable: aborted' } });
+      answer(refreshOk());
+      await new Promise(r => setTimeout(r, 0));
+      expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(1);
+    });
+
+    it('does not refresh for a read aborted while the demand is read', async () => {
+      const controller = new AbortController();
+      const fetchFn = makeFetch({
+        refresh: refreshOk,
+        recent: () => { controller.abort(); return demand(); },
+      });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-abort-early' }, fetchFn);
+
+      const result = await client.getMessagesBetween('g1', 0, 5000, { signal: controller.signal });
+      expect(result).toMatchObject({ ok: false, error: { message: 'LINE unavailable: aborted' } });
+      await new Promise(r => setTimeout(r, 0));
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(0);
+    });
+
+    it('does not refresh before the login is complete', async () => {
+      const fetchFn = makeFetch({ refresh: refreshOk, recent: () => demand() });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-in-login', wrappedNonce: '' }, fetchFn);
+
+      await expect(client.getMessages('g1')).rejects.toBeInstanceOf(LineHttpError);
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(0);
+    });
   });
 });
 
@@ -1723,7 +1966,7 @@ describe('LineClient gateway base URL', () => {
     const soonAuth = { ...baseAuth, accessToken: makeFakeJwt(3600) };
     const fetchFn = vi.fn(async (url: string) => {
       if (url.endsWith('/api/auth/tokenRefresh')) {
-        return new Response(JSON.stringify({ accessToken: makeFakeJwt(), refreshToken: 'rotated' }));
+        return apiOk({ accessToken: makeFakeJwt(), refreshToken: 'rotated' });
       }
       if (url.endsWith('/getAllChatMids')) return apiOk({ memberChatMids: [], invitedChatMids: [] });
       if (url.endsWith('/getAllContactIds')) return apiOk([]);

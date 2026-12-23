@@ -126,6 +126,13 @@ export class LineNotAuthenticatedError extends Error {
   }
 }
 
+const TOKEN_REFRESH_PATH = '/api/auth/tokenRefresh';
+const TALK_SERVICE_PREFIX = '/api/talk/thrift/Talk/';
+// Gateway code: the refresh could not be done now, try again.
+const AUTH_RETRY_REQUIRED = 10202;
+// Talk code: LINE wants the access token renewed, whatever its expiry says.
+const MUST_REFRESH_V3_TOKEN = 119;
+
 const SESSION_EXPIRED_MESSAGE = 'LINE session expired; log in again';
 
 function lineReadError(kind: LineReadErrorKind, message: string, cause?: unknown): LineReadError {
@@ -139,6 +146,37 @@ function lineReadError(kind: LineReadErrorKind, message: string, cause?: unknown
     });
   }
   return result;
+}
+
+// The expiry of a JWT in epoch seconds, or 0 when it cannot be read.
+function jwtExp(token: string): number {
+  try {
+    const payload = Buffer.from(token.split('.')[1], 'base64').toString('utf8');
+    const { exp } = JSON.parse(payload) as { exp?: unknown };
+    return typeof exp === 'number' ? exp : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function isRefreshDemand(err: unknown): boolean {
+  return (err instanceof LineHttpError && err.lineNestedCode === MUST_REFRESH_V3_TOKEN)
+    || (err instanceof LineApiError && err.nestedCode === MUST_REFRESH_V3_TOKEN);
+}
+
+/**
+ * The HTTP status that stands for a failed token refresh, or null when `err`
+ * is no answer from LINE (a rejected fetch or signer). 502 and 503 also stand
+ * for unusable answers and for LINE's own "retry" code, so that
+ * isTransientStatus() separates them from a refusal.
+ */
+function refreshFailureStatus(err: unknown): number | null {
+  if (err instanceof LineHttpError) return err.lineCode === AUTH_RETRY_REQUIRED ? 503 : err.status;
+  if (err instanceof LineApiError) {
+    if (err.code === AUTH_RETRY_REQUIRED) return 503;
+    return Number.isInteger(err.code) ? 400 : 502;
+  }
+  return err instanceof SyntaxError ? 502 : null;
 }
 
 function isTransientStatus(status: number): boolean {
@@ -196,6 +234,15 @@ function abortedReadResult(): LineReadResult {
 // Request option set only by the typed read (getMessagesBetween), see request().
 type ReadRequest = { signal?: AbortSignal };
 
+interface RequestOptions {
+  longPoll?: boolean;
+  sessionId?: string;
+  signal?: AbortSignal;
+  unauthenticated?: boolean;
+  // Typed read: stop before fetch when read.signal has aborted.
+  read?: ReadRequest;
+}
+
 export class LineClient {
   private auth: AuthData | null = null;
   private completedAuth: AuthData | null = null;
@@ -221,6 +268,12 @@ export class LineClient {
   // The promise resolves to the outcome of the refresh, so callers that join an
   // in-flight refresh learn whether it succeeded (and with which HTTP status it failed).
   private static readonly refreshLocks = new Map<string, Promise<RefreshLockResult>>();
+  // The last finished refresh per mid. A client that still holds the replaced
+  // token takes the renewed pair from here: its refresh token is already spent.
+  private static readonly lastRenewals = new Map<
+    string,
+    { replaced: string; accessToken: string; refreshToken: string }
+  >();
 
   constructor(
     auth?: AuthData | null,
@@ -265,20 +318,30 @@ export class LineClient {
     if (this.pendingLoginError) throw this.pendingLoginError;
   }
 
-  private async request<T>(
-    path: string,
-    args: unknown[],
-    opts: {
-      longPoll?: boolean;
-      sessionId?: string;
-      signal?: AbortSignal;
-      unauthenticated?: boolean;
-      // Typed read: send the token that was signed as x-line-access (a
-      // refresh by an overlapping read during signing must not change it),
-      // and stop before fetch when read.signal has aborted.
-      read?: ReadRequest;
-    } = {},
-  ): Promise<T> {
+  // Sends a request. When LINE demands a token refresh for a completed login,
+  // renews the token and repeats the request once (every Talk call is a read).
+  private async request<T>(path: string, args: unknown, opts: RequestOptions = {}): Promise<T> {
+    const auth = this.auth;
+    const sentToken = auth?.accessToken;
+    try {
+      return await this.sendRequest<T>(path, args, opts);
+    } catch (err) {
+      const canRenew = auth !== null && auth === this.auth && auth.wrappedNonce !== ''
+        && !opts.unauthenticated && path.startsWith(TALK_SERVICE_PREFIX);
+      if (!canRenew || !isRefreshDemand(err)) throw err;
+      if (auth.accessToken === sentToken) {
+        opts.read?.signal?.throwIfAborted();
+        const { failedStatus } = await this.renewAccessToken(auth);
+        if (failedStatus !== null) {
+          if (isTransientStatus(failedStatus)) throw new LineHttpError(failedStatus, TOKEN_REFRESH_PATH);
+          throw new LineNotAuthenticatedError(SESSION_EXPIRED_MESSAGE, { cause: err });
+        }
+      }
+    }
+    return this.sendRequest<T>(path, args, opts);
+  }
+
+  private async sendRequest<T>(path: string, args: unknown, opts: RequestOptions = {}): Promise<T> {
     const body = JSON.stringify(args);
     const accessToken = opts.unauthenticated ? '' : this.auth?.accessToken ?? '';
     // Once the account's real storage-key material is known (wrappedNonce is
@@ -306,9 +369,10 @@ export class LineClient {
       ...BASE_HEADERS,
       'x-hmac': hmac,
     };
-    const headerToken = opts.read ? accessToken : this.auth?.accessToken;
-    if (!opts.unauthenticated && headerToken) {
-      headers['x-line-access'] = headerToken;
+    // Always the token that was signed: a refresh during signing may have
+    // changed this.auth, and LINE rejects a mismatched pair.
+    if (accessToken) {
+      headers['x-line-access'] = accessToken;
     }
     if (opts.longPoll) {
       headers['x-lst'] = '150000';
@@ -343,7 +407,8 @@ export class LineClient {
       throw new LineHttpError(response.status, path, apiStatus, lineCode, lineNestedCode);
     }
     const rawText = await response.text();
-    const json = JSON.parse(rawText) as { code: number; message: string; data: T };
+    const json = JSON.parse(rawText) as { code: number; message: string; data: T } | null;
+    if (json === null) throw new SyntaxError('LINE answered with an empty JSON body');
     if (json.code !== 0) {
       const nestedCode = typeof (json.data as { code?: unknown } | null)?.code === 'number'
         ? (json.data as { code: number }).code
@@ -351,16 +416,6 @@ export class LineClient {
       throw new LineApiError(json.code, path, nestedCode);
     }
     return json.data;
-  }
-
-  private jwtExp(): number {
-    if (!this.auth) return 0;
-    try {
-      const payload = Buffer.from(this.auth.accessToken.split('.')[1], 'base64').toString('utf8');
-      return (JSON.parse(payload) as { exp: number }).exp;
-    } catch {
-      return 0;
-    }
   }
 
   private async refreshIfExpired(): Promise<void> {
@@ -373,40 +428,69 @@ export class LineClient {
   // on the instance — so each caller classifies its own read.
   private async refreshOutcome(): Promise<{ failedStatus: number | null }> {
     if (!this.auth) return { failedStatus: null };
-    const exp = this.jwtExp();
+    const exp = jwtExp(this.auth.accessToken);
     if (exp <= 0 || exp - Date.now() / 1000 >= 86400) return { failedStatus: null };
 
-    const mid = this.auth.mid;
-    const auth = this.auth;
+    return this.renewAccessToken(this.auth);
+  }
 
-    let result: RefreshLockResult;
-    if (!LineClient.refreshLocks.has(mid)) {
-      const p = (async (): Promise<RefreshLockResult> => {
-        const response = await this.fetchFn(`${this.lineApiBaseUrl}/api/auth/tokenRefresh`, {
-          method: 'POST',
-          headers: { ...BASE_HEADERS, 'content-type': 'application/json' },
-          body: JSON.stringify({ refreshToken: auth.refreshToken }),
-        });
-        if (!response.ok) return { failedStatus: response.status };
-        const data = await response.json() as { accessToken: string; refreshToken?: string };
-        auth.accessToken = data.accessToken;
-        if (data.refreshToken) auth.refreshToken = data.refreshToken;
-        // Pass an immutable snapshot rather than relying on the caller having
-        // kept a reference to the (now-mutated) internal `auth` object.
-        await this.onTokenRefreshed?.({ ...auth });
-        return { data };
-      })().finally(() => { LineClient.refreshLocks.delete(mid); });
-      LineClient.refreshLocks.set(mid, p);
-      result = await p;
-    } else {
-      // Another concurrent request is refreshing — wait and apply the result
-      result = await LineClient.refreshLocks.get(mid)!;
-      if ('data' in result) {
-        this.auth.accessToken = result.data.accessToken;
-        if (result.data.refreshToken) this.auth.refreshToken = result.data.refreshToken;
+  // Renews `auth` in place, sharing a refresh already in progress for the mid.
+  private async renewAccessToken(auth: AuthData): Promise<{ failedStatus: number | null }> {
+    const { mid } = auth;
+    let pending = LineClient.refreshLocks.get(mid);
+    if (!pending) {
+      const finished = LineClient.lastRenewals.get(mid);
+      if (finished?.replaced === auth.accessToken) {
+        auth.accessToken = finished.accessToken;
+        auth.refreshToken = finished.refreshToken;
+        return { failedStatus: null };
       }
+      pending = this.refreshTokens(auth).finally(() => { LineClient.refreshLocks.delete(mid); });
+      LineClient.refreshLocks.set(mid, pending);
     }
-    return 'failedStatus' in result ? { failedStatus: result.failedStatus } : { failedStatus: null };
+    const result = await pending;
+    if ('failedStatus' in result) return result;
+    // Another client's refresh may have been joined: apply its result here too.
+    auth.accessToken = result.data.accessToken;
+    if (result.data.refreshToken) auth.refreshToken = result.data.refreshToken;
+    return { failedStatus: null };
+  }
+
+  // One token refresh. LINE requires the current access token and a signature
+  // on it, also when that token has expired. `auth` changes only on success.
+  private async refreshTokens(auth: AuthData): Promise<RefreshLockResult> {
+    let data: { accessToken?: unknown; refreshToken?: unknown } | null;
+    try {
+      data = await this.sendRequest(TOKEN_REFRESH_PATH, { refreshToken: auth.refreshToken });
+    } catch (err) {
+      const failedStatus = refreshFailureStatus(err);
+      if (failedStatus === null) throw err;
+      return this.refreshFailed(failedStatus);
+    }
+    const accessToken = data?.accessToken;
+    const refreshToken = data?.refreshToken ?? undefined;
+    if (typeof accessToken !== 'string' || accessToken === ''
+      || (refreshToken !== undefined && (typeof refreshToken !== 'string' || refreshToken === ''))) {
+      return this.refreshFailed(502);
+    }
+
+    const replaced = auth.accessToken;
+    auth.accessToken = accessToken;
+    if (refreshToken) auth.refreshToken = refreshToken;
+    if (accessToken !== replaced) {
+      LineClient.lastRenewals.set(auth.mid, { replaced, accessToken, refreshToken: auth.refreshToken });
+    }
+    const hours = Math.floor((jwtExp(accessToken) - Date.now() / 1000) / 3600);
+    process.stderr.write(`[LINE] Token refreshed${hours > 0 ? `, valid for ${hours} h` : ''}\n`);
+    // Pass an immutable snapshot rather than relying on the caller having
+    // kept a reference to the (now-mutated) internal `auth` object.
+    await this.onTokenRefreshed?.({ ...auth });
+    return { data: { accessToken, refreshToken } };
+  }
+
+  private refreshFailed(failedStatus: number): RefreshLockResult {
+    process.stderr.write(`[LINE] Token refresh failed: status ${failedStatus}\n`);
+    return { failedStatus };
   }
 
   private async ensureAuthenticated(): Promise<void> {
