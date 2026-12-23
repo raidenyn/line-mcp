@@ -85,6 +85,7 @@ Source: criteria
 
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - The tie between a transaction and its account is computed when a list is read and is not in the change log.
 - An account may have no identifier; a card is added with one. Either can be cleared later, which frees it for another record.
