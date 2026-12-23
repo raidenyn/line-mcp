@@ -7,7 +7,7 @@
 **Next steps:** If `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 
 **Key parameters:**
-- `since` / `until` (ISO 8601 dates, read in UTC) — critical for reaching older messages if a bank changed its format months ago. `until` includes the whole day or month it names.
+- `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC. `until` includes the whole day, month or year it names.
 - `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those that are not text are left out, so fewer can come back.
 - `cursor` — with `since` only: the `next_cursor` of the page before, with the same `chatMid`, `since` and `until`. `count` may change.
 
@@ -22,7 +22,7 @@
 - `invalid_argument` — `details.field` names the argument, for example a `since` that is no real date.
 - `line_session_expired` — the owner must sign in to LINE again.
 - `internal_error` with `details.reason: line_unavailable` — LINE could not be read; try later.
-- `internal_error` with `details.reason: template_check_failed` — a saved template or a preset could not be run on a message; the message names it. Correct or deactivate a saved template with `manage_templates`. Nothing is returned rather than partial suggestions.
+- `internal_error` with `details.reason: template_check_failed` — a saved template or a preset could not be run on a message; the message names it. Correct or delete a saved template with `manage_templates`; deactivating does not help, because every saved template is run. Nothing is returned rather than partial suggestions.
 
 **Avoid:** Don't skip this step before writing templates — message formats vary significantly between banks and change over time. Use `since` whenever you need to capture historical format variations.
 

@@ -6,10 +6,11 @@ import { expandUntilBound } from './transaction-parser';
 /** The place of a message in the sample order: its time in epoch milliseconds, then its id. */
 export type SamplePosition = [number, string];
 
-/** A year, month or day, with an optional time after the day. */
-const ISO_DATE = /^\d{4}(-\d{2}(-\d{2}([T ].+)?)?)?$/;
+/** A year, month or day, with an optional time after the day, and an optional offset after the time. */
+const ISO_DATE = /^\d{4}(-\d{2}(-\d{2}([T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?)?)?)?$/;
 
 export function parseSampleUntilBound(until: string): number {
+  if (/^\d{4}$/.test(until)) return Date.UTC(Number(until), 11, 31, 23, 59, 59, 999);
   const monthOnly = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(until);
   if (monthOnly) {
     return Date.UTC(Number(monthOnly[1]), Number(monthOnly[2]), 0, 23, 59, 59, 999);
@@ -20,9 +21,12 @@ export function parseSampleUntilBound(until: string): number {
 /** Checks `since` or `until` and returns its instant. */
 export function parseSampleDate(value: unknown, field: 'since' | 'until'): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value === 'string' && ISO_DATE.test(value)) {
+  const form = typeof value === 'string' ? ISO_DATE.exec(value) : null;
+  if (typeof value === 'string' && form) {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0];
-    const ms = field === 'until' ? parseSampleUntilBound(value) : new Date(value).getTime();
+    // The runtime reads a time without an offset in the server's zone.
+    const written = form[3] !== undefined && form[7] === undefined ? `${value}Z` : value;
+    const ms = field === 'until' ? parseSampleUntilBound(written) : new Date(written).getTime();
     // The runtime reads 31 February as 3 March.
     if (Number.isFinite(ms) && (day === undefined || isDay(day))) return ms;
   }

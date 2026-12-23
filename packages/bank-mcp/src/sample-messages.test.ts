@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Message } from '@raidenyn/line-client';
 import { filterSampleMessages, pageSampleMessages, parseSampleDate, parseSampleUntilBound } from './sample-messages';
 
@@ -63,6 +63,39 @@ describe('sample dates', () => {
     expect(() => parseSampleDate(value, field)).toThrow(
       expect.objectContaining({ code: 'invalid_argument', details: { field } }),
     );
+  });
+});
+
+describe('sample dates and times', () => {
+  let zone: string | undefined;
+  beforeEach(() => {
+    zone = process.env.TZ;
+    process.env.TZ = 'Asia/Bangkok';
+  });
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  it('reads a time without an offset as UTC', () => {
+    expect(parseSampleDate('2026-05-01T07:00', 'since')).toBe(Date.UTC(2026, 4, 1, 7));
+    expect(parseSampleDate('2026-05-01 07:00', 'since')).toBe(Date.UTC(2026, 4, 1, 7));
+    expect(parseSampleDate('2026-05-01T07:00+07:00', 'since')).toBe(Date.UTC(2026, 4, 1));
+    expect(parseSampleDate('2026-05-01T07:00:00.500Z', 'since')).toBe(Date.UTC(2026, 4, 1, 7, 0, 0, 500));
+  });
+
+  it('ends a bare year of until with the year', () => {
+    expect(parseSampleDate('2026', 'until')).toBe(Date.UTC(2026, 11, 31, 23, 59, 59, 999));
+    expect(parseSampleDate('2026', 'since')).toBe(Date.UTC(2026, 0, 1));
+  });
+
+  it.each([
+    '2026-13', '2026-05-01T25:00Z', '2026-05-01T24:00', '2026-05-01T07:00+99:99', '2026-05-01Tfoo',
+    '2026-05-01 07:00 PM', '2026-05-01 (x)',
+  ])('refuses %j', (value) => {
+    for (const field of ['since', 'until'] as const) {
+      expect(() => parseSampleDate(value, field)).toThrow(expect.objectContaining({ code: 'invalid_argument' }));
+    }
   });
 });
 

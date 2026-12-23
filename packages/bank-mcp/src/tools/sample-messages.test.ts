@@ -32,6 +32,7 @@ let server: McpServer;
 let stored: Message[];
 let failure: unknown;
 let reads: string[];
+let readerFailure: unknown;
 
 function message(id: string, ms: number, extra: Partial<Message> = {}): Message {
   return {
@@ -88,10 +89,11 @@ beforeEach(async () => {
   regex = new RegexExecutor();
   stored = [];
   failure = undefined;
+  readerFailure = undefined;
   reads = [];
   server = new McpServer({ name: 'test', version: '0' });
   const deps = {
-    createMessageReader: () => Promise.resolve(reader),
+    createMessageReader: () => (readerFailure === undefined ? Promise.resolve(reader) : Promise.reject(readerFailure)),
     templates: new TemplateStore(join(root, 'templates')),
     presets: new PresetStore(root),
     regex,
@@ -231,6 +233,13 @@ describe('sample_messages, errors', () => {
         action: 'Sign in to LINE again, then repeat the call.',
       } });
     }
+  });
+
+  it('answers line_session_expired when the reader cannot be opened', async () => {
+    readerFailure = new LineNotAuthenticatedError('No LINE credentials available for u-secret');
+    const body = await sample();
+    expect(body.error).toMatchObject({ code: 'line_session_expired' });
+    expect(JSON.stringify(body)).not.toContain('u-secret');
   });
 
   it.each([
