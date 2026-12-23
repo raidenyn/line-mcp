@@ -30,7 +30,7 @@ non-root runtime user, `/data` volume, and `HEALTHCHECK`.
 #### Scenario: The composed and standalone images stay distinct
 
 - **WHEN** either image is pulled
-- **THEN** the composed image exposes the ten-tool surface
+- **THEN** the composed image exposes every tool of the composed server
 - **AND** the standalone image exposes only the five messenger tools
 
 ### Requirement: Record the owner's public-distribution risk acceptance
