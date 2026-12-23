@@ -116,6 +116,7 @@ Source: criteria
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - `changed_since` also returns rows that were first stored since that day, not only revised ones.
 - A changed text that gives the same facts is recorded but not logged as `revised`.
 - A second gone message with the same text and minute, also a fetched one, prevents carrying the id over; the transactions are flagged instead.
