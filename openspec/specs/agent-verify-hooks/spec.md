@@ -71,8 +71,12 @@ the lint, the build, the strict OpenSpec validation, the rule and instruction-fi
 release, harness and smoke suites.
 
 #### Scenario: Full level by hand
-- **WHEN** `./verify task-end` runs on a clean checkout and every command passes
+- **WHEN** `./verify task-end` runs on a clean checkout, every command passes and the pass is not flagged
 - **THEN** it exits 0 and a pull request may be opened for that commit
+
+#### Scenario: Flagged pass
+- **WHEN** a level failed, a guarded test or gate file it was judged by then changed, and the level now passes
+- **THEN** it exits 1 and the pass is not recorded until the change is accepted
 
 ### Requirement: Both hosts run the fast level
 Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) SHALL both be wired to the hook runtime as its

@@ -59,6 +59,7 @@ export async function capture(root, dir, policy, spawn, signal, clock, deadline)
     stat: key.stat,
     branchPaths: files,
     fingerprints: await fingerprintsOf(git, key.statMap),
+    blobs: key.blobs,
   };
 }
 
