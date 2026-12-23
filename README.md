@@ -43,7 +43,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `summarize_transactions` | Aggregate transactions into totals grouped by month, merchant, or category |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats); read and update the owner's base currency (set once) and timezone |
-| `list_transactions` | List the ledger's stored transactions by period, source, state, currency, direction, amount and more, in pages; bank message text only on request |
+| `list_transactions` | List the ledger's stored transactions by period, source, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
 
 ### Expense ledger
 
@@ -55,10 +55,11 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
    IANA `owner_timezone`. The base currency is set once with the first source and can never change;
    the owner timezone changes only through `update_settings`.
 3. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
-   without a transaction and not read again.
+   without a transaction and read again only when LINE later serves another text or time for it.
 4. `ledger_status` — fetches the chat, stores one transaction per bank message, and lists the source with its effective
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
-5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`).
+5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
+   possible duplicates, and `include_changes` shows how a row changed after the bank message did.
 
 A source without its own timezone follows the owner's, also after later changes. Writes accept an
 `idempotency_key` (retry-safe for 24 hours) and an `expected_revision` (optimistic concurrency).

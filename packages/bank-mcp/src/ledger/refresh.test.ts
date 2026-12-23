@@ -315,3 +315,313 @@ describe('refresh: failed reads', () => {
     ]);
   });
 });
+
+/** The values of a transaction that a re-read may replace. */
+interface FactsRow { id: string; seq: number; amount: number; occurred_at: number | null; first_seen_at: number; state: string }
+const facts = (): FactsRow[] =>
+  db.prepare('SELECT id, seq, amount, occurred_at, first_seen_at, state FROM ledger_transactions ORDER BY seq').all() as FactsRow[];
+interface ChangeRow { transaction_id: string; kind: string; at: number; old_values: string | null; new_values: string | null }
+/** The change log without the `new` entries. */
+const changes = (): ChangeRow[] =>
+  db.prepare(`SELECT * FROM ledger_changes WHERE kind <> 'new' ORDER BY id`).all() as ChangeRow[];
+/** The ids of each message's possible-duplicate group, by message id. */
+const groups = (): Record<string, number | null> => Object.fromEntries(
+  (db.prepare('SELECT message_id, duplicate_group FROM ledger_messages ORDER BY id').all() as
+    Array<{ message_id: string; duplicate_group: number | null }>).map((row) => [row.message_id, row.duplicate_group]),
+);
+const hold = (...held: SourceMessage[]): void => { stored.set('c-1', held); };
+
+describe('refresh: changed messages', () => {
+  it('replaces the facts of an open transaction and logs both sets once', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    const [before] = facts();
+    now += 5000;
+    hold(message('m1', 'PAY 2.50 THB at SHOP'));
+    await refresh();
+    await refresh();
+    expect(facts()).toEqual([{ ...before, amount: 250 }]);
+    const log = changes();
+    expect(log).toEqual([expect.objectContaining({ transaction_id: before.id, kind: 'revised', at: now })]);
+    expect(JSON.parse(log[0].old_values!)).toMatchObject({ amount: 100, merchant_code: null, state: 'unidentified' });
+    expect(JSON.parse(log[0].new_values!)).toMatchObject({ amount: 250, merchant_code: 'SHOP', state: 'unidentified' });
+    expect(messages()).toEqual([expect.objectContaining({ message_id: 'm1', text: 'PAY 2.50 THB at SHOP' })]);
+  });
+
+  it('reads a message again when only its time changed', async () => {
+    hold(message('m1', 'PAY 1 THB', START - 60_000));
+    await refresh();
+    hold(message('m1', 'PAY 1 THB', START - 1000));
+    await refresh();
+    expect(facts()).toEqual([expect.objectContaining({ occurred_at: START - 1000 })]);
+    expect(changes().map((entry) => entry.kind)).toEqual(['revised']);
+  });
+
+  it('logs nothing when the new text gives the same facts', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    const before = facts();
+    hold(message('m1', 'Dear customer: PAY 1 THB'));
+    await refresh();
+    regex.calls.length = 0;
+    await refresh();
+    expect(facts()).toEqual(before);
+    expect(changes()).toEqual([]);
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('does not take a text that SQLite cannot hold unchanged for a changed one', async () => {
+    hold(message('m1', 'PAY 1 THB \ud83d'), message('m2', 'zero \0 byte'));
+    await refresh();
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('keeps the last facts when no template reads the new text', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    const before = facts();
+    hold(message('m1', 'gone wrong'));
+    await refresh();
+    await refresh();
+    expect(facts()).toEqual(before);
+    expect(changes()).toEqual([expect.objectContaining({ transaction_id: before[0].id, kind: 'unreadable', old_values: null, new_values: null })]);
+    expect(messages()).toEqual([expect.objectContaining({ transaction_id: before[0].id, text: 'gone wrong' })]);
+  });
+
+  it('stores a transaction when a message no template read becomes readable', async () => {
+    hold(message('m1', 'hello'));
+    await refresh();
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    expect(facts()).toHaveLength(1);
+    expect(messages()).toEqual([expect.objectContaining({ transaction_id: facts()[0].id })]);
+    expect(changes()).toEqual([]);
+  });
+
+  it('never replaces the facts of a checked transaction', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    db.exec(`UPDATE ledger_transactions SET state = 'checked'`);
+    const before = facts();
+    hold(message('m1', 'PAY 2 THB'));
+    await refresh();
+    expect(facts()).toEqual(before);
+    expect(changes()).toEqual([]);
+  });
+
+  it('tries a failed re-read again later and keeps the facts until then', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    const before = facts();
+    hold(message('m1', 'PAY 2 THB'));
+    regex.failing.set('PAY 2 THB', 'timeout');
+    expect((await refresh())[0].failed_reads).toBe(1);
+    expect((await refresh())[0].failed_reads).toBe(1);
+    expect(facts()).toEqual(before);
+    expect(changes()).toEqual([]);
+    regex.failing.clear();
+    // Also when the message has left the cache meanwhile.
+    hold();
+    expect((await refresh())[0].failed_reads).toBe(0);
+    expect(facts()).toEqual([{ ...before[0], amount: 200 }]);
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([]);
+  });
+
+  it('reads a failed message once when it changed too', async () => {
+    hold(message('m1', 'PAY 1 THB'));
+    regex.failing.set('PAY 1 THB', 'timeout');
+    await refresh();
+    regex.calls.length = 0;
+    hold(message('m1', 'PAY 2 THB'));
+    await refresh();
+    expect(regex.calls).toEqual(['PAY 2 THB']);
+    expect(facts()).toEqual([expect.objectContaining({ amount: 200 })]);
+    expect(failedIds()).toEqual([]);
+  });
+
+  it('reads a changed message in the timezone in effect now', async () => {
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 1 THB', START - 120_000));
+    await refresh();
+    // 03:00 UTC is 1 June in Bangkok and still 31 May in New York.
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'America/New_York' }, {});
+    hold(message('m1', 'PAY 2 THB'), message('m2', 'PAY 1 THB', START - 120_000));
+    await refresh();
+    expect(transactions()).toEqual([
+      expect.objectContaining({ amount: 100, date: '2026-06-01' }), expect.objectContaining({ amount: 200, date: '2026-05-31' }),
+    ]);
+  });
+
+  it('reads in the timezone in effect when its own turn comes', async () => {
+    const turn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+    const exec = regex.exec.bind(regex);
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    regex.exec = async (...args) => { await gate; return exec(...args); };
+    hold(message('m1', 'PAY 1 THB'));
+    const slow = refresh();
+    await turn();
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 2 THB'));
+    const next = refresh();
+    await turn();
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'America/New_York' }, {});
+    open();
+    await Promise.all([slow, next]);
+    expect(transactions().map((row) => row.date)).toEqual(['2026-06-01', '2026-05-31']);
+  });
+
+  it('leaves a changed message as it was when the write fails half way', async () => {
+    hold(message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 2 THB', 2));
+    await refresh();
+    const before = [transactions(), messages()];
+    hold(message('m1', 'PAY 3 THB', 1), message('m2', 'PAY 4 THB', 2));
+    db.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ledger_changes
+      WHEN (SELECT COUNT(*) FROM ledger_changes) = 3 BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    await expect(refresh()).rejects.toThrow('injected');
+    expect([transactions(), messages()]).toEqual(before);
+    db.exec('DROP TRIGGER fail_second');
+    await refresh();
+    expect(transactions().map((row) => row.amount)).toEqual([300, 400]);
+  });
+
+  it('changes nothing for a message that is gone', async () => {
+    hold(message('m1', 'PAY 1 THB'), message('export-1', 'PAY 2 THB'));
+    await refresh();
+    const before = [transactions(), messages(), db.prepare('SELECT * FROM ledger_changes').all()];
+    hold();
+    await refresh();
+    expect([transactions(), messages(), db.prepare('SELECT * FROM ledger_changes').all()]).toEqual(before);
+  });
+});
+
+describe('refresh: a new id for a known message', () => {
+  const MINUTE = Date.parse('2026-06-01T02:30:00Z');
+  const imported = (id: string, text = 'PAY 1 THB'): SourceMessage => message(`export-${id}`, text, MINUTE);
+  const fetched = (id: string, text = 'PAY 1 THB'): SourceMessage => message(id, text, MINUTE + 12_000);
+
+  it('carries the transaction over to the fetched copy and takes its exact time', async () => {
+    hold(imported('a'));
+    await refresh();
+    const [before] = facts();
+    hold(fetched('f1'));
+    await refresh();
+    expect(facts()).toEqual([{ ...before, occurred_at: MINUTE + 12_000 }]);
+    expect(messages()).toEqual([expect.objectContaining({
+      message_id: 'f1', imported: 0, created_at_ms: MINUTE + 12_000, transaction_id: before.id,
+    })]);
+    expect(changes().map((entry) => entry.kind)).toEqual(['revised']);
+    expect(groups()).toEqual({ f1: null });
+  });
+
+  it.each<[string, SourceMessage[], SourceMessage[], string[]]>([
+    ['two imported, one of them fetched', [imported('a'), imported('b')], [imported('b'), fetched('f1')], ['export-a', 'export-b', 'f1']],
+    ['two imported, both fetched', [imported('a'), imported('b')], [fetched('f1'), fetched('f2')], ['export-a', 'export-b', 'f1', 'f2']],
+    ['one imported, two fetched', [imported('a')], [fetched('f1'), fetched('f2')], ['export-a', 'f1', 'f2']],
+    ['one imported, a fetched copy next to a known one', [imported('a'), fetched('f1')], [fetched('f1'), fetched('f2')], ['export-a', 'f1', 'f2']],
+    ['a fetched one gone, an imported one new', [fetched('f1')], [imported('a')], ['f1', 'export-a']],
+    ['a fetched one gone, another fetched one new', [fetched('f1')], [fetched('f2')], ['f1', 'f2']],
+    ['an imported and a fetched one gone', [imported('a'), fetched('f1')], [fetched('f2')], ['export-a', 'f1', 'f2']],
+  ])('keeps every transaction and flags them: %s', async (_name, first, second, flagged) => {
+    hold(...first);
+    await refresh();
+    const before = facts();
+    hold(...second);
+    await refresh();
+    expect(facts().slice(0, before.length)).toEqual(before);
+    expect(facts()).toHaveLength(flagged.length);
+    expect(groups()).toEqual(Object.fromEntries(flagged.map((id) => [id, 1])));
+    expect(changes()).toEqual([]);
+    const after = [facts(), groups()];
+    await refresh();
+    expect([facts(), groups()]).toEqual(after);
+  });
+
+  it.each<[string, SourceMessage[], SourceMessage[]]>([
+    ['another text', [imported('a')], [fetched('f1', 'PAY 2 THB')]],
+    ['another minute', [imported('a')], [{ ...fetched('f1'), createdAtMs: MINUTE + 60_000 }]],
+    ['nothing gone', [fetched('f1')], [fetched('f1'), fetched('f2')]],
+  ])('neither carries over nor flags: %s', async (_name, first, second) => {
+    hold(...first);
+    await refresh();
+    hold(...second);
+    await refresh();
+    expect(facts()).toHaveLength(2);
+    expect(Object.values(groups())).toEqual([null, null]);
+  });
+
+  it('does not count a known message that now has another text', async () => {
+    hold(imported('a'), fetched('f1'));
+    await refresh();
+    hold(fetched('f1', 'PAY 2 THB'), fetched('f2'));
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['f2', 'f1']);
+    expect(facts().map((row) => row.amount).sort()).toEqual([100, 200]);
+  });
+
+  it('adds a later copy to the same group', async () => {
+    hold(imported('a'), imported('b'));
+    await refresh();
+    hold(imported('b'), fetched('f1'));
+    await refresh();
+    hold(fetched('f1'), fetched('f2'));
+    await refresh();
+    expect(groups()).toEqual({ 'export-a': 1, 'export-b': 1, f1: 1, f2: 1 });
+    expect(facts()).toHaveLength(4);
+  });
+
+  it('flags a copy that the failure limit left for the next refresh', async () => {
+    hold(imported('a'));
+    await refresh();
+    const failing = Array.from({ length: 5 }, (_, index) => message(`x${index}`, `PAY ${index} USD`, index));
+    for (const { text } of failing) regex.failing.set(text, 'timeout');
+    hold(...failing, fetched('f1'), fetched('f2'));
+    await refresh();
+    expect(facts()).toHaveLength(1);
+    await refresh();
+    expect(facts()).toHaveLength(3);
+    expect(groups()).toMatchObject({ 'export-a': 1, f1: 1, f2: 1 });
+  });
+
+  it('carries over for each owner of a chat on their own', async () => {
+    addSource('c-1', 'u-other');
+    hold(imported('a'));
+    await refresh();
+    await refresh('u-other');
+    const before = transactions().map((row) => row.id);
+    hold(fetched('f1'));
+    await refresh();
+    expect(messages().map((row) => row.message_id)).toEqual(['f1', 'export-a']);
+    await refresh('u-other');
+    expect(messages().map((row) => row.message_id)).toEqual(['f1', 'f1']);
+    expect(transactions().map((row) => row.id)).toEqual(before);
+  });
+
+  it('carries the record over when nothing had read it', async () => {
+    hold(imported('a', 'hello'));
+    await refresh();
+    hold(fetched('f1', 'hello'));
+    await refresh();
+    expect(messages()).toEqual([expect.objectContaining({ message_id: 'f1', imported: 0, transaction_id: null })]);
+  });
+
+  it('carries over once when the fetched copy arrives during a slow refresh', async () => {
+    const turn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+    const exec = regex.exec.bind(regex);
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    regex.exec = async (...args) => { await gate; return exec(...args); };
+    hold(imported('a'));
+    const slow = refresh();
+    await turn();
+    hold(fetched('f1'));
+    const next = refresh();
+    await turn();
+    open();
+    await Promise.all([slow, next]);
+    expect(messages().map((row) => row.message_id)).toEqual(['f1']);
+    expect(facts()).toHaveLength(1);
+  });
+});

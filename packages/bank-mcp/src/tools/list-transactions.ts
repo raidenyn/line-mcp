@@ -4,7 +4,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
-import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
+import type { LedgerTransaction, ListPosition, LoggedValues } from '../ledger/ledger-store';
 import { formatAmount, minorDigits } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
@@ -22,7 +22,9 @@ const DESCRIPTION =
   'Amounts are exact decimals in the currency of the transaction. The answer has rows and no totals: do not add them up. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
-  'Without incomplete the list is complete up to last_caught_up_at. ' +
+  'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
+  'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
+  'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
 const INPUT = {
@@ -33,6 +35,7 @@ const INPUT = {
   order: z.unknown().optional().meta({
     type: 'string', enum: [...ORDERS], description: '"ingest" (default): new rows always come last. "date": by transaction date.',
   }),
+  include_changes: z.unknown().optional().meta({ type: 'boolean', description: 'Add the change log of each row, oldest entry first.' }),
   include_raw_text: z.unknown().optional().meta({ type: 'boolean', description: 'Add the shortened bank message to each row.' }),
   ...PAGING_FIELDS,
 };
@@ -53,7 +56,13 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
   return { period: [from, to], after };
 }
 
-function toRow({ amount, currency, text, ...row }: LedgerTransaction, withText: boolean): Record<string, unknown> {
+function toLoggedValues(values: LoggedValues | null): Record<string, unknown> | null {
+  return values && { ...values, amount: formatAmount(values.amount, minorDigits(values.currency)) };
+}
+
+function toRow(
+  { amount, currency, text, changes, ...row }: LedgerTransaction, withText: boolean, withChanges: boolean,
+): Record<string, unknown> {
   return {
     id: row.id,
     provider: row.provider,
@@ -71,6 +80,12 @@ function toRow({ amount, currency, text, ...row }: LedgerTransaction, withText: 
     category: null,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
+    possible_duplicates: row.possible_duplicates,
+    ...(withChanges ? {
+      changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
+        kind, at, old_values: toLoggedValues(before), new_values: toLoggedValues(after),
+      })),
+    } : {}),
     ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
   };
 }
@@ -113,6 +128,7 @@ export function registerListTransactions<P extends Principal>(
       const ids = optionalTexts(input.transaction_ids, 'transaction_ids');
       const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
       const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
+      const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
       const limit = parseLimit(input.limit);
       const query = queryHash({ filter, ids, order });
       const cursor = readCursor(input.cursor, query, order);
@@ -121,12 +137,14 @@ export function registerListTransactions<P extends Principal>(
       if (ids) store.requireTransactions(owner, ids);
       const refreshed = await deps.refresher.refresh(owner, resolved.sources);
 
-      const { rows, last } = store.listTransactions(owner, { resolved, ids, order, limit, after: cursor?.after, text: withText });
+      const { rows, last } = store.listTransactions(owner, {
+        resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
+      });
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
       return {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
-        transactions: rows.map((row) => toRow(row, withText)),
+        transactions: rows.map((row) => toRow(row, withText, withChanges)),
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
         ...(incomplete.length > 0 ? { incomplete } : {}),

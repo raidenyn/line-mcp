@@ -17,6 +17,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `order` | `ingest` (default): the order in which the ledger stored them, so new rows always come last. `date`: by transaction date. |
 | `limit` | Rows per page, 1 to 200, default 50. |
 | `cursor` | The `next_cursor` of the page before. |
+| `include_changes` | `true` adds the change log of each row as `changes`. |
 | `include_raw_text` | `true` adds the bank message as `raw_text`, at most 500 characters; a shortened text ends with `…`. |
 
 ## Filter
@@ -28,13 +29,13 @@ All are optional. Without any, the answer is the first page of every transaction
 | `sources` | `source_id` values. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
 | `needs_review` | `true`: open, dated on or after the source's `review_from`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
+| `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `categories` | `["uncategorised"]`: transactions without a category. |
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
 | `counts_in_totals` | `false`: rows left out of income and spending. |
 | `accounts`, `cards`, `merchants`, `tags`, named `categories` | Declared, but none can exist yet: any name is answered with `not_found`. |
-| `changed_since` | Declared, not available yet: answered with `invalid_argument`. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -59,7 +60,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "state": "unidentified",
       "category": null,
       "needs_review": true,
-      "counts_in_totals": true
+      "counts_in_totals": true,
+      "possible_duplicates": []
     }
   ],
   "next_cursor": null,
@@ -69,6 +71,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 
 - `occurred_at` is when it happened, `null` when the message states only a day; `first_seen_at` is when the ledger first saw it. Both are epoch milliseconds.
 - `amount` is an exact decimal without a sign; `direction` says which way the money went.
+- `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
 
@@ -86,11 +89,27 @@ A call waits at most 15 seconds for LINE and then answers from the stored ledger
 }]
 ```
 
-Tell the owner. `code` is `line_session_expired` (the owner signs in to LINE again) or `unavailable` (try later); a first catch-up that takes longer than the call goes on, so call again. `last_caught_up_at` is `null` when the source has never been read to the end. Without a failure the field is absent, and the list is complete up to each source's `last_caught_up_at`. Messages imported from a chat export are listed even while LINE is down.
+Tell the owner. `code` is `line_session_expired` (the owner signs in to LINE again) or `unavailable` (try later); a first catch-up that takes longer than the call goes on, so call again. `last_caught_up_at` is `null` when the source has never been read to the end. Without a failure the field is absent, and LINE was read up to each source's `last_caught_up_at`; that is no proof that a period is complete, because a bank message that no template reads is not listed. Messages imported from a chat export are listed even while LINE is down.
+
+## Change log
+
+With `include_changes`, each row has `changes`, oldest entry first:
+
+```json
+{ "kind": "revised", "at": 1780729560000, "old_values": { "amount": "1234.50", "currency": "THB" }, "new_values": { "amount": "1243.50", "currency": "THB" } }
+```
+
+The example is shortened: the values are `amount`, `currency`, `direction`, `date`, `occurred_at`, `account_identifier`, `merchant_code` and `state`.
+
+| Kind | Meaning | Values |
+|---|---|---|
+| `new` | The transaction was stored. | new |
+| `revised` | The bank message changed, and with it the facts of the transaction. | old and new |
+| `unreadable` | The bank message changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 
 ## Paging
 
-Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it. The days of a `period` stay those of the first page.
+Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit`, `include_changes` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it, and a row whose date is revised between two pages can appear twice or be missed, while `ingest` order is not affected. The days of a `period` stay those of the first page.
 
 ## Errors
 

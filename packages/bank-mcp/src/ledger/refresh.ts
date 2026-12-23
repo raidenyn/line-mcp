@@ -1,9 +1,10 @@
 import { RegexExecutionError, type RegexExecutorPort } from '../regex-executor';
 import { filterByTime, type TemplateStore } from '../template-store';
 import { matchTemplate } from '../transaction-parser';
+import { compareMessages, type PlannedRead } from './compare';
 import { readFacts } from './facts';
 import type { IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
-import type { SourceError, SourceMessage, SourcePort } from './source-port';
+import type { SourceError, SourcePort } from './source-port';
 
 /** Recorded failures tried again per source and refresh. */
 export const RETRY_LIMIT = 5;
@@ -75,14 +76,14 @@ interface RunningFetch {
 
 /**
  * The refresh entry point, one per server: fetches sources, reads the messages
- * the ledger has not recorded, and publishes everything in one database
- * transaction. Tools call this and never the source port.
+ * are new or changed since the ledger recorded them, and publishes everything
+ * in one database transaction. Tools call this and never the source port.
  *
  * A fetch outlives the call that started it. Later calls share it, and when
  * every caller has left it stores its own result. Templates run in worker
- * threads, so all reading happens before the write; the store checks each
- * outcome again when it writes, which keeps overlapping refreshes from storing
- * a transaction twice.
+ * threads, so all reading happens before the write. One compare runs per owner
+ * at a time: an overlapping one waits and then compares with what the first one
+ * wrote. No compare waits for LINE.
  */
 export class LedgerRefresher {
   private readonly fetches = new Map<string, RunningFetch>();
@@ -238,49 +239,51 @@ export class LedgerRefresher {
     states: readonly FetchState[],
   ): Promise<SourceRefresh[]> {
     const { store } = this.options;
-    // Read again: the owner may have changed a source while its fetch ran.
-    const sources = asked.map(({ provider, source_id }) => store.getSource(owner, provider, source_id).source);
-    states.forEach(({ result, keep }, index) => {
-      if (!result.ok && keep) {
-        this.log(`ledger source ${store.sourceNumber(owner, sources[index])}: catch-up failed (${result.error.code})`);
+    return store.oneAtATime(owner, async () => {
+      // Read again: the owner may have changed a source while its fetch ran.
+      const sources = asked.map(({ provider, source_id }) => store.getSource(owner, provider, source_id).source);
+      states.forEach(({ result, keep }, index) => {
+        if (!result.ok && keep) {
+          this.log(`ledger source ${store.sourceNumber(owner, sources[index])}: catch-up failed (${result.error.code})`);
+        }
+      });
+
+      const outcomes: IngestOutcome[] = [];
+      const failedReads: number[] = [];
+      for (const source of sources) {
+        const read = await readSource(this.options, port, owner, source, this.log);
+        outcomes.push(...read);
+        const failed = read.filter((outcome) => outcome.result === 'failed').length;
+        failedReads.push(failed);
+        if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
       }
-    });
 
-    const outcomes: IngestOutcome[] = [];
-    const failedReads: number[] = [];
-    for (const source of sources) {
-      const read = await readSource(this.options, port, owner, source, this.log);
-      outcomes.push(...read);
-      const failed = read.filter((outcome) => outcome.result === 'failed').length;
-      failedReads.push(failed);
-      if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
-    }
+      const position = new Map(sources.map((source, index) => [source, index]));
+      outcomes.sort((a, b) =>
+        a.message.createdAtMs - b.message.createdAtMs
+        || position.get(a.source)! - position.get(b.source)!
+        || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
 
-    const position = new Map(sources.map((source, index) => [source, index]));
-    outcomes.sort((a, b) =>
-      a.message.createdAtMs - b.message.createdAtMs
-      || position.get(a.source)! - position.get(b.source)!
-      || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
+      // Every success counts for the time, which the store never sets back; the
+      // error shows only the latest news.
+      const caughtUp = states.flatMap(({ result }, index) =>
+        result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
+      const news = states.map((state, index) => ({ ...state, source: sources[index] }))
+        .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
+      store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
+        ({ source, error: result.ok ? null : result.error })));
+      for (const { key, order } of news) this.published.set(key, order);
 
-    // Every success counts for the time, which the store never sets back; the
-    // error shows only the latest news.
-    const caughtUp = states.flatMap(({ result }, index) =>
-      result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
-    const news = states.map((state, index) => ({ ...state, source: sources[index] }))
-      .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
-    store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
-      ({ source, error: result.ok ? null : result.error })));
-    for (const { key, order } of news) this.published.set(key, order);
-
-    return sources.map((source, index) => {
-      const { result } = states[index];
-      return {
-        provider: source.provider,
-        source_id: source.source_id,
-        last_caught_up_at: store.getSource(owner, source.provider, source.source_id).source.last_caught_up_at,
-        error: result.ok ? null : result.error,
-        failed_reads: failedReads[index],
-      };
+      return sources.map((source, index) => {
+        const { result } = states[index];
+        return {
+          provider: source.provider,
+          source_id: source.source_id,
+          last_caught_up_at: store.getSource(owner, source.provider, source.source_id).source.last_caught_up_at,
+          error: result.ok ? null : result.error,
+          failed_reads: failedReads[index],
+        };
+      });
     });
   }
 
@@ -297,7 +300,7 @@ export class LedgerRefresher {
   }
 }
 
-/** Reads what is new in one source, then a few messages that failed before. */
+/** Reads what is new or changed in one source, then a few messages that failed before. */
 async function readSource(
   { store, templates, regex }: RefresherOptions,
   port: SourcePort,
@@ -314,22 +317,25 @@ async function readSource(
     return [];
   }
 
-  const recorded = store.recordedMessageIds(owner, source);
-  const plan: Array<{ message: SourceMessage; retry: boolean }> = [
-    ...port.read(source, {})
-      .filter((message) => !recorded.has(message.id))
-      .map((message) => ({ message, retry: false })),
-    ...store.failedMessages(owner, source, RETRY_LIMIT).map((message) => ({ message, retry: true })),
-  ];
+  // SQLite cannot hold half of a surrogate pair, so such a text would differ from its record for ever.
+  const stored = port.read(source, {}).map((message) => ({ ...message, text: Buffer.from(message.text).toString() }));
+  const plan = compareMessages(store.recordedMessages(owner, source), stored);
+  const compared = new Set(plan.map(({ record }) => record));
+  const retries = store.failedMessages(owner, source, RETRY_LIMIT)
+    .filter(({ record }) => !compared.has(record))
+    .map(({ record, ...message }): PlannedRead => ({ message, record, possibleDuplicates: [] }));
 
+  // Read again here: the source may have changed while this refresh waited for its turn.
+  const { timezone } = store.getSource(owner, source.provider, source.source_id).source;
   const outcomes: IngestOutcome[] = [];
   let failuresInARow = 0;
-  for (const { message, retry } of plan) {
+  for (const planned of [...plan, ...retries]) {
+    const { message } = planned;
     let result: IngestOutcome['result'];
     try {
       const candidates = filterByTime(saved.templates, message.createdAtMs);
       const match = await matchTemplate(regex, message.text, candidates);
-      result = match && readFacts(match, saved.currency_aliases, message.createdAtMs, source.timezone);
+      result = match && readFacts(match, saved.currency_aliases, message.createdAtMs, timezone);
       failuresInARow = 0;
     } catch (error) {
       // `closed` means the server is stopping: nothing of this refresh is kept.
@@ -337,7 +343,7 @@ async function readSource(
       result = 'failed';
       failuresInARow += 1;
     }
-    outcomes.push({ source, message, retry, result });
+    outcomes.push({ ...planned, source, result });
     if (failuresInARow === FAILURE_LIMIT) break;
   }
   return outcomes;

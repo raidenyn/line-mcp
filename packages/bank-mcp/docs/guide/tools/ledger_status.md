@@ -2,7 +2,7 @@
 
 **When to use:** As the first call of a ledger session, to bring the ledger up to date and learn what it covers. It fetches the new messages of every source (chat) from LINE, stores each bank message that a saved template reads as one transaction, and then reports the owner settings and every source with its label, effective timezone, review start, revision, last successful catch-up and transaction counts.
 
-**Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call, because a message that no template reads is recorded and not read again. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
+**Prerequisites:** None to call it. A chat needs saved templates (`manage_templates`) before its messages become transactions: save them before the first call, because a message that no template reads is recorded and read again only when LINE later serves another text or time for it. Before setup it answers `setup_required`, which is the signal to call `manage_accounts` with `action: "add_source"`.
 
 **Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; `list_transactions` for the stored transactions.
 
@@ -38,6 +38,7 @@
 - `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, `null` before the first. When LINE cannot be read, the tool still answers from the stored ledger, this time stays as it was and `last_error` says why.
 - `last_error` is `null` when the latest catch-up succeeded or none has run, else `{ code, message, at }`, `at` in epoch milliseconds. `line_session_expired` means the owner must sign in to LINE again; `unavailable` means try again later. Tell the owner about either before you call the counts complete.
 - `transactions.open` counts the transactions the owner has not checked. `transactions.needs_review` counts those of them dated on or after `review_from` that are not marked as a duplicate.
+- A message that changed in LINE is read again, so the facts of an open transaction can change; `list_transactions` with `changed_since` and `include_changes` shows which and how.
 - Sources are ordered by insertion. Repeat the call with `cursor` until `next_cursor` is `null`; every call refreshes all sources.
 
 **Before setup:** the answer is `isError` with `structuredContent.error = { code: "setup_required", message, action }`. The `action` names `manage_accounts`, `add_source`, `base_currency` and `owner_timezone`. Do not guess a base currency: it can never be changed afterwards.

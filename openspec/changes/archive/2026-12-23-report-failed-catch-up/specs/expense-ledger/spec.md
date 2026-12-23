@@ -15,8 +15,8 @@ When a fetch fails or a refresh stops waiting for it, the refresh SHALL store th
 The stored `last_error` SHALL reflect the latest news of a source: a result SHALL NOT replace that of a later fetch, and a passed deadline SHALL NOT replace the result of the fetch it waited for. A successful fetch SHALL set `last_caught_up_at` also when its other news is out of date.
 
 #### Scenario: Slow compare after a passed deadline
-- **WHEN** a refresh passes its deadline, the fetch then succeeds and is stored, and the first refresh writes only after that
-- **THEN** `last_error` stays `null`
+- **WHEN** a refresh passes its deadline and the fetch succeeds while that refresh is still comparing
+- **THEN** after both have written, `last_error` is `null`
 
 #### Scenario: Success stored late
 - **WHEN** a success of a source is written after a later call has stored a passed deadline for it

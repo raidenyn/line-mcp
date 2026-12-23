@@ -110,6 +110,8 @@ Batched review: 2 rounds, clean
 - Accepted risk: a stop in the middle of a LINE token refresh may lose the new token; see design § Risks.
 - The smoke scenario takes LINE down with a TCP gate in front of the mock, not by stopping the mock, whose request counts it still checks.
 - Size: about 700 added lines in 19 files, plus docs, against about 550 in 9. More than half is tests; no size stop in a conductor run.
+- Head review, round 1: `main` got #178 (read changed messages again). Merged it: its compare lock now also covers timed and late refreshes, held only for reading and writing, never while waiting for LINE. A tool call can therefore wait for a running compare of the same owner in addition to the 15 seconds, and a late result is stored after that compare.
+- Head review, round 1: `list_transactions` and its guide no longer call a list without `incomplete` complete: bank messages that no template reads are not listed.
 
 ## Open Questions
 

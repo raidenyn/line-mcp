@@ -41,7 +41,7 @@ function addSource(sourceId: string, owner = OWNER): void {
 const sources = (owner = OWNER): LedgerSource[] => store.listSources(owner).sources;
 const refresh = (waitMs?: number | null): Promise<SourceRefresh[]> => refresher.refresh(OWNER, sources(), waitMs);
 const tick = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
-const recorded = (): number => store.recordedMessageIds(OWNER, sources()[0]).size;
+const recorded = (): number => store.recordedMessages(OWNER, sources()[0]).length;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
@@ -92,10 +92,12 @@ describe('refresh: last error', () => {
     await tick(FETCH_WAIT_MS);
     calls[0].end();
     await tick();
-    expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: null });
+    // The late result waits for its turn behind the compare that passed the deadline.
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: null, last_error: null });
 
     finish();
     expect((await early)[0].error).toMatchObject({ code: 'unavailable' });
+    await tick(10);
     expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: null });
   });
 });
@@ -213,6 +215,29 @@ describe('refresh: deadline', () => {
     void refresh();
     await tick();
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe('refresh: one compare per owner', () => {
+  it('lets a tool call compare only after the timed refresh has written', async () => {
+    stored = [{ id: 'export-1', createdAtMs: START, text: 'PAY', imported: true }];
+    let finish!: () => void;
+    exec.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(null); }));
+    refresher.start(60_000);
+    await tick(60_000);
+    calls[0].end();
+    await tick();
+    // LINE's copy replaces the imported message while the timed refresh reads it.
+    stored = [{ id: 'm1', createdAtMs: START, text: 'PAY', imported: false }];
+    const asked = refresh();
+    await tick();
+    calls[1].end();
+    // Long enough for the call to compare and write, if nothing held it back.
+    await tick(10);
+    finish();
+    await asked;
+    await tick(10);
+    expect(store.recordedMessages(OWNER, sources()[0])).toMatchObject([{ id: 'm1' }]);
   });
 });
 
