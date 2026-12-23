@@ -121,6 +121,7 @@ Source: criteria
 - Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Apply, whole-branch review: deferred low: `ledger_status.md` says only a changed message can change the facts of an open transaction, not a template change.
 - Apply, whole-branch review: deferred low: `get_transactions` still warns about an unreadable validity date of a deactivated template.
+- Verify: two gate runs failed only in the untouched `regex-executor.test.ts` (10 ms regex limit, load about 24 on 6 cores); the run with `VITEST_MAX_WORKERS=2` passed.
 
 ## Open Questions
 
