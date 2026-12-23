@@ -146,6 +146,8 @@ export interface ResolvedFilter {
   sources: LedgerSource[];
   /** The categories the filter names, `null` when it names none. */
   categories: CategoryChoice | null;
+  /** The ids of the merchants the filter names, `null` when it names none. */
+  merchants: number[] | null;
   period: Period;
   timezone: string;
 }
@@ -197,8 +199,12 @@ export interface LedgerTransaction extends TransactionFacts {
   /** The account of the transaction, also when it was made with a card of it. */
   account: { id: string; name: string } | null;
   card: { id: string; name: string } | null;
+  /** The name of the merchant its code gave it, `null` without one. */
+  merchant: string | null;
   /** The name of its category, `null` without one. */
   category: string | null;
+  /** The names of the merchant's categories to choose from, only in the state `suggested`. */
+  suggested_categories: string[];
   /** The owner marked it as refunded in full. */
   refunded: boolean;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
@@ -1176,15 +1182,18 @@ export class LedgerStore {
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
-    // The tables of these names come with later tasks, so no name can match yet.
-    for (const field of ['merchants', 'tags'] as const) {
-      const unknown = filter[field]?.[0];
-      if (unknown !== undefined) throw this.unknownName(field, unknown);
-    }
+    // Tags come with a later task, so no name can match yet.
+    const [tag] = filter.tags ?? [];
+    if (tag !== undefined) throw this.unknownName('tags', tag);
     return {
       filter,
       sources,
       categories: filter.categories ? this.resolveCategories(owner, filter.categories) : null,
+      merchants: filter.merchants?.map((name) => {
+        const row = this.findMerchant(owner, name);
+        if (!row) throw this.unknownName('merchants', name);
+        return row.id;
+      }) ?? null,
       period: period ?? (filter.period
         ? presetPeriod(filter.period, settings.timezone, this.now())
         : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
@@ -1226,13 +1235,14 @@ export class LedgerStore {
              t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
-             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, g.name AS category,
+             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
       ${CATEGORY_JOIN}
+      ${MERCHANT_JOIN}
       WHERE ${conditions.join(' AND ')}
       ORDER BY ${position}
       LIMIT @limit
@@ -1243,6 +1253,7 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
+      | 'suggested_categories'
     > & {
       seq: number; needs_review: number; counts_in_totals: number; refunded: number; possible_duplicates: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
@@ -1251,12 +1262,14 @@ export class LedgerStore {
     const end = page[page.length - 1];
     let last: ListPosition | null = null;
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
+    const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
         account: accountId === null ? null : { id: accountId, name: accountName },
         card: cardId === null ? null : { id: cardId, name: ownName },
+        suggested_categories: row.state === 'suggested' ? rules!.classify(row.merchant_code).suggested.map(({ name }) => name) : [],
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
         refunded: row.refunded === 1,
@@ -1295,7 +1308,9 @@ export class LedgerStore {
     conditions: string[];
     params: Record<string, unknown>;
   } {
-    const { where, params } = filterConditions(resolved.filter, resolved.categories, resolved.period, resolved.timezone);
+    const { where, params } = filterConditions(
+      resolved.filter, resolved.categories, resolved.merchants, resolved.period, resolved.timezone,
+    );
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
     return { conditions, params: { ...params, ...(ids ? { ids: JSON.stringify(ids) } : {}), owner } };

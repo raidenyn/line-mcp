@@ -4,6 +4,7 @@ import { filterByTime, templateRevision, type NamedTemplate, type TemplateSet } 
 import { matchTemplate, type TemplateMatch } from '../transaction-parser';
 import { readFacts, type MessageRead } from './facts';
 import type { CheckedRecord, LedgerSource, LedgerStore, LoggedValues } from './ledger-store';
+import type { MerchantRules } from './merchants';
 import { canonicalJson } from './request-hash';
 import type { SourceMessage } from './source-port';
 import { normalizeTimezone } from './validation';
@@ -31,6 +32,8 @@ export interface WriteSnapshot {
   source: LedgerSource | null;
   base: string | null;
   records: CheckedRecord[];
+  /** The owner's merchants, which give the state of what is read. */
+  rules: MerchantRules;
 }
 
 export interface TemplateEffect {
@@ -55,9 +58,11 @@ export function snapshotWrite(
   const source = store.findOwnSource(owner, chatMid) ?? null;
   const base = store.owners().includes(owner) ? store.getSettings(owner).base_currency : null;
   const records = source ? store.checkedRecords(owner, source) : [];
+  const rules = store.merchantRules(owner);
   const recorded = source && sha256([
     source.timezone,
     base,
+    rules.merchants.map(({ id, name, patterns, categories }) => [id, name, patterns, categories.map((category) => category.id)]),
     records.map((r) => [
       r.id, r.createdAtMs, r.text, r.unreadable, r.transaction && [r.transaction.id, r.transaction.values],
     ]),
@@ -66,7 +71,7 @@ export function snapshotWrite(
     owner, chatMid, write.action, write.written,
     templateRevision(write.before), templateRevision(write.after), recorded,
   ]);
-  return { token, write, source, base, records };
+  return { token, write, source, base, records, rules };
 }
 
 interface Tally {
@@ -93,7 +98,7 @@ function hasValidTimezone({ timezone }: NamedTemplate): boolean {
 export async function checkWrite(
   store: LedgerStore, regex: RegexExecutorPort, owner: string, snapshot: WriteSnapshot,
 ): Promise<TemplateEffect> {
-  const { write: { after, written }, source, base, records } = snapshot;
+  const { write: { after, written }, source, base, records, rules } = snapshot;
   const tallies = new Map<NamedTemplate, Tally>(
     after.templates
       .filter((t) => t.active !== false)
@@ -169,12 +174,12 @@ export async function checkWrite(
       newlyCount += 1;
       const examples = newly.get(first.template) ?? [];
       // Records come oldest first, so the newest are at the front.
-      examples.unshift({ message, values: store.newValues(owner, read, base) });
+      examples.unshift({ message, values: store.newValues(owner, read, base, rules) });
       newly.set(first.template, examples.slice(0, EXAMPLES_PER_TEMPLATE));
     } else if (!read) {
       if (!record.unreadable) noLongerRead += 1;
     } else {
-      const values = store.rereadValues(owner, transaction.values, read, base);
+      const values = store.rereadValues(owner, transaction.values, read, base, rules);
       if (values) changed.push({ seq: transaction.seq, id: transaction.id, before: transaction.values, after: values });
     }
   }

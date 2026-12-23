@@ -56,7 +56,7 @@ export const FILTER_SCHEMA = {
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
     needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
-    merchants: texts('Merchants. None exists yet, so any value is not_found.'),
+    merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tags. None exists yet, so any value is not_found.'),
     currency: { type: 'string', description: 'Currency of the transaction, such as THB.' },
     direction: { type: 'string', enum: [...DIRECTIONS] },
@@ -117,10 +117,10 @@ export function parseFilter(value: unknown): TransactionFilter {
   return filter;
 }
 
-/** The filter as two are compared: category names that count as the same are the same. */
+/** The filter as two are compared: names that count as the same are the same. */
 export function comparedFilter(filter: TransactionFilter): TransactionFilter {
-  if (!filter.categories) return filter;
-  return { ...filter, categories: [...new Set(filter.categories.map(labelKey))].sort() };
+  const keys = (names: string[] | undefined): string[] | undefined => names && [...new Set(names.map(labelKey))].sort();
+  return { ...filter, categories: keys(filter.categories), merchants: keys(filter.merchants) };
 }
 
 /** At most 14 whole digits, so a bound in minor units always fits SQLite's integers. */

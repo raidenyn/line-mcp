@@ -62,7 +62,8 @@ export interface SqlConditions {
  * only a day belongs to that day.
  */
 export function filterConditions(
-  filter: TransactionFilter, categories: CategoryChoice | null, period: Period, timezone: string,
+  filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null,
+  period: Period, timezone: string,
 ): SqlConditions {
   const where: string[] = [];
   const params: SqlConditions['params'] = {};
@@ -93,6 +94,10 @@ export function filterConditions(
   if (categories) {
     where.push(`(t.category_id IN (SELECT value FROM json_each(@category_ids))${categories.uncategorised ? ' OR t.category_id IS NULL' : ''})`);
     params.category_ids = JSON.stringify(categories.ids);
+  }
+  if (merchants) {
+    where.push('t.merchant_id IN (SELECT value FROM json_each(@merchant_ids))');
+    params.merchant_ids = JSON.stringify(merchants);
   }
   if (filter.state === 'open') {
     where.push(OPEN);
