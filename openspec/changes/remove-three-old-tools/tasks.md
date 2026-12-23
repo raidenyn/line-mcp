@@ -9,7 +9,7 @@
 
 ## 2. Suites that run the built servers
 
-- [ ] 2.1 Update the mock-LINE smoke scenario, its fixtures and route counts, the Docker smoke, and the live e2e suite to the new tool set. The smoke scenario calls each old name and expects the unknown-tool error, and drives a long-range read through `sample_messages` with `since` (acceptance criterion 1).
+- [x] 2.1 Update the mock-LINE smoke scenario, its fixtures and route counts, the Docker smoke, and the live e2e suite to the new tool set. The smoke scenario calls each old name and expects the unknown-tool error, and drives a long-range read through `sample_messages` with `since` (acceptance criterion 1). (evidence: mock-line smoke, 6 passed, lint, name search empty, at 6819de1)
   Verify: `pnpm run build && pnpm exec vitest run tests/smoke/mock-line-smoke.test.ts && pnpm run lint && ! grep -nE 'get_transactions|summarize_transactions|manage_categories' tests/docker/docker-smoke.test.ts tests/e2e.test.ts`
 
 ## 3. Docs and gate
