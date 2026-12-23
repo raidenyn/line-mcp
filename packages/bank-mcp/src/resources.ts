@@ -34,9 +34,10 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, base currency set once, timezone inheritance, write keys' },
   { name: 'manage_categories', description: 'When to use manage_categories, category names, the built-in internal transfer, categories in use, write keys' },
   { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, paging with next_cursor, raw text' },
+  { name: 'classify_transactions', description: 'When to use classify_transactions, the owner answers, category and refunded mark, changing an answer, write keys' },
 ];
 
-/** Registers the bank overview (optional) plus the six bank tool guides. */
+/** Registers the bank overview (optional) plus the seven bank tool guides. */
 export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
   const { includeOverview = true } = options;
 

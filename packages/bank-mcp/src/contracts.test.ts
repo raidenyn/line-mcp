@@ -199,6 +199,8 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
+    // Its arguments name a stored transaction, so the test fills them in.
+    classify_transactions: {},
     ledger_status: {},
     list_transactions: {},
     manage_accounts: { action: 'get_settings' },
@@ -210,6 +212,8 @@ describe('contract: Tool envelope', () => {
   it('answers every bank tool with structured content, and an error with the typed form', async () => {
     await setUp();
     expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(TOOLS));
+    const [{ id }] = (await ok('list_transactions')).transactions;
+    TOOLS.classify_transactions = { answers: [{ transaction_id: id, refunded: true }] };
     for (const [name, args] of Object.entries(TOOLS)) {
       const good = await call(name, args);
       expect(good.isError, name).toBeFalsy();
@@ -360,11 +364,14 @@ describe('contract: Tool envelope', () => {
     };
     for (const args of accountWrites) await check('manage_accounts', args, 999);
     for (const args of categoryWrites) await check('manage_categories', args, 999);
+    const [{ id }] = (await ok('list_transactions')).transactions;
+    await check('classify_transactions', { answers: [{ transaction_id: id, category: 'internal transfer' }] }, 999);
     for (const args of templateWrites) {
       const { confirm_token } = await ok('manage_templates', args);
       await check('manage_templates', { ...args, confirm_token }, 'another');
     }
     // Each repeated write was applied once.
+    expect((await ok('list_transactions')).classification_revision).toBe(2);
     expect((await accounts({ action: 'list_accounts' })).accounts).toMatchObject([{ revision: 2 }, { revision: 1 }]);
     expect((await accounts({ action: 'list_cards' })).cards).toMatchObject([{ revision: 2 }, { revision: 1 }]);
     expect((await accounts({ action: 'list_sources' })).sources).toMatchObject([{ revision: 2 }, { revision: 1 }, { revision: 1 }]);
