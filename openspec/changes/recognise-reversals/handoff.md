@@ -8,18 +8,29 @@
 
 ## State
 
-- Current task: 1.1, not started. The plan is complete and reviewed; implementation waits for the apply instruction of the conductor
-- Head commit: the planning commit on `feat/192-recognise-reversals-by-a-template-hint` (base `292fa7a`)
-- Tasks: `0` of `4` complete
+- Current task: none — tasks done; whole-branch review, verify and the pull request follow
+- Head commit: see the branch (base `292fa7a`)
+- Tasks: `4` of `4` complete
 
 ## Verified
 
+- `./verify task-end` — passed at `a18f712`
 - `pnpm exec openspec validate recognise-reversals --strict` — passed
-- The code and tests of the plan ran in a throwaway clone of `292fa7a`; see "Dependencies and intermediate states" in `plan.md`
+- `pnpm run verify:all` — not run: no Docker or line-client packaging file changed
+
+## Change size
+
+- Outside `openspec/changes/`: 25 files, 350 insertions, 62 deletions
+
+## Changed existing assertions
+
+- The exact row in `list-transactions.test.ts` and the exact log values in `refresh.test.ts` and `list-transactions.test.ts` gain `reversal: false`
+- The reads built in `ledger-store.test.ts` and `merchants.test.ts` gain `reversal: false`
+- `contracts.test.ts` is unchanged
 
 ## Remaining
 
-- Tasks 1.1, 1.2, 2.1, 2.2, then verify, the pull request and its merge
+- Verify, the pull request and its merge
 
 ## Risks
 
