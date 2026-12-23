@@ -239,10 +239,11 @@ beforeAll(async () => {
 
   await new Promise<void>((resolve) => {
     server2 = http.createServer(app2);
-    // Bind on 'localhost': the provider derives issuer/resource URLs from
+    // base2 uses 'localhost': the provider derives issuer/resource URLs from
     // `http://localhost:${port}` independent of the request host, so base2 must
-    // match that scheme for exact-equality assertions.
-    server2.listen(0, 'localhost', () => {
+    // match that scheme for exact-equality assertions. Bind the address, not the
+    // name: on some hosts 'localhost' binds ::1 while fetch connects to 127.0.0.1.
+    server2.listen(0, '127.0.0.1', () => {
       const addr = server2.address() as { port: number };
       base2 = `http://localhost:${addr.port}`;
       authStoreDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'line-oauth-routes-prefix-'));
