@@ -25,6 +25,7 @@ import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
+import { TAG_ROWS, toTag, type LedgerTag, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
@@ -805,6 +806,76 @@ export class LedgerStore {
       throw new LedgerError('conflict', 'A category with this name already exists.', {
         details: { category: toCategory(taken) },
       });
+    }
+  }
+
+  addTag(owner: string, name: string, keys: WriteKeys): { tag: LedgerTag } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeTagName(owner, name);
+      const now = this.now();
+      this.database.prepare(`
+        INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+      `).run(owner, name, labelKey(name), now, now);
+      return { tag: toTag(this.findTag(owner, name)!) };
+    });
+  }
+
+  renameTag(owner: string, name: string, newName: string, keys: WriteKeys): { tag: LedgerTag } {
+    return this.write(owner, keys, () => {
+      const current = this.requireTag(owner, name, keys);
+      if (newName === current.name) return { tag: toTag(current) };
+      this.requireFreeTagName(owner, newName, current.id);
+      this.database.prepare(`
+        UPDATE ledger_tags SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(newName, labelKey(newName), this.now(), current.id);
+      return { tag: toTag(this.findTag(owner, newName)!) };
+    });
+  }
+
+  /** Deletes a tag that no transaction carries. Returns its name as the owner wrote it. */
+  deleteTag(owner: string, name: string, keys: WriteKeys): { deleted: string } {
+    return this.write(owner, keys, () => {
+      const current = this.requireTag(owner, name, keys);
+      const transactions = this.database.prepare('SELECT COUNT(*) FROM ledger_transaction_tags WHERE tag_id = ?')
+        .pluck().get(current.id) as number;
+      if (transactions > 0) {
+        throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
+          details: { uses: { transactions } },
+        });
+      }
+      this.database.prepare('DELETE FROM ledger_tags WHERE id = ?').run(current.id);
+      return { deleted: current.name };
+    });
+  }
+
+  /** One page of the owner's tags, in the order they were added. */
+  tagPage(owner: string, limit: number, after = 0): { tags: LedgerTag[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as TagRow[];
+    const rows = found.slice(0, limit);
+    return { tags: rows.map(toTag), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  private findTag(owner: string, name: string): TagRow | undefined {
+    return this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND name_key = ?`).get(owner, labelKey(name)) as TagRow | undefined;
+  }
+
+  /** The tag a rename or deletion is for. */
+  private requireTag(owner: string, name: string, keys: WriteKeys): TagRow {
+    this.requireSettings(owner);
+    const row = this.findTag(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such tag.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    return row;
+  }
+
+  /** `except` is the tag being renamed, which may change the case of its own name. */
+  private requireFreeTagName(owner: string, name: string, except?: number): void {
+    const taken = this.findTag(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A tag with this name already exists.', { details: { tag: toTag(taken) } });
     }
   }
 

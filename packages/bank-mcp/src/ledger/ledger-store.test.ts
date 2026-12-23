@@ -33,12 +33,12 @@ describe('LedgerStore lifecycle', () => {
         expect.arrayContaining([
           'ledger_accounts', 'ledger_categories', 'ledger_changes', 'ledger_classification_trace', 'ledger_idempotency', 'ledger_merchant_categories',
           'ledger_merchant_patterns', 'ledger_merchants', 'ledger_messages', 'ledger_owners',
-          'ledger_schema_steps', 'ledger_sources', 'ledger_transactions',
+          'ledger_schema_steps', 'ledger_sources', 'ledger_tags', 'ledger_transaction_tags', 'ledger_transactions',
         ]),
       );
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }, { step: 11 }]);
       } finally {
         db.close();
       }
@@ -92,7 +92,7 @@ describe('LedgerStore lifecycle', () => {
         expect(check.prepare('SELECT owner, base_currency FROM ledger_owners').all()).toEqual([
           { owner: 'u-owner', base_currency: 'THB' },
         ]);
-        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }]);
+        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }, { step: 11 }]);
       } finally {
         check.close();
       }
@@ -127,7 +127,7 @@ describe('LedgerStore lifecycle', () => {
     try {
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }, { step: 8 }, { step: 9 }, { step: 10 }, { step: 11 }]);
       } finally {
         db.close();
       }
@@ -180,7 +180,7 @@ describe('LedgerStore lifecycle', () => {
       ];
       const before = rows();
       const applied = applySchemaSteps(db, undefined, 1500);
-      expect(applied).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(applied).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const [[owner], [source]] = before as object[][];
       expect(rows()).toEqual([[{ ...owner, classification_revision: 1 }], [{ ...source, template_revision: null }]]);
       const again = applySchemaSteps(db, undefined, 2000);
@@ -196,6 +196,7 @@ describe('LedgerStore lifecycle', () => {
         { step: 8, applied_at: 1500 },
         { step: 9, applied_at: 1500 },
         { step: 10, applied_at: 1500 },
+        { step: 11, applied_at: 1500 },
       ]);
     } finally {
       db.close();
@@ -203,7 +204,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 5 to 10 and values what is in the base currency', () => {
+  it('adds steps 5 to 11 and values what is in the base currency', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 4), 1000);
@@ -217,7 +218,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): object[] => db.prepare('SELECT * FROM ledger_transactions ORDER BY seq').all() as object[];
       const [thb, usd] = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([5, 6, 7, 8, 9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([5, 6, 7, 8, 9, 10, 11]);
       const added = { fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null, merchant_id: null };
       expect(rows()).toEqual([{ ...thb, ...added, base_amount: 100 }, { ...usd, ...added, base_amount: null }]);
       expect(db.prepare('SELECT * FROM ledger_changes').all()).toEqual([]);
@@ -226,7 +227,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 3 to 10 to a ledger that has messages', () => {
+  it('adds steps 3 to 11 to a ledger that has messages', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 2), 1000);
@@ -238,7 +239,7 @@ describe('LedgerStore lifecycle', () => {
           VALUES ('u-owner', 1, 'm1', 5, 'hello', 0, 6);
       `);
       const [before] = db.prepare('SELECT * FROM ledger_messages').all() as object[];
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11]);
       expect(db.prepare('SELECT * FROM ledger_messages').all())
         .toEqual([{ ...before, reread_failed_at: null, duplicate_group: null, reread_due: 0, unreadable: 0 }]);
     } finally {
@@ -246,7 +247,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 4 to 10 to a ledger at step 3 and keeps its rows', () => {
+  it('adds steps 4 to 11 to a ledger at step 3 and keeps its rows', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 3), 1000);
@@ -259,7 +260,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
       const before = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4, 5, 6, 7, 8, 9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
       const [[source], [transaction]] = before as object[][];
       const added = { base_amount: 100, fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null, merchant_id: null };
       expect(rows()).toEqual([[{ ...source, template_revision: null }], [{ ...transaction, ...added }]]);
@@ -268,7 +269,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 7 to 10 and marks the messages whose last read found no template', () => {
+  it('adds steps 7 to 11 and marks the messages whose last read found no template', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 6), 1000);
@@ -291,7 +292,7 @@ describe('LedgerStore lifecycle', () => {
       add('read', 'new');
       add('unread', 'new', 'unreadable', 'valued');
       add('read-again', 'new', 'unreadable', 'revised');
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([7, 8, 9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([7, 8, 9, 10, 11]);
       expect(db.prepare('SELECT message_id, unreadable, reread_due FROM ledger_messages ORDER BY id').all()).toEqual([
         { message_id: 'read', unreadable: 0, reread_due: 0 },
         { message_id: 'unread', unreadable: 1, reread_due: 0 },
@@ -302,7 +303,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 6 to 10 to a ledger at step 5 and keeps its rows', () => {
+  it('adds steps 6 to 11 to a ledger at step 5 and keeps its rows', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 5), 1000);
@@ -315,7 +316,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
       const before = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([6, 7, 8, 9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([6, 7, 8, 9, 10, 11]);
       const [[source], transactions] = before as object[][];
       expect(rows()).toEqual([[{ ...source, template_revision: null }], transactions.map((row) => ({ ...row, merchant_id: null }))]);
     } finally {
@@ -358,7 +359,7 @@ describe('LedgerStore lifecycle', () => {
 });
 
 describe('LedgerStore classification step', () => {
-  it('adds steps 9 and 10 to a ledger at step 8: revision 1 for each owner, an empty trace and unchanged rows', () => {
+  it('adds steps 9 to 11 to a ledger at step 8: revision 1 for each owner, an empty trace and unchanged rows', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 8), 1000);
@@ -374,7 +375,7 @@ describe('LedgerStore classification step', () => {
       const rows = (): object[][] => ['ledger_owners', 'ledger_categories', 'ledger_sources', 'ledger_transactions']
         .map((table) => db.prepare(`SELECT * FROM ${table}`).all() as object[]);
       const [owners, categories, sources, transactions] = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([9, 10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([9, 10, 11]);
       expect(rows()).toEqual([
         owners.map((row) => ({ ...row, classification_revision: 1 })), categories, sources,
         transactions.map((row) => ({ ...row, merchant_id: null })),
@@ -385,7 +386,7 @@ describe('LedgerStore classification step', () => {
     }
   });
 
-  it('adds step 10 to a ledger at step 9: no merchant, and the answers and the trace unchanged', () => {
+  it('adds steps 10 and 11 to a ledger at step 9: no merchant, and the answers and the trace unchanged', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 9), 1000);
@@ -404,10 +405,38 @@ describe('LedgerStore classification step', () => {
       const rows = (): object[][] => ['ledger_owners', 'ledger_categories', 'ledger_sources', 'ledger_classification_trace', 'ledger_transactions']
         .map((table) => db.prepare(`SELECT * FROM ${table}`).all() as object[]);
       const before = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([10]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([10, 11]);
       const transactions = before.pop()!.map((row) => ({ ...row, merchant_id: null }));
       expect(rows()).toEqual([...before, transactions]);
       expect(db.prepare('SELECT COUNT(*) FROM ledger_merchants').pluck().get()).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adds step 11 to a ledger at step 10: no tag, and every row unchanged', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 10), 1000);
+      db.exec(`
+        INSERT INTO ledger_owners VALUES ('u-alice', 'THB', 'UTC', 4, 5, 6, 2);
+        INSERT INTO ledger_merchants (owner, name, name_key, revision, created_at, updated_at) VALUES ('u-alice', 'Shop', 'shop', 1, 5, 5);
+        INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
+          VALUES ('u-alice', 'line', 'c-1', 'c-1', '2026-01-01', 1, 1, 1);
+        INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, state, refunded, merchant_id)
+          VALUES ('t1', 'u-alice', 1, 1, 6, 100, 'THB', 'out', '2026-01-02', 'checked', 1, 1),
+                 ('t2', 'u-alice', 1, 2, 6, 100, 'THB', 'out', '2026-01-02', 'suggested', 0, 1);
+        INSERT INTO ledger_classification_trace (owner, transaction_id, set_by, at, state, merchant, reversal, refunded)
+          VALUES ('u-alice', 't1', 'owner', 7, 'checked', 'Shop', 0, 1);
+      `);
+      const rows = (): unknown[] => ['ledger_owners', 'ledger_merchants', 'ledger_sources', 'ledger_transactions', 'ledger_classification_trace']
+        .map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+      const before = rows();
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([11]);
+      expect(rows()).toEqual(before);
+      for (const table of ['ledger_tags', 'ledger_transaction_tags']) {
+        expect(db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get(), table).toBe(0);
+      }
     } finally {
       db.close();
     }
