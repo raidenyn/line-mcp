@@ -38,7 +38,7 @@
 
 | Capability | Sync status | Notes |
 |---|---|---|
-| expense-ledger | ✗ pending sync | 11 added and 3 modified requirements; the archive step syncs them |
+| expense-ledger | ✗ pending sync | 10 added and 3 modified requirements; the archive step syncs them |
 
 Implementation and tests of the delta requirements: filter, periods, cursor and SQL conditions in `packages/bank-mcp/src/ledger/{filter,period,cursor,filter-sql}.ts` with their tests; the tool and its rows, names, order, raw text and envelope in `tools/list-transactions.ts` and `list-transactions.test.ts`; paged source lists in `tools/paging.ts` and `ledger-tools.test.ts`; owners in `packages/server/src/ledger-isolation.test.ts`; the tool surface in `composition.test.ts` and the smoke and Docker tests. No requirement and no scenario without an implementation was found.
 
