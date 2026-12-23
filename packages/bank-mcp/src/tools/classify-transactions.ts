@@ -13,12 +13,12 @@ const TOOL = 'classify_transactions';
 
 const DESCRIPTION =
   'Store the owner\'s answers for transactions of the expense ledger. ' +
-  '`answers` has one entry per transaction, with its category of manage_categories, refunded: true for a purchase that was refunded in full, or both; ' +
-  'what an entry leaves out stays as it is. Any number of transactions fits in one call, and either all answers are stored or none. ' +
+  '`answers` has one entry per transaction, with its category of manage_categories, refunded: true for a purchase that was refunded in full or whose charge the bank cancelled, or both; ' +
+  'what an entry leaves out stays as it is. A row with reversal: true needs neither: its id alone checks it. Any number of transactions fits in one call, and either all answers are stored or none. ' +
   'Send only what the owner decided: an answered transaction becomes checked, no longer needs review, and never becomes open again. ' +
   'The category "internal transfer" and the refunded mark leave a transaction out of income and spending; its amount stays. ' +
   'A later answer replaces an earlier one, for one checked transaction per call. ' +
-  'The mark can be taken off with refunded: false; a transaction without a category then needs one in the same entry. ' +
+  'The mark can be taken off with refunded: false; a transaction without a category that is no reversal then needs one in the same entry. ' +
   'The answer gives checked, the number of open transactions that became checked; changed, the number of checked ones with another answer; ' +
   'open, how many transactions of the owner are still open; and classification_revision. ' +
   'It works on the stored ledger and fetches nothing. ' +

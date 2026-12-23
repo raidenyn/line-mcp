@@ -1043,9 +1043,14 @@ export class LedgerStore {
     id: string; wasChecked: boolean; categoryId: number | null; refunded: 0 | 1;
   } | null {
     const id = answer.transaction_id;
-    const before = this.prepared('SELECT state, category_id, refunded FROM ledger_transactions WHERE owner = ? AND id = ?')
-      .get(owner, id) as { state: LedgerTransaction['state']; category_id: number | null; refunded: 0 | 1 } | undefined;
+    const before = this.prepared('SELECT state, category_id, refunded, reversal FROM ledger_transactions WHERE owner = ? AND id = ?')
+      .get(owner, id) as { state: LedgerTransaction['state']; category_id: number | null; refunded: 0 | 1; reversal: 0 | 1 } | undefined;
     if (!before) throw unknownTransaction(id);
+    // The mark of the bank is an answer by itself, so the owner only has to name the transaction.
+    const reversal = before.reversal === 1;
+    if (!reversal && answer.category === undefined && answer.refunded === undefined) {
+      throw invalidArgument(field, `${field} needs a category or refunded: only a reversal is answered by its id alone`);
+    }
     let categoryId = before.category_id;
     if (answer.category !== undefined) {
       const category = this.findCategory(owner, answer.category);
@@ -1056,10 +1061,10 @@ export class LedgerStore {
     }
     const refunded = answer.refunded === undefined ? before.refunded : answer.refunded ? 1 : 0;
     const wasChecked = before.state === 'checked';
-    if (!wasChecked && answer.category === undefined && answer.refunded !== true) {
+    if (!wasChecked && !reversal && answer.category === undefined && answer.refunded !== true) {
       throw invalidArgument(`${field}.category`, `${field} needs a category or refunded: true, because the transaction is still open`);
     }
-    if (categoryId === null && refunded === 0) {
+    if (categoryId === null && refunded === 0 && !reversal) {
       throw invalidArgument(`${field}.category`, `${field} needs a category: without the refunded mark the transaction would have no answer`);
     }
     if (wasChecked && categoryId === before.category_id && refunded === before.refunded) return null;
