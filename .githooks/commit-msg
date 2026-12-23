@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node "$(git rev-parse --show-toplevel)/.agents/harness/commits/cli.mjs" lint --file "$1"

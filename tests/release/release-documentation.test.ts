@@ -12,14 +12,8 @@ describe('release documentation', () => {
     expect(guide).not.toMatch(/do not create or offer git worktrees/i);
   });
 
-  it('keeps CLAUDE.md as a thin import plus Claude-specific notes', () => {
-    const claude = readFileSync('CLAUDE.md', 'utf8');
-    expect(claude).toMatch(/^@AGENTS\.md$/m);
-    // Claude-specific notes may follow the import, but the shared guide must
-    // not be duplicated back into CLAUDE.md.
-    expect(claude).not.toContain('## Commands');
-    expect(claude).not.toContain('## Workflow');
-    expect(claude).not.toContain('## Doc map');
+  it('keeps CLAUDE.md as a pure import of the shared guide', () => {
+    expect(readFileSync('CLAUDE.md', 'utf8').trim()).toBe('@AGENTS.md');
   });
 
   it('documents bootstrap and the gated release operations', () => {

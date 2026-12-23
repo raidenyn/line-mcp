@@ -23,7 +23,7 @@ MUST NOT contain or link to the `bank-mcp` or `server` packages.
 ### Requirement: Scripts and hard rules use pnpm
 
 Repository scripts and hooks that run an installed tool MUST invoke it through
-pnpm or the local `node_modules/.bin`, not `npx`. The `AGENTS.md` hard rule
+pnpm or the local `node_modules/.bin`, never through a runner that downloads packages. The `AGENTS.md` hard rule
 MUST name both `npm publish` and `pnpm publish` as forbidden.
 
 #### Scenario: Publishing stays forbidden for both managers

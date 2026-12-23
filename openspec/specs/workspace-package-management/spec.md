@@ -159,7 +159,7 @@ roots, and MUST NOT auto-approve a broad `vitest run` or any e2e pattern.
 ### Requirement: Hooks and hard rules use pnpm
 
 The commit-message hook and the lint-on-edit hook MUST invoke tools through
-pnpm or the local `node_modules/.bin`, not `npx`. The `AGENTS.md` hard rule
+pnpm or the local `node_modules/.bin`, never through a runner that downloads packages. The `AGENTS.md` hard rule
 MUST name both `npm publish` and `pnpm publish` as forbidden.
 
 #### Scenario: Commit messages are checked through pnpm

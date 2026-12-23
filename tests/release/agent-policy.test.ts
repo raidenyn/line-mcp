@@ -79,13 +79,13 @@ describe('secret scanning', () => {
   });
 
   it('scans staged changes before commit and skips without gitleaks', () => {
-    const hook = readFileSync('.husky/pre-commit', 'utf8');
+    const hook = readFileSync('.githooks/pre-commit', 'utf8');
     expect(hook).toContain('command -v gitleaks');
     expect(hook).toContain('gitleaks git --staged --pre-commit --redact');
   });
 
   it('exits 0 with a warning when gitleaks is not installed', () => {
-    const result = spawnSync('/bin/sh', ['.husky/pre-commit'], {
+    const result = spawnSync('/bin/sh', ['.githooks/pre-commit'], {
       env: { ...process.env, PATH: '/nonexistent' },
       encoding: 'utf8',
     });
@@ -106,24 +106,45 @@ describe('secret scanning', () => {
 });
 
 describe('agent harness', () => {
-  it('checks both copied agent harness tools in the CI check job, after the install', () => {
+  const TOOLS = ['hook-runtime', 'verify-gate', 'rule-engine', 'hooked-rules', 'commits', 'instruction-files'];
+
+  it('checks every copied agent harness tool in the CI check job, after the install', () => {
+    const lock = JSON.parse(readFileSync('.agents/harness/lock.json', 'utf8')) as { tools: Record<string, unknown> };
+    expect(Object.keys(lock.tools).sort()).toEqual([...TOOLS].sort());
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
       jobs: Record<string, { steps: Array<{ run?: string }> }>;
     };
-    const runs = ci.jobs.check.steps.map((step) => step.run ?? '');
-    const install = runs.indexOf('pnpm install --frozen-lockfile');
+    const steps = ci.jobs.check.steps.map((step) => step.run ?? '');
+    const install = steps.indexOf('pnpm install --frozen-lockfile');
     expect(install).toBeGreaterThanOrEqual(0);
-    for (const tool of ['hook-runtime', 'verify-gate']) {
-      const at = runs.indexOf(`node .agents/harness/${tool}/cli.mjs check`);
-      expect(at, tool).toBeGreaterThan(install);
+    const after = steps.slice(install).join('\n');
+    for (const command of [...TOOLS.map((tool) => `${tool}/cli.mjs check`), 'instruction-files/cli.mjs lint', 'rule-engine/cli.mjs pointers --check']) {
+      expect(after, command).toContain(`node .agents/harness/${command}`);
     }
   });
 
-  it('runs scripts/verify-changed.mjs as the one verify command, linting only TypeScript edits', () => {
-    const harness = JSON.parse(readFileSync('.agents/harness.json', 'utf8'));
-    expect(harness['verify-gate'].command).toEqual(['node', 'scripts/verify-changed.mjs']);
-    expect(harness['verify-gate'].editFiles).toEqual(['**/*.ts', '**/*.mts', '**/*.cts']);
-    // No hook besides the runtime lints an edit, so a lint error reaches the model once.
-    expect(readFileSync('.claude/settings.json', 'utf8')).not.toContain('lint-on-edit');
+  it('runs the fast rung at turn end and the pre-PR checks as the full level', () => {
+    const gate = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['verify-gate'];
+    expect(gate.command).toBeUndefined();
+    expect(gate.gates['turn-end'].commands.map((entry: { command: string[] }) => entry.command)).toEqual([
+      ['node', 'scripts/verify-changed.mjs'],
+    ]);
+    const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n');
+    for (const part of ['pnpm run lint', 'pnpm run build', 'openspec validate --all --strict', 'packages', 'tests/architecture', 'tests/release', 'tests/harness', 'tests/smoke']) {
+      expect(full).toContain(part);
+    }
+  });
+
+  it('gates push and pull requests, and protects the LTSM assets', () => {
+    const { rules } = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['rule-engine'];
+    expect(rules).toEqual(expect.arrayContaining(['commit-types', 'push-verified', 'search-first', 'harness-read-only']));
+    expect(readFileSync('.agents/hooked-rules/repo-pr-verified.md', 'utf8')).toContain('requires: ["verify-task-end-pass"]');
+    expect(readFileSync('.agents/hooked-rules/repo-protected-paths.md', 'utf8')).toContain('"packages/line-client/assets/ltsm/"');
+  });
+
+  it('names exactly the allowed commit types in the delivered rule', () => {
+    const { types } = JSON.parse(readFileSync('.agents/harness.json', 'utf8')).commits as { types: string[] };
+    const line = /^- Allowed types: (.*)\.$/m.exec(readFileSync('.agents/hooked-rules/commit-types.md', 'utf8'));
+    expect(line?.[1].split(', ').map((type) => type.replaceAll('`', ''))).toEqual(types);
   });
 });
