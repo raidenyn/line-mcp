@@ -93,7 +93,17 @@ async function computeKey(repoRoot, g) {
 
   ok(await priv(['add', '-A']));
   const tree = ok(await priv(['write-tree'])).trim();
-  const paths = splitZ(ok(await priv(['ls-files', '-z']))).sort();
+  const blobs = new Map();
+  const paths = [];
+  // One entry per stage: `<mode> <oid> <stage>\t<path>`. A path keeps its duplicates for the stat id.
+  for (const entry of splitZ(ok(await priv(['ls-files', '-s', '-z'])))) {
+    const tab = entry.indexOf('\t');
+    const path = entry.slice(tab + 1);
+    const [mode, oid] = entry.slice(0, tab).split(' ');
+    paths.push(path);
+    blobs.set(path, `${mode} ${oid}`);
+  }
+  paths.sort();
   const statMap = new Map();
   const lines = [];
   for (const p of paths) {
@@ -101,7 +111,7 @@ async function computeKey(repoRoot, g) {
     statMap.set(p, sha256(line));
     lines.push(`${p}\0${line}`);
   }
-  return { tree, stat: sha256(lines.join('\n')), statMap };
+  return { tree, stat: sha256(lines.join('\n')), statMap, blobs };
 }
 
 export async function contentKey({ repoRoot, stateDir, spawn, signal }) {
