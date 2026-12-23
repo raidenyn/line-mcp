@@ -102,6 +102,7 @@ Batched review: 3 rounds, clean
 - Batched review: 3 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - `expected_revision` of `manage_templates` is the text `revision` of the template set, not a number.
 - The first call of a write refreshes the chat, so it can wait up to 15 seconds for LINE.
 - A template that fails on five recorded messages cannot be saved; one that is already saved only gets named.
