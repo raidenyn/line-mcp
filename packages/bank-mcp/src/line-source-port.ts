@@ -37,12 +37,13 @@ function toSourceMessages(messages: readonly Message[]): SourceMessage[] {
 export function createLineSourcePort(options: LineSourcePortOptions): SourcePort {
   const { ownerMid, cache, openClient, now = Date.now } = options;
   return {
-    async catchUp(source, deadlineMs) {
+    async catchUp(source, deadlineMs, stop) {
       // Taken before the fetch, so a message that arrives during it is fetched next time.
       const untilMs = now();
       const last = source.last_caught_up_at;
       const sinceMs = last !== null && last <= untilMs ? Math.max(0, last - OVERLAP_MS) : 0;
-      const signal = deadlineMs === null ? undefined : AbortSignal.timeout(deadlineMs);
+      const signals = [...(stop ? [stop] : []), ...(deadlineMs === null ? [] : [AbortSignal.timeout(deadlineMs)])];
+      const signal = signals.length > 0 ? AbortSignal.any(signals) : undefined;
 
       let client: Awaited<ReturnType<typeof openClient>>;
       try {

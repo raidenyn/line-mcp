@@ -11,9 +11,31 @@ export const RETRY_LIMIT = 5;
 /** Failed reads in a row that end the reading of a source for this refresh. */
 export const FAILURE_LIMIT = 5;
 
-export interface RefreshDeps {
+/** The longest time one tool call waits for LINE, over all its sources. */
+export const FETCH_WAIT_MS = 15_000;
+/**
+ * How long a fetch holds back the next one of its owner. A token refresh, the
+ * first thing a fetch may do, is over or still shared by then.
+ */
+export const FETCH_STAGGER_MS = 5_000;
+/** The longest time one fetch may take, so a hung connection ends. */
+export const FETCH_LIMIT_MS = 10 * 60_000;
+const LATE_MESSAGE = 'LINE did not answer in time; ask again later';
+
+const DEFAULT_INTERVAL_MS = 3_600_000;
+const MIN_INTERVAL_MS = 60_000;
+const MAX_INTERVAL_MS = 86_400_000;
+
+/** The timer's interval: the default for no number, else held between one minute and one day. */
+export function normalizeRefreshIntervalMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_INTERVAL_MS;
+  return Math.min(Math.max(Math.floor(value), MIN_INTERVAL_MS), MAX_INTERVAL_MS);
+}
+
+export interface RefresherOptions {
   store: LedgerStore;
-  port: SourcePort;
+  /** The source port of one owner; the timer has no request, so the owner is all it gets. */
+  openPort: (owner: string) => SourcePort;
   templates: Pick<TemplateStore, 'load'>;
   regex: RegexExecutorPort;
   /** One line per problem, without chat ids, message text or templates. */
@@ -34,65 +56,254 @@ const logToStderr = (line: string): void => {
   process.stderr.write(`${line}\n`);
 };
 
+/** What a refresh knows about the fetch of one source when it stops waiting. */
+interface FetchState {
+  key: string;
+  /** Later news of a source has a higher number; older news never replaces it. */
+  order: number;
+  result: { ok: true; caughtUpAt: number } | { ok: false; error: SourceError };
+  /** `false` when the server stopped the fetch, which says nothing about the source. */
+  keep: boolean;
+}
+
+interface RunningFetch {
+  key: string;
+  order: number;
+  /** Refreshes that will publish the result themselves. */
+  waiting: number;
+  done: Promise<FetchState>;
+}
+
 /**
- * The refresh entry point: fetches the given sources, reads the messages that
- * are new or changed since the ledger recorded them, and publishes everything
- * in one database transaction. Tools call this and never the source port.
+ * The refresh entry point, one per server: fetches sources, reads the messages
+ * that are new or changed since the ledger recorded them, and publishes
+ * everything in one database transaction. Tools call this and never the source port.
  *
- * Templates run in worker threads, so all reading happens before the write.
- * One compare runs per owner at a time: an overlapping refresh waits and then
- * compares with what the first one wrote.
+ * A fetch outlives the call that started it. Later calls share it, and when
+ * every caller has left it stores its own result. Templates run in worker
+ * threads, so all reading happens before the write. One compare runs per owner
+ * at a time: an overlapping one waits and then compares with what the first one
+ * wrote. No compare waits for LINE.
  */
-export async function refreshSources(
-  deps: RefreshDeps,
-  owner: string,
-  sources: readonly LedgerSource[],
-): Promise<SourceRefresh[]> {
-  const { store, port, log = logToStderr } = deps;
-  const caughtUp: Array<{ source: LedgerSource; at: number }> = [];
-  const errors: Array<SourceError | null> = [];
-  for (const source of sources) {
-    const result = await port.catchUp(source, null);
-    if (result.ok) {
-      caughtUp.push({ source, at: result.caughtUpAt });
-      errors.push(null);
-    } else {
-      errors.push(result.error);
-      log(`ledger source ${store.sourceNumber(owner, source)}: catch-up failed (${result.error.code})`);
+export class LedgerRefresher {
+  private readonly fetches = new Map<string, RunningFetch>();
+  /** Per owner, when the fetch after the last one may start. */
+  private readonly queues = new Map<string, Promise<void>>();
+  /** The order number of the last news stored per source. */
+  private readonly published = new Map<string, number>();
+  /** Everything that may still use the stores. */
+  private readonly active = new Set<Promise<unknown>>();
+  private readonly stopping = new AbortController();
+  private readonly log: (line: string) => void;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private timedRun: Promise<void> | undefined;
+  private lastOrder = 0;
+
+  constructor(private readonly options: RefresherOptions) {
+    this.log = options.log ?? logToStderr;
+  }
+
+  /** `waitMs` is the longest wait for all fetches together; `null` means no limit. */
+  refresh(
+    owner: string,
+    sources: readonly LedgerSource[],
+    waitMs: number | null = FETCH_WAIT_MS,
+  ): Promise<SourceRefresh[]> {
+    return this.track((async () => {
+      const port = this.options.openPort(owner);
+      const states = await this.wait(sources.map((source) => this.fetch(owner, source, port)), waitMs);
+      return this.ingest(owner, port, sources, states);
+    })());
+  }
+
+  /** Refreshes every source of every owner each `intervalMs`, the first time after one interval. */
+  start(intervalMs: number): void {
+    if (this.timer || this.stopping.signal.aborted) return;
+    this.timer = setInterval(() => {
+      this.timedRun ??= this.refreshAll().finally(() => { this.timedRun = undefined; });
+    }, intervalMs);
+  }
+
+  /** Ends the timer and the running fetches, then waits until nothing uses the stores. */
+  async close(): Promise<void> {
+    clearInterval(this.timer);
+    this.stopping.abort();
+    while (this.active.size > 0) await Promise.allSettled(this.active);
+  }
+
+  private async refreshAll(): Promise<void> {
+    try {
+      await Promise.all(this.options.store.owners().map(async (owner) => {
+        try {
+          await this.refresh(owner, this.options.store.listSources(owner).sources, null);
+        } catch (error) {
+          this.logFailure(error);
+        }
+      }));
+    } catch (error) {
+      this.logFailure(error);
     }
   }
 
-  const failedReads: number[] = [];
-  await store.oneAtATime(owner, async () => {
-    const outcomes: IngestOutcome[] = [];
-    for (const source of sources) {
-      const read = await readSource(deps, owner, source, log);
-      outcomes.push(...read);
-      const failed = read.filter((outcome) => outcome.result === 'failed').length;
-      failedReads.push(failed);
-      if (failed > 0) log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
+  /**
+   * The running fetch of the source, or a new one. It starts when the owner's
+   * fetch before it has ended or has run for the stagger, so one slow chat does
+   * not keep the others from being fetched.
+   */
+  private fetch(owner: string, source: LedgerSource, port: SourcePort): RunningFetch {
+    const key = JSON.stringify([owner, source.provider, source.source_id]);
+    const running = this.fetches.get(key);
+    if (running) return running;
+
+    this.lastOrder += 2;
+    const order = this.lastOrder;
+    const before = this.queues.get(owner) ?? Promise.resolve();
+    let letNextStart!: () => void;
+    this.queues.set(owner, new Promise<void>((resolve) => { letNextStart = resolve; }));
+    const fetch: RunningFetch = {
+      key,
+      order,
+      waiting: 0,
+      done: this.track(before.then(async () => {
+        const stagger = setTimeout(letNextStart, FETCH_STAGGER_MS);
+        try {
+          let state: FetchState;
+          try {
+            state = await this.callPort(key, order + 1, source, port);
+          } catch (error) {
+            if (fetch.waiting > 0) throw error;
+            this.logFailure(error);
+            state = {
+              key,
+              order: order + 1,
+              result: { ok: false, error: { code: 'unavailable', message: 'The fetched messages could not be stored' } },
+              keep: true,
+            };
+          }
+          // Every call that wanted this result has answered without it.
+          if (fetch.waiting === 0 && state.keep) {
+            this.track(this.ingest(owner, port, [source], [state])).catch((error: unknown) => this.logFailure(error));
+          }
+          return state;
+        } finally {
+          clearTimeout(stagger);
+          letNextStart();
+          this.fetches.delete(key);
+        }
+      })),
+    };
+    this.fetches.set(key, fetch);
+    return fetch;
+  }
+
+  private async callPort(key: string, order: number, source: LedgerSource, port: SourcePort): Promise<FetchState> {
+    const { signal } = this.stopping;
+    const result: FetchState['result'] = signal.aborted
+      ? { ok: false, error: { code: 'unavailable', message: 'The server is stopping' } }
+      : await port.catchUp(source, FETCH_LIMIT_MS, signal);
+    return { key, order, result, keep: result.ok || !signal.aborted };
+  }
+
+  private async wait(fetches: readonly RunningFetch[], waitMs: number | null): Promise<FetchState[]> {
+    let waiting = true;
+    // Runs in the timer itself, so a fetch that ends later always sees who left.
+    const leave = (): void => {
+      if (!waiting) return;
+      waiting = false;
+      for (const fetch of fetches) fetch.waiting -= 1;
+    };
+    for (const fetch of fetches) fetch.waiting += 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<undefined>((resolve) => {
+      if (waitMs !== null) timer = setTimeout(() => { leave(); resolve(undefined); }, waitMs);
+    });
+    try {
+      return await Promise.all(fetches.map(async ({ key, order, done }): Promise<FetchState> =>
+        await Promise.race([done, deadline]) ?? {
+          key,
+          order,
+          result: { ok: false, error: { code: 'unavailable', message: LATE_MESSAGE } },
+          keep: true,
+        }));
+    } finally {
+      clearTimeout(timer);
+      leave();
     }
+  }
 
-    const position = new Map(sources.map((source, index) => [source, index]));
-    outcomes.sort((a, b) =>
-      a.message.createdAtMs - b.message.createdAtMs
-      || position.get(a.source)! - position.get(b.source)!
-      || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
-    store.publishRefresh(owner, caughtUp, outcomes);
-  });
+  /** Reads what is new in the sources and publishes it with the news of their fetches. */
+  private async ingest(
+    owner: string,
+    port: SourcePort,
+    asked: readonly LedgerSource[],
+    states: readonly FetchState[],
+  ): Promise<SourceRefresh[]> {
+    const { store } = this.options;
+    return store.oneAtATime(owner, async () => {
+      // Read again: the owner may have changed a source while its fetch ran.
+      const sources = asked.map(({ provider, source_id }) => store.getSource(owner, provider, source_id).source);
+      states.forEach(({ result, keep }, index) => {
+        if (!result.ok && keep) {
+          this.log(`ledger source ${store.sourceNumber(owner, sources[index])}: catch-up failed (${result.error.code})`);
+        }
+      });
 
-  return sources.map((source, index) => ({
-    provider: source.provider,
-    source_id: source.source_id,
-    last_caught_up_at: store.getSource(owner, source.provider, source.source_id).source.last_caught_up_at,
-    error: errors[index],
-    failed_reads: failedReads[index],
-  }));
+      const outcomes: IngestOutcome[] = [];
+      const failedReads: number[] = [];
+      for (const source of sources) {
+        const read = await readSource(this.options, port, owner, source, this.log);
+        outcomes.push(...read);
+        const failed = read.filter((outcome) => outcome.result === 'failed').length;
+        failedReads.push(failed);
+        if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
+      }
+
+      const position = new Map(sources.map((source, index) => [source, index]));
+      outcomes.sort((a, b) =>
+        a.message.createdAtMs - b.message.createdAtMs
+        || position.get(a.source)! - position.get(b.source)!
+        || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
+
+      // Every success counts for the time, which the store never sets back; the
+      // error shows only the latest news.
+      const caughtUp = states.flatMap(({ result }, index) =>
+        result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
+      const news = states.map((state, index) => ({ ...state, source: sources[index] }))
+        .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
+      store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
+        ({ source, error: result.ok ? null : result.error })));
+      for (const { key, order } of news) this.published.set(key, order);
+
+      return sources.map((source, index) => {
+        const { result } = states[index];
+        return {
+          provider: source.provider,
+          source_id: source.source_id,
+          last_caught_up_at: store.getSource(owner, source.provider, source.source_id).source.last_caught_up_at,
+          error: result.ok ? null : result.error,
+          failed_reads: failedReads[index],
+        };
+      });
+    });
+  }
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.active.add(work);
+    const forget = (): void => { this.active.delete(work); };
+    work.then(forget, forget);
+    return work;
+  }
+
+  /** The message of an unexpected error may quote private data, so only its kind is logged. */
+  private logFailure(error: unknown): void {
+    this.log(`ledger refresh in the background failed (${error instanceof Error ? error.name : typeof error})`);
+  }
 }
 
 /** Reads what is new or changed in one source, then a few messages that failed before. */
 async function readSource(
-  { store, port, templates, regex }: RefreshDeps,
+  { store, templates, regex }: RefresherOptions,
+  port: SourcePort,
   owner: string,
   source: LedgerSource,
   log: (line: string) => void,

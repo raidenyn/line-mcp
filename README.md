@@ -64,7 +64,9 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
 A source without its own timezone follows the owner's, also after later changes. Writes accept an
 `idempotency_key` (retry-safe for 24 hours) and an `expected_revision` (optimistic concurrency).
 Every answer is structured: a result or `{ error: { code, message, action?, details? } }` with one of
-the six contract codes. Sources are owner-scoped: another account on the same data root never sees them.
+the six contract codes. The ledger refreshes itself every hour, and `list_transactions` says with
+`incomplete` when a source could not be caught up; chat exports imported while LINE is down are
+ingested all the same. Sources are owner-scoped: another account on the same data root never sees them.
 
 ### Transaction workflow
 
@@ -197,6 +199,7 @@ Both images build once with Node 24, ship only their own compiled package closur
 | `TRUST_PROXY` | off | Opt in to Express proxy trust so request-derived values (`req.protocol`, `req.host`, e.g. the import-upload fallback) honor `X-Forwarded-Proto`/`X-Forwarded-Host`. Accepts `true` (case-insensitive), a non-negative hop count, or a comma-separated list of `loopback`/`linklocal`/`uniquelocal`/IP/CIDR entries. It never changes the OAuth issuer, discovery metadata, token claims or the 401 challenge — those only follow `PUBLIC_URL`. Recommend a hop count (e.g. `1`) behind one proxy. |
 | `LINE_API_BASE_URL` | unset | Tests/local development only: point the LINE client at a different gateway. Production leaves it unset. |
 | `BANK_REGEX_TIMEOUT_MS` | `100` | Composed (`server`) target only: per-regex-operation timeout, clamped to 10-1000 ms. |
+| `BANK_REFRESH_INTERVAL_MS` | `3600000` | Composed (`server`) target only: how often the ledger refreshes itself, held between one minute and one day. |
 
 ### Behind a reverse proxy
 

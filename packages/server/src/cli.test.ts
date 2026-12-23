@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRegexTimeoutMs } from './cli';
+import { parseMilliseconds, resolveRegexTimeoutMs } from './cli';
 
-describe('resolveRegexTimeoutMs', () => {
+describe.each([['resolveRegexTimeoutMs', resolveRegexTimeoutMs], ['parseMilliseconds', parseMilliseconds]])('%s', (_name, parse) => {
   it.each([
     [undefined, undefined],
     ['', undefined],
@@ -11,7 +11,7 @@ describe('resolveRegexTimeoutMs', () => {
     ['250', 250],
     ['1001', 1001],
   ])('maps %s to %s', (raw, expected) => {
-    const actual = resolveRegexTimeoutMs(raw);
+    const actual = parse(raw);
     if (Number.isNaN(expected)) expect(actual).toBeNaN();
     else if (expected === undefined) expect(actual).toBeUndefined();
     else expect(actual).toBe(expected);

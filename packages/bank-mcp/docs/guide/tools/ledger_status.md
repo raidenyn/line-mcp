@@ -6,7 +6,7 @@
 
 **Next steps:** `manage_accounts` (`add_source` or `update_source`) to add a chat or change a source; `list_transactions` for the stored transactions.
 
-**Arguments:** `limit` (sources per page, 1 to 200, default 50) and `cursor` (the `next_cursor` of the page before), both optional. The first call for a chat reads its whole history and can take a while.
+**Arguments:** `limit` (sources per page, 1 to 200, default 50) and `cursor` (the `next_cursor` of the page before), both optional. The first call for a chat reads its whole history and can take longer than the call waits: a call waits at most 15 seconds for LINE, the fetch goes on, and a later call shows its result.
 
 **Result:**
 
@@ -35,8 +35,8 @@
 ```
 
 - `timezone` is the effective zone; `own_timezone` is `null` when the source follows the owner timezone.
-- `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, `null` before the first. When LINE cannot be read, the tool still answers from the stored ledger and this time stays as it was: compare it with the current time before you call the counts complete.
-- `last_error` is always `null` for now.
+- `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, `null` before the first. When LINE cannot be read, the tool still answers from the stored ledger, this time stays as it was and `last_error` says why.
+- `last_error` is `null` when the latest catch-up succeeded or none has run, else `{ code, message, at }`, `at` in epoch milliseconds. `line_session_expired` means the owner must sign in to LINE again; `unavailable` means try again later. Tell the owner about either before you call the counts complete.
 - `transactions.open` counts the transactions the owner has not checked. `transactions.needs_review` counts those of them dated on or after `review_from` that are not marked as a duplicate.
 - A message that changed in LINE is read again, so the facts of an open transaction can change; `list_transactions` with `changed_since` and `include_changes` shows which and how.
 - Sources are ordered by insertion. Repeat the call with `cursor` until `next_cursor` is `null`; every call refreshes all sources.

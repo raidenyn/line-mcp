@@ -7,6 +7,7 @@ import * as persistenceMigrationModule from './persistence-migration';
 import * as lineClientSqliteModule from '@raidenyn/line-client-sqlite';
 import * as bankMcpModule from '@raidenyn/bank-mcp';
 import * as lineMcpModule from '@raidenyn/line-mcp';
+import type { SourcePort } from '@raidenyn/bank-mcp';
 import { createServer, type ComposedServer, type StartResult } from './server';
 
 function mkdtemp(prefix: string): string {
@@ -329,5 +330,73 @@ describe('composed server — OAuth configuration validation', () => {
       vi.restoreAllMocks();
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
+  });
+});
+
+// ─── The ledger's own timer ──────────────────────────────────────────────────
+describe('composed server — hourly ledger refresh', () => {
+  const HOUR = 3_600_000;
+  let dataRoot: string;
+  let server: ComposedServer;
+  let ledger: InstanceType<typeof bankMcpModule.LedgerStore>;
+
+  /** Starts a server whose owner has one source and whose LINE is `catchUp`. */
+  async function startWith(catchUp: SourcePort['catchUp'], options: { bankRefreshIntervalMs?: number } = {}): Promise<void> {
+    vi.spyOn(bankMcpModule, 'createLineSourcePort').mockImplementation(() => ({ catchUp, read: () => [] }));
+    server = createServer({ dataRoot, port: 0, ...options });
+    const { active } = await server.start();
+    ledger = new bankMcpModule.LedgerStore(active.bankDbPath);
+    ledger.addSource('u-owner', { provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: 'UTC' }, {});
+  }
+  const caughtUpAt = (): number | null => ledger.listSources('u-owner').sources[0].last_caught_up_at;
+
+  beforeEach(() => {
+    dataRoot = mkdtemp('server-ledger-timer-');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await server.stop();
+    ledger.close();
+    vi.restoreAllMocks();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  });
+
+  it.each([[undefined, HOUR], [120_000, 120_000]])('with an interval of %s refreshes after %i ms, without a tool call', async (bankRefreshIntervalMs, interval) => {
+    const catchUp = vi.fn<SourcePort['catchUp']>(() => Promise.resolve({ ok: true, messages: [], caughtUpAt: 1000 }));
+    await startWith(catchUp, { bankRefreshIntervalMs });
+    await vi.advanceTimersByTimeAsync(interval - 1);
+    expect(catchUp).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect.poll(caughtUpAt).toBe(1000);
+    expect(catchUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the databases only after a running refresh has settled', async () => {
+    const events: string[] = [];
+    await startWith((_source, _deadlineMs, signal) => new Promise((resolve) => {
+      events.push('fetch');
+      signal!.addEventListener('abort', () => setTimeout(() => {
+        events.push('fetch ended');
+        resolve({ ok: false, error: { code: 'unavailable', message: 'aborted' } });
+      }, 50));
+    }));
+    for (const [name, store] of [
+      ['ledger', bankMcpModule.LedgerStore], ['categories', bankMcpModule.CategoryStore], ['cache', lineClientSqliteModule.SqliteMessageCache],
+    ] as const) {
+      const close = store.prototype.close;
+      vi.spyOn(store.prototype, 'close').mockImplementation(function (this: never) { events.push(`${name} closed`); close.call(this); });
+    }
+    const publish = bankMcpModule.LedgerStore.prototype.publishRefresh;
+    vi.spyOn(bankMcpModule.LedgerStore.prototype, 'publishRefresh').mockImplementation(function (this: never, ...args) {
+      events.push('published');
+      publish.apply(this, args);
+    });
+
+    await vi.advanceTimersByTimeAsync(HOUR);
+    await server.stop();
+    expect(events).toEqual(['fetch', 'fetch ended', 'published', 'ledger closed', 'categories closed', 'cache closed']);
+    expect(ledger.listSources('u-owner').sources[0].last_error).toBeNull();
   });
 });
