@@ -114,6 +114,8 @@ async function readSource(
     .filter(({ record }) => !compared.has(record))
     .map(({ record, ...message }): PlannedRead => ({ message, record, possibleDuplicates: [] }));
 
+  // Read again here: the source may have changed while this refresh waited for its turn.
+  const { timezone } = store.getSource(owner, source.provider, source.source_id).source;
   const outcomes: IngestOutcome[] = [];
   let failuresInARow = 0;
   for (const planned of [...plan, ...retries]) {
@@ -122,7 +124,7 @@ async function readSource(
     try {
       const candidates = filterByTime(saved.templates, message.createdAtMs);
       const match = await matchTemplate(regex, message.text, candidates);
-      result = match && readFacts(match, saved.currency_aliases, message.createdAtMs, source.timezone);
+      result = match && readFacts(match, saved.currency_aliases, message.createdAtMs, timezone);
       failuresInARow = 0;
     } catch (error) {
       // `closed` means the server is stopping: nothing of this refresh is kept.

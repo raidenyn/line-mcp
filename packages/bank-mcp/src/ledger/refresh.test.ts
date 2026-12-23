@@ -457,6 +457,24 @@ describe('refreshSources: changed messages', () => {
     ]);
   });
 
+  it('reads in the timezone in effect when its own turn comes', async () => {
+    const turn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+    const exec = regex.exec.bind(regex);
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    regex.exec = async (...args) => { await gate; return exec(...args); };
+    hold(message('m1', 'PAY 1 THB'));
+    const slow = refresh();
+    await turn();
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 2 THB'));
+    const next = refresh();
+    await turn();
+    store.updateSource(OWNER, 'line', 'c-1', { timezone: 'America/New_York' }, {});
+    open();
+    await Promise.all([slow, next]);
+    expect(transactions().map((row) => row.date)).toEqual(['2026-06-01', '2026-05-31']);
+  });
+
   it('leaves a changed message as it was when the write fails half way', async () => {
     hold(message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 2 THB', 2));
     await refresh();
