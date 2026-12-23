@@ -108,6 +108,9 @@ Batched review: 3 rounds, clean
 - A template that fails on five recorded messages cannot be saved; one that is already saved only gets named.
 - A chat that is no source of the writer can still get templates; the effect says that nothing was checked.
 - Fields an action does not use are refused; before, they were ignored.
+- `failing_templates` of the answer holds template names only. A stale `expected_revision` answers `conflict` with `current_revision` and no `reason`.
+- Apply review by claude-opus-5-6 at medium: 2 rounds. Both high findings of round 1 are fixed (a confirmation looks its key up before any check; missing tests added).
+- Deferred low findings of the apply review: the advertised `template` schema forbids unknown fields that the handler drops; `preset_name: "constructor"` answers `internal_error`; the guide says a missing name is `not_found` on a confirming call, where it is `conflict`; two comments on idempotency keys are out of date; five `TemplateStore` write methods have no caller in production; a confirmation on a very long history blocks the event loop for a moment.
 
 ## Open Questions
 
