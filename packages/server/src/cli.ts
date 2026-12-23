@@ -12,6 +12,8 @@ import { createServer } from './server';
 // server.ts never touches TEST_TOKEN / LINE_AUTH_DATA itself. This is also
 // the ONLY reader of BANK_REGEX_TIMEOUT_MS — passed to createServer as
 // `regexTimeoutMs`; the executor (not this CLI) defaults and clamps it.
+// It is also the only reader of BANK_REFRESH_INTERVAL_MS, passed as
+// `bankRefreshIntervalMs`; `normalizeRefreshIntervalMs` defaults and bounds it.
 function resolveDataRoot(): string {
   return process.env.DATA_DIR ?? path.join(process.cwd(), 'data');
 }
@@ -26,6 +28,11 @@ function resolveDataRoot(): string {
  * remains the single place that defaults (100 ms) and clamps (10–1000 ms).
  */
 export function resolveRegexTimeoutMs(raw: string | undefined): number | undefined {
+  return parseMilliseconds(raw);
+}
+
+/** `undefined` for an unset or blank variable, else its number (`NaN` when it is none). */
+export function parseMilliseconds(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined;
   return Number(raw);
 }
@@ -50,6 +57,7 @@ async function main(): Promise<void> {
     testAuth: resolveTestAuth(),
     lineApiBaseUrl: process.env.LINE_API_BASE_URL,
     regexTimeoutMs: resolveRegexTimeoutMs(process.env.BANK_REGEX_TIMEOUT_MS),
+    bankRefreshIntervalMs: parseMilliseconds(process.env.BANK_REFRESH_INTERVAL_MS),
   });
   await server.start();
 

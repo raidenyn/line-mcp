@@ -22,6 +22,7 @@ import {
   RegexExecutor,
   LedgerStore,
   LedgerRefresher,
+  normalizeRefreshIntervalMs,
   createLineSourcePort,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
@@ -60,6 +61,8 @@ export interface ServerOptions {
   lineApiBaseUrl?: string;
   /** Per-regex-operation timeout in ms (clamped to 10–1000). Defaults to 100. */
   regexTimeoutMs?: number;
+  /** How often the ledger refreshes itself, in ms (held between one minute and one day). Defaults to one hour. */
+  bankRefreshIntervalMs?: number;
   /**
    * e2e-test-only bearer bypass. Never set in production; cli.ts is the only
    * caller that reads the TEST_TOKEN / LINE_AUTH_DATA environment variables
@@ -250,6 +253,7 @@ export function createServer(options: ServerOptions): ComposedServer {
       // process-wide default when a caller (e.g. a test) has passed an
       // explicit dataRoot override.
       syncHandle = startSyncLoop({ credentialStore, cache, createRequestClient }, 24 * 60 * 60 * 1000);
+      refresher.start(normalizeRefreshIntervalMs(options.bankRefreshIntervalMs));
 
       const publicBase = oauth.explicitPublicUrl
         ? `${oauth.publicOrigin}${basePath}`
