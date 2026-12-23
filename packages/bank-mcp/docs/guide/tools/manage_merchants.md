@@ -34,7 +34,7 @@ A merchant is `{ name, patterns, categories, revision, created_at, updated_at }`
 
 - A pattern is compared with the whole `merchant_code` of a transaction, without regard to case; a run of white space counts as one blank.
 - `*` stands for any text, also for none: `Grab*` matches `GRAB` and `Grab_1234`, `*coffee*` matches every code with "coffee" in it. A pattern without `*` matches only that exact code.
-- A blank next to `*` must be in the code: `7-11 *` does not match `7-11`, `7-11*` does.
+- A blank next to `*` must be in the code on each side where the pattern has it, also when `*` stands for nothing: `7-11 *` does not match `7-11`, and `Grab * Bangkok` does not match `Grab Bangkok`. Write `7-11*` or `Grab*Bangkok` to match those.
 - There are no other special characters. A pattern of `*` alone is refused.
 
 ## What a merchant does

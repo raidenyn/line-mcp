@@ -50,7 +50,7 @@ A merchant name SHALL be 1 to 200 characters after trimming, unique within the o
 - **THEN** the answer is `invalid_argument` and names the argument
 
 ### Requirement: Matching a merchant code
-A pattern SHALL match a merchant code when it is equal to the whole code, `*` in the pattern standing for any text, also none. Case, the Unicode encoding of an accented letter, outer white space and the length of a run of white space SHALL NOT matter. No other character SHALL have a special meaning, and the time to decide SHALL NOT grow beyond the product of the lengths of pattern and code.
+A pattern SHALL match a merchant code when it is equal to the whole code, `*` in the pattern standing for any text, also none. Case, the Unicode encoding of an accented letter, outer white space and the length of a run of white space SHALL NOT matter. White space between a `*` and other text of the pattern is part of that text: the code SHALL have it there, on each side where the pattern has it, also when the `*` stands for none. No other character SHALL have a special meaning, and the time to decide SHALL NOT grow beyond the product of the lengths of pattern and code.
 
 #### Scenario: Whole code
 - **WHEN** the pattern is "Grab" and the codes are "GRAB", "Grab_1234" and "My Grab"
