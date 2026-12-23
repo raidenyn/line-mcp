@@ -32,8 +32,8 @@ const DAY_FIRST = new RegExp(`^${WEEKDAY}(\\d{1,2})(?:\\s+|-)${MONTH}\\b(?:(?:,?
 const MONTH_FIRST = new RegExp(`^${WEEKDAY}${MONTH}\\s+(\\d{1,2})(?![\\d:])(?:,?\\s+(\\d{4}|\\d{2})(?![\\d:]))?`, 'i');
 const TIME =
   /^(?:t|,?\s+(?:at\s+)?)(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?(?!\d)(?:\s*(am|pm)\b)?(?:\s*(?:z|(?:utc|gmt)(?!\s*[+\-−]\s*\d)|(?:utc|gmt)?\s*([+\-−])(\d{1,2})(?::?(\d{2}))?)(?![\w:+\-−]|\.\d))?/i;
-/** An offset that `TIME` could not read must not be dropped silently. */
-const UNREAD_OFFSET = /^[\s,(]*(?:(?:z|utc|gmt)(?![a-z])|[+\-−]\d)/i;
+/** An offset or a dotted `p.m.` that `TIME` could not read must not be dropped silently. */
+const UNREAD_SUFFIX = /^[\s,(]*(?:(?:z|utc|gmt)(?![a-z])|[ap]\.\s*m|[+\-−]\d)/i;
 
 const pad = (value: number, length = 2): string => String(value).padStart(length, '0');
 
@@ -163,7 +163,7 @@ export function readDate(
   if (!read) return fallback;
   const time = format === 'DD/MM' ? null : TIME.exec(read.rest);
   const unread = read.rest.slice(time?.[0].length ?? 0);
-  if (formatted ? time !== null && UNREAD_OFFSET.test(unread) : unread.trim() !== '') return fallback;
+  if (formatted ? time !== null && UNREAD_SUFFIX.test(unread) : unread.trim() !== '') return fallback;
 
   const messageDay = Math.floor(messageWall / DAY_MS) * DAY_MS;
   const day = resolveDay(read.day, messageDay);

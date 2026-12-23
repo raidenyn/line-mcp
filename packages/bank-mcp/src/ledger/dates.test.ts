@@ -67,6 +67,7 @@ describe.each(['UTC', 'America/New_York', 'Asia/Tokyo'])('readDate with the proc
     ['31/05/2026 20:30 GMT+7:3', 'DD/MM/YYYY HH:mm'],
     ['31/05/2026 20:30 +2026', 'DD/MM/YYYY HH:mm'],
     ['31/05/2026 20:30 (GMT+8)', 'DD/MM/YYYY HH:mm'],
+    ['31/05/2026 9:05 p.m.', 'DD/MM/YYYY HH:mm'],
     ['31/05/2026 20:30, GMT+8', 'DD/MM/YYYY HH:mm'],
     ['31/02/2026', 'DD/MM/YYYY'],
     // more than a year from the message: a Buddhist-era or a mistaken year
