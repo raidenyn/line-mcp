@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** None for `add_source`; sign in through the same LINE account that owns the chats.
 
-**Next steps:** `ledger_status` to fetch the messages of the chat and list the sources. Save the chat's templates with `manage_templates` before `add_source`.
+**Next steps:** `manage_templates` for the new chat, then `ledger_status` to fetch its messages and list the sources.
 
 ## Actions
 

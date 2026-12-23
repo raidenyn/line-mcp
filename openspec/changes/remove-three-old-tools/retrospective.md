@@ -22,7 +22,7 @@
 ## Surprises
 
 - `main` gained `dc75d31` (#183, the ledger reads messages again when a template changes) during the implementation, which
-  outdates the sentences that say a message is not read again.
+  outdated the sentences that say a message is not read again. The branch merged `main` and took its wording (`b75b433`).
 
 ## Promote candidates
 

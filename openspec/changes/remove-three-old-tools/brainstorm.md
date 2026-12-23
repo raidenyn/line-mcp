@@ -112,7 +112,11 @@ Source: criteria
 - `CategoryStore` is deleted and the category migration primitive stays.
 - The public exports of the parser shrink to the template schema and its type.
 - Files outside the task's list that named a removed tool or counted tools are updated too: the `line-mcp` guides, `AGENTS.md`, the Docker files, a CI comment, the live e2e suite and the skill `regex-from-messages`.
-- The guides now say to save every template before the chat becomes a ledger source, because the ledger does not read an old message again when a template is added.
+- Superseded by the merge of `main` (#183, `dc75d31`, in `b75b433`): the ledger now reads recorded messages again when a chat's
+  templates or aliases change. The texts no longer warn that a later template leaves old messages unread, the setup order in
+  README "Expense ledger" and the `manage_accounts` flow is `main`'s, the two warnings added to the `ledger_status` and
+  `manage_accounts` descriptions and their composition test are gone, and #183's two `get_transactions` deactivation tests
+  are gone with the tool (the ledger's refresh tests and `filterByTime` cover deactivation).
 - A comment in `persistence-migration.ts` still names `CategoryStore`, because the task says not to touch the file.
 - The apply review found no code defect; its findings were in the setup texts and two sentences about failed templates, all fixed in three rounds.
 - Not changed, noted by the re-review as outside the fix: the `ledger_status` guide does not repeat the template order where it names `add_source`, and no text says that five failed reads in a row stop a source for that refresh (specified behaviour of the ledger).
