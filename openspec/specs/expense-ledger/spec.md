@@ -1278,7 +1278,7 @@ After its fetch, also a failed one, a re-request SHALL compare the source's stor
 - **THEN** two transactions are added and those of March keep their ids
 
 #### Scenario: Range already stored
-- **WHEN** a range is requested whose messages are all recorded and unchanged, and no transaction of the source is unvalued
+- **WHEN** a range is requested whose messages are all recorded and unchanged, the templates are unchanged since the last refresh, and no transaction of the source is unvalued
 - **THEN** no transaction is added or changed and no change is logged
 
 #### Scenario: Foreign currency

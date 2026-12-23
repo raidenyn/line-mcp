@@ -127,3 +127,4 @@ Source: criteria
 ## Open Questions
 
 None.
+- Head review round 1: no critical or high finding; its three low findings and the two deferred ones of the whole-branch review are fixed.

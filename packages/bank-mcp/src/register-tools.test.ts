@@ -281,6 +281,14 @@ describe('registerBankTools', () => {
       expect(await read()).not.toContain('original_amount');
     });
 
+    it('does not warn about the validity dates of a deactivated template', async () => {
+      await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, valid_until: 'someday' } });
+      const read = async (): Promise<string> => (await get({ chatMid: 'chatX' })).content[0].text;
+      expect(await read()).toContain('treating as always-valid');
+      await manage({ action: 'deactivate', name: 't1' });
+      expect(await read()).not.toContain('treating as always-valid');
+    });
+
     it.each(['deactivate', 'reactivate'])('refuses %s without a name or with an unknown one', async (action) => {
       expect(await manage({ action })).toMatchObject({ isError: true });
       expect(await manage({ action, name: 'nope' })).toMatchObject({ isError: true });

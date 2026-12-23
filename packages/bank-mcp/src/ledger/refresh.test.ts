@@ -1290,3 +1290,23 @@ describe('requestRange: marks', () => {
     expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 0 });
   });
 });
+
+describe('requestRange: a template change', () => {
+  it('counts and marks only what it found, and leaves nothing to read again', async () => {
+    const old = START - 200 * 86_400_000;
+    const older = old - 86_400_000;
+    stored.set('c-1', [message('m1', 'GOT 1 THB', older), message('m2', 'GOT 2 THB', old)]);
+    await refresh();
+    expect(transactions()).toEqual([]);
+    templates.upsert('c-1', { ...TEMPLATE, pattern: 'GOT (?<original_amount>\\S+) (?<original_currency>\\S+)' });
+    // Only the second one is served again; the first is read from the ledger's own copy.
+    stored.set('c-1', [message('m2', 'GOT 2 THB', old)]);
+    const [source] = store.listSources(OWNER).sources;
+    expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ transactionsAdded: 1 });
+    expect(transactions()).toHaveLength(2);
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 2, needs_review: 1 });
+    regex.calls.length = 0;
+    await refresh();
+    expect(regex.calls).toEqual([]);
+  });
+});

@@ -49,7 +49,8 @@ export function registerManageTemplates<P extends Principal>(
           'date_format hint: "DD/MM", "DD/MM/YYYY", or "DD/MM/YYYY HH:mm" — omit if date is already ISO-parseable. ' +
           'valid_from / valid_until: ISO 8601 with timezone offset, e.g. "2025-03-01T00:00:00+07:00". ' +
           'Messages outside this window skip this template — use when the bank changed its message format. ' +
-          'timezone: IANA name for dates the message writes without an offset, when it differs from the timezone of the source.'
+          'timezone: IANA name for dates the message writes without an offset, when it differs from the timezone of the source. ' +
+          'active is ignored here: use the actions deactivate and reactivate.'
         ),
         name: z.string().optional().describe('Template name (required for actions: deactivate, reactivate, delete)'),
         alias: z.string().optional().describe('Currency string captured by regex (required for upsert_alias and delete_alias)'),

@@ -85,6 +85,8 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     const description = tools.find((tool) => tool.name === 'manage_templates')?.description;
     expect(description).toContain('add a new template with valid_from');
     expect(description).toContain('edit a template only to repair a mistake');
+    const inputs = tools.find((tool) => tool.name === 'manage_templates')?.inputSchema.properties;
+    expect(JSON.stringify(inputs)).toContain('active is ignored here');
   });
 
   it('lists exactly fourteen resources: one composed overview + thirteen tool guides, with no duplicates', async () => {
