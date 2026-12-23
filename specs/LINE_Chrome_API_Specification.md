@@ -474,10 +474,32 @@ The `accessToken` JWT expires at `exp` (typically ~7 days from issue). Refresh b
 ```
 POST /api/auth/tokenRefresh
 Content-Type: application/json
-[standard headers, NO x-line-access]
+[standard headers]
+x-line-access: <current accessToken, also when it has expired>
+x-hmac: <signature over that token, the path and the body, see §2.3>
 
 {"refreshToken": "<refreshToken>"}
 ```
+
+**Response** (the usual envelope; `refreshToken` is optional, keep the current one when it is absent):
+```json
+{"code": 0, "message": "OK", "data": {"accessToken": "<JWT>", "refreshToken": "<opaque long string>"}}
+```
+
+**Errors:**
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 401 | `10004` `REQUEST_NEED_LOGIN` | No `x-line-access` header, whether or not the request is signed |
+| 400 | `10005` `REQUEST_INVALID_HMAC` | `x-hmac` is missing or wrong |
+| — | `10201` `AUTH_INVALID_REQUEST` | The refresh is refused; a new login is needed |
+| — | `10202` `AUTH_RETRY_REQUIRED` | Try the same refresh again later |
+
+The first two rows were observed against the live gateway on 2026-12-23 with fake tokens. The last two rows, the
+envelope and the use of an expired token come from the extension bundle; no successful refresh has been captured.
+
+**Refresh demanded by LINE.** A Talk call can fail with nested code `119` (`MUST_REFRESH_V3_TOKEN`, in `data.code`) before
+the token expires. The extension then refreshes the token and repeats the call.
 
 The `durationUntilRefreshInSec` field in the `qrCodeLoginV2` response tells you when to schedule the refresh: `tokenIssueTimeEpochSec + durationUntilRefreshInSec`. The refresh retry policy:
 ```json
