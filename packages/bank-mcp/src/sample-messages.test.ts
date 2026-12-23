@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '@raidenyn/line-client';
-import { filterSampleMessages, parseSampleUntilBound } from './sample-messages';
+import { filterSampleMessages, pageSampleMessages, parseSampleDate, parseSampleUntilBound } from './sample-messages';
 
 function message(id: string, iso: string): Message {
   return {
@@ -43,5 +43,51 @@ describe('sample message until bounds', () => {
   it('keeps a complete ISO timestamp as an exact upper bound', () => {
     const result = filterSampleMessages(messages, parseSampleUntilBound('2026-05-31T12:00:00.000Z'));
     expect(result.map((item) => item.id)).toEqual(['midday']);
+  });
+});
+
+describe('sample dates', () => {
+  it('reads an ISO date as its instant', () => {
+    expect(parseSampleDate(undefined, 'since')).toBeUndefined();
+    expect(parseSampleDate('2026-05-01', 'since')).toBe(Date.UTC(2026, 4, 1));
+    expect(parseSampleDate('2026-05-01T00:00:00Z', 'since')).toBe(Date.UTC(2026, 4, 1));
+    for (const until of ['2026-05-31', '2026-05']) {
+      expect(parseSampleDate(until, 'until')).toBe(Date.UTC(2026, 4, 31, 23, 59, 59, 999));
+    }
+  });
+
+  it.each([
+    ['since', 'yesterday'], ['since', ''], ['since', 5], ['since', null], ['since', '2026-02-31'], ['since', '2026-2-31'],
+    ['since', '2026/02/28'], ['since', 'Feb 28 2026'], ['until', '2026-04-31T00:00:00Z'],
+  ] as const)('refuses %s %j', (field, value) => {
+    expect(() => parseSampleDate(value, field)).toThrow(
+      expect.objectContaining({ code: 'invalid_argument', details: { field } }),
+    );
+  });
+});
+
+describe('sample pages', () => {
+  const same = (ids: string[]) => ids.map((id) => message(id, '2026-05-01T00:00:00.000Z'));
+  const at = Date.UTC(2026, 4, 1);
+
+  it('orders messages of one time by id', () => {
+    expect(filterSampleMessages(same(['d', 'b', 'a'])).map((item) => item.id)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('cuts pages and says where to continue', () => {
+    const sorted = filterSampleMessages(same(['e', 'd', 'c', 'b', 'a']));
+    const first = pageSampleMessages(sorted, 2);
+    expect(first.page.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(first.last).toEqual([at, 'b']);
+    const second = pageSampleMessages(sorted, 2, first.last!);
+    expect(second.page.map((item) => item.id)).toEqual(['c', 'd']);
+    const third = pageSampleMessages(sorted, 2, second.last!);
+    expect(third.page.map((item) => item.id)).toEqual(['e']);
+    expect(third.last).toBeNull();
+  });
+
+  it('ends on a full last page and on an empty list', () => {
+    expect(pageSampleMessages(same(['a', 'b']), 2).last).toBeNull();
+    expect(pageSampleMessages([], 2)).toEqual({ page: [], last: null });
   });
 });
