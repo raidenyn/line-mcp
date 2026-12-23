@@ -131,7 +131,7 @@ describe('refresh: ingest', () => {
     ]);
     const changes = db.prepare('SELECT * FROM ledger_changes').all() as Array<{ new_values: string }>;
     expect(changes).toEqual([expect.objectContaining({ transaction_id: first[0].id, kind: 'new', at: START, old_values: null })]);
-    expect(JSON.parse(changes[0].new_values)).toEqual({ ...facts, state: 'unidentified', base_amount: 123450, fx_rate: null });
+    expect(JSON.parse(changes[0].new_values)).toEqual({ ...facts, state: 'unidentified', reversal: false, base_amount: 123450, fx_rate: null });
 
     regex.calls.length = 0;
     await refresh();
@@ -1365,6 +1365,119 @@ describe('refresh: merchants', () => {
     await refresh();
     await refresh('u-other');
     expect(transactions().map(({ owner, state }) => [owner, state])).toEqual([['u-other', 'unidentified'], [OWNER, 'auto']]);
+  });
+});
+
+describe('refresh: reversals', () => {
+  const VOID = { ...TEMPLATE, name: 'void', pattern: TEMPLATE.pattern.replace('PAY', 'VOID'), amount_sign: 'credit' as const };
+  const HINTED = { ...VOID, reversal: true };
+  const marks = (): unknown[] => db.prepare(
+    'SELECT merchant_code AS code, state, reversal FROM ledger_transactions ORDER BY seq',
+  ).all();
+  const trace = (): unknown[] => db.prepare('SELECT set_by, state, category, reversal FROM ledger_classification_trace ORDER BY id').all();
+  const logged = (): unknown[] => db.prepare(`
+    SELECT kind, old_values ->> 'reversal' AS before, new_values ->> 'reversal' AS after FROM ledger_changes ORDER BY id
+  `).all();
+  const counted = (): boolean[] => store.listTransactions(OWNER, {
+    resolved: store.resolveFilter(OWNER, {}), order: 'ingest', limit: 50, text: false, changes: false,
+  }).rows.map((row) => row.counts_in_totals);
+
+  beforeEach(() => {
+    store.addCategory(OWNER, 'Food', {});
+    store.addMerchant(OWNER, { name: 'Cafe', patterns: ['cafe'], categories: ['Food'] }, {});
+  });
+
+  it('marks what a template with the hint reads, whatever its merchant', async () => {
+    templates.upsert('c-1', HINTED);
+    hold(message('m1', 'PAY 1 THB at Cafe', 1), message('m2', 'VOID 1 THB at Cafe', 2), message('m3', 'VOID 2 THB', 3));
+    await refresh();
+    expect(marks()).toEqual([
+      { code: 'Cafe', state: 'auto', reversal: 0 }, { code: 'Cafe', state: 'auto', reversal: 1 }, { code: null, state: 'unidentified', reversal: 1 },
+    ]);
+    expect(counted()).toEqual([true, false, false]);
+    expect(trace()).toEqual([
+      { set_by: 'auto', state: 'auto', category: 'Food', reversal: 0 },
+      { set_by: 'auto', state: 'auto', category: 'Food', reversal: 1 },
+      { set_by: 'auto', state: 'unidentified', category: null, reversal: 1 },
+    ]);
+    expect(logged()).toEqual([0, 1, 1].map((after) => ({ kind: 'new', before: null, after })));
+  });
+
+  it('follows the hint of the template on open transactions, with one log and one trace entry each time', async () => {
+    templates.upsert('c-1', VOID);
+    hold(message('m1', 'VOID 1 THB at Cafe'));
+    await refresh();
+    const [before] = transactions();
+    expect(counted()).toEqual([true]);
+
+    templates.upsert('c-1', HINTED);
+    await refresh();
+    await refresh();
+    expect(transactions()).toEqual([{ ...before, reversal: 1 }]);
+    expect(counted()).toEqual([false]);
+
+    templates.upsert('c-1', VOID);
+    await refresh();
+    expect(transactions()).toEqual([before]);
+    expect(counted()).toEqual([true]);
+    expect(logged()).toEqual([
+      { kind: 'new', before: null, after: 0 }, { kind: 'revised', before: 0, after: 1 }, { kind: 'revised', before: 1, after: 0 },
+    ]);
+    expect(trace()).toEqual([0, 1, 0].map((reversal) => ({ set_by: 'auto', state: 'auto', category: 'Food', reversal })));
+  });
+
+  it('writes one trace entry when the mark and the merchant change together', async () => {
+    hold(message('m1', 'PAY 1 THB at Cafe'));
+    templates.upsert('c-1', HINTED);
+    await refresh();
+    hold(message('m1', 'VOID 1 THB at Elsewhere'));
+    await refresh();
+    expect(marks()).toEqual([{ code: 'Elsewhere', state: 'unidentified', reversal: 1 }]);
+    expect(trace()).toHaveLength(2);
+  });
+
+  it('leaves a checked transaction as it is when the hint is added or removed', async () => {
+    templates.upsert('c-1', VOID);
+    hold(message('m1', 'VOID 1 THB at Cafe', 1));
+    await refresh();
+    const [{ id: first }] = transactions();
+    store.classify(OWNER, [{ transaction_id: first, category: 'Food' }], {});
+    templates.upsert('c-1', HINTED);
+    hold(message('m1', 'VOID 1 THB at Cafe', 1), message('m2', 'VOID 2 THB', 2));
+    await refresh();
+    const second = transactions()[1].id;
+    store.classify(OWNER, [{ transaction_id: second, refunded: true }], {});
+    const before = [transactions(), trace(), logged()];
+    expect(marks()).toEqual([{ code: 'Cafe', state: 'checked', reversal: 0 }, { code: null, state: 'checked', reversal: 1 }]);
+
+    for (const template of [VOID, HINTED]) {
+      templates.upsert('c-1', template);
+      await refresh();
+      expect([transactions(), trace(), logged()]).toEqual(before);
+    }
+  });
+
+  it('keeps the mark through a merchant write and when no template reads the message any more', async () => {
+    templates.upsert('c-1', HINTED);
+    hold(message('m1', 'VOID 1 THB at Cafe'));
+    await refresh();
+    store.deleteMerchant(OWNER, 'Cafe', {});
+    templates.setActive('c-1', 'void', false);
+    await refresh();
+    expect(marks()).toEqual([{ code: 'Cafe', state: 'unidentified', reversal: 1 }]);
+    expect(trace()).toEqual([
+      { set_by: 'auto', state: 'auto', category: 'Food', reversal: 1 }, { set_by: 'auto', state: 'unidentified', category: null, reversal: 1 },
+    ]);
+  });
+
+  it('keeps the mark in the log entry of a late rate', async () => {
+    templates.upsert('c-1', HINTED);
+    hold(message('m1', 'VOID 10 USD'));
+    await refresh();
+    quotes.set('2026-06-01 USD', 33);
+    now += 3_600_000;
+    await refresh();
+    expect(logged()).toEqual([{ kind: 'new', before: null, after: 1 }, { kind: 'valued', before: 1, after: 1 }]);
   });
 });
 

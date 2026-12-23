@@ -165,6 +165,20 @@ describe('template check: changed transactions', () => {
     expect(effect.changed).toEqual([]);
   });
 
+  it('lists a transaction whose reversal mark alone changes, and its token covers the mark', async () => {
+    const hinted = set({ ...PAY, reversal: true });
+    messages('PAY 1 THB', 'PAY 2 THB');
+    await ingest(set(PAY));
+    db.prepare("UPDATE ledger_transactions SET state = 'checked' WHERE seq = 2").run();
+    const write = { before: set(PAY), after: hinted, written: ['pay'] };
+    const taken = snapshot(write);
+    const { changed } = await refresher.templateEffect(OWNER, taken);
+    expect(changed).toEqual([{ seq: 1, id: expect.any(String), before: expect.objectContaining({ reversal: false }), after: { ...changed[0].before, reversal: true } }]);
+    db.prepare('UPDATE ledger_transactions SET reversal = 1 WHERE seq = 1').run();
+    expect(snapshot(write).token).not.toBe(taken.token);
+    expect((await refresher.templateEffect(OWNER, snapshot(write))).changed).toEqual([]);
+  });
+
   it('leaves out a checked transaction', async () => {
     messages('PAY 1 of 10 THB');
     await ingest(set(OF));

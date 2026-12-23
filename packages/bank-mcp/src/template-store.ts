@@ -19,6 +19,10 @@ export const NamedTemplateSchema = TransactionTemplateSchema.extend({
     'IANA timezone of dates that the message writes without an offset, e.g. "Asia/Tokyo". ' +
     'Only the expense ledger uses it. Omit for the timezone of the source.'
   ),
+  reversal: z.boolean().optional().describe(
+    'true when the messages this template reads report a charge that the bank cancelled. ' +
+    'The expense ledger marks their transactions as reversals and leaves them out of the totals.'
+  ),
 });
 /** A saved template. A deactivated one has `active: false` and reads no message. */
 export type NamedTemplate = z.infer<typeof NamedTemplateSchema> & { active?: false };

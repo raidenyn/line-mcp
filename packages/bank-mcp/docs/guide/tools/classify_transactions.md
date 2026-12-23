@@ -1,6 +1,6 @@
 # classify_transactions
 
-**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. Send only answers the owner gave, never a guess.
+**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. Send only answers the owner gave, never a guess.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -22,7 +22,7 @@ An entry of `answers`:
 |---|---|
 | `transaction_id` | **Required.** The `id` of a row of `list_transactions`. |
 | `category` | The name of one of the owner's categories, in any case. `internal transfer` is for money moved between the owner's own accounts, such as the bank debit that pays the card bill. |
-| `refunded` | `true` for a purchase that was refunded in full. `false` takes the mark off again. |
+| `refunded` | `true` for a purchase that was refunded in full, or for a charge that the bank cancelled. `false` takes the mark off again. |
 
 ```json
 { "answers": [
@@ -35,12 +35,13 @@ An entry of `answers`:
 ## Rules
 
 - An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
+- A transaction with `reversal: true`, a message in which the bank reports a cancelled charge, needs neither: an entry with only its `transaction_id` checks it with the category it has. It stays out of the totals. The cancelled charge itself is another transaction, which the ledger does not look for: the owner marks that one with `refunded: true`.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
 - All or nothing: when one entry is refused, none is stored.
-- An internal transfer and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
+- An internal transfer, a reversal and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
 - A `suggested` transaction lists its likely categories in `suggested_categories`; the owner may choose any other.
 - **Changing an answer:** send another one for the same transaction. One call changes at most one transaction that was already checked, beside any number of open ones. An entry that repeats the stored answer changes nothing and does not count.
-- No transaction becomes open again. Taking the refunded mark off a transaction without a category needs a category in the same entry.
+- No transaction becomes open again. Taking the refunded mark off a transaction without a category needs a category in the same entry, unless it is a reversal. No answer changes the `reversal` mark.
 - Partial refunds and one transaction in several categories are not supported.
 
 ## Result
@@ -61,7 +62,7 @@ The call works on the stored ledger and does not read LINE. Answers are not in t
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. The `action` field says how to set up. |
-| `invalid_argument` | An empty list, a transaction named twice, an entry without a category or mark, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
+| `invalid_argument` | An empty list, a transaction named twice, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
 | `not_found` | This account has no such transaction (`details.transaction_id`) or category (`details.value`). |
 | `conflict` | A stale `expected_revision`, or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |

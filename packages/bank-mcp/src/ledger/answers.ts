@@ -2,7 +2,7 @@ import { invalidArgument } from './errors';
 import { UNCATEGORISED } from './filter';
 import { labelKey, optionalBoolean, parseText } from './validation';
 
-/** The owner's answer for one transaction; what is not given stays as it is. */
+/** The owner's answer for one transaction; what is not given stays as it is. A reversal may be named by its id alone. */
 export interface Answer {
   transaction_id: string;
   /** The name of one of the owner's categories. */
@@ -56,7 +56,6 @@ export function parseAnswers(value: unknown): Answer[] {
       throw invalidArgument(`${field}.category`, `"${UNCATEGORISED}" is no category: an answer names one of the owner's categories`);
     }
     const refunded = optionalBoolean(input.refunded, `${field}.refunded`);
-    if (category === undefined && refunded === undefined) throw invalidArgument(field, `${field} needs a category or refunded`);
     return { transaction_id: id, category, refunded };
   });
 }

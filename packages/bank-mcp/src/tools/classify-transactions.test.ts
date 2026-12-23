@@ -306,6 +306,61 @@ describe('classify_transactions on a checked transaction', () => {
   });
 });
 
+describe('classify_transactions on a reversal', () => {
+  const mark = (...marked: string[]): void => {
+    for (const shop of marked) database().prepare('UPDATE ledger_transactions SET reversal = 1 WHERE id = ?').run(ids[shop]);
+  };
+  const reversed = (category: string | null, refunded: 0 | 1, at = NOW): unknown => ({ ...(entry(category, refunded, at) as Args), reversal: 1 });
+
+  it('checks an open one by its id alone, and refuses that for any other transaction', async () => {
+    mark('shoes', 'taxi');
+    await refused([{ transaction_id: ids.shoes }, { transaction_id: ids.lunch }], { code: 'invalid_argument', details: { field: 'answers[1]' } });
+    expect(await classify([{ transaction_id: ids.shoes }, { transaction_id: ids.taxi, category: 'Food' }]))
+      .toEqual({ checked: 2, changed: 0, open: 2, classification_revision: 2 });
+    expect(await row('shoes')).toMatchObject({
+      state: 'checked', reversal: true, category: null, refunded: false, needs_review: false, counts_in_totals: false,
+    });
+    expect(await row('taxi')).toMatchObject({ state: 'checked', reversal: true, category: 'Food', counts_in_totals: false });
+    expect([trace('shoes'), trace('taxi')]).toEqual([[INGESTED, reversed(null, 0)], [INGESTED, reversed('Food', 0)]]);
+  });
+
+  it('keeps the category of its merchant when it is answered by its id alone', async () => {
+    mark('lunch');
+    await call('manage_merchants', { action: 'add_merchant', name: 'Lunch', patterns: ['lunch'], categories: ['Food'] });
+    expect(await classify([{ transaction_id: ids.lunch }])).toMatchObject({ checked: 1 });
+    expect(await row('lunch')).toMatchObject({ state: 'checked', merchant: 'Lunch', category: 'Food', reversal: true });
+  });
+
+  it('changes nothing when a checked one is named by its id alone, and refuses that for a checked one without the mark', async () => {
+    mark('shoes');
+    await classify([{ transaction_id: ids.shoes }, { transaction_id: ids.lunch, category: 'Food' }]);
+    const before = written();
+    expect(await classify([{ transaction_id: ids.shoes }])).toEqual({ checked: 0, changed: 0, open: 2, classification_revision: 2 });
+    expect(written()).toEqual(before);
+    await refused([{ transaction_id: ids.lunch }], { code: 'invalid_argument', details: { field: 'answers[0]' } });
+  });
+
+  it('checks an open one with refunded: false alone, and leaves both marks as they are', async () => {
+    mark('shoes');
+    expect(await classify([{ transaction_id: ids.shoes, refunded: false }])).toMatchObject({ checked: 1, changed: 0 });
+    expect(await row('shoes')).toMatchObject({ state: 'checked', category: null, refunded: false, reversal: true });
+  });
+
+  it('lets the refunded mark go without a category, because the reversal mark stays as the answer', async () => {
+    mark('shoes');
+    await classify([{ transaction_id: ids.shoes, refunded: true }]);
+    expect(await classify([{ transaction_id: ids.shoes, refunded: false }])).toMatchObject({ changed: 1 });
+    expect(await row('shoes')).toMatchObject({ state: 'checked', category: null, refunded: false, reversal: true, counts_in_totals: false });
+  });
+
+  it('answers an id alone that this owner does not have with not_found', async () => {
+    owner = BOB;
+    const [bobs] = await rows();
+    owner = ALICE;
+    for (const id of [bobs.id, 'nope']) await refused([{ transaction_id: id }], { code: 'not_found', details: { transaction_id: id } });
+  });
+});
+
 describe('classify_transactions write keys', () => {
   it('applies a repeated call once, also after a later change', async () => {
     const answers = [{ transaction_id: ids.lunch, category: 'Food' }];

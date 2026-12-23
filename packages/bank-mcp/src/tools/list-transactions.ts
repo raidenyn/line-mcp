@@ -33,7 +33,8 @@ const DESCRIPTION =
   'unidentified when no merchant or more than one matches merchant_code, and checked when the owner answered. ' +
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
-  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer and a refunded transaction: they are no income or spending. ' +
+  'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal and a refunded transaction: they are no income or spending. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
@@ -94,6 +95,7 @@ function toRow(
     merchant: row.merchant,
     category: row.category,
     suggested_categories: row.suggested_categories,
+    reversal: row.reversal,
     refunded: row.refunded,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,

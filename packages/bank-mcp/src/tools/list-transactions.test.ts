@@ -508,7 +508,7 @@ describe('list_transactions answer', () => {
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
-        merchant: null, category: null, suggested_categories: [], refunded: false,
+        merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       classification_revision: 1,
@@ -681,7 +681,7 @@ describe('list_transactions changes', () => {
     now += 86_400_000;
     change(CARD, 0, 'PAY -7 JPY 2026-06-04 dinner');
     const body = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
-    const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified' };
+    const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified', reversal: false };
     const before = {
       ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch',
       base_amount: '1234.50', rate: null,
@@ -716,6 +716,14 @@ describe('list_transactions changes', () => {
       { kind: 'valued', old_values: { base_amount: null, rate: null }, new_values: { base_amount: '338.35', rate: '33.835' } },
     ]);
     expect((row.changes as Array<{ new_values: object }>)[1].new_values).not.toHaveProperty('fx_rate');
+  });
+
+  it('shows false for the reversal mark that an old entry lacks', async () => {
+    pay(CARD, '-10 THB 2026-06-05 book');
+    await list();
+    (store as unknown as { db: Database }).db.prepare(`UPDATE ledger_changes SET new_values = json_remove(new_values, '$.reversal')`).run();
+    const [row] = (await list({ include_changes: true })).transactions;
+    expect(row.changes).toMatchObject([{ kind: 'new', new_values: { reversal: false } }]);
   });
 
   it('keeps the row and shows unreadable when no template reads the new text', async () => {

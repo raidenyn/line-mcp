@@ -1115,7 +1115,7 @@ describe('LedgerStore found messages', () => {
       message: { id, createdAtMs: 1, text: 'PAY', imported: false },
       record: null,
       possibleDuplicates: [],
-      result: { facts, account: { amount: null, currency: null, balance: null } },
+      result: { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
     });
     const publish = (outcomes: IngestOutcome[], found?: { ids: string[]; afterSeq: number }): number =>
       store.publishRefresh(ALICE, [], outcomes, [], [], [], found && { source, ...found });
@@ -1161,7 +1161,7 @@ describe('LedgerStore template check', () => {
     account_identifier: null, merchant_code: null,
   };
   const account = { amount: null, currency: null, balance: null };
-  const read = { facts, account };
+  const read = { facts, account, reversal: false };
   function setup() {
     const store = makeStore();
     for (const owner of [ALICE, BOB]) {
@@ -1199,12 +1199,12 @@ describe('LedgerStore template check', () => {
     const { store, publish, rows } = setup();
     publish(ALICE, 'm1', 1, read);
     const before = rows()[0].transaction!.values;
-    expect(store.rereadValues(ALICE, before, { facts: { ...facts, amount: 200 }, account }, 'THB'))
+    expect(store.rereadValues(ALICE, before, { facts: { ...facts, amount: 200 }, account, reversal: false }, 'THB'))
       .toMatchObject({ amount: 200, state: before.state });
     expect(store.rereadValues(ALICE, before, read, 'THB')).toBeNull();
-    expect(store.rereadValues(ALICE, { ...before, state: 'checked' }, { facts: { ...facts, amount: 200 }, account }, 'THB'))
+    expect(store.rereadValues(ALICE, { ...before, state: 'checked' }, { facts: { ...facts, amount: 200 }, account, reversal: false }, 'THB'))
       .toBeNull();
-    const usd = { facts: { ...facts, currency: 'USD' }, account };
+    const usd = { facts: { ...facts, currency: 'USD' }, account, reversal: false };
     store.publishRefresh(ALICE, [], [], [], [{ date: facts.date, currency: 'USD', rate: 33 }]);
     publish(ALICE, 'm2', 2, usd);
     expect(store.rereadValues(ALICE, rows()[1].transaction!.values, usd, 'THB')).toBeNull();
@@ -1213,7 +1213,7 @@ describe('LedgerStore template check', () => {
 
   it('a re-read leaves the balance of a checked transaction alone', () => {
     const { store, publish, rows } = setup();
-    const balanced = (balance: string) => ({ facts, account: { amount: null, currency: 'THB', balance } });
+    const balanced = (balance: string) => ({ facts, account: { amount: null, currency: 'THB', balance }, reversal: false });
     publish(ALICE, 'm1', 1, balanced('10'));
     const db = (store as unknown as { database: import('better-sqlite3').Database }).database;
     db.prepare("UPDATE ledger_transactions SET state = 'checked'").run();
