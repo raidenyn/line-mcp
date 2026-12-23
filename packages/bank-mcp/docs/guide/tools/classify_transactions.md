@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** Stored transactions (`list_transactions` with `needs_review: true` in `filter` gives the ones to ask about) and the owner's categories (`manage_categories`).
 
-**Next steps:** `list_transactions` with `needs_review: true` for what is left.
+**Next steps:** `list_transactions` with `needs_review: true` for what is left. When the answer holds for every transaction of a merchant, `manage_merchants` applies it to the other open ones and to new ones.
 
 ## Arguments
 
@@ -34,10 +34,11 @@ An entry of `answers`:
 
 ## Rules
 
-- An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked without a category.
+- An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
 - All or nothing: when one entry is refused, none is stored.
 - An internal transfer and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
+- A `suggested` transaction lists its likely categories in `suggested_categories`; the owner may choose any other.
 - **Changing an answer:** send another one for the same transaction. One call changes at most one transaction that was already checked, beside any number of open ones. An entry that repeats the stored answer changes nothing and does not count.
 - No transaction becomes open again. Taking the refunded mark off a transaction without a category needs a category in the same entry.
 - Partial refunds and one transaction in several categories are not supported.

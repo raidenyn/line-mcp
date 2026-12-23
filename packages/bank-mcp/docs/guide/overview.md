@@ -11,13 +11,15 @@ These tools keep an expense ledger of the bank notification messages in LINE cha
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
 | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
+| Categorise by merchant | `list_transactions` (read `merchant_code`) → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant` with `patterns` + `categories`) → `list_transactions` with `merchants` in `filter` |
 | Record the owner's answers | `list_transactions` with `needs_review` in `filter` → ask the owner → `classify_transactions` (`answers` with a `category`, `refunded` or both) |
 | Write templates for a chat | `sample_messages` → `manage_templates` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `list_transactions` |
 
 ## Key Facts
 
-- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories`, `list_transactions` and `classify_transactions` work on one owner's settings, sources and categories; another account on the same server never sees them. The base currency is set once with the first source.
+- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories`, `manage_merchants`, `list_transactions` and `classify_transactions` work on one owner's settings, sources, categories and merchants; another account on the same server never sees them. The base currency is set once with the first source.
 - **Categories have no id:** use their names, in any case. Every owner has the built-in `internal transfer`, and `uncategorised` is reserved for transactions without a category.
+- **Merchants categorise open transactions:** `manage_merchants` ties patterns for `merchant_code` to categories. One matching merchant with one category sets it (`auto`), with several it suggests them (`suggested`); no match, or two matching merchants, leaves the transaction `unidentified`. Every write is applied at once to all open transactions and to none that is checked.
 - **Only the owner checks a transaction:** `classify_transactions` stores the owner's category or refunded mark and makes the transaction `checked`; no later message or template changes it, only a missing base amount is still filled in. An `internal transfer` and a refunded transaction are left out of income and spending (`counts_in_totals: false`).
 - **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save and confirm a chat's templates before the first call; after a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Templates persist per chat:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
@@ -34,5 +36,6 @@ Read these resources for workflow context on each tool:
 - `line://guide/tools/ledger_status`
 - `line://guide/tools/manage_accounts`
 - `line://guide/tools/manage_categories`
+- `line://guide/tools/manage_merchants`
 - `line://guide/tools/list_transactions`
 - `line://guide/tools/classify_transactions`

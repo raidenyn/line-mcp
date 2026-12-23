@@ -58,7 +58,7 @@ The effect is worked out from every message your own expense ledger has recorded
 - `overlaps`: pairs of a written template and another active one that read the same message, with the number of messages and one example. Not given for alias writes.
 - `failing_templates`: names of templates that failed to run, at most 20.
 - `newly_read`: messages without a transaction that would get one, with up to three examples per template and 15 in all.
-- `changed_transactions`: open transactions whose facts, base amount or rate would change, with old and new values, in ingest order. Follow `next_cursor` by repeating the first call with `cursor`; those pages carry no token. `base_amount: null` can mean that the ledger has not fetched the rate yet. Checked transactions are not changed.
+- `changed_transactions`: open transactions whose facts, base amount or rate would change, with old and new values, in ingest order; `state` is the one the merchants give. Follow `next_cursor` by repeating the first call with `cursor`; those pages carry no token. `base_amount: null` can mean that the ledger has not fetched the rate yet. Checked transactions are not changed.
 - `no_longer_read`: transactions whose message no template would read any more. They keep their facts.
 - `blocked_by`: why confirming would be refused: `overlap` or `failing_template`.
 
@@ -68,7 +68,7 @@ The check covers only your own recorded messages, while the write reaches every 
 
 The answer is `conflict`, nothing is saved, and `details.current_revision` names the revision now.
 
-- `effect_outdated`: the templates, the recorded messages, the transactions or the arguments are not those of the effect. Ask for the effect again.
+- `effect_outdated`: the templates, the recorded messages, the transactions, the merchants or the arguments are not those of the effect. Ask for the effect again.
 - `overlap`: two active templates would read the same message. Deactivate the other one, then ask again.
 - `failing_template`: a template of this write fails to run on recorded messages. Fix its pattern, then ask again.
 - Stale `expected_revision`: another write was saved since. Ask for the effect again.

@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`). Before the first one every action answers `setup_required`.
 
-**Next steps:** `classify_transactions` to put a transaction in a category, `list_transactions` with `categories` in `filter`.
+**Next steps:** `classify_transactions` to put a transaction in a category, `manage_merchants` to categorise by merchant, `list_transactions` with `categories` in `filter`.
 
 ## Actions
 
@@ -36,7 +36,7 @@ Every owner has `internal transfer` from the start (`built_in: true`), for money
 
 A rename shows on every transaction of the category at once and changes nothing else about them. `new_name` may also be the same name in another case.
 
-A category that a transaction is in cannot be deleted. The answer is `conflict`, with the number of its transactions in `details.uses.transactions`. Rename it instead, or keep it.
+A category that a transaction is in, or that a merchant has, cannot be deleted. The answer is `conflict`, with the numbers in `details.uses.transactions` and `details.uses.merchants`; one that is 0 is left out. Rename it instead, or take it off the merchants first (`manage_merchants`, `update_merchant`).
 
 ## Write keys
 
