@@ -30,17 +30,6 @@
             ]
           },
           {
-            "id": "build",
-            "command": [
-              "pnpm",
-              "run",
-              "build"
-            ],
-            "dependsOn": [
-              "changed"
-            ]
-          },
-          {
             "id": "openspec",
             "command": [
               "pnpm",
@@ -72,19 +61,12 @@
             "id": "tests",
             "command": [
               "pnpm",
-              "exec",
-              "vitest",
               "run",
-              "--reporter=dot",
-              "packages",
-              "tests/architecture",
-              "tests/release",
-              "tests/harness",
-              "tests/smoke"
+              "verify:tests"
             ],
             "dependsOn": [
-              "lint",
-              "build"
+              "changed",
+              "lint"
             ]
           }
         ]

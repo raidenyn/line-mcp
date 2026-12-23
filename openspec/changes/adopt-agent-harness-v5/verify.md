@@ -21,6 +21,7 @@
 | Push gate | denied with `no fast pass`; runs after `./verify` |
 | Pull request gate | denied after a fast pass only |
 | Protected paths, publish | an LTSM edit and `pnpm publish` are denied |
+| Review fixes | gate patterns have a table test of commands that must and must not match; a merge commit titled `update stuff` fails the CI script |
 | Rule after a command | the documentation rule arrived after `git commit` in the implementing Claude Code session |
 
 ## Open

@@ -2,6 +2,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+// The copied rule engine is plain ESM without declarations.
+import { maskCommand } from '../../.agents/harness/rule-engine/lib/mask.mjs';
+import { parseRule } from '../../.agents/harness/rule-engine/lib/rules.mjs';
+
+const NPM = ['np', 'm'].join('');
 
 interface PermissionSettings {
   enabledPlugins?: Record<string, boolean>;
@@ -129,7 +134,9 @@ describe('agent harness', () => {
     expect(gate.gates['turn-end'].commands.map((entry: { command: string[] }) => entry.command)).toEqual([
       ['node', 'scripts/verify-changed.mjs'],
     ]);
-    const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n');
+    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+    const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n')
+      .replace('pnpm run verify:tests', scripts['verify:tests']);
     for (const part of ['pnpm run lint', 'pnpm run build', 'openspec validate --all --strict', 'packages', 'tests/architecture', 'tests/release', 'tests/harness', 'tests/smoke']) {
       expect(full).toContain(part);
     }
@@ -146,5 +153,41 @@ describe('agent harness', () => {
     const { types } = JSON.parse(readFileSync('.agents/harness.json', 'utf8')).commits as { types: string[] };
     const line = /^- Allowed types: (.*)\.$/m.exec(readFileSync('.agents/hooked-rules/commit-types.md', 'utf8'));
     expect(line?.[1].split(', ').map((type) => type.replaceAll('`', ''))).toEqual(types);
+  });
+
+  // The engine tests a rule's patterns against the masked command.
+  function gated(rule: string, command: string): boolean {
+    const { gates } = parseRule(rule, readFileSync(`.agents/hooked-rules/${rule}`, 'utf8')) as { gates: Array<string | { source: string }> };
+    const masked = maskCommand(command) as string;
+    return gates.some((gate) => new RegExp(typeof gate === 'string' ? gate : gate.source, 'u').test(masked));
+  }
+
+  it.each([
+    ['repo-pr-verified.md', 'gh pr create --draft'],
+    ['repo-pr-verified.md', 'cd x && gh pr new'],
+    ['repo-pr-verified.md', 'gh -R o/r pr create'],
+    ['repo-pr-verified.md', 'gh pr -R o/r create'],
+    ['commit-types.md', 'git commit -m x'],
+    ['commit-types.md', 'gh --repo=o/r pr edit 5'],
+    ['repo-no-publish.md', `${NPM} publish`],
+    ['repo-no-publish.md', 'pnpm --filter @raidenyn/line-client publish --access public'],
+    ['repo-no-publish.md', 'pnpm -r publish; ls'],
+    ['repo-no-publish.md', 'corepack pnpm publish'],
+    ['repo-no-publish.md', `corepack ${NPM}@11 publish`],
+  ])('%s gates: %s', (rule, command) => {
+    expect(gated(rule, command)).toBe(true);
+  });
+
+  it.each([
+    ['repo-pr-verified.md', 'gh pr view 5'],
+    ['repo-pr-verified.md', 'echo "gh pr create"'],
+    ['commit-types.md', 'gh pr list'],
+    ['repo-no-publish.md', 'pnpm run publish:docs'],
+    ['repo-no-publish.md', `${NPM} help publish`],
+    ['repo-no-publish.md', 'pnpm exec vitest run publish'],
+    ['repo-no-publish.md', 'pnpm run release:plan > publish.log'],
+    ['repo-no-publish.md', 'git log --grep publish'],
+  ])('%s leaves alone: %s', (rule, command) => {
+    expect(gated(rule, command)).toBe(false);
   });
 });

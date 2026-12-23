@@ -36,6 +36,10 @@ The required `commit-policy` job SHALL check the pull request's commit range, it
 commit of an initial push. A title MUST follow the policy without the merge exemption, and MUST reach the shell only
 through an environment variable.
 
+#### Scenario: Merge commit with a custom message
+- **WHEN** a pull request contains a merge commit with the message `update stuff`
+- **THEN** the job fails
+
 #### Scenario: Bad title
 - **WHEN** a pull request is titled `update stuff`
 - **THEN** the job fails

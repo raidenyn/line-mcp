@@ -14,10 +14,11 @@ an agent cannot push or propose unverified work.
 - **D1 Source.** Install from the assets of `harness-setup` at tag `dist-v5.0.0`, which the published marketplace names.
 - **D2 Levels.** `turn-end` is one command, `scripts/verify-changed.mjs`, limit 60 s: a one-file package edit took 12 to
   14 s, over the default 10 s. It is not split, because lint, `tsc -b` and the tests depend on each other. `task-end` has
-  `lint`, `build` (after `changed`: both write `dist`), `openspec`, `harness` (rules and instruction files) and `tests`
-  (after `build`), limit 300 s.
+  `lint`, `openspec`, `instructions`, `rules` and `tests`, limit 300 s. `tests` builds first, because the gate cannot see
+  a missing `dist`, and waits for `changed` and `lint`, because some tests are sensitive to load.
 - **D3 Hooks.** `prepare` is one inline `git config` line that never fails an install. It cannot call a script file: the
   Docker builder installs with only the manifests present.
+- **D8 Merge commits.** `lint --range` skips them, so `scripts/lint-merge-messages.mjs` checks theirs in CI.
 - **D4 Base of the checks.** `commit-policy` runs the checker of the checkout under test, as it did with commitlint. A
   pull request could weaken it; the code owner reviews every path.
 - **D5 `commit-types`.** A repository file of that name replaces the shipped one, whose types include `style` and `revert`.

@@ -36,7 +36,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node .agents/harness/commits/cli.mjs lint --range "$BASE_SHA..$HEAD_SHA"
+        run: |
+          node .agents/harness/commits/cli.mjs lint --range "$BASE_SHA..$HEAD_SHA"
+          node scripts/lint-merge-messages.mjs "$BASE_SHA..$HEAD_SHA"
 
       - name: Validate PR title
         if: github.event_name == 'pull_request'
@@ -48,7 +50,9 @@ jobs:
         if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
         env:
           BEFORE_SHA: ${{ github.event.before }}
-        run: node .agents/harness/commits/cli.mjs lint --range "$BEFORE_SHA..$GITHUB_SHA"
+        run: |
+          node .agents/harness/commits/cli.mjs lint --range "$BEFORE_SHA..$GITHUB_SHA"
+          node scripts/lint-merge-messages.mjs "$BEFORE_SHA..$GITHUB_SHA"
 
       - name: Validate initial pushed commit
         if: github.event_name == 'push' && github.event.before == '0000000000000000000000000000000000000000'

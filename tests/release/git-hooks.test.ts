@@ -42,4 +42,20 @@ describe('git hooks', () => {
     expect(prepare).not.toContain('scripts/');
     expect(spawnSync('/bin/sh', ['-c', prepare], { cwd: dir, env: { ...env, GIT_CEILING_DIRECTORIES: tmpdir() } }).status).toBe(0);
   });
+
+  it('leave a merge commit with a custom message to the CI script', () => {
+    const script = join(process.cwd(), 'scripts/lint-merge-messages.mjs');
+    const git = 'git -c user.name=t -c user.email=t@example.com';
+    const setup = sh(
+      `git init -q -b main && ${git} commit -q --allow-empty -m "feat: a" && git switch -q -c b && ` +
+        `${git} commit -q --allow-empty -m "feat: b" && git switch -q main && ${git} merge -q --no-ff b -m "Merge branch 'b'"`,
+    );
+    expect(setup.status, setup.stderr).toBe(0);
+    const lint = () => spawnSync('node', [script, 'main~1..main'], { cwd: dir, env, encoding: 'utf8' });
+    expect(lint().status).toBe(0);
+    expect(sh(`${git} commit -q --amend -m "update stuff"`).status).toBe(0);
+    const bad = lint();
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain("invalid commit header: 'update stuff'");
+  });
 });

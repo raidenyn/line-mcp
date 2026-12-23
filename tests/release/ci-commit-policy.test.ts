@@ -40,6 +40,9 @@ describe('CI commit policy job', () => {
       HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
     });
     expect(range?.run).toContain('--range "$BASE_SHA..$HEAD_SHA"');
+    expect(range?.run).toContain('lint-merge-messages.mjs "$BASE_SHA..$HEAD_SHA"');
+    expect(steps.find((step) => step.name === 'Validate pushed commits')?.run)
+      .toContain('lint-merge-messages.mjs "$BEFORE_SHA..$GITHUB_SHA"');
     const title = steps.find((step) => step.name === 'Validate PR title');
     expect(title?.env?.PR_TITLE).toBe('${{ github.event.pull_request.title }}');
     expect(title?.run).toContain('--title "$PR_TITLE"');
