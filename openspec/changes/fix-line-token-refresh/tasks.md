@@ -9,7 +9,7 @@
 
 - [x] 2.1 Make the mock LINE server require the real refresh request and answer with the envelope (D8), and update its contract tests; the seeded smoke tests pass against it. (evidence: smoke suite, 93 passed at d7d3821)
   Verify: `pnpm run test:smoke`
-- [ ] 2.2 Correct the refresh section and add code 119 in `specs/LINE_Chrome_API_Specification.md`, and update the refresh description in `docs/ARCHITECTURE.md`.
+- [x] 2.2 Correct the refresh section and add code 119 in `specs/LINE_Chrome_API_Specification.md`, and update the refresh description in `docs/ARCHITECTURE.md`. (evidence: task-end checks passed on the commit before the last review fix)
   Verify: `pnpm run verify`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

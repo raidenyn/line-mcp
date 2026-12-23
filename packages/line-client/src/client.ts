@@ -332,12 +332,12 @@ export class LineClient {
       if (auth.accessToken === sentToken) {
         opts.read?.signal?.throwIfAborted();
         const { failedStatus } = await this.renewAccessToken(auth);
+        // A login started meanwhile: never repeat with another session.
+        if (auth !== this.auth) throw err;
         if (failedStatus !== null) {
           if (isTransientStatus(failedStatus)) throw new LineHttpError(failedStatus, TOKEN_REFRESH_PATH);
           throw new LineNotAuthenticatedError(SESSION_EXPIRED_MESSAGE, { cause: err });
         }
-        // A login started meanwhile: never repeat with another session.
-        if (auth !== this.auth) throw err;
       }
     }
     return this.sendRequest<T>(path, args, opts);
