@@ -35,6 +35,7 @@ export function registerManageTemplates<P extends Principal>(
           '(?<amount>...), (?<currency>...), (?<merchant>...), (?<date>...), (?<balance>...), (?<account>...) are optional. ' +
           '(?<amount>) captures native-currency amount directly; if absent, it is computed from consecutive balance diffs. ' +
           '(?<currency>) captures the account default currency (e.g. "THB"); (?<original_currency>) captures the transaction currency (e.g. "USD" for foreign spends). ' +
+          'In the expense ledger, amount with currency is the base amount when that currency is the base currency; balance and account serve a cross-check. ' +
           'Pattern is compiled with the "s" flag (dotAll) — . matches newlines, enabling one pattern for bilingual messages. ' +
           'Backslashes must be doubled in JSON strings: \\\\d, \\\\s, \\\\. — but / does NOT need escaping. ' +
           'Bank messages often use non-breaking spaces (U+00A0) — use \\\\s+ instead of a literal space at word boundaries. ' +

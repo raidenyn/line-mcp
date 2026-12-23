@@ -55,6 +55,7 @@ beforeEach(() => {
     openPort,
     templates: { load: () => ({ templates: [{ name: 'pay', pattern: 'PAY' }], currency_aliases: {} }) },
     regex: { exec, test: () => Promise.resolve(false), validate: () => Promise.resolve() },
+    rates: () => Promise.resolve(null),
     log: (line) => logged.push(line),
   });
   addSource('c-1');

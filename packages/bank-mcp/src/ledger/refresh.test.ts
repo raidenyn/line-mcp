@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { RegexExecutionError, type RegexErrorCode, type RegexExecutorPort, type RegexMatch } from '../regex-executor';
 import { TemplateStore } from '../template-store';
 import { LedgerStore } from './ledger-store';
+import type { RateLookup } from './rates';
 import { LedgerRefresher, type SourceRefresh } from './refresh';
 import type { SourceError, SourceMessage, SourcePort } from './source-port';
 
@@ -42,6 +43,10 @@ let regex: FakeRegex;
 let stored: Map<string, SourceMessage[]>;
 let failures: Map<string, SourceError>;
 let logged: string[];
+/** The rates the lookup knows, by `"date currency"`, and what it was asked. */
+let quotes: Map<string, number>;
+let asked: unknown[][];
+let lookup: RateLookup;
 let refresher: LedgerRefresher;
 
 const port: SourcePort = {
@@ -59,6 +64,10 @@ function message(id: string, text: string, createdAtMs = START - 1000): SourceMe
 function addSource(sourceId: string, owner = OWNER): void {
   store.addSource(owner, { provider: 'line', source_id: sourceId, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
 }
+
+const makeRefresher = (): LedgerRefresher => new LedgerRefresher({
+  store, openPort: () => port, templates, regex, rates: (...args) => lookup(...args), log: (line) => logged.push(line),
+});
 
 function refresh(owner = OWNER): Promise<SourceRefresh[]> {
   return refresher.refresh(owner, store.listSources(owner).sources);
@@ -83,7 +92,13 @@ beforeEach(() => {
   stored = new Map();
   failures = new Map();
   logged = [];
-  refresher = new LedgerRefresher({ store, openPort: () => port, templates, regex, log: (line) => logged.push(line) });
+  quotes = new Map();
+  asked = [];
+  lookup = (date, from, to, signal) => {
+    asked.push([date, from, to, signal]);
+    return Promise.resolve(quotes.get(`${date} ${from}`) ?? null);
+  };
+  refresher = makeRefresher();
   addSource('c-1');
   templates.upsert('c-1', TEMPLATE);
 });
@@ -115,7 +130,7 @@ describe('refresh: ingest', () => {
     ]);
     const changes = db.prepare('SELECT * FROM ledger_changes').all() as Array<{ new_values: string }>;
     expect(changes).toEqual([expect.objectContaining({ transaction_id: first[0].id, kind: 'new', at: START, old_values: null })]);
-    expect(JSON.parse(changes[0].new_values)).toEqual({ ...facts, state: 'unidentified' });
+    expect(JSON.parse(changes[0].new_values)).toEqual({ ...facts, state: 'unidentified', base_amount: 123450, fx_rate: null });
 
     regex.calls.length = 0;
     await refresh();
@@ -623,5 +638,352 @@ describe('refresh: a new id for a known message', () => {
     await Promise.all([slow, next]);
     expect(messages().map((row) => row.message_id)).toEqual(['f1']);
     expect(facts()).toHaveLength(1);
+  });
+});
+
+describe('refresh: base amount', () => {
+  /** A template that also reads the amount and currency of the account, and the balance. */
+  const FULL = {
+    name: 'pay',
+    pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)(?: =(?<amount>\\S+) (?<currency>\\S+))?(?: bal (?<balance>\\S+))?(?: at (?<merchant>\\S+))?',
+    amount_sign: 'debit' as const,
+  };
+  const DAY = '2026-06-01';
+  const HALF_HOUR = 30 * 60_000;
+  interface Valued { amount: number; currency: string; base_amount: number | null; fx_rate: number | null }
+  const valued = (): Valued[] => db.prepare(
+    'SELECT amount, currency, base_amount, fx_rate FROM ledger_transactions ORDER BY owner, seq',
+  ).all() as Valued[];
+  const whole = (): object[] => db.prepare('SELECT * FROM ledger_transactions ORDER BY owner, seq').all() as object[];
+  const kinds = (): string[] =>
+    (db.prepare('SELECT kind FROM ledger_changes ORDER BY id').all() as Array<{ kind: string }>).map((entry) => entry.kind);
+  const pairs = (): unknown[][] => asked.map(([date, from, to]) => [date, from, to]);
+  const stored_rates = (): object[] =>
+    db.prepare('SELECT owner, date, from_currency, to_currency, rate, asked_at FROM ledger_fx_rates ORDER BY owner, from_currency').all() as object[];
+  const check = (): void => { db.prepare("UPDATE ledger_transactions SET state = 'checked'").run(); };
+
+  beforeEach(() => { templates.upsert('c-1', FULL); });
+
+  it('converts at the rate of the date and asks once', async () => {
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    store.close();
+    store = new LedgerStore(dbPath, { now: () => now });
+    refresher = makeRefresher();
+    hold(message('m1', 'PAY 10 USD'), message('m2', 'PAY 10 USD'));
+    await refresh();
+    const row = { amount: 1000, currency: 'USD', base_amount: 33835, fx_rate: 33.835 };
+    expect(valued()).toEqual([row, row]);
+    expect(asked).toEqual([[DAY, 'USD', 'THB', expect.any(AbortSignal)]]);
+  });
+
+  it('does not ask for the base currency or for a stated amount', async () => {
+    hold(message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 10 USD =352 THB', 2));
+    await refresh();
+    expect(asked).toEqual([]);
+    expect(valued().map((row) => [row.base_amount, row.fx_rate])).toEqual([[100, null], [35200, null]]);
+  });
+
+  it('asks once for a pair that a new message, a changed one and a stored row need', async () => {
+    hold(message('m1', 'PAY 1 USD', START - 3000), message('m2', 'PAY 2 USD', START - 2000));
+    await refresh();
+    asked.length = 0;
+    now += HALF_HOUR;
+    hold(message('m1', 'PAY 1 USD', START - 3000), message('m2', 'PAY 3 USD', START - 2000), message('m3', 'PAY 4 USD', START - 1000));
+    await refresh();
+    expect(pairs()).toEqual([[DAY, 'USD', 'THB']]);
+  });
+
+  it('leaves a transaction without a rate unvalued and values it later', async () => {
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    expect(valued()).toEqual([expect.objectContaining({ base_amount: null, fx_rate: null })]);
+    quotes.set(`${DAY} USD`, 33.835);
+    asked.length = 0;
+    now += HALF_HOUR - 60_000;
+    await refresh();
+    expect(asked).toEqual([]);
+    now += 60_000;
+    await refresh();
+    expect(asked).toHaveLength(1);
+    expect(valued()).toEqual([expect.objectContaining({ base_amount: 33835, fx_rate: 33.835 })]);
+    const [entry] = changes();
+    expect(changes()).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: 'valued', at: now });
+    expect(JSON.parse(entry.old_values!)).toMatchObject({ amount: 1000, base_amount: null, fx_rate: null });
+    expect(JSON.parse(entry.new_values!)).toMatchObject({ amount: 1000, base_amount: 33835, fx_rate: 33.835 });
+  });
+
+  it('values a checked transaction and changes nothing else of it', async () => {
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    check();
+    const [before] = whole();
+    quotes.set(`${DAY} USD`, 33.835);
+    now += HALF_HOUR;
+    await refresh();
+    expect(whole()).toEqual([{ ...before, base_amount: 33835, fx_rate: 33.835 }]);
+  });
+
+  it('logs only `valued` when the message also changed without other facts', async () => {
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    quotes.set(`${DAY} USD`, 33.835);
+    now += HALF_HOUR;
+    hold(message('m1', 'PAY 10.00 USD'));
+    await refresh();
+    expect(kinds()).toEqual(['new', 'valued']);
+  });
+
+  it('follows a changed amount', async () => {
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    hold(message('m1', 'PAY 20 USD'));
+    await refresh();
+    expect(asked).toHaveLength(1);
+    expect(valued()).toEqual([{ amount: 2000, currency: 'USD', base_amount: 67670, fx_rate: 33.835 }]);
+    const [entry] = changes();
+    expect(entry.kind).toBe('revised');
+    expect(JSON.parse(entry.old_values!)).toMatchObject({ base_amount: 33835 });
+    expect(JSON.parse(entry.new_values!)).toMatchObject({ base_amount: 67670 });
+  });
+
+  it('follows a changed stated amount', async () => {
+    hold(message('m1', 'PAY 10 USD =352 THB'));
+    await refresh();
+    hold(message('m1', 'PAY 10 USD =353 THB'));
+    await refresh();
+    expect(valued()).toEqual([expect.objectContaining({ base_amount: 35300, fx_rate: null })]);
+    expect(kinds()).toEqual(['new', 'revised']);
+  });
+
+  it('takes the value away when the new currency has no rate', async () => {
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    hold(message('m1', 'PAY 10 EUR'));
+    await refresh();
+    expect(valued()).toEqual([{ amount: 1000, currency: 'EUR', base_amount: null, fx_rate: null }]);
+    expect(kinds()).toEqual(['new', 'revised']);
+  });
+
+  it('keeps the base amount of a checked transaction whose message changed', async () => {
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    check();
+    const before = whole();
+    hold(message('m1', 'PAY 20 USD'));
+    await refresh();
+    expect(whole()).toEqual(before);
+  });
+
+  it('does not ask for a text that is no currency code', async () => {
+    hold(message('m1', 'PAY 10 ฿'));
+    await refresh();
+    expect(asked).toEqual([]);
+    expect(valued()).toEqual([expect.objectContaining({ currency: '฿', base_amount: null })]);
+  });
+
+  it('asks again when the last try lies in the future', async () => {
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    asked.length = 0;
+    now -= 86_400_000;
+    await refresh();
+    expect(asked).toHaveLength(1);
+  });
+
+  it('asks for never-tried pairs first', async () => {
+    hold(message('m1', 'PAY 10 USD', 1));
+    await refresh();
+    asked.length = 0;
+    now += HALF_HOUR;
+    hold(message('m1', 'PAY 10 USD', 1), message('m2', 'PAY 10 EUR', 2));
+    await refresh();
+    expect(asked.map(([, from]) => from)).toEqual(['EUR', 'USD']);
+  });
+
+  it('does not hold up a stop for a lookup that hangs', async () => {
+    let started!: () => void;
+    const hanging = new Promise<void>((resolve) => { started = resolve; });
+    lookup = () => {
+      started();
+      return new Promise(() => undefined);
+    };
+    hold(message('m1', 'PAY 10 USD'));
+    const running = refresh();
+    await hanging;
+    const before = Date.now();
+    await refresher.close();
+    await running;
+    expect(Date.now() - before).toBeLessThan(1000);
+    expect(valued()).toEqual([expect.objectContaining({ amount: 1000, base_amount: null })]);
+    // A lookup the stop cut off is no miss: the pair is asked for again at once.
+    expect(stored_rates()).toEqual([]);
+  });
+
+  it('stores a refresh although the lookup throws', async () => {
+    lookup = () => Promise.reject(new Error('offline'));
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    expect(valued()).toEqual([expect.objectContaining({ amount: 1000, base_amount: null })]);
+  });
+
+  it('keeps no rate and no value when the write fails', async () => {
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 1 USD', 1), message('m2', 'PAY 2 USD', 2));
+    db.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ledger_changes
+      WHEN (SELECT COUNT(*) FROM ledger_changes) = 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    await expect(refresh()).rejects.toThrow('injected');
+    expect(whole()).toEqual([]);
+    expect(stored_rates()).toEqual([]);
+  });
+
+  it('stores rates per owner', async () => {
+    addSource('c-1', 'u-other');
+    quotes.set(`${DAY} USD`, 33.835);
+    hold(message('m1', 'PAY 10 USD'));
+    await refresh();
+    await refresh('u-other');
+    const row = { date: DAY, from_currency: 'USD', to_currency: 'THB', rate: 33.835, asked_at: START };
+    expect(stored_rates()).toEqual([{ owner: 'u-other', ...row }, { owner: OWNER, ...row }]);
+  });
+
+  it('values only the sources it refreshes', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', FULL);
+    stored.set('c-2', [message('m2', 'PAY 10 EUR')]);
+    await refresh();
+    asked.length = 0;
+    quotes.set(`${DAY} EUR`, 40);
+    now += HALF_HOUR;
+    const [first] = store.listSources(OWNER).sources;
+    await refresher.refresh(OWNER, [first]);
+    expect(asked).toEqual([]);
+    expect(valued()).toEqual([expect.objectContaining({ currency: 'EUR', base_amount: null })]);
+  });
+});
+
+describe('refresh: balance cross-check', () => {
+  /** Also reads the account, its currency (`=- USD` names it without an amount) and the balance. */
+  const FULL = {
+    name: 'pay',
+    pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)(?: =(?<amount>\\S+) (?<currency>\\S+))?(?: on (?<account>\\S+))?(?: bal (?<balance>\\S+))?',
+    amount_sign: 'debit' as const,
+  };
+  const MINUTE = START - 3_600_000;
+  const thb = (id: string, balance: string, at: number): SourceMessage => message(id, `PAY 100 THB on x12 bal ${balance}`, at);
+  /** Two 100 THB steps, which prove that the balances are in THB. */
+  const history = [thb('h1', '10100.00', MINUTE - 60_000), thb('h2', '10000.00', MINUTE - 50_000)];
+  const usd = (balance: string, at = MINUTE, id = 'u1'): SourceMessage => message(id, `PAY 10 USD on x12 bal ${balance}`, at);
+  interface Checked { currency: string; base_amount: number | null; balance_mismatch: number }
+  const checked = (): Checked[] => db.prepare(
+    `SELECT currency, base_amount, balance_mismatch FROM ledger_transactions WHERE currency = 'USD' ORDER BY seq`,
+  ).all() as Checked[];
+  const flags = (): number[] => checked().map((row) => row.balance_mismatch);
+
+  beforeEach(() => {
+    templates.upsert('c-1', FULL);
+    quotes.set('2026-06-01 USD', 33.835);
+  });
+
+  it('flags a wide disagreement, also within one refresh', async () => {
+    hold(...history, usd('9000.00'));
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 33835, balance_mismatch: 1 }]);
+  });
+
+  it('does not flag a small one', async () => {
+    hold(...history, usd('9650.00'));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not check a message older than another of its account', async () => {
+    hold(...history);
+    await refresh();
+    hold(...history, usd('9000.00', MINUTE - 70_000));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not compare two sources that carry the same identifier', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', FULL);
+    hold(...history);
+    stored.set('c-2', [usd('9000.00')]);
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not check without an account identifier', async () => {
+    hold(...history, message('u1', 'PAY 10 USD bal 9000.00', MINUTE));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not flag an account whose balance is in another currency', async () => {
+    const own = (id: string, balance: string, at: number): SourceMessage => message(id, `PAY 10 USD on x12 bal ${balance}`, at);
+    hold(own('a', '1010.00', MINUTE - 60_000), own('b', '1000.00', MINUTE - 50_000), own('c', '990.00', MINUTE));
+    await refresh();
+    expect(checked().map((row) => [row.base_amount, row.balance_mismatch])).toEqual([[33835, 0], [33835, 0], [33835, 0]]);
+  });
+
+  const copy = (id: string, at = MINUTE + 12_000): SourceMessage => usd('9650.00', at, id);
+
+  it('does not check a possible duplicate', async () => {
+    hold(...history, copy('export-1', MINUTE));
+    await refresh();
+    hold(...history, copy('f1'), copy('f2'));
+    await refresh();
+    expect(flags()).toEqual([0, 0, 0]);
+  });
+
+  it('does not check a possible duplicate that failed to read at first', async () => {
+    hold(...history, copy('export-1', MINUTE));
+    await refresh();
+    const exec = regex.exec.bind(regex);
+    let failures = 1;
+    regex.exec = (pattern, flagsOf, subject) => subject.includes('USD') && failures-- > 0
+      ? Promise.reject(new RegexExecutionError('timeout', 'test', pattern, 'x'))
+      : exec(pattern, flagsOf, subject);
+    hold(...history, copy('f1'), copy('f2'));
+    await refresh();
+    expect(flags()).toEqual([0, 0]);
+    await refresh();
+    expect(flags()).toEqual([0, 0, 0]);
+  });
+
+  it('makes no check when the rate comes later', async () => {
+    quotes.clear();
+    hold(...history, usd('9000.00'));
+    await refresh();
+    quotes.set('2026-06-01 USD', 33.835);
+    now += 30 * 60_000;
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 33835, balance_mismatch: 0 }]);
+  });
+
+  it('keeps the flag when the message changes', async () => {
+    hold(...history, usd('9000.00'));
+    await refresh();
+    hold(...history, message('u1', 'PAY 11 USD on x12 bal 9000.00', MINUTE));
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 37219, balance_mismatch: 1 }]);
+  });
+
+  it('compares with the new balance of a changed neighbour', async () => {
+    const older = thb('h0', '10200.00', MINUTE - 70_000);
+    hold(older, ...history);
+    await refresh();
+    hold(older, history[0], thb('h2', '9338.35', MINUTE - 50_000));
+    await refresh();
+    expect(changes()).toEqual([]);
+    hold(older, history[0], thb('h2', '9338.35', MINUTE - 50_000), usd('9000.00'));
+    await refresh();
+    expect(flags()).toEqual([0]);
   });
 });

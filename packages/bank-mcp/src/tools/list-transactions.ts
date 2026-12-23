@@ -5,11 +5,11 @@ import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cur
 import { fetchError, invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition, LoggedValues } from '../ledger/ledger-store';
-import { formatAmount, minorDigits } from '../ledger/money';
+import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
-import { runTool } from './envelope';
+import { runTool, transactionsResult } from './envelope';
 import { PAGING_FIELDS } from './paging';
 import { truncateRawText } from './raw-text';
 
@@ -19,7 +19,11 @@ const DESCRIPTION =
   'List the stored transactions of the signed-in owner, one row per bank message, after fetching new messages from LINE. ' +
   '`filter` narrows the list: every field given must match. All filter fields go inside `filter`. ' +
   'Rows come in ingest order, or by transaction date with order "date"; follow next_cursor with the same arguments until it is null. ' +
-  'Amounts are exact decimals in the currency of the transaction. The answer has rows and no totals: do not add them up. ' +
+  'Amounts are exact decimals in the currency of the transaction. base_amount is the amount in base_currency, without a sign; ' +
+  'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
+  'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
+  'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
+  'The answer has rows and no totals of the valued ones: do not add amounts up. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
@@ -57,12 +61,20 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
   return { period: [from, to], after };
 }
 
-function toLoggedValues(values: LoggedValues | null): Record<string, unknown> | null {
-  return values && { ...values, amount: formatAmount(values.amount, minorDigits(values.currency)) };
+function toLoggedValues(values: LoggedValues | null, base: string): Record<string, unknown> | null {
+  if (values === null) return null;
+  const { base_amount: baseAmount = null, fx_rate: rate = null, ...rest } = values;
+  return {
+    ...rest,
+    amount: formatAmount(values.amount, minorDigits(values.currency)),
+    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
+    rate: rate === null ? null : rateText(rate),
+  };
 }
 
 function toRow(
-  { amount, currency, text, changes, ...row }: LedgerTransaction, withText: boolean, withChanges: boolean,
+  { amount, currency, text, changes, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
+  base: string, withText: boolean, withChanges: boolean,
 ): Record<string, unknown> {
   return {
     id: row.id,
@@ -74,6 +86,10 @@ function toRow(
     amount: formatAmount(amount, minorDigits(currency)),
     currency,
     direction: row.direction,
+    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
+    rate: rate === null ? null : rateText(rate),
+    converted: rate !== null,
+    balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,
     account: row.account,
@@ -86,7 +102,7 @@ function toRow(
     possible_duplicates: row.possible_duplicates,
     ...(withChanges ? {
       changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
-        kind, at, old_values: toLoggedValues(before), new_values: toLoggedValues(after),
+        kind, at, old_values: toLoggedValues(before, base), new_values: toLoggedValues(after, base),
       })),
     } : {}),
     ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
@@ -143,15 +159,18 @@ export function registerListTransactions<P extends Principal>(
       const { rows, last } = store.listTransactions(owner, {
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
+      // Read with no await after the page, so both show one state.
+      const unvalued = store.unvalued(owner, { resolved, ids });
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
-      return {
+      const base = store.getSettings(owner).base_currency;
+      return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
-        transactions: rows.map((row) => toRow(row, withText, withChanges)),
+        transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
         ...(incomplete.length > 0 ? { incomplete } : {}),
-      };
+      });
     });
   });
 }

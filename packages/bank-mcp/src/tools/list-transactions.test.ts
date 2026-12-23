@@ -23,6 +23,7 @@ interface Row extends Record<string, unknown> {
   merchant_code: string;
 }
 interface Body {
+  unvalued: { count: number; totals: Array<Record<string, unknown>> };
   period: { from: string | null; to: string | null; timezone: string } | null;
   transactions: Row[];
   next_cursor: string | null;
@@ -41,6 +42,8 @@ let now: number;
 let owner: string;
 let fetches: number;
 let offline: boolean;
+let rate: number | null;
+let asked: number;
 let store: LedgerStore;
 let regex: RegexExecutor;
 let server: McpServer;
@@ -79,6 +82,8 @@ beforeEach(async () => {
   owner = 'u-alice';
   fetches = 0;
   offline = false;
+  rate = null;
+  asked = 0;
   messages = {};
   store = new LedgerStore(':memory:', { now: () => now });
   regex = new RegexExecutor();
@@ -93,15 +98,19 @@ beforeEach(async () => {
     refresher: new LedgerRefresher({
       store,
       openPort: () => ({
-      catchUp: async () => {
-        fetches += 1;
-        if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
-        return { ok: true, messages: [], caughtUpAt: now };
-      },
-      read: (source) => messages[source.source_id] ?? [],
+        catchUp: async () => {
+          fetches += 1;
+          if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
+          return { ok: true, messages: [], caughtUpAt: now };
+        },
+        read: (source) => messages[source.source_id] ?? [],
       }),
       templates,
       regex,
+      rates: async () => {
+        asked += 1;
+        return rate;
+      },
     }),
     templates,
     categories: new CategoryStore(':memory:'),
@@ -414,11 +423,13 @@ describe('list_transactions answer', () => {
     pay(CARD, '-1234.50 THB 2026-06-05T14:05 lunch');
     const body = await list({ filter: { sources: [CARD] } });
     expect(body).toEqual({
+      base_currency: 'THB',
+      unvalued: { count: 0, totals: [] },
       period: null,
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null,
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       next_cursor: null,
@@ -481,6 +492,88 @@ describe('list_transactions answer', () => {
   });
 });
 
+describe('list_transactions base amounts', () => {
+  const vnd = { currency: 'VND', count: 1, in: '0', out: '100' };
+  const oneUnvalued = { count: 1, totals: [vnd] };
+
+  it('shows the same base amount and rate in two lists and asks once', async () => {
+    rate = 33.835;
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    for (const body of [await list(), await list()]) {
+      expect(body.transactions[0]).toMatchObject({ base_amount: '338.35', rate: '33.835', converted: true });
+    }
+    expect(asked).toBe(1);
+  });
+
+  it('counts an unvalued row on every page and values it later', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-2.00 THB 2026-06-05 two');
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    let cursor: string | null | undefined;
+    const pages: Body[] = [];
+    do {
+      pages.push(await list({ limit: 1, cursor: cursor ?? undefined }));
+      cursor = pages[pages.length - 1].next_cursor;
+    } while (cursor !== null);
+    expect(pages.map((page) => page.unvalued)).toEqual([oneUnvalued, oneUnvalued, oneUnvalued]);
+    expect(pages[2].transactions[0]).toMatchObject({ base_amount: null, rate: null, converted: false });
+
+    rate = 0.0013;
+    now += 30 * 60_000;
+    const body = await list({ include_changes: true });
+    expect(body.unvalued).toEqual({ count: 0, totals: [] });
+    expect(body.transactions[2]).toMatchObject({ base_amount: '0.13', rate: '0.0013', converted: true });
+    expect((body.transactions[2].changes as Array<{ kind: string }>).map((entry) => entry.kind)).toEqual(['new', 'valued']);
+  });
+
+  it('counts only what the filter and transaction_ids match', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    const [lunch, snack] = (await list()).transactions;
+    expect((await list({ filter: { currency: 'THB' } })).unvalued.count).toBe(0);
+    expect((await list({ transaction_ids: [lunch.id] })).unvalued.count).toBe(0);
+    expect((await list({ transaction_ids: [snack.id] })).unvalued).toEqual(oneUnvalued);
+  });
+
+  it('counts under an account or card filter what belongs to it', async () => {
+    const account = store.addAccount(owner, { source_id: CARD, name: 'Savings', identifier: 'x1' }, {}).account.id;
+    const card = store.addCard(owner, { account_id: account, name: 'Visa', identifier: 'x2' }, {}).card.id;
+    const none = store.addAccount(owner, { source_id: CARD, name: 'Other', identifier: 'x3' }, {}).account.id;
+    pay(CARD, '-100 VND 2026-06-05 snack FROM x2');
+    await list();
+    for (const filter of [{ accounts: [account] }, { cards: [card] }]) {
+      expect((await list({ filter })).unvalued).toEqual(oneUnvalued);
+    }
+    expect((await list({ filter: { accounts: [none] } })).unvalued).toEqual({ count: 0, totals: [] });
+  });
+
+  it('follows a revised foreign amount', async () => {
+    rate = 33.835;
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    await list();
+    messages[CARD][0] = { ...messages[CARD][0], text: 'PAY -20.00 USD 2026-06-05 book' };
+    expect((await list()).transactions[0]).toMatchObject({ base_amount: '676.70', converted: true });
+  });
+
+  it('shows a mismatch', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    await list();
+    mark('lunch', 'balance_mismatch', 1);
+    expect((await list()).transactions[0].balance_mismatch).toBe(true);
+  });
+
+  it('counts only the rows of the owner', async () => {
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    await list();
+    owner = 'u-bob';
+    store.addSource(owner, {
+      provider: 'line', source_id: CARD, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
+    }, {});
+    messages[CARD] = [];
+    expect((await list()).unvalued).toEqual({ count: 0, totals: [] });
+  });
+});
+
 describe('list_transactions changes', () => {
   const change = (chat: string, index: number, text: string): void => {
     messages[chat][index] = { ...messages[chat][index], text };
@@ -494,19 +587,40 @@ describe('list_transactions changes', () => {
     change(CARD, 0, 'PAY -7 JPY 2026-06-04 dinner');
     const body = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
     const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified' };
-    const before = { ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch' };
+    const before = {
+      ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch',
+      base_amount: '1234.50', rate: null,
+    };
     expect(body.transactions).toEqual([expect.objectContaining({
       id, amount: '7', currency: 'JPY', merchant_code: 'dinner', first_seen_at: NOW,
       changes: [
         { kind: 'new', at: NOW, old_values: null, new_values: before },
         {
           kind: 'revised', at: now, old_values: before,
-          new_values: { ...same, amount: '7', currency: 'JPY', date: '2026-06-04', merchant_code: 'dinner' },
+          new_values: {
+            ...same, amount: '7', currency: 'JPY', date: '2026-06-04', merchant_code: 'dinner', base_amount: null, rate: null,
+          },
         },
       ],
     })]);
     expect(await shops({ changed_since: '2026-06-05' })).toEqual(['dinner', 'other']);
     expect(await shops({ changed_since: '2026-06-07' })).toEqual([]);
+  });
+
+  it('shows a late rate as decimal text, and null for names an old entry lacks', async () => {
+    pay(CARD, '-10 USD 2026-06-05 book');
+    await list();
+    (store as unknown as { db: Database }).db.prepare(
+      `UPDATE ledger_changes SET new_values = json_remove(new_values, '$.base_amount', '$.fx_rate')`,
+    ).run();
+    rate = 33.835;
+    now += 3_600_000;
+    const [row] = (await list({ include_changes: true })).transactions;
+    expect(row.changes).toMatchObject([
+      { kind: 'new', new_values: { amount: '10.00', base_amount: null, rate: null } },
+      { kind: 'valued', old_values: { base_amount: null, rate: null }, new_values: { base_amount: '338.35', rate: '33.835' } },
+    ]);
+    expect((row.changes as Array<{ new_values: object }>)[1].new_values).not.toHaveProperty('fx_rate');
   });
 
   it('keeps the row and shows unreadable when no template reads the new text', async () => {

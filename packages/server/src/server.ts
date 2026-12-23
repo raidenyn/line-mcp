@@ -24,6 +24,7 @@ import {
   LedgerRefresher,
   normalizeRefreshIntervalMs,
   createLineSourcePort,
+  getHistoricalRate,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
 import { resolveDataLayout } from './data-layout';
@@ -212,6 +213,7 @@ export function createServer(options: ServerOptions): ComposedServer {
         },
         templates,
         regex: regexExecutor,
+        rates: getHistoricalRate,
       });
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,

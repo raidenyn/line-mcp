@@ -31,7 +31,7 @@ describe('ledger over an imported chat export', () => {
     const context = { principal: { subject: OWNER, mid: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<LinePrincipal>;
     registerBankTools(server, context, {
       ...fixture.deps.bank,
-      refresher: new LedgerRefresher({ store: fixture.ledger, templates: fixture.templates, regex: fixture.deps.bank.regex, openPort: () => createLineSourcePort({
+      refresher: new LedgerRefresher({ store: fixture.ledger, templates: fixture.templates, regex: fixture.deps.bank.regex, rates: () => Promise.resolve(null), openPort: () => createLineSourcePort({
         ownerMid: OWNER,
         cache: fixture.cache,
         openClient: () => Promise.resolve({

@@ -102,6 +102,7 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
       }),
       templates,
       regex,
+      rates: () => Promise.resolve(null),
     }),
     templates,
     categories,

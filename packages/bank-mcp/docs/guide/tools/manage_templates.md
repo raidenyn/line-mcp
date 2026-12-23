@@ -24,6 +24,8 @@
 
 **Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied at parse time so `get_transactions` and `summarize_transactions` always return the canonical code. Presets include aliases — `apply_preset` loads them automatically.
 
+**Amounts in the ledger:** The ledger keeps every transaction in its own currency and also gives it a base amount in the owner's base currency. `amount` together with `currency` is used as that base amount when `currency` is the base currency, so a bank's own conversion of a foreign purchase wins over an exchange rate; without both, or in another currency, the ledger converts at the published rate. `currency` alone names the account currency. `balance` and `account` serve only the cross-check that flags a converted amount which disagrees with the change of the balance.
+
 **Dates in the ledger:** The expense ledger (`ledger_status` and `list_transactions`) reads a captured date strictly and in the source's timezone; `get_transactions` and `summarize_transactions` read dates as before. With one of the three `date_format` values the date is read by it, and a time after a full date may have seconds, `AM`/`PM` and an offset. Without one, the whole capture must have one of these forms:
 - day: `2026-05-31`, `2026/05/31`, `31 May [2026]`, `31-May-2026` or `May 31[, 2026]`, with a short or full English month name and an optional weekday in front; next to a month name the year may have two digits (`31 May 26`)
 - then optionally a time: `14:05[:09]`, with `AM`/`PM` if needed

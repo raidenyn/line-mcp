@@ -40,10 +40,46 @@ export function parseAmount(captured: string, digits: number): ParsedAmount | nu
 }
 
 /** The exact decimal text of a stored amount: 123450 THB is `1234.50`. */
-export function formatAmount(amount: number, digits: number): string {
+export function formatAmount(amount: number | bigint, digits: number): string {
   if (digits === 0) return String(amount);
   const text = String(amount).padStart(digits + 1, '0');
   return `${text.slice(0, -digits)}.${text.slice(-digits)}`;
+}
+
+/** A captured number as plain decimal text (`-1234.50`), `null` when the text does not start with a number. */
+export function readDecimal(captured: string): string | null {
+  const match = /^([+\-−])?(?:(\d+)(?:\.(\d*))?|\.(\d+))/.exec(captured.replace(/[\s,]/g, ''));
+  if (!match) return null;
+  const fraction = match[3] ?? match[4] ?? '';
+  const sign = match[1] === undefined || match[1] === '+' ? '' : '-';
+  return `${sign}${match[2] ?? '0'}${fraction ? `.${fraction}` : ''}`;
+}
+
+/** The shortest decimal text of a positive finite number as an integer and its count of fraction digits. */
+function decimalOf(value: number): { units: bigint; scale: number } {
+  const [mantissa, exponent = '0'] = String(value).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const scale = fraction.length - Number(exponent);
+  const units = BigInt(whole + fraction);
+  return scale < 0 ? { units: units * 10n ** BigInt(-scale), scale: 0 } : { units, scale };
+}
+
+/** A rate as decimal text without an exponent. */
+export function rateText(rate: number): string {
+  const { units, scale } = decimalOf(rate);
+  return formatAmount(units, scale);
+}
+
+/**
+ * `amount` minor units times `rate`, in the minor unit of the target currency,
+ * exact and rounded half up. `null` when the result is not a safe integer.
+ */
+export function convertAmount(amount: number, fromDigits: number, rate: number, toDigits: number): number | null {
+  const { units, scale } = decimalOf(rate);
+  const numerator = BigInt(amount) * units * 10n ** BigInt(toDigits);
+  const denominator = 10n ** BigInt(scale + fromDigits);
+  const result = (2n * numerator + denominator) / (2n * denominator);
+  return result > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(result);
 }
 
 /** A plain decimal as minor units; digits beyond them round towards the inside of the range it bounds. */

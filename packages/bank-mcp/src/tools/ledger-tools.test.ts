@@ -118,7 +118,7 @@ beforeEach(async () => {
   const deps: BankToolDeps<Principal> = {
     createMessageReader: async () => emptyReader(),
     // The real LINE adapter over a fake client and an in-memory cache.
-    refresher: new LedgerRefresher({ store, templates, regex, openPort: (owner) => createLineSourcePort({
+    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(null), openPort: (owner) => createLineSourcePort({
       ownerMid: owner,
       cache: {
         getMessages: () => cached,

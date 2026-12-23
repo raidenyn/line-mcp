@@ -101,6 +101,7 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
       }),
       templates,
       regex,
+      rates: () => Promise.resolve(null),
     }),
     // Real stores, pointed at throwaway temp locations — deliberately ONE
     // instance each, shared by every principal (trusted-tenant model).

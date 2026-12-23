@@ -4,7 +4,9 @@ import { matchTemplate } from '../transaction-parser';
 import { compareMessages, type PlannedRead } from './compare';
 import { readFacts } from './facts';
 import type { IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
+import { askRates, type RateKey, type RateLookup } from './rates';
 import type { SourceError, SourcePort } from './source-port';
+import { needsRate } from './valuation';
 
 /** Recorded failures tried again per source and refresh. */
 export const RETRY_LIMIT = 5;
@@ -38,6 +40,8 @@ export interface RefresherOptions {
   openPort: (owner: string) => SourcePort;
   templates: Pick<TemplateStore, 'load'>;
   regex: RegexExecutorPort;
+  /** Asked for the rates that the transactions of a refresh need. */
+  rates: RateLookup;
   /** One line per problem, without chat ids, message text or templates. */
   log?: (line: string) => void;
 }
@@ -81,9 +85,10 @@ interface RunningFetch {
  *
  * A fetch outlives the call that started it. Later calls share it, and when
  * every caller has left it stores its own result. Templates run in worker
- * threads, so all reading happens before the write. One compare runs per owner
- * at a time: an overlapping one waits and then compares with what the first one
- * wrote. No compare waits for LINE.
+ * threads and rates come from a service, so all reading and asking happens
+ * before the write. One compare runs per owner at a time: an overlapping one
+ * waits and then compares with what the first one wrote. No compare waits for
+ * LINE.
  */
 export class LedgerRefresher {
   private readonly fetches = new Map<string, RunningFetch>();
@@ -270,8 +275,9 @@ export class LedgerRefresher {
         result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
       const news = states.map((state, index) => ({ ...state, source: sources[index] }))
         .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
+      const rates = await this.lookUpRates(owner, sources, outcomes);
       store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
-        ({ source, error: result.ok ? null : result.error })));
+        ({ source, error: result.ok ? null : result.error })), rates, sources);
       for (const { key, order } of news) this.published.set(key, order);
 
       return sources.map((source, index) => {
@@ -285,6 +291,18 @@ export class LedgerRefresher {
         };
       });
     });
+  }
+
+  /** Asks for the rates that the outcomes and the unvalued transactions of the sources need. */
+  private lookUpRates(owner: string, sources: readonly LedgerSource[], outcomes: readonly IngestOutcome[]) {
+    const { store, rates } = this.options;
+    const base = store.getSettings(owner).base_currency;
+    const read = outcomes.flatMap(({ result }): RateKey[] =>
+      result !== null && result !== 'failed' && needsRate(result.facts, result.account, base)
+        ? [{ date: result.facts.date, currency: result.facts.currency }]
+        : []);
+    // A stopping server waits for this write, so the stop also ends the lookups.
+    return askRates(rates, base, store.ratesToAsk(owner, sources, read), this.stopping.signal);
   }
 
   private track<T>(work: Promise<T>): Promise<T> {
