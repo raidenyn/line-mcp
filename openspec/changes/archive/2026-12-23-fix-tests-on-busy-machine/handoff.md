@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `fix-tests-on-busy-machine`
-- Change folder: `openspec/changes/fix-tests-on-busy-machine/`
+- Change folder: `openspec/changes/archive/2026-12-23-fix-tests-on-busy-machine/`
 
 ## State
 
@@ -13,7 +13,7 @@
 
 ## Verified
 
-- `bash openspec/changes/fix-tests-on-busy-machine/tools/loaded-runs.sh 20 18` — exit 0: 20 runs in a row,
+- `bash openspec/changes/archive/2026-12-23-fix-tests-on-busy-machine/tools/loaded-runs.sh 20 18` — exit 0: 20 runs in a row,
   130 of 130 tests each. Load: 18 busy `node -e 'for(;;);'` processes on 6 cores; 1-minute load average
   between 17.8 and 34.7 during the runs (10.4 before the start).
 - `./verify task-end` — passed.
