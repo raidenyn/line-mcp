@@ -55,7 +55,7 @@ FETCH_WAIT_MS = 15_000; FETCH_LIMIT_MS = 600_000; normalizeRefreshIntervalMs(val
 `publishRefresh(owner, caughtUp, outcomes, errors = [])`, `errors` holding `{ source, error }` with `null` to clear. In the
 refresh's one transaction each gets `last_error = NULL` or `{ code, message, at }` with the store's clock. `revision` and `updated_at` stay.
 
-Compares of different length can publish out of order. Each fetch gets a rising number, its deadline an even and its end
+News of a source can be published out of order: the compares of one owner run one after the other, so an older fetch's result can queue behind newer news. Each fetch gets a rising number, its deadline an even and its end
 the next odd one. The refresher keeps the number last published per source and drops older entries of `errors`.
 `caughtUp` always holds every success: the store never sets the time back. A restart loses the numbers, but also every running fetch.
 

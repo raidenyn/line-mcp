@@ -76,8 +76,8 @@ interface RunningFetch {
 
 /**
  * The refresh entry point, one per server: fetches sources, reads the messages
- * are new or changed since the ledger recorded them, and publishes everything
- * in one database transaction. Tools call this and never the source port.
+ * that are new or changed since the ledger recorded them, and publishes
+ * everything in one database transaction. Tools call this and never the source port.
  *
  * A fetch outlives the call that started it. Later calls share it, and when
  * every caller has left it stores its own result. Templates run in worker
