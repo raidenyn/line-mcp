@@ -12,7 +12,7 @@
 
 ## 3. Docs and gate
 
-- [ ] 3.1 Update the guides of `manage_accounts` and `list_transactions`, both overview guides, the guide description in `resources.ts`, `README.md`, `docs/ARCHITECTURE.md` and the Purpose sentence of `openspec/specs/expense-ledger/spec.md` for accounts, cards, matching and the two filters (design § Documentation).
+- [x] 3.1 Update the guides of `manage_accounts` and `list_transactions`, both overview guides, the guide description in `resources.ts`, `README.md`, `docs/ARCHITECTURE.md` and the Purpose sentence of `openspec/specs/expense-ledger/spec.md` for accounts, cards, matching and the two filters (design § Documentation). (evidence: lint, build, composition and release tests 231 passed, doc greps at 54b2c48)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && for f in packages/bank-mcp/docs/guide/overview.md packages/server/docs/guide/overview.md packages/bank-mcp/docs/guide/tools/manage_accounts.md README.md; do grep -q add_card "$f" || exit 1; done && grep -q ACCOUNT_JOIN docs/ARCHITECTURE.md && grep -q 'cards under them' openspec/specs/expense-ledger/spec.md && ! grep -qE 'accounts.*none can exist' packages/bank-mcp/docs/guide/tools/list_transactions.md && ! grep -qE '(Account|Card) ids\. None exists yet' packages/bank-mcp/src/ledger/filter.ts`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`.
   Verify: `./verify task-end`
