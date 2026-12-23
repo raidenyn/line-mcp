@@ -53,11 +53,19 @@ A cursor without `since`, or used with another chat, `since` or `until`, SHALL b
 - **THEN** the answer is `internal_error` with the reason `template_check_failed` and names the template
 
 ### Requirement: Arguments of a message sample
-`sample_messages` SHALL check its arguments before it reads anything and answer a violation with `invalid_argument` that names the argument: a missing or malformed `chatMid`, a `count` that is no integer from 1 to 50, a `since` or `until` that is no ISO 8601 date or names a day that does not exist, and any argument it does not have.
+`sample_messages` SHALL check its arguments before it reads anything and answer a violation with `invalid_argument` that names the argument: a missing or malformed `chatMid`, a `count` that is no integer from 1 to 50, a `since` or `until` that is no ISO 8601 date or names a day that does not exist, and any argument it does not have. A time without an offset SHALL be read as UTC, and a bare year, month or day in `until` SHALL include all of it.
 
 #### Scenario: Invalid date
 - **WHEN** `since` is `yesterday`, `2026-02-31` or `2026/02/28`
 - **THEN** the answer is `invalid_argument`, names `since`, and LINE is not asked
+
+#### Scenario: Time without an offset
+- **WHEN** `since` is `2026-05-01T07:00`
+- **THEN** it is 07:00 UTC, whatever the server's time zone
+
+#### Scenario: Year as the end
+- **WHEN** `until` is `2026`
+- **THEN** messages of December 2026 are included
 
 #### Scenario: Unknown argument
 - **WHEN** `sample_messages` is called with `limit`

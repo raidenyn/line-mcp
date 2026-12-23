@@ -22,7 +22,7 @@ in this order, before any read; `details.field` names the argument.
 | any other name | refused, `field` is that name |
 | `chatMid` | required, `parseLineSourceId` |
 | `count` | integer 1 to 50, default 20 |
-| `since`, `until` | text that matches `^\d{4}(-\d{2}(-\d{2}([T ].+)?)?)?$` and that the runtime reads as a date; a day in it must exist (`isDay`). `until` keeps its rule that a bare day or month ends with it |
+| `since`, `until` | `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, after a day optionally a time `hh:mm[:ss[.fff]]` behind `T` or a space, with `Z` or `±hh:mm`; a time without an offset is UTC, not the server's zone; a day must exist (`isDay`). In `until` a bare year, month or day includes all of it |
 | `cursor` | only with `since`; list name `messages`, fingerprint of `{ chatMid, sinceMs, untilMs }`, position `[time in ms, id]` |
 
 The fingerprint uses instants, so `2026-05-01` and `2026-05-01T00:00:00Z` are one query. `count` is not in it.
