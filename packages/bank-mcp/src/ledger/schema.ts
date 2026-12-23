@@ -134,6 +134,27 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_messages_duplicate_group ON ledger_messages (duplicate_group) WHERE duplicate_group IS NOT NULL;
     `,
   },
+  {
+    // Step 4: accounts and their cards. A card has a parent, an account has
+    // none. A transaction holds no reference: it belongs to the row of its
+    // source with its account identifier, so no two rows may share one.
+    step: 4,
+    sql: `
+      CREATE TABLE ledger_accounts (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,     -- list order
+        id TEXT NOT NULL UNIQUE,                   -- random UUID
+        owner TEXT NOT NULL,
+        source INTEGER NOT NULL REFERENCES ledger_sources(id),
+        parent TEXT NULL REFERENCES ledger_accounts(id),
+        name TEXT NOT NULL,
+        identifier TEXT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (source, identifier)
+      );
+    `,
+  },
 ];
 
 /**
