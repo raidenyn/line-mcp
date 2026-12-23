@@ -72,6 +72,8 @@ Re-check: holds (apply)
 - Eight other test files use the default limit of 100 ms. They gain from the product fix and are otherwise left alone, because the issue names three files.
 - Apply, whole-branch review: clean in 1 round (0 critical, 0 high, 4 low). Three low findings fixed in the load script and `handoff.md`. Deferred: `expectedOutput` without `readyLine` is ignored (test harness only, no caller does it).
 - Retrospective skipped: a small bug fix.
+- Merged `main` (#201) into the branch: both sides' new requirements kept in `expense-ledger`; the one new expected-error call of #201 in `list-transactions.test.ts` now uses `refused`. Load proof repeated on the merged tree: 20 of 20.
+- The required `check` job failed once on `oauth-router.test.ts` ("automatically starts QR login with the only saved certificate"), which this change does not touch; it passed on one rerun.
 
 ## Open Questions
 

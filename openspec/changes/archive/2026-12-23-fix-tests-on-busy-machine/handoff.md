@@ -17,6 +17,7 @@
   130 of 130 tests each. Load: 18 busy `node -e 'for(;;);'` processes on 6 cores; 1-minute load average
   between 17.8 and 34.7 during the runs (10.4 before the start).
 - `./verify task-end` — passed.
+- After the merge of `main` (#201), the same load command again: 20 runs, 132 of 132 tests each.
 
 ## Remaining
 
