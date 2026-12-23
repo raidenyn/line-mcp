@@ -205,6 +205,7 @@ describe('contract: Tool envelope', () => {
     list_transactions: {},
     manage_accounts: { action: 'get_settings' },
     manage_categories: { action: 'list_categories' },
+    manage_merchants: { action: 'list_merchants' },
     manage_templates: { chatMid: BANK, action: 'list' },
     sample_messages: { chatMid: BANK },
   };
@@ -241,7 +242,7 @@ describe('contract: Tool envelope', () => {
     expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
   });
 
-  /** Every action of the three tools that have them, by what the contract asks of it. */
+  /** Every action of the four tools that have them, by what the contract asks of it. */
   const ACTIONS = {
     manage_accounts: {
       reads: ['get_source', 'get_settings', 'request_range'],
@@ -252,6 +253,11 @@ describe('contract: Tool envelope', () => {
       reads: [],
       lists: ['list_categories'],
       writes: ['add_category', 'rename_category', 'delete_category'],
+    },
+    manage_merchants: {
+      reads: [],
+      lists: ['list_merchants'],
+      writes: ['add_merchant', 'update_merchant', 'delete_merchant'],
     },
     manage_templates: {
       reads: [],
@@ -278,6 +284,9 @@ describe('contract: Tool envelope', () => {
     for (const alias of ['baht', 'dollar']) await saveTemplates({ chatMid: BANK, action: 'upsert_alias', alias, canonical: 'THB' });
     await saveTemplates({ chatMid: BANK, action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } });
     await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    for (const name of ['Cafe', 'Grab']) {
+      await ok('manage_merchants', { action: 'add_merchant', name, patterns: [`${name}*`], categories: ['Food'] });
+    }
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
@@ -288,6 +297,7 @@ describe('contract: Tool envelope', () => {
       ['manage_accounts', { action: 'list_accounts' }, (body) => body, 'accounts'],
       ['manage_accounts', { action: 'list_cards' }, (body) => body, 'cards'],
       ['manage_categories', { action: 'list_categories' }, (body) => body, 'categories'],
+      ['manage_merchants', { action: 'list_merchants' }, (body) => body, 'merchants'],
       ['manage_templates', { action: 'list', chatMid: BANK }, (body) => body, 'templates'],
       ['manage_templates', { action: 'list_aliases', chatMid: BANK }, (body) => body, 'aliases'],
       ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
@@ -341,6 +351,11 @@ describe('contract: Tool envelope', () => {
       { action: 'rename_category', name: 'Food', new_name: 'Meals' },
       { action: 'delete_category', name: 'Meals' },
     ];
+    const merchantWrites: Args[] = [
+      { action: 'add_merchant', name: 'Cafe', patterns: ['cafe*'], categories: ['internal transfer'] },
+      { action: 'update_merchant', name: 'Cafe', new_name: 'Bistro' },
+      { action: 'delete_merchant', name: 'Bistro' },
+    ];
     const templateWrites: Args[] = [
       { action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } },
       { action: 'deactivate', name: 'spare' },
@@ -352,6 +367,7 @@ describe('contract: Tool envelope', () => {
     ].map((args) => ({ ...args, chatMid: BANK }));
     expect(accountWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_accounts.writes);
     expect(categoryWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_categories.writes);
+    expect(merchantWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_merchants.writes);
     expect(templateWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_templates.writes);
 
     const check = async (name: string, args: Args, stale: unknown): Promise<void> => {
@@ -364,6 +380,7 @@ describe('contract: Tool envelope', () => {
     };
     for (const args of accountWrites) await check('manage_accounts', args, 999);
     for (const args of categoryWrites) await check('manage_categories', args, 999);
+    for (const args of merchantWrites) await check('manage_merchants', args, 999);
     const [{ id }] = (await ok('list_transactions')).transactions;
     await check('classify_transactions', { answers: [{ transaction_id: id, category: 'internal transfer' }] }, 999);
     for (const args of templateWrites) {
