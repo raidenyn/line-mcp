@@ -3,8 +3,9 @@
 ## Change
 
 - Change id: `recognise-reversals`
-- Change folder: `openspec/changes/recognise-reversals/`
+- Change folder: `openspec/changes/archive/2026-12-23-recognise-reversals/`
 - Issue: https://github.com/raidenyn/line-mcp/issues/192
+- Pull request: https://github.com/raidenyn/line-mcp/pull/205
 
 ## State
 
@@ -30,7 +31,7 @@
 
 ## Remaining
 
-- Verify, the pull request and its merge
+- Head review, ready and merge of the pull request
 
 ## Risks
 
