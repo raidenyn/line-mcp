@@ -65,8 +65,8 @@ A pattern SHALL match a merchant code when it is equal to the whole code, `*` in
 - **THEN** it matches
 
 #### Scenario: White space beside a wildcard
-- **WHEN** the patterns are "7-11 *" and "grab * bangkok" and the codes "7-11" and "Grab Bangkok", and the `*` would stand for none
-- **THEN** neither matches, since the code lacks white space on a side where the pattern has it
+- **WHEN** the pattern is "grab *" and the code "Grab"
+- **THEN** it does not match, since the code lacks the white space before the `*`
 
 #### Scenario: Characters of a regular expression
 - **WHEN** the pattern is "a.c" and the codes are "A.C" and "abc"
