@@ -94,6 +94,7 @@ Source: criteria
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews and the head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - An entry of `tags` may add and remove; entries apply in their order, and their filters match the state before the call.
 - A transaction carries at most 20 tags; more is `conflict`.
 - `uncategorised` is reserved as a tag name too.
