@@ -26,12 +26,26 @@ describe('CI commit policy job', () => {
     });
   });
 
+  it('runs the copied checker on the Node version it needs', () => {
+    expect(steps.some((step) => step.uses === 'actions/setup-node@v7')).toBe(true);
+    for (const step of steps.filter((candidate) => candidate.name?.startsWith('Validate'))) {
+      expect(step.run, step.name).toContain('node .agents/harness/commits/cli.mjs lint');
+    }
+  });
+
   it('validates PR commits and the squash title', () => {
-    expect(steps.find((step) => step.name === 'Validate PR commits')?.run)
-      .toContain('--from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"');
+    const range = steps.find((step) => step.name === 'Validate PR commits');
+    expect(range?.env).toEqual({
+      BASE_SHA: '${{ github.event.pull_request.base.sha }}',
+      HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+    });
+    expect(range?.run).toContain('--range "$BASE_SHA..$HEAD_SHA"');
+    expect(range?.run).toContain('lint-merge-messages.mjs "$BASE_SHA..$HEAD_SHA"');
+    expect(steps.find((step) => step.name === 'Validate pushed commits')?.run)
+      .toContain('lint-merge-messages.mjs "$BEFORE_SHA..$GITHUB_SHA"');
     const title = steps.find((step) => step.name === 'Validate PR title');
     expect(title?.env?.PR_TITLE).toBe('${{ github.event.pull_request.title }}');
-    expect(title?.run).toContain('printf');
+    expect(title?.run).toContain('--title "$PR_TITLE"');
   });
 
   it('handles normal and all-zero push ranges separately', () => {

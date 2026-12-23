@@ -6,16 +6,16 @@ npm packages and semantic-release never commits version or changelog files.
 
 ## Commit Policy
 
-Commits and PR titles use `type(scope?): subject`. The Husky `commit-msg` hook
-provides local feedback, and CI validates every PR commit plus its title. The
-Husky `pre-commit` hook also scans staged changes with gitleaks when the binary
+Commits and PR titles use `type(scope?): subject`. The `commit-msg` hook in
+`.githooks/`, switched on by `pnpm install`, provides local feedback, and CI validates every PR commit plus its title. The
+`pre-commit` hook also scans staged changes with gitleaks when the binary
 is installed, and CI repeats that scan over every PR range. The `commit-policy`
 job is a required status check in the `default` ruleset, so a PR with an invalid
 title or commit message cannot merge.
 The three merge-subject prefixes (`Merge branch`, `Merge pull request`,
-`Merge remote-tracking branch`) are exempt wherever commitlint runs, including
-the PR title check. That is a message-based heuristic: a handwritten message or
-title using one of those prefixes also bypasses the type check. Authored
+`Merge remote-tracking branch`) are exempt in commit messages, not in PR titles.
+That is a message-based heuristic: a handwritten message using one of those
+prefixes also bypasses the type check. Authored
 messages with conventional prefixes are still validated. Breaking changes
 produce a major release, `feat` a minor release, `fix` and `perf` a patch
 release, and all other allowed types no release.

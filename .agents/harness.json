@@ -1,18 +1,122 @@
 {
   "hook-runtime": {},
   "verify-gate": {
-    "command": [
-      "node",
-      "scripts/verify-changed.mjs"
-    ],
     "base": "origin/main",
     "taskFiles": [
       "openspec/changes/*/tasks.md"
     ],
-    "editFiles": [
-      "**/*.ts",
-      "**/*.mts",
-      "**/*.cts"
+    "gates": {
+      "turn-end": {
+        "timeoutSeconds": 60,
+        "commands": [
+          {
+            "id": "changed",
+            "command": [
+              "node",
+              "scripts/verify-changed.mjs"
+            ]
+          }
+        ]
+      },
+      "task-end": {
+        "timeoutSeconds": 300,
+        "commands": [
+          {
+            "id": "lint",
+            "command": [
+              "pnpm",
+              "run",
+              "lint"
+            ]
+          },
+          {
+            "id": "openspec",
+            "command": [
+              "pnpm",
+              "exec",
+              "openspec",
+              "validate",
+              "--all",
+              "--strict"
+            ]
+          },
+          {
+            "id": "instructions",
+            "command": [
+              "node",
+              ".agents/harness/instruction-files/cli.mjs",
+              "lint"
+            ]
+          },
+          {
+            "id": "rules",
+            "command": [
+              "node",
+              ".agents/harness/rule-engine/cli.mjs",
+              "pointers",
+              "--check"
+            ]
+          },
+          {
+            "id": "tests",
+            "command": [
+              "pnpm",
+              "run",
+              "verify:tests"
+            ],
+            "dependsOn": [
+              "changed",
+              "lint"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "rule-engine": {
+    "rules": [
+      "commit-types",
+      "push-verified",
+      "search-first",
+      "harness-read-only"
     ]
+  },
+  "commits": {
+    "types": [
+      "feat",
+      "fix",
+      "refactor",
+      "test",
+      "docs",
+      "chore",
+      "ci",
+      "build",
+      "perf"
+    ],
+    "scope": ".*",
+    "titleMax": 100,
+    "pass": [
+      "^Merge (branch|pull request|remote-tracking branch)\\b"
+    ],
+    "conventional": {
+      "body-leading-blank": "warning",
+      "body-max-line-length": "error",
+      "footer-leading-blank": "warning",
+      "footer-max-line-length": "error",
+      "header-max-length": "error",
+      "header-trim": "error",
+      "subject-case": "error",
+      "subject-empty": "error",
+      "subject-full-stop": "error",
+      "type-case": "error",
+      "type-empty": "error",
+      "type-enum": "error"
+    }
+  },
+  "instruction-files": {
+    "root": {
+      "cap": 200
+    },
+    "claudeMd": "import"
   }
 }

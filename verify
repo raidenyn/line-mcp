@@ -1,0 +1,4 @@
+#!/bin/sh
+# Agent harness verify gate by hand: `./verify` is the fast level, `./verify task-end` the pre-PR one.
+CDPATH= cd -- "$(dirname -- "$0")" || exit 1
+exec node .agents/harness/verify-gate/cli.mjs run "$@"
