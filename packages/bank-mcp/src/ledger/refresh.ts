@@ -1,0 +1,133 @@
+import { RegexExecutionError, type RegexExecutorPort } from '../regex-executor';
+import { filterByTime, type TemplateStore } from '../template-store';
+import { matchTemplate } from '../transaction-parser';
+import { readFacts } from './facts';
+import type { IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
+import type { SourceError, SourceMessage, SourcePort } from './source-port';
+
+/** Recorded failures tried again per source and refresh. */
+export const RETRY_LIMIT = 5;
+/** Failed reads in a row that end the reading of a source for this refresh. */
+export const FAILURE_LIMIT = 5;
+
+export interface RefreshDeps {
+  store: LedgerStore;
+  port: SourcePort;
+  templates: Pick<TemplateStore, 'load'>;
+  regex: RegexExecutorPort;
+  /** One line per problem, without chat ids, message text or templates. */
+  log?: (line: string) => void;
+}
+
+export interface SourceRefresh {
+  provider: 'line';
+  source_id: string;
+  /** The last successful catch-up, epoch milliseconds. */
+  last_caught_up_at: number | null;
+  error: SourceError | null;
+  /** Messages on which a template failed to run in this refresh. */
+  failed_reads: number;
+}
+
+const logToStderr = (line: string): void => {
+  process.stderr.write(`${line}\n`);
+};
+
+/**
+ * The refresh entry point: fetches the given sources, reads the messages the
+ * ledger has not recorded, and publishes everything in one database
+ * transaction. Tools call this and never the source port.
+ *
+ * Templates run in worker threads, so all reading happens before the write;
+ * the store checks each outcome again when it writes, which keeps overlapping
+ * refreshes from storing a transaction twice.
+ */
+export async function refreshSources(
+  deps: RefreshDeps,
+  owner: string,
+  sources: readonly LedgerSource[],
+): Promise<SourceRefresh[]> {
+  const { store, port, log = logToStderr } = deps;
+  const caughtUp: Array<{ source: LedgerSource; at: number }> = [];
+  const errors: Array<SourceError | null> = [];
+  for (const source of sources) {
+    const result = await port.catchUp(source, null);
+    if (result.ok) {
+      caughtUp.push({ source, at: result.caughtUpAt });
+      errors.push(null);
+    } else {
+      errors.push(result.error);
+      log(`ledger source ${store.sourceNumber(owner, source)}: catch-up failed (${result.error.code})`);
+    }
+  }
+
+  const outcomes: IngestOutcome[] = [];
+  const failedReads: number[] = [];
+  for (const source of sources) {
+    const read = await readSource(deps, owner, source, log);
+    outcomes.push(...read);
+    const failed = read.filter((outcome) => outcome.result === 'failed').length;
+    failedReads.push(failed);
+    if (failed > 0) log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
+  }
+
+  const position = new Map(sources.map((source, index) => [source, index]));
+  outcomes.sort((a, b) =>
+    a.message.createdAtMs - b.message.createdAtMs
+    || position.get(a.source)! - position.get(b.source)!
+    || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
+  store.publishRefresh(owner, caughtUp, outcomes);
+
+  return sources.map((source, index) => ({
+    provider: source.provider,
+    source_id: source.source_id,
+    last_caught_up_at: store.getSource(owner, source.provider, source.source_id).source.last_caught_up_at,
+    error: errors[index],
+    failed_reads: failedReads[index],
+  }));
+}
+
+/** Reads what is new in one source, then a few messages that failed before. */
+async function readSource(
+  { store, port, templates, regex }: RefreshDeps,
+  owner: string,
+  source: LedgerSource,
+  log: (line: string) => void,
+): Promise<IngestOutcome[]> {
+  let saved: ReturnType<TemplateStore['load']>;
+  try {
+    saved = templates.load(source.source_id);
+  } catch {
+    // The error may quote the file, so only the fact is logged.
+    log(`ledger source ${store.sourceNumber(owner, source)}: templates could not be loaded`);
+    return [];
+  }
+
+  const recorded = store.recordedMessageIds(owner, source);
+  const plan: Array<{ message: SourceMessage; retry: boolean }> = [
+    ...port.read(source, {})
+      .filter((message) => !recorded.has(message.id))
+      .map((message) => ({ message, retry: false })),
+    ...store.failedMessages(owner, source, RETRY_LIMIT).map((message) => ({ message, retry: true })),
+  ];
+
+  const outcomes: IngestOutcome[] = [];
+  let failuresInARow = 0;
+  for (const { message, retry } of plan) {
+    let result: IngestOutcome['result'];
+    try {
+      const candidates = filterByTime(saved.templates, message.createdAtMs);
+      const match = await matchTemplate(regex, message.text, candidates);
+      result = match && readFacts(match, saved.currency_aliases, message.createdAtMs, source.timezone);
+      failuresInARow = 0;
+    } catch (error) {
+      // `closed` means the server is stopping: nothing of this refresh is kept.
+      if (!(error instanceof RegexExecutionError) || error.code === 'closed') throw error;
+      result = 'failed';
+      failuresInARow += 1;
+    }
+    outcomes.push({ source, message, retry, result });
+    if (failuresInARow === FAILURE_LIMIT) break;
+  }
+  return outcomes;
+}
