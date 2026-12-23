@@ -92,7 +92,7 @@ Batched review: 1 rounds, clean
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
-- Reviewer: claude-opus-5-6 at medium for apply reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews and the head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Whole-branch review: clean in round 1; three low findings deferred: the workflow rows of both overviews and the README do not mention the id-alone answer; no test asserts the refunded-mark text of the template argument; the description of the `refunded` argument does not name a cancelled charge.
 - Log entries hold `reversal` as a boolean; entries from before this change show `false`.
 - An open reversal with a category can be answered with its id alone too, and keeps that category.
