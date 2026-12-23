@@ -8,7 +8,7 @@
 
 ## State
 
-- Current step: tasks done; whole-branch review next
+- Current step: finalize; archive, draft pull request, head review, merge
 - Branch: `feat/138-keep-accounts-and-their-cards`
 - Tasks: 5 of 5 complete
 
@@ -26,7 +26,7 @@
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify, finalize, pull request.
+- Draft pull request, head review, ready, merge.
 
 ## Risks
 
