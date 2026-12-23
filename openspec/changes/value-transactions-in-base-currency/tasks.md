@@ -11,7 +11,7 @@
 
 ## 2. List
 
-- [ ] 2.1 Show the money fields on the rows of `list_transactions`, and the base currency and the unvalued remainder on every page, built by `transactionsResult` in `tools/envelope.ts`, with tool tests for acceptance criteria 1 and 2 and for a revised foreign amount (design § list_transactions; spec Money fields of a row, Unvalued remainder, Transaction list, Transaction row).
+- [x] 2.1 Show the money fields on the rows of `list_transactions`, and the base currency and the unvalued remainder on every page, built by `transactionsResult` in `tools/envelope.ts`, with tool tests for acceptance criteria 1 and 2 and for a revised foreign amount (design § list_transactions; spec Money fields of a row, Unvalued remainder, Transaction list, Transaction row). (evidence: pnpm vitest run bank-mcp tools, server, mock-LINE smoke 218/218 at e458869)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/tools packages/bank-mcp/src/register-tools.test.ts packages/server/src tests/smoke/mock-line-smoke.test.ts`
 
 ## 3. Docs and gate
