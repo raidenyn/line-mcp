@@ -111,7 +111,10 @@ describe('secret scanning', () => {
 });
 
 describe('agent harness', () => {
-  const TOOLS = ['hook-runtime', 'verify-gate', 'rule-engine', 'hooked-rules', 'commits', 'instruction-files'];
+  const TOOLS = [
+    'hook-runtime', 'verify-gate', 'rule-engine', 'hooked-rules', 'commits', 'instruction-files',
+    'superspec-guards', 'conductor-guards',
+  ];
 
   it('checks every copied agent harness tool in the CI check job, after the install', () => {
     const lock = JSON.parse(readFileSync('.agents/harness/lock.json', 'utf8')) as { tools: Record<string, unknown> };
@@ -149,6 +152,13 @@ describe('agent harness', () => {
     expect(readFileSync('.agents/hooked-rules/repo-protected-paths.md', 'utf8')).toContain('"packages/line-client/assets/ltsm/"');
   });
 
+  it('turns on the guards of Superspec changes and conductor runs', () => {
+    const { rules, stops } = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['rule-engine'];
+    expect(rules).toEqual(expect.arrayContaining(['conductor-run', 'head-review-ready']));
+    expect([...stops].sort()).toEqual(['conductor-phase-open', 'superspec-finalize-pending']);
+    expect(readFileSync('.agents/hooked-rules/superspec-reminder.md', 'utf8')).toContain('stops: ["superspec-finalize-pending"]');
+  });
+
   it('names exactly the allowed commit types in the delivered rule', () => {
     const { types } = JSON.parse(readFileSync('.agents/harness.json', 'utf8')).commits as { types: string[] };
     const line = /^- Allowed types: (.*)\.$/m.exec(readFileSync('.agents/hooked-rules/commit-types.md', 'utf8'));
@@ -156,11 +166,24 @@ describe('agent harness', () => {
   });
 
   // The engine tests a rule's patterns against the masked command.
-  function gated(rule: string, command: string): boolean {
-    const { gates } = parseRule(rule, readFileSync(`.agents/hooked-rules/${rule}`, 'utf8')) as { gates: Array<string | { source: string }> };
+  type Pattern = string | { source: string };
+  function gated(rule: string, command: string, dir = '.agents/hooked-rules'): boolean {
+    const { gates, exempt } = parseRule(rule, readFileSync(`${dir}/${rule}`, 'utf8')) as { gates: Pattern[]; exempt: Pattern[] };
     const masked = maskCommand(command) as string;
-    return gates.some((gate) => new RegExp(typeof gate === 'string' ? gate : gate.source, 'u').test(masked));
+    const matches = (patterns: Pattern[]) =>
+      patterns.some((pattern) => new RegExp(typeof pattern === 'string' ? pattern : pattern.source, 'u').test(masked));
+    return matches(gates) && !matches(exempt);
   }
+
+  it.each([
+    ['gh pr ready 5', true],
+    ['gh pr merge 5 --auto', true],
+    ['gh pr ready 5 --undo', false],
+    ['gh pr merge 5 --disable-auto', false],
+    ['gh pr view 5', false],
+  ])('needs a head review for %s: %s', (command, expected) => {
+    expect(gated('head-review-ready.md', command, '.agents/harness/conductor-guards/rules')).toBe(expected);
+  });
 
   it.each([
     ['repo-pr-verified.md', 'gh pr create --draft'],

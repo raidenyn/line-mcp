@@ -145,8 +145,7 @@ Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) they:
 - run the fast level after a ticked task in `openspec/changes/*/tasks.md` and at
   every turn end; a failing turn end blocks up to three times per failure, and an
   unchanged tree runs nothing. An edit alone starts no check;
-- deliver the rules below at the moments they name, and deny commands and edits
-  that a rule gates.
+- deliver the rules below at their moments, and deny what a rule gates.
 
 `.claude/hooks/session-context.mjs` adds up to 30 lines at session start
 (branch, status, diff vs `origin/main`, active OpenSpec changes, last CI run);
@@ -188,7 +187,9 @@ run on every tool call and turn end.
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
 - Conventional Commits for commits and PR titles — .agents/hooked-rules/commit-types.md
+- In a conductor run, hand off the phase before you stop; see task-run. — .agents/harness/conductor-guards/rules/conductor-run.md
 - Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
+- Ready and merge need a Head review line that covers the PR head — .agents/harness/conductor-guards/rules/head-review-ready.md
 - Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
 - A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
 - Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
