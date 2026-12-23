@@ -186,6 +186,21 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
        WHERE currency = (SELECT base_currency FROM ledger_owners o WHERE o.owner = ledger_transactions.owner);
     `,
   },
+  {
+    // Step 6: messages a re-request of a time range found. Only a transaction
+    // stored after `after_seq` was made from one. A row may come before the
+    // record of its message, which a template failure can hold back.
+    step: 6,
+    sql: `
+      CREATE TABLE ledger_found_messages (
+        owner TEXT NOT NULL,
+        source INTEGER NOT NULL REFERENCES ledger_sources(id),
+        message_id TEXT NOT NULL,
+        after_seq INTEGER NOT NULL,                -- the owner's last transaction when the re-request started
+        PRIMARY KEY (source, message_id)
+      );
+    `,
+  },
 ];
 
 /**

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
-import { invalidArgument } from '../ledger/errors';
+import { dayMs, startOfDay } from '../ledger/dates';
+import { fetchError, invalidArgument } from '../ledger/errors';
+import type { RangeRequestResult } from '../ledger/refresh';
 import { requestHash } from '../ledger/request-hash';
 import {
   LABEL_MAX,
@@ -33,8 +35,11 @@ const ACTIONS = [
   'add_card',
   'list_cards',
   'update_card',
+  'request_range',
 ] as const;
 type Action = (typeof ACTIONS)[number];
+
+const DAY_MS = 86_400_000;
 
 const WRITE_KEYS = ['idempotency_key', 'expected_revision'] as const;
 
@@ -55,11 +60,13 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
   add_card: ['account_id', 'name', 'identifier', ...WRITE_KEYS],
   list_cards: ['account_id', 'limit', 'cursor'],
   update_card: ['card_id', 'account_id', 'name', 'identifier', ...WRITE_KEYS],
+  request_range: ['provider', 'source_id', 'date_from', 'date_to'],
 };
 
 const DECLARED_FIELDS = [
   'action', 'provider', 'source_id', 'label', 'timezone', 'review_from',
-  'base_currency', 'owner_timezone', 'account_id', 'card_id', 'name', 'identifier', 'limit', 'cursor', ...WRITE_KEYS,
+  'base_currency', 'owner_timezone', 'account_id', 'card_id', 'name', 'identifier',
+  'date_from', 'date_to', 'limit', 'cursor', ...WRITE_KEYS,
 ] as const;
 
 type FieldType = 'string' | 'integer' | ['string', 'null'];
@@ -78,7 +85,11 @@ const DESCRIPTION =
   'add_account needs provider, source_id and name; add_card needs account_id, name and identifier. A card sits under an account, never under a card. ' +
   'identifier is the text that the messages of the bank carry for the account or card, exactly as account_identifier in list_transactions shows it: ' +
   'every transaction of the source with that identifier, stored before or after, belongs to it. ' +
-  'Every write accepts idempotency_key and expected_revision; read actions do not. ' +
+  'request_range fetches the messages of a source from LINE again, from date_from to date_to, to close a gap in history: it needs provider, source_id and both dates. ' +
+  'Transactions it adds need review whatever their date; stored ones keep their id. status is "done", "failed" with an error that no later answer repeats, ' +
+  'or "running" after 15 seconds: the work goes on, and the same call takes its result later. ' +
+  'With reached_start false LINE serves nothing as old as date_from: import a chat export for that. ' +
+  'Every write accepts idempotency_key and expected_revision; read actions and request_range do not. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 export function registerManageAccounts<P extends Principal>(
@@ -103,6 +114,8 @@ export function registerManageAccounts<P extends Principal>(
         card_id: field('The id of a card.', 'string'),
         name: field('A name for the account or card, 1-200 characters.', 'string'),
         identifier: field('What bank messages carry for this account or card, such as "x1234": the account_identifier of its transactions. Compared exactly. On an update, null clears it.', ['string', 'null']),
+        date_from: field('The first day to fetch again, YYYY-MM-DD in the owner timezone.', 'string'),
+        date_to: field('The last day to fetch again, included. YYYY-MM-DD in the owner timezone.', 'string'),
         idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
         expected_revision: field('Refuse the write with conflict when this does not match the current revision.', 'integer'),
         ...PAGING_FIELDS,
@@ -136,7 +149,7 @@ export function registerManageAccounts<P extends Principal>(
   );
 }
 
-type Perform = (keys: WriteKeys) => Record<string, unknown>;
+type Perform = (keys: WriteKeys) => Record<string, unknown> | Promise<Record<string, unknown>>;
 
 /** Validates one action's fields and returns the store call that performs it. */
 function planAction<P extends Principal>(
@@ -266,7 +279,39 @@ function planAction<P extends Principal>(
       }
       return (keys) => deps.ledger.updateCard(owner, cardId, patch, keys);
     }
+    case 'request_range': {
+      const provider = requireProvider(input.provider);
+      const sourceId = parseLineSourceId(input.source_id);
+      const from = parseDay(input.date_from, 'date_from');
+      const to = parseDay(input.date_to, 'date_to');
+      if (from > to) throw invalidArgument('date_to', 'date_to must not be before date_from');
+      return async () => {
+        const { timezone } = deps.ledger.getSettings(owner);
+        const { source } = deps.ledger.getSource(owner, provider, sourceId);
+        // A day before 1970 starts at 0, which is before 0 in some timezones.
+        const sinceMs = Math.max(0, startOfDay(timezone, dayMs(from)));
+        const untilMs = Math.max(sinceMs, startOfDay(timezone, dayMs(to) + DAY_MS) - 1);
+        const result = await deps.refresher.requestRange(owner, source, { sinceMs, untilMs });
+        return { range: { provider, source_id: sourceId, date_from: from, date_to: to, timezone, ...toRangeStatus(result) } };
+      };
+    }
   }
+}
+
+function toRangeStatus(result: RangeRequestResult | null): Record<string, unknown> {
+  if (result === null) {
+    return {
+      status: 'running',
+      message: 'LINE is still being read and what it returns will be stored. Repeat this call to get the result.',
+    };
+  }
+  if (!result.ok) return { status: 'failed', error: fetchError(result.error) };
+  return {
+    status: 'done',
+    messages_found: result.messagesFound,
+    transactions_added: result.transactionsAdded,
+    reached_start: result.reachedStart,
+  };
 }
 
 function parseAccountPatch(input: Record<string, unknown>): { name?: string; identifier?: string | null } {

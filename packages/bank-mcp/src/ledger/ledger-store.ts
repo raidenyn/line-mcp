@@ -114,10 +114,18 @@ export interface IngestOutcome extends PlannedRead {
   result: MessageRead | null | 'failed';
 }
 
+/** The messages a re-request of a time range returned. */
+export interface FoundMessages {
+  source: SourceRef;
+  ids: readonly string[];
+  /** The owner's last transaction when the re-request started; later ones count as added by it. */
+  afterSeq: number;
+}
+
 export interface TransactionCounts {
   /** Every transaction that is not checked. */
   open: number;
-  /** Open, dated on or after the source's review start, not a marked duplicate. */
+  /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate. */
   needs_review: number;
 }
 
@@ -857,6 +865,12 @@ export class LedgerStore {
     return log;
   }
 
+  /** The number of the owner's last stored transaction, 0 before the first. */
+  lastSeq(owner: string): number {
+    return this.database.prepare('SELECT COALESCE(MAX(seq), 0) FROM ledger_transactions WHERE owner = ?')
+      .pluck().get(owner) as number;
+  }
+
   /**
    * The pairs to ask a rate for: those just read and those of the unvalued
    * transactions of these sources, without the ones that have a rate or were
@@ -892,7 +906,7 @@ export class LedgerStore {
    * Writes everything one refresh found, in one transaction: the catch-up
    * times, the rates asked for, the late values of the refreshed sources and
    * then the outcomes. An outcome whose message is by now recorded elsewhere is
-   * dropped.
+   * dropped. Returns how many transactions the messages in `found` have added.
    */
   publishRefresh(
     owner: string,
@@ -901,8 +915,9 @@ export class LedgerStore {
     errors: ReadonlyArray<{ source: SourceRef; error: SourceError | null }> = [],
     rates: readonly RateAnswer[] = [],
     sources: readonly SourceRef[] = [],
-  ): void {
-    const publish = this.database.transaction((): void => {
+    found?: FoundMessages,
+  ): number {
+    const publish = this.database.transaction((): number => {
       const now = this.now();
       const setCaughtUp = this.database.prepare(`
         UPDATE ledger_sources SET last_caught_up_at = @at
@@ -922,8 +937,23 @@ export class LedgerStore {
       this.storeRates(owner, base, rates, now);
       for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
       for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, now);
+      return found ? this.markFound(owner, found) : 0;
     });
-    publish.immediate();
+    return publish.immediate();
+  }
+
+  /** Keeps what a re-request found; an earlier find of a message stays. Returns the transactions added. */
+  private markFound(owner: string, { source, ids, afterSeq }: FoundMessages): number {
+    const params = { source: this.sourceNumber(owner, source), ids: JSON.stringify(ids), afterSeq };
+    this.database.prepare(`
+      INSERT OR IGNORE INTO ledger_found_messages (owner, source, message_id, after_seq)
+      SELECT @owner, @source, value, @afterSeq FROM json_each(@ids)
+    `).run({ ...params, owner });
+    return this.database.prepare(`
+      SELECT COUNT(*) FROM ledger_messages m
+      JOIN ledger_transactions t ON t.id = m.transaction_id
+      WHERE m.source = @source AND m.message_id IN (SELECT value FROM json_each(@ids)) AND t.seq > @afterSeq
+    `).pluck().get(params) as number;
   }
 
   private storeRates(owner: string, base: string, rates: readonly RateAnswer[], now: number): void {

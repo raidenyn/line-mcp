@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
@@ -54,6 +54,7 @@ const port: SourcePort = {
     const error = failures.get(source.source_id);
     return Promise.resolve(error ? { ok: false, error } : { ok: true, messages: [], caughtUpAt: now });
   },
+  fetchRange: (source) => Promise.resolve({ ok: true, messages: stored.get(source.source_id) ?? [], reachedStart: true }),
   read: (source) => stored.get(source.source_id) ?? [],
 };
 
@@ -985,5 +986,50 @@ describe('refresh: balance cross-check', () => {
     hold(older, history[0], thb('h2', '9338.35', MINUTE - 50_000), usd('9000.00'));
     await refresh();
     expect(flags()).toEqual([0]);
+  });
+});
+
+describe('requestRange: marks', () => {
+  it('values what it adds at the rate of its date', async () => {
+    const old = START - 200 * 86_400_000;
+    const day = new Date(old).toISOString().slice(0, 10);
+    quotes.set(`${day} USD`, 33.835);
+    stored.set('c-1', [message('m1', 'PAY 10 USD', old)]);
+    const [source] = store.listSources(OWNER).sources;
+    expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ transactionsAdded: 1 });
+    expect(transactions()).toMatchObject([{ date: day, base_amount: 33835, fx_rate: 33.835 }]);
+  });
+
+  it('marks a found message that the ledger records only later', async () => {
+    const old = START - 200 * 86_400_000;
+    stored.set('c-1', [message('m1', 'PAY 1.00 THB', old)]);
+    const file = join(dir, 'templates', 'c-1.json');
+    const saved = readFileSync(file);
+    writeFileSync(file, '{');
+    const [source] = store.listSources(OWNER).sources;
+    expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ messagesFound: 1, transactionsAdded: 0 });
+    expect(messages()).toEqual([]);
+    writeFileSync(file, saved);
+    await refresh();
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1 });
+  });
+
+  it.each([false, true])('leaves an imported transaction that LINE now serves as it was, templates broken meanwhile: %s', async (broken) => {
+    const old = START - 200 * 86_400_000;
+    stored.set('c-1', [message('export-1', 'PAY 1.00 THB', old)]);
+    await refresh();
+    const before = transactions();
+    stored.set('c-1', [message('m1', 'PAY 1.00 THB', old)]);
+    const file = join(dir, 'templates', 'c-1.json');
+    const saved = readFileSync(file);
+    if (broken) writeFileSync(file, '{');
+    const [source] = store.listSources(OWNER).sources;
+    expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ messagesFound: 1, transactionsAdded: 0 });
+    writeFileSync(file, saved);
+    // The second time the message is known as found already.
+    expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ messagesFound: 1, transactionsAdded: 0 });
+    expect(messages()).toMatchObject([{ message_id: 'm1', transaction_id: before[0].id }]);
+    expect(transactions()).toEqual(before);
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 0 });
   });
 });
