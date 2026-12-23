@@ -9,7 +9,7 @@
 
 ## 2. Tool
 
-- [ ] 2.1 Add the action `request_range` to `manage_accounts` with its fields, checks, bounds, answer and descriptions, with tool tests for acceptance criteria 1 to 3, the `running` answer, `reached_start: false`, the arguments, another owner's source and days before 1970 (design § The action, Proof; spec Re-request of a time range, Arguments of a re-request, Answer of a re-request, Failed re-request, Long re-request).
+- [x] 2.1 Add the action `request_range` to `manage_accounts` with its fields, checks, bounds, answer and descriptions, with tool tests for acceptance criteria 1 to 3, the `running` answer, `reached_start: false`, the arguments, another owner's source and days before 1970 (design § The action, Proof; spec Re-request of a time range, Arguments of a re-request, Answer of a re-request, Failed re-request, Long re-request). (evidence: bank-mcp tools tests 125 passed at 8f56753)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/tools`
 
 ## 3. Docs and gate
