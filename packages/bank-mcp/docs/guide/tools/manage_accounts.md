@@ -26,7 +26,7 @@ Read actions (`get_source`, `list_sources`, `get_settings`) refuse `idempotency_
 ## Setup flow
 
 1. Call `add_source` with `provider: "line"`, `source_id` (the chat MID), `base_currency` (an ISO 4217 code such as `THB`) and `owner_timezone` (an IANA name such as `Asia/Bangkok`). This creates the owner settings and the first source together.
-2. Save the chat's templates with `manage_templates` (`list_presets` and `apply_preset`, or `upsert`). Do this before step 3: `ledger_status` reads the whole history of the chat, and a message that no template reads is recorded without a transaction and not read again.
+2. Save the chat's templates with `manage_templates` (`list_presets` and `apply_preset`, or `upsert`). Do this before step 3: `ledger_status` reads the whole history of the chat, and a message that no template reads is recorded without a transaction and read again only when LINE later serves another text or time for it.
 3. Call `ledger_status`. It fetches the chat, stores its transactions and confirms the setup. Before the first source it answers `setup_required` with an `action`.
 
 **The base currency is set once.** A later `add_source` or `update_settings` with another value is refused with `conflict`; repeating the same value is accepted. Changing it would silently rewrite the meaning of every stored amount.
