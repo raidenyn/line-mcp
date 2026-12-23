@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountBound, formatAmount, minorDigits, parseAmount } from './money';
+import { amountBound, convertAmount, formatAmount, minorDigits, parseAmount, rateText, readDecimal } from './money';
 
 describe('parseAmount', () => {
   it.each([
@@ -41,6 +41,7 @@ describe('formatAmount', () => {
     [0, 'THB', '0.00'],
     [1234, 'KWD', '1.234'],
     [12345, 'CLF', '1.2345'],
+    [123450n, 'THB', '1234.50'],
   ])('writes %i %s as %s', (amount, currency, text) => {
     expect(formatAmount(amount, minorDigits(currency))).toBe(text);
   });
@@ -55,5 +56,36 @@ describe('amountBound', () => {
     ['99999999999999.9999', 4, 999999999999999999n, 999999999999999999n],
   ])('reads %s with %i digits', (decimal, digits, min, max) => {
     expect([amountBound(decimal, digits, 'min'), amountBound(decimal, digits, 'max')]).toEqual([min, max]);
+  });
+});
+
+describe('convertAmount', () => {
+  it.each([
+    [1000, 2, 33.835, 2, 33835],
+    [1000, 0, 0.21164, 2, 21164],
+    [100, 2, 1.005, 2, 101],
+    [1234, 3, 110.5, 2, 13636],
+    [100, 2, 1e-7, 2, 0],
+    [10_000_000_000, 2, 1e-7, 2, 1000],
+    [0, 2, 33.8, 2, 0],
+    [Number.MAX_SAFE_INTEGER, 2, 2, 2, null],
+  ])('converts %i with %i digits at %f into %i digits', (amount, from, rate, to, result) => {
+    expect(convertAmount(amount, from, rate, to)).toBe(result);
+  });
+});
+
+describe('rateText', () => {
+  it.each([
+    [33.835, '33.835'], [34, '34'], [1e-7, '0.0000001'], [1.25e-7, '0.000000125'], [1e21, '1000000000000000000000'],
+  ])('writes %f as %s', (rate, text) => {
+    expect(rateText(rate)).toBe(text);
+  });
+});
+
+describe('readDecimal', () => {
+  it.each([
+    ['1,234.50', '1234.50'], [' −20 ', '-20'], ['.5', '0.5'], ['+7.', '7'], ['N/A', null], ['', null],
+  ])('reads %j as %j', (captured, text) => {
+    expect(readDecimal(captured)).toBe(text);
   });
 });

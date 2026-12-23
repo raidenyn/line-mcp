@@ -61,4 +61,12 @@ describe('getHistoricalRate', () => {
     await getHistoricalRate('2026-05-02', 'EUR', 'JPY');
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
+
+  it('passes an abort signal to fetch', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({ ok: false, json: async () => ({}) });
+    vi.stubGlobal('fetch', mockFetch);
+    const { signal } = new AbortController();
+    await getHistoricalRate('2026-05-03', 'EUR', 'JPY', signal);
+    expect(mockFetch).toHaveBeenCalledWith('https://api.frankfurter.dev/v1/2026-05-03?from=EUR&to=JPY', { signal });
+  });
 });
