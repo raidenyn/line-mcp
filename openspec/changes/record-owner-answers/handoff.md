@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: implementation complete; next is the whole-branch review
+- Current task: reviewed and verified; next is archive and the pull request
 - Branch: `feat/190-record-the-owner-s-answer-for-a-transact` (base `6b6e2b4`)
 - Tasks: `6` of `6` complete
 
@@ -16,6 +16,8 @@
 
 - `./verify task-end` at `af58c6f` — passed
 - What `pnpm run verify:all` adds to it, at `af58c6f`: both `docker build` targets passed; `tests/docker/docker-smoke.test.ts` 8 passed; `tests/artifacts/line-client-pack.test.ts` 7 passed
+
+- Whole-branch review of `6b6e2b4..e449b0c` clean; `verify.md` PASS at `b7fab30`
 
 ## Change size
 
@@ -32,7 +34,7 @@
 
 ## Remaining
 
-- Whole-branch review, verify, archive and the pull request
+- Archive, pull request, head review and merge
 
 ## Risks
 
