@@ -1,0 +1,30 @@
+import { z } from 'zod';
+import { decodeCursor, encodeCursor, isPosition } from '../ledger/cursor';
+import type { LedgerSettings, LedgerSource, LedgerStore } from '../ledger/ledger-store';
+import { PAGE_DEFAULT, PAGE_MAX, parseLimit } from '../ledger/validation';
+
+/** The two paging arguments of every list, as `tools/list` shows them. */
+export const PAGING_FIELDS = {
+  limit: z.unknown().optional().meta({
+    type: 'integer', description: `Rows per page, 1 to ${PAGE_MAX}. Default ${PAGE_DEFAULT}.`,
+  }),
+  cursor: z.unknown().optional().meta({
+    type: 'string', description: 'The next_cursor of the page before, with the other arguments unchanged.',
+  }),
+};
+
+export interface SourcePage extends Record<string, unknown> {
+  settings: LedgerSettings;
+  sources: LedgerSource[];
+  next_cursor: string | null;
+}
+
+/** Checks the paging arguments, then returns the read of one page of the owner's sources. */
+export function planSourcePage(input: Record<string, unknown>): (store: LedgerStore, owner: string) => SourcePage {
+  const limit = parseLimit(input.limit);
+  const after = decodeCursor<[number]>(input.cursor, 'sources', '', [isPosition]);
+  return (store, owner) => {
+    const { settings, sources, last } = store.sourcePage(owner, limit, after?.[0]);
+    return { settings, sources, next_cursor: last === null ? null : encodeCursor('sources', '', [last]) };
+  };
+}

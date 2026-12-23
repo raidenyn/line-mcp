@@ -206,6 +206,26 @@ export class LedgerStore {
     return { settings, sources: rows.map(toSource) };
   }
 
+  /** One page of the owner's sources, in the order they were added; `after` is the `last` of the page before. */
+  sourcePage(owner: string, limit: number, after = 0): {
+    settings: LedgerSettings;
+    sources: LedgerSource[];
+    /** Where the next page starts, `null` on the last one. */
+    last: number | null;
+  } {
+    const settings = this.requireSettings(owner);
+    const rows = this.database.prepare(`
+      SELECT s.id AS position, ${SOURCE_COLUMNS}
+      FROM ledger_sources s
+      JOIN ledger_owners o ON o.owner = s.owner
+      WHERE s.owner = ? AND s.id > ?
+      ORDER BY s.id ASC
+      LIMIT ?
+    `).all(owner, after, limit + 1) as Array<SourceRow & { position: number }>;
+    const page = rows.slice(0, limit);
+    return { settings, sources: page.map(toSource), last: rows.length > limit ? page[page.length - 1].position : null };
+  }
+
   getSource(owner: string, provider: 'line', sourceId: string): { source: LedgerSource } {
     this.requireSettings(owner);
     return { source: this.requireSource(owner, provider, sourceId) };

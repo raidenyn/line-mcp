@@ -2,8 +2,8 @@
 
 - [x] 1.1 Add `ledger/period.ts` and the day, amount-text and amount-bound functions of `ledger/dates.ts` and `ledger/money.ts`, with tests for every preset, the Saturday week in two timezones, clock changes at midnight, and currencies with zero to four digits (design § Period, Amount range; spec Periods).
   Verify: `pnpm exec vitest run packages/bank-mcp/src/ledger/period.test.ts packages/bank-mcp/src/ledger/dates.test.ts packages/bank-mcp/src/ledger/money.test.ts` (evidence: period, dates and money tests at 7724abe)
-- [ ] 1.2 Add the shared argument checks, `ledger/cursor.ts`, `ledger/filter.ts` and `tools/raw-text.ts`, and rename `parseReviewFrom` to `parseDay`, with tests for every filter field, equal filters in one form, refused cursors and shortened text (design § Request, Cursor, Row; spec Filter set, Cursor of another query, Raw message text).
-  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger packages/bank-mcp/src/tools`
+- [x] 1.2 Add the shared argument checks, `ledger/cursor.ts`, `ledger/filter.ts` and `tools/raw-text.ts`, and rename `parseReviewFrom` to `parseDay`, with tests for every filter field, equal filters in one form, refused cursors and shortened text (design § Request, Cursor, Row; spec Filter set, Cursor of another query, Raw message text).
+  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger packages/bank-mcp/src/tools` (evidence: ledger and tools tests at a5d5d38)
 
 ## 2. Lists
 

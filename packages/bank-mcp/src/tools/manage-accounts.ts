@@ -17,6 +17,7 @@ import {
 import type { WriteKeys } from '../ledger/ledger-store';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
+import { PAGING_FIELDS, planSourcePage } from './paging';
 
 const ACTIONS = [
   'add_source',
@@ -37,7 +38,7 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
     'base_currency', 'owner_timezone', ...WRITE_KEYS,
   ],
   get_source: ['provider', 'source_id'],
-  list_sources: [],
+  list_sources: ['limit', 'cursor'],
   update_source: ['provider', 'source_id', 'label', 'timezone', 'review_from', ...WRITE_KEYS],
   get_settings: [],
   update_settings: ['timezone', 'base_currency', ...WRITE_KEYS],
@@ -45,7 +46,7 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
 
 const DECLARED_FIELDS = [
   'action', 'provider', 'source_id', 'label', 'timezone', 'review_from',
-  'base_currency', 'owner_timezone', ...WRITE_KEYS,
+  'base_currency', 'owner_timezone', 'limit', 'cursor', ...WRITE_KEYS,
 ] as const;
 
 type FieldType = 'string' | 'integer' | ['string', 'null'];
@@ -58,6 +59,7 @@ const DESCRIPTION =
   'Manage the expense ledger: its LINE chat sources and the owner settings (base currency, timezone). ' +
   '`action` is required and is one of add_source, get_source, list_sources, update_source, get_settings, update_settings. ' +
   'add_source needs provider "line", source_id (the chat MID), and for the first source base_currency and owner_timezone; label, timezone, review_from are optional. ' +
+  'list_sources comes in pages: follow next_cursor until it is null. ' +
   'get_source and update_source need provider and source_id. update_source changes label, timezone or review_from. ' +
   'update_settings changes the owner timezone or repeats the base currency, which can never change after the first source. ' +
   'update_source and update_settings accept idempotency_key and expected_revision; read actions do not. ' +
@@ -83,6 +85,7 @@ export function registerManageAccounts<P extends Principal>(
         owner_timezone: field('The owner IANA timezone. Required for the first source; later changes use update_settings.', 'string'),
         idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
         expected_revision: field('Refuse the write with conflict when this does not match the current revision.', 'integer'),
+        ...PAGING_FIELDS,
       },
     },
     async (args) => {
@@ -154,8 +157,10 @@ function planAction<P extends Principal>(
       const sourceId = parseLineSourceId(input.source_id);
       return () => deps.ledger.getSource(owner, provider, sourceId);
     }
-    case 'list_sources':
-      return () => deps.ledger.listSources(owner);
+    case 'list_sources': {
+      const readPage = planSourcePage(input);
+      return () => readPage(deps.ledger, owner);
+    }
     case 'update_source': {
       const provider = requireProvider(input.provider);
       const sourceId = parseLineSourceId(input.source_id);
