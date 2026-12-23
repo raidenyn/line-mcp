@@ -1,16 +1,22 @@
 ## ADDED Requirements
 
 ### Requirement: An applied change is finalized
-A turn end SHALL be held when the session applied a Superspec change, every task of it is ticked and it has no
-`finalize.md`. The text MUST say how to go on.
+A turn end SHALL be held when the session applied a Superspec change that has an `apply.md` receipt, no `finalize.md`
+and no archived copy, unless the verification of that iteration failed. The hold MUST come at most once per change,
+iteration and verification state, and its text MUST say how to go on.
 
 #### Scenario: Turn end before finalize
-- **WHEN** an agent ticks the last task of a change and ends its turn before `finalize.md` exists
+- **WHEN** the session that applied a change has written `apply.md` and ends its turn before `finalize.md` exists
 - **THEN** the turn is held and the agent is told to follow the schema's next step
+
+#### Scenario: Finalized change
+- **WHEN** `finalize.md` exists or the change is archived
+- **THEN** the turn end is not held
 
 ### Requirement: Unreviewed heads are not marked ready or merged
 `gh pr ready` and `gh pr merge` SHALL be denied to an agent for a pull request that changes `openspec/changes/`, unless
-the orientation section of its description has a `Head review:` line that covers the current head.
+the orientation section of its description has a `Head review:` line that covers the current head. `gh pr ready --undo`
+and `gh pr merge --disable-auto` MUST stay allowed.
 
 #### Scenario: Ready without a head review
 - **WHEN** an agent runs `gh pr ready` for a pull request with an OpenSpec change and no `Head review:` line
@@ -20,9 +26,14 @@ the orientation section of its description has a `Head review:` line that covers
 - **WHEN** an agent runs `gh pr ready` for a pull request that changes nothing under `openspec/changes/`
 - **THEN** the call is allowed
 
+#### Scenario: Back to draft
+- **WHEN** an agent runs `gh pr ready --undo` for a pull request without a `Head review:` line
+- **THEN** the call is allowed
+
 ### Requirement: A conductor run hands off its phase
-A turn end SHALL be held, once per phase, in a checkout whose conductor run mark has an open phase. A checkout without a
-run mark MUST NOT be held.
+A turn end SHALL be held, once per phase, in a checkout whose conductor run mark has an open phase, unless another
+session owns the run. In such a run, a Claude Code subagent call MUST be denied unless it runs in the foreground. A
+checkout without a run mark MUST NOT be affected.
 
 #### Scenario: Open phase
 - **WHEN** the session that owns the run mark ends its turn while the phase has no hand-off
@@ -31,3 +42,10 @@ run mark MUST NOT be held.
 #### Scenario: Ordinary session
 - **WHEN** a session ends its turn in a checkout without a run mark
 - **THEN** the conductor stop does nothing
+
+### Requirement: One writer at a time
+A subagent that may write in the session's checkout SHALL be denied while another writing subagent or a Superspec review of the session still runs.
+
+#### Scenario: Second writer
+- **WHEN** an agent starts a writing subagent while another one is running
+- **THEN** the call is denied
