@@ -4,9 +4,9 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `remove-three-old-tools`
-**Checked head**: `58cc52f4fe6ef4c9928c7e6b30b721fe934e63ed`
-**Checked tree**: `aeaae42dd1013d7bc2e5b363174650ecde005414`
-**Iteration**: `1`
+**Checked head**: `b2683ac263186306354194c33291e57ea8646bbf`
+**Checked tree**: `ef59e14fdf40bf37a38d51af11fbae57e93bba62`
+**Iteration**: `2`
 **Verifier**: `the apply session (claude-sonnet-5-6), openspec-verify-change`
 
 ---
@@ -64,7 +64,7 @@ suite; legacy categories unread — `legacy-categories.test.ts`; first start on 
 
 **Drift warnings** (non-blocking):
 
-- None
+- None. `main` gained #183 after iteration 1; neither MODIFIED requirement of the delta spec changed there.
 
 ---
 
@@ -73,7 +73,7 @@ suite; legacy categories unread — `legacy-categories.test.ts`; first start on 
 - [x] No unstaged files in the worktree (this change's `apply.md`, `verify.md`, `tasks.md` and `brainstorm.md` are exempt)
 - [x] Checked tree computed again after the checks equals the recorded one
 
-**Commit range** (if known): `51ab6b8..58cc52f`
+**Commit range** (if known): `51ab6b8..b2683ac`
 
 ---
 
@@ -81,8 +81,8 @@ suite; legacy categories unread — `legacy-categories.test.ts`; first start on 
 
 | Check | Required by | Result | Source |
 |---|---|---|---|
-| `./verify task-end` | AGENTS.md, pre-PR gate | passed | run after the record, at 58cc52f |
-| `pnpm run verify:all` (both images, Docker smoke, pack check) | AGENTS.md: `Dockerfile` and `docker-compose.yml` changed | passed: 1679 unit, smoke and release tests, 8 Docker smoke, 7 pack check | run after the record, at 58cc52f |
+| `./verify task-end` | AGENTS.md, pre-PR gate | passed | run at b2683ac |
+| `pnpm run verify:all` (both images, Docker smoke, pack check) | AGENTS.md: `Dockerfile` and `docker-compose.yml` changed | passed: 1713 unit, smoke and release tests, 8 Docker smoke, 7 pack check | run at b2683ac |
 
 The live e2e suite is manual and not required; it was edited and not run.
 

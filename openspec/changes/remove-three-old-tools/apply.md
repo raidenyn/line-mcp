@@ -6,7 +6,7 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `remove-three-old-tools`
-**Iteration**: `1`
+**Iteration**: `2`
 **Executor**: `executing-plans`
 
 ---
@@ -22,8 +22,9 @@
 
 ## Commits
 
-- **Range**: `51ab6b8..b0ea701`
-- **Count**: `11` (before the commit of this receipt)
+- **Range**: `51ab6b8..b2683ac`
+- **Iteration 2**: merge of `origin/main` (`dc75d31`, #183) in `b75b433`, and `b2683ac` for the review's one text finding;
+  review round 4 of 5 found no Critical or Important issue
 
 ---
 
