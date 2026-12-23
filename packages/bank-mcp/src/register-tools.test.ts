@@ -14,12 +14,16 @@ import { RegexExecutor } from './regex-executor';
 import { LedgerRefresher } from './ledger/refresh';
 import { LedgerStore } from './ledger/ledger-store';
 import { buildAmountWarnings } from './tools/fetch-transactions';
+import { confirmWrite } from '../../../tests/support/confirm-write';
 
 // ─── Minimal fakes ─────────────────────────────────────────────────────────
 // A fake server that just captures the tool/resource handlers registered
 // against it, so we can invoke a tool by name without a real MCP transport.
 
-type ToolHandler = (args: Record<string, unknown>) => Promise<{ content: Array<{ type: string; text: string }>; isError?: boolean }>;
+type ToolHandler = (args: Record<string, unknown>) => Promise<{
+  content: Array<{ type: string; text: string }>; // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  structuredContent?: any; isError?: boolean;
+}>;
 type ResourceReader = (uri: URL) => Promise<{
   contents: Array<{ uri: string; mimeType: string; text: string }>;
 }>;
@@ -151,7 +155,7 @@ describe('registerBankTools', () => {
 
     // Principal A saves a template + a category into the SHARED stores.
     currentPrincipal = { subject: 'user-a', scopes: [] };
-    const upsertT = await server.tools.get('manage_templates')!({
+    const upsertT = await confirmWrite(server.tools.get('manage_templates')!, {
       chatMid: 'chatX', action: 'upsert', template: SHARED_TEMPLATE,
     });
     expect(upsertT.isError).toBeFalsy();
@@ -195,7 +199,7 @@ describe('registerBankTools', () => {
     });
     registerBankTools(server as unknown as McpServer, makeContext(), deps);
 
-    const saved = await server.tools.get('manage_templates')!({
+    const saved = await confirmWrite(server.tools.get('manage_templates')!, {
       chatMid: 'chatX',
       action: 'upsert',
       template: {
@@ -248,25 +252,27 @@ describe('registerBankTools', () => {
     let deps: BankToolDeps<Principal>;
     let manage: (args: Record<string, unknown>) => ReturnType<ToolHandler>;
     let get: ToolHandler;
+    let list: ToolHandler;
     beforeEach(() => {
       const server = new FakeServer();
       deps = makeDeps();
       registerBankTools(server as unknown as McpServer, makeContext(), deps);
       get = server.tools.get('get_transactions')!;
-      manage = (args) => server.tools.get('manage_templates')!({ chatMid: 'chatX', ...args });
+      list = server.tools.get('manage_templates')!;
+      manage = (args) => confirmWrite(server.tools.get('manage_templates')!, { chatMid: 'chatX', ...args });
     });
 
     it('deactivates and reactivates a template, and a save does neither', async () => {
       await manage({ action: 'upsert', template: SHARED_TEMPLATE });
-      expect((await manage({ action: 'deactivate', name: 't1' })).content[0].text).toBe(`Template 't1' deactivated for chat chatX.`);
-      const listed = await manage({ action: 'list' });
-      expect(JSON.parse(listed.content[0].text)).toEqual([{ ...SHARED_TEMPLATE, active: false }]);
+      expect((await manage({ action: 'deactivate', name: 't1' })).structuredContent.status).toBe('saved');
+      const listed = await list({ chatMid: 'chatX', action: 'list' });
+      expect(listed.structuredContent.templates).toEqual([{ ...SHARED_TEMPLATE, active: false }]);
 
       const saved = await manage({ action: 'upsert', template: SHARED_TEMPLATE });
-      expect(saved.content[0].text).toContain(`Still deactivated: 't1'`);
+      expect(saved.structuredContent.still_deactivated).toEqual(['t1']);
       writeFileSync(join(presetsDir, 'bank.json'), JSON.stringify({ templates: [SHARED_TEMPLATE, { ...SHARED_TEMPLATE, name: 't2' }] }));
       const applied = await manage({ action: 'apply_preset', preset_name: 'bank' });
-      expect(applied.content[0].text).toContain(`Still deactivated: 't1'. `);
+      expect(applied.structuredContent.still_deactivated).toEqual(['t1']);
 
       expect((await manage({ action: 'reactivate', name: 't1' })).isError).toBeFalsy();
       expect(deps.templates.list('chatX').map((t) => t.active)).toEqual([undefined, undefined]);
@@ -299,7 +305,7 @@ describe('registerBankTools', () => {
       expect(deps.templates.list('chatX')).toEqual([{ ...SHARED_TEMPLATE, timezone: 'Asia/Tokyo' }]);
       const refused = await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, timezone: '+09:00' } });
       expect(refused).toMatchObject({ isError: true });
-      expect(refused.content[0].text).toContain('template.timezone must be an IANA timezone name');
+      expect(refused.structuredContent.error.details.field).toBe('template.timezone');
       expect(deps.templates.list('chatX')).toEqual([{ ...SHARED_TEMPLATE, timezone: 'Asia/Tokyo' }]);
     });
   });
@@ -407,7 +413,7 @@ describe('registerBankTools', () => {
         const saveServer = new FakeServer();
         const saveDeps = makeDeps({ 'user-a': [textMsg('m1', EVIL_MSG, '1000')] });
         registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        const saved = await saveServer.tools.get('manage_templates')!({
+        const saved = await confirmWrite(saveServer.tools.get('manage_templates')!, {
           chatMid: 'chatX', action: 'upsert',
           template: { name: 'evil', pattern: '(a|aa)+$', amount_sign: 'debit' },
         });
@@ -439,7 +445,7 @@ describe('registerBankTools', () => {
         const saveServer = new FakeServer();
         const saveDeps = makeDeps({ 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
         registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        await saveServer.tools.get('manage_templates')!({
+        await confirmWrite(saveServer.tools.get('manage_templates')!, {
           chatMid: 'chatX', action: 'upsert',
           template: {
             name: 'good',
@@ -471,7 +477,7 @@ describe('registerBankTools', () => {
         const saveServer = new FakeServer();
         const saveDeps = makeDeps({ 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
         registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        await saveServer.tools.get('manage_templates')!({
+        await confirmWrite(saveServer.tools.get('manage_templates')!, {
           chatMid: 'chatX', action: 'upsert',
           template: {
             name: 'good',
@@ -501,7 +507,7 @@ describe('registerBankTools', () => {
         const saveServer = new FakeServer();
         const saveDeps = makeDeps({ 'user-a': [textMsg('m1', EVIL_MSG, '1000')] });
         registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        await saveServer.tools.get('manage_templates')!({
+        await confirmWrite(saveServer.tools.get('manage_templates')!, {
           chatMid: 'chatX', action: 'upsert',
           template: { name: 'evil', pattern: '(a|aa)+$', amount_sign: 'debit' },
         });

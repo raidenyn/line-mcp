@@ -4,12 +4,13 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
-import type { LedgerTransaction, ListPosition, LoggedValues } from '../ledger/ledger-store';
+import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool, transactionsResult } from './envelope';
+import { toLoggedValues } from './logged-values';
 import { PAGING_FIELDS } from './paging';
 import { truncateRawText } from './raw-text';
 
@@ -59,17 +60,6 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
   if (!position) return undefined;
   const [from, to, ...after] = position;
   return { period: [from, to], after };
-}
-
-function toLoggedValues(values: LoggedValues | null, base: string): Record<string, unknown> | null {
-  if (values === null) return null;
-  const { base_amount: baseAmount = null, fx_rate: rate = null, ...rest } = values;
-  return {
-    ...rest,
-    amount: formatAmount(values.amount, minorDigits(values.currency)),
-    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
-    rate: rate === null ? null : rateText(rate),
-  };
 }
 
 function toRow(
