@@ -1,6 +1,6 @@
 ## Design Summary
 
-`sample_messages` keeps its purpose, its arguments and its selection of messages, and answers in the Tool envelope: a list
+`sample_messages` keeps its purpose, its arguments and its selection of messages (except for the date rule below), and answers in the Tool envelope: a list
 of messages with their times and shortened text, `next_cursor`, and `preset_suggestions` as a field. `count` (default 20,
 at most 50) is the most messages of any answer. With `since` the messages come in pages that a cursor continues. A wrong
 argument is `invalid_argument`, a displaced LINE session `line_session_expired`, any other failed read `internal_error`
