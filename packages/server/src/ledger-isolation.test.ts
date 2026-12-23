@@ -181,6 +181,23 @@ describe('composed server — ledger owner isolation', () => {
     }
   });
 
+  it('lists only the caller\u2019s transactions and answers another owner\u2019s source or transaction with not_found', async () => {
+    interface ListBody { transactions: Array<{ id: string; source_id: string }>; error?: { code: string } }
+    const list = async (client: Client, args: Record<string, unknown>): Promise<ListBody> =>
+      (await client.callTool({ name: 'list_transactions', arguments: args })).structuredContent as unknown as ListBody;
+
+    const alice = (await list(aliceClient, {})).transactions.map(({ id }) => id);
+    const bob = (await list(bobClient, {})).transactions.map(({ id }) => id);
+    expect([alice.length, bob.length]).toEqual([2, 1]);
+    expect(alice).not.toContain(bob[0]);
+    // A chat both follow gives each owner only their own rows.
+    expect((await list(bobClient, { filter: { sources: [SHARED_CHAT] } })).transactions.map(({ id }) => id)).toEqual(bob);
+
+    expect((await list(bobClient, { filter: { sources: [ALICE_CHAT] } })).error?.code).toBe('not_found');
+    expect((await list(bobClient, { filter: { sources: [SHARED_CHAT, ALICE_CHAT] } })).error?.code).toBe('not_found');
+    expect((await list(bobClient, { transaction_ids: [alice[0]] })).error?.code).toBe('not_found');
+  });
+
   it('treats the same idempotency key as a new write for the other owner', async () => {
     const aliceUpdate = await callManage(aliceClient, {
       action: 'update_source', provider: 'line', source_id: ALICE_CHAT, label: 'alice-renamed', idempotency_key: 'same-key',

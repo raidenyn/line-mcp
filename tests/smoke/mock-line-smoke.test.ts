@@ -56,7 +56,8 @@ const epochSeconds = Math.floor(Date.now() / 1000);
 //                      bank sample_messages (1) + get_transactions x2 (2) +
 //                      get_transactions with `since` (1) +
 //                      summarize_transactions x2 (2) + the third cache-backed
-//                      get_messages repeat (1) + ledger_status (1).
+//                      get_messages repeat (1) + ledger_status (1) +
+//                      list_transactions (1).
 //                      (get_messages warms the cache
 //                      for MOCK_GROUP_MID, so bank reads and the repeat hit
 //                      the getRecentMessagesV2 first page only.)
@@ -73,7 +74,7 @@ const SEEDED_COMPOSED_ROUTE_COUNTS = {
   allContactIds: 2,
   chats: 2,
   contacts: 5,
-  recent: 10,
+  recent: 11,
   previous: 2,
 } as const;
 
@@ -88,12 +89,12 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
 } as const;
 
 // The ledger scenario: one token refresh, then one getRecentMessagesV2 page per
-// ledger_status call. Only the first call finds messages, so only it resolves
+// ledger_status or list_transactions call. Only the first call finds messages, so only it resolves
 // a sender name.
 const LEDGER_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 2,
+  recent: 4,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -233,7 +234,6 @@ describe.sequential('mock-backed LINE smoke', () => {
         },
       });
 
-      // No tool lists transactions yet, so the ids are read from the database.
       const [generation] = fs.readdirSync(path.join(dataRoot, 'persistence-generations'));
       const bankDb = path.join(dataRoot, 'persistence-generations', generation, 'bank', 'bank.db');
       const readLedger = (): { transactions: unknown[]; messages: unknown[] } => {
@@ -264,6 +264,15 @@ describe.sequential('mock-backed LINE smoke', () => {
 
       expect(await counts()).toEqual({ open: 3, needs_review: 3 });
       expect(readLedger()).toEqual(first);
+
+      const list = async (args: Record<string, unknown>): Promise<{ transactions: Array<{ id: string }>; next_cursor: string | null }> =>
+        (await client.callTool({ name: 'list_transactions', arguments: args })).structuredContent as Awaited<ReturnType<typeof list>>;
+      const firstPage = await list({ limit: 2 });
+      const secondPage = await list({ limit: 2, cursor: firstPage.next_cursor });
+      const stored = first.transactions as Array<{ id: string }>;
+      expect([...firstPage.transactions, ...secondPage.transactions].map(({ id }) => id)).toEqual(stored.map(({ id }) => id));
+      expect(firstPage.transactions).toMatchObject([{ amount: '100.00', direction: 'out' }, { amount: '1234.50' }]);
+      expect(secondPage).toMatchObject({ transactions: [{ amount: '7', currency: 'JPY' }], next_cursor: null });
 
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);

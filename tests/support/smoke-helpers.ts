@@ -152,6 +152,10 @@ export async function runComposedBankAssertions(client: Client, fixtures: MockFi
   expect(configuredStatus.isError).toBeFalsy();
   const ledger = configuredStatus.structuredContent as { sources?: Array<{ source_id?: string }> };
   expect(ledger.sources?.[0]?.source_id).toBe(MOCK_GROUP_MID);
+  // The chat has no template yet, so nothing became a transaction.
+  const transactions = await client.callTool({ name: 'list_transactions', arguments: { filter: { state: 'open' } } });
+  expect(transactions.structuredContent).toMatchObject({ transactions: [], next_cursor: null });
+
   const template = {
     name: 'mock-signed-transaction',
     pattern: 'MOCK TX (?<original_amount>[+-][\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>[^|]+) \\| (?<date>\\S+) \\| acct (?<account>\\S+) \\| bal (?<balance>[\\d,.]+)',
