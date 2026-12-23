@@ -161,7 +161,8 @@ export function optionalTexts(
   return [...new Set(value.map((entry) => parse(entry, field)))].sort();
 }
 
-function parseText(value: unknown, field: string): string {
+/** A text of 1 to 200 characters without outer white space. */
+export function parseText(value: unknown, field: string): string {
   const text = requireString(value, field).trim();
   if (text === '' || text.length > LABEL_MAX) {
     throw invalidArgument(field, `${field} must hold texts of 1 to ${LABEL_MAX} characters`);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { decodeCursor, encodeCursor, isPosition } from '../ledger/cursor';
+import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import type { LedgerSettings, LedgerSource, LedgerStore } from '../ledger/ledger-store';
 import { PAGE_DEFAULT, PAGE_MAX, parseLimit } from '../ledger/validation';
 
@@ -26,5 +26,24 @@ export function planSourcePage(input: Record<string, unknown>): (store: LedgerSt
   return (store, owner) => {
     const { settings, sources, last } = store.sourcePage(owner, limit, after?.[0]);
     return { settings, sources, next_cursor: last === null ? null : encodeCursor('sources', '', [last]) };
+  };
+}
+
+/**
+ * Checks the paging arguments of the list `list`, narrowed to `within`, then
+ * returns the read of one page of it.
+ */
+export function planAccountPage<T extends object>(
+  input: Record<string, unknown>,
+  list: 'accounts' | 'cards',
+  within: string | undefined,
+  read: (limit: number, after: number | undefined) => T & { last: number | null },
+): () => Record<string, unknown> {
+  const limit = parseLimit(input.limit);
+  const query = queryHash({ within });
+  const after = decodeCursor<[number]>(input.cursor, list, query, [isPosition]);
+  return () => {
+    const { last, ...page } = read(limit, after?.[0]);
+    return { ...page, next_cursor: last === null ? null : encodeCursor(list, query, [last]) };
   };
 }
