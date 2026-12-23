@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `chore/migrate-superspec-v6`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/174`
+- **Archive**: `openspec/changes/archive/2026-12-23-add-superspec-and-conductor-guards/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: the session checkout
