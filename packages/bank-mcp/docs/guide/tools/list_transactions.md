@@ -72,6 +72,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "merchant": "7-Eleven",
       "category": null,
       "suggested_categories": ["Groceries", "Snacks"],
+      "reversal": false,
       "refunded": false,
       "needs_review": true,
       "counts_in_totals": true,
@@ -98,7 +99,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `merchant` is the name of the merchant that matches, `null` without one. A checked transaction keeps the merchant it had.
 - `suggested_categories` lists the categories to choose from, in the owner's order. It is empty unless the state is `suggested`.
 - `category` is the name of the transaction's category, `null` without one. A category or merchant that was renamed shows its new name on every row.
-- `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row and one in `internal transfer` have `counts_in_totals: false`.
+- `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
+- `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal and one in `internal transfer` have `counts_in_totals: false`.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
 ## When LINE cannot be read
@@ -125,12 +127,12 @@ With `include_changes`, each row has `changes`, oldest entry first:
 { "kind": "revised", "at": 1780729560000, "old_values": { "amount": "1234.50", "currency": "THB" }, "new_values": { "amount": "1243.50", "currency": "THB" } }
 ```
 
-The example is shortened: the values are `amount`, `currency`, `direction`, `date`, `occurred_at`, `account_identifier`, `merchant_code`, `state`, `base_amount` and `rate`. The last two are `null` when there is none, also in entries written before the ledger had base amounts.
+The example is shortened: the values are `amount`, `currency`, `direction`, `date`, `occurred_at`, `account_identifier`, `merchant_code`, `state`, `reversal`, `base_amount` and `rate`. The last two are `null` when there is none, also in entries written before the ledger had base amounts.
 
 | Kind | Meaning | Values |
 |---|---|---|
 | `new` | The transaction was stored. | new |
-| `revised` | The bank message or the chat's templates changed, and with it the facts or the base amount of the transaction. A change of `state` alone, by a merchant or an answer, is not logged. | old and new |
+| `revised` | The bank message or the chat's templates changed, and with it the facts, the reversal mark or the base amount of the transaction. A change of `state` alone, by a merchant or an answer, is not logged. | old and new |
 | `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
 | `unreadable` | The bank message or the chat's templates changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 

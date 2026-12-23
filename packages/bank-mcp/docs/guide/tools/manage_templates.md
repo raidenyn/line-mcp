@@ -14,6 +14,7 @@
 - `valid_from` / `valid_until`: ISO 8601 with timezone offset — use when a bank changes format so old messages use old templates and new messages use new ones
 - `name`: the template to act on (required for `deactivate`, `reactivate` and `delete`)
 - `timezone`: IANA name such as `Asia/Tokyo` for dates the message writes without an offset. Omit for the timezone of the source
+- `reversal`: `true` when the messages this template reads report a charge that the bank cancelled. See **Cancelled charges**
 - `alias`: the raw currency string captured by the regex (required for `upsert_alias` and `delete_alias`)
 - `canonical`: the normalised currency code to map to, e.g. `"THB"` (required for `upsert_alias`)
 - `preset_name`: name of a built-in preset (required for `apply_preset`); use `list_presets` first to see available names
@@ -58,7 +59,7 @@ The effect is worked out from every message your own expense ledger has recorded
 - `overlaps`: pairs of a written template and another active one that read the same message, with the number of messages and one example. Not given for alias writes.
 - `failing_templates`: names of templates that failed to run, at most 20.
 - `newly_read`: messages without a transaction that would get one, with up to three examples per template and 15 in all.
-- `changed_transactions`: open transactions whose facts, base amount or rate would change, with old and new values, in ingest order; `state` is the one the merchants give. Follow `next_cursor` by repeating the first call with `cursor`; those pages carry no token. `base_amount: null` can mean that the ledger has not fetched the rate yet. Checked transactions are not changed.
+- `changed_transactions`: open transactions whose facts, reversal mark, base amount or rate would change, with old and new values, in ingest order; `state` is the one the merchants give. Follow `next_cursor` by repeating the first call with `cursor`; those pages carry no token. `base_amount: null` can mean that the ledger has not fetched the rate yet. Checked transactions are not changed.
 - `no_longer_read`: transactions whose message no template would read any more. They keep their facts.
 - `blocked_by`: why confirming would be refused: `overlap` or `failing_template`.
 
@@ -88,6 +89,8 @@ A name, alias or preset that does not exist is `not_found`.
 **Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied when the ledger reads a message, so it stores the canonical code. Presets include aliases — `apply_preset` loads them automatically.
 
 **Amounts in the ledger:** The ledger keeps every transaction in its own currency and also gives it a base amount in the owner's base currency. `amount` together with `currency` is used as that base amount when `currency` is the base currency, so a bank's own conversion of a foreign purchase wins over an exchange rate; without both, or in another currency, the ledger converts at the published rate. `currency` alone names the account currency. `balance` and `account` serve only the cross-check that flags a converted amount which disagrees with the change of the balance.
+
+**Cancelled charges:** Some banks send a message when a charge is cancelled. Give it a template of its own with `"reversal": true`. The ledger marks the transactions it reads with `reversal: true` and leaves them out of the totals, whatever their merchant and category. Adding or removing the hint on a saved template changes the mark of the open transactions it reads; the effect lists them first. A checked transaction keeps its mark. The ledger does not look for the charge that was cancelled: that one is a transaction of its own and still counts, so the owner marks it with `refunded: true` in `classify_transactions`.
 
 **Dates in the ledger:** The expense ledger (`ledger_status` and `list_transactions`) reads a captured date strictly, in the template's `timezone` or else the source's (a captured offset wins). With one of the three `date_format` values the date is read by it, and a time after a full date may have seconds, `AM`/`PM` and an offset. Without one, the whole capture must have one of these forms:
 - day: `2026-05-31`, `2026/05/31`, `31 May [2026]`, `31-May-2026` or `May 31[, 2026]`, with a short or full English month name and an optional weekday in front; next to a month name the year may have two digits (`31 May 26`)

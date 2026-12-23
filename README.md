@@ -72,7 +72,7 @@ ledger feature:
    compared with the merchant code of each open and new transaction: a merchant with one category sets it (`auto`), one
    with several suggests them (`suggested`). A code that no merchant, or more than one, matches stays `unidentified`.
 9. `classify_transactions` — store the owner's answer for each transaction: a category, `refunded: true` or both. It is
-   then `checked` and off the review list, and no later message or template changes it. Internal transfers and refunded
+   then `checked` and off the review list, and no later message or template changes it. Internal transfers, reversals and refunded
    transactions are left out of income and spending (`counts_in_totals: false`).
 10. `manage_accounts` (`request_range`) — optional: fetch a range of days of a chat again, to close a gap in history.
     Transactions it adds need review whatever their date; stored ones keep their id. A long range answers `running`,
@@ -100,7 +100,7 @@ Some LINE channels (e.g. UOB Thai, CardX Thailand, SCB Connect) deliver bank not
 3. `manage_accounts` (`action: add_source`) — add the chat as a ledger source.
 4. `list_transactions` — the ledger fetches the chat and returns the stored transactions.
 
-Templates support `valid_from` / `valid_until` (ISO 8601 with timezone) so old messages use old templates and new ones use new templates when a bank changes format.
+Templates support `valid_from` / `valid_until` (ISO 8601 with timezone) so old messages use old templates and new ones use new templates when a bank changes format. A template with `reversal: true` reads the messages that report a cancelled charge: their transactions stay out of the totals, and the owner marks the cancelled charge itself as refunded.
 
 > **Tip:** Use `\s+` instead of literal spaces — LINE bank messages frequently contain non-breaking spaces (U+00A0) that break literal-space matches.
 > **Tip:** Pass `since` (e.g. `since: "2026-05-01"`) to `sample_messages` to look further back, and follow `next_cursor` for the rest; without it, it returns at most the latest 50 messages.
