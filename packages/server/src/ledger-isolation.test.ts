@@ -210,4 +210,37 @@ describe('composed server — ledger owner isolation', () => {
     expect(bobUpdate.isError).toBeFalsy();
     expect(body(bobUpdate).source?.label).toBe('bob-renamed');
   });
+
+  it('applies a template write of one owner to the transactions of both', async () => {
+    const chat = 'c-shared-templates';
+    for (const [client, mid] of [[aliceClient, 'u-alice'], [bobClient, 'u-bob']] as const) {
+      await callManage(client, { action: 'add_source', provider: 'line', source_id: chat });
+      fixture.cache.upsertMessages(mid, chat, [{
+        id: `m-${mid}`, from: 'bank', to: chat, toType: 2, createdTime: String(Date.parse('2026-06-01T03:00:00Z')),
+        contentType: 0, hasContent: false, text: mid === 'u-alice' ? 'PAY 1 of 10 THB' : 'PAY 2 of 20 THB',
+      }]);
+    }
+    const save = async (pattern: string): Promise<void> => {
+      const saved = await aliceClient.callTool({
+        name: 'manage_templates', arguments: { chatMid: chat, action: 'upsert', template: { name: 'pay', pattern } },
+      }) as CallToolResult;
+      expect(saved.isError).toBeFalsy();
+    };
+    const amounts = async (client: Client): Promise<Array<{ id: string; amount: string }>> => {
+      const listed = await client.callTool({
+        name: 'list_transactions', arguments: { filter: { sources: [chat] } },
+      }) as CallToolResult;
+      return (listed.structuredContent as { transactions: Array<{ id: string; amount: string }> }).transactions
+        .map(({ id, amount }) => ({ id, amount }));
+    };
+
+    await save('PAY (?<original_amount>\\S+) of \\S+ (?<original_currency>\\S+)');
+    const [alice] = await amounts(aliceClient);
+    const [bob] = await amounts(bobClient);
+    expect([alice.amount, bob.amount]).toEqual(['1.00', '2.00']);
+
+    await save('PAY \\S+ of (?<original_amount>\\S+) (?<original_currency>\\S+)');
+    expect(await amounts(bobClient)).toEqual([{ id: bob.id, amount: '20.00' }]);
+    expect(await amounts(aliceClient)).toEqual([{ id: alice.id, amount: '10.00' }]);
+  });
 });
