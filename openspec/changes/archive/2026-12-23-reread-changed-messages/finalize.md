@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/136-read-changed-messages-again-and-keep-ide`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/178`
+- **Archive**: `openspec/changes/archive/2026-12-23-reread-changed-messages/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-136-read-changed-m-1dbacb53872cec48`
