@@ -107,9 +107,10 @@ Catch-up review: 2 rounds, clean
 - An unknown argument, a day that does not exist and a date that is not ISO 8601 are refused; before, the first was dropped and the others were read by the runtime's rules.
 - `@raidenyn/line-client` exports three more names, and a missing LINE credential is a `LineNotAuthenticatedError` with the same text.
 - Two existing tests expected the answer of a failed preset check to be no JSON; they now check the typed error. The smoke test follows the cursor, so its pinned count of LINE reads grows from 9 to 13.
-- Apply review by claude-opus-5-6 at medium: round 1 had 0 critical, 0 high, 5 low, none deferred any more; round 2, after task 2.2, found all five addressed. It noted two points that stay: an `until` year or month before year 100 lands in the 1900s (no LINE message is that old), and fractional seconds of any length are accepted and cut to milliseconds.
+- Apply review by claude-opus-5-6 at medium: round 1 had 0 critical, 0 high, 5 low, none deferred any more; round 2, after task 2.2, found all five addressed. One point stays: fractional seconds of any length are accepted and cut to milliseconds.
 - Revision: design, specs after batched review (a date that is no ISO 8601 is accepted, and a time without offset depends on the server's zone), receipt iteration 1. Review mode is now `per-artifact`.
 - Catch-up review: 2 rounds, clean
+- Head review by claude-opus-5-6 at medium: round 1, 0 critical, 0 high, 2 low, both fixed (an `until` year before 100 now stays in its year; `handoff.md` names the archived folder).
 
 ## Open Questions
 

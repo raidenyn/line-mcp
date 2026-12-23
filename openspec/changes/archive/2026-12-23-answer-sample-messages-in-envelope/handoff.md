@@ -3,11 +3,11 @@
 ## Change
 
 - Change id: `answer-sample-messages-in-envelope`
-- Change folder: `openspec/changes/answer-sample-messages-in-envelope/`
+- Change folder: `openspec/changes/archive/2026-12-23-answer-sample-messages-in-envelope/`
 
 ## State
 
-- Current task: `none — change complete`; verify and finalize follow
+- Current task: `none — change complete and archived`
 - Head commit: `51917cb` on `feat/143-answer-sample-messages-in-the-tool-envel`
 - Tasks: 5 of 5 complete
 
@@ -19,7 +19,7 @@
 
 ## Remaining
 
-- Verify, archive, pull request, head review, merge
+- Head review, merge of pull request #186; verify and archive are done
 
 ## Risks
 

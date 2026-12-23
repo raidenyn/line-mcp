@@ -84,6 +84,11 @@ describe('sample dates and times', () => {
     expect(parseSampleDate('2026-05-01T07:00:00.500Z', 'since')).toBe(Date.UTC(2026, 4, 1, 7, 0, 0, 500));
   });
 
+  it('keeps a year before 100 in until', () => {
+    expect(new Date(parseSampleDate('0050', 'until')!).toISOString()).toBe('0050-12-31T23:59:59.999Z');
+    expect(new Date(parseSampleDate('0050-02', 'until')!).toISOString()).toBe('0050-02-28T23:59:59.999Z');
+  });
+
   it('ends a bare year of until with the year', () => {
     expect(parseSampleDate('2026', 'until')).toBe(Date.UTC(2026, 11, 31, 23, 59, 59, 999));
     expect(parseSampleDate('2026', 'since')).toBe(Date.UTC(2026, 0, 1));
