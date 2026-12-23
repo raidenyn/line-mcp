@@ -4,7 +4,7 @@
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
-**Next steps:** Follow `next_cursor` for more rows. Store what the owner says about a row with `classify_transactions`, and what holds for every transaction of a merchant with `manage_merchants`. When the answer has `incomplete`, tell the owner that the list may not be full.
+**Next steps:** Follow `next_cursor` for more rows. Store what the owner says about a row, and that they accept a page (`ack_token`), with `classify_transactions`, and what holds for every transaction of a merchant with `manage_merchants`. When the answer has `incomplete`, tell the owner that the list may not be full.
 
 ## Arguments
 
@@ -83,6 +83,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
   ],
   "classification_revision": 4,
   "next_cursor": null,
+  "ack_token": "W3sibmVlZHNfcmV2aWV3Ijp0cnVlfSxudWxs…",
   "sources": [{ "provider": "line", "source_id": "C0123456789abcdef", "last_caught_up_at": 1780643160000 }]
 }
 ```
@@ -104,6 +105,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal and one in `internal transfer` have `counts_in_totals: false`.
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
+- `ack_token` stands for this page as it was shown. It comes with every page that has rows of a list with `needs_review: true` or `state: "open"`, with any other filter fields, in `ingest` order; other lists, `date` order and `transaction_ids` give none. When the owner accepts the `auto` rows of the page, send it in `acknowledge` of `classify_transactions`, whose guide describes the daily report. Keep the token of each page; it is long and must stay unchanged.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
 ## Summary
