@@ -112,6 +112,7 @@ Catch-up review: 1 rounds, clean
 - A message that was stored without a transaction before counts as found when a re-request returns it. A transaction made from it later needs review.
 - Two limits are accepted: a refresh interval shorter than the walk of a long range keeps it from finishing, and a re-request can delay another chat's catch-up by five seconds.
 - If the server is killed, or the compare throws, between storing the fetched messages and publishing, a later refresh ingests them without the mark. A normal stop waits.
+- Unrelated failing check: `packages/bank-mcp/src/regex-executor.test.ts` failed once in a `./verify task-end` run during verify and passed on the rerun; this change does not touch it.
 
 ## Open Questions
 
