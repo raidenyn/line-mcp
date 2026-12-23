@@ -41,7 +41,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_categories` | CRUD for global spending categories (not scoped per chat) |
 | `get_transactions` | Parse bank notifications into structured transactions; paginates full history with `since`; auto-loads saved templates; filters by category, currency, merchant regex, amount range |
 | `summarize_transactions` | Aggregate transactions into totals grouped by month, merchant, or category |
-| `ledger_status` | Report the owner's ledger settings and sources; before setup it answers the structured error `setup_required` |
+| `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats); read and update the owner's base currency (set once) and timezone |
 
 ### Expense ledger
@@ -53,7 +53,10 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
 2. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
    IANA `owner_timezone`. The base currency is set once with the first source and can never change;
    the owner timezone changes only through `update_settings`.
-3. `ledger_status` — now lists the source with its effective timezone and `review_from` date.
+3. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
+   without a transaction and not read again.
+4. `ledger_status` — fetches the chat, stores one transaction per bank message, and lists the source with its effective
+   timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 
 A source without its own timezone follows the owner's, also after later changes. Writes accept an
 `idempotency_key` (retry-safe for 24 hours) and an `expected_revision` (optimistic concurrency).
