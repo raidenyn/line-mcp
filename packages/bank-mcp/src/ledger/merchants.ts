@@ -62,9 +62,12 @@ export interface Classification {
 
 const UNIDENTIFIED: Classification = { state: 'unidentified', merchant: null, category: null, suggested: [] };
 
-/** A pattern or merchant code as they are compared: like a name, and with one blank for each run of white space. */
+/**
+ * A pattern or merchant code as they are compared: like a name, and with one blank for each run of white space.
+ * The Greek sigma has one form here: its lower case depends on what follows, and a `*` hides that.
+ */
 export function codeKey(text: string): string {
-  return labelKey(text.replace(/\s+/g, ' '));
+  return labelKey(text.replace(/\s+/g, ' ')).replace(/ς/g, 'σ');
 }
 
 /** Whether the parts of a pattern, cut at each `*`, stand in the code in their order and from end to end. */

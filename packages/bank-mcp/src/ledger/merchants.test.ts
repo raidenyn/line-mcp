@@ -15,7 +15,7 @@ describe('MerchantRules', () => {
     new MerchantRules([{ id: 7, name: 'Shop', patterns: [pattern], categories: [FOOD] }]).classify(code).state === 'auto';
 
   it.each([
-    ['Grab', 'GRAB'], ['  7-11   bangkok ', '7-11 Bangkok'], ['ПРОДУКТЫ*', 'Продукты 24'], ['Cafe\u0301', 'CAF\u00c9'],
+    ['Grab', 'GRAB'], ['  7-11   bangkok ', '7-11 Bangkok'], ['ПРОДУКТЫ*', 'Продукты 24'], ['ΚΑΦΕΣ*', 'ΚΑΦΕΣΑ'], ['Cafe\u0301', 'CAF\u00c9'],
     ['grab*', 'Grab'], ['grab*', 'GRAB_1234'], ['*bangkok', '7-11 BANGKOK'], ['7*bang*', '7-11 BANGKOK'], ['a**b', 'ab'],
     ['*ab*ab*', 'xabab'], ['sq *coffee', 'SQ *COFFEE'], ['a.c', 'A.C'], ['50% [off]', '50% [OFF]'],
   ])('%j matches %j', (pattern, code) => {
