@@ -30,7 +30,7 @@ Planning: detailed
 
 ## Order and intermediate states
 
-1.1 → 1.2 → 2.1 → 3.1. 2.1 needs the exports of 1.1 and the functions of 1.2. After 1.1 and 1.2 the tool answers as before,
+1.1 → 1.2 → 2.1 → 3.1 → 2.2 (added after the apply review; `./verify task-end` runs again after it). 2.1 needs the exports of 1.1 and the functions of 1.2. After 1.1 and 1.2 the tool answers as before,
 except that equal times now have a fixed order. After 2.1 only README, the overview and ARCHITECTURE describe the old answer.
 Every task leaves the build, the lint and all suites passing.
 
@@ -121,13 +121,13 @@ export function parseLimit(value: unknown, field = 'limit', fallback = PAGE_DEFA
 
 **Interfaces:** `parseSampleDate` and `parseSampleUntilBound` keep their signatures. Grammar: `design.md` § Arguments (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, after a day `[T ]hh:mm[:ss[.fff]]` with optional `Z` or `±hh:mm`; hour 00-23, minute and second 00-59, offset at most `±23:59`).
 
-- [ ] **Step 1: Failing tests**, run with `TZ=Asia/Bangkok` so that the server's zone is not UTC:
+- [ ] **Step 1: Failing tests**, which set `process.env.TZ = 'Asia/Bangkok'` themselves and restore it, so the server's zone is not UTC:
   - `parseSampleDate('2026-05-01T07:00', 'since')` and `'2026-05-01 07:00'` give `Date.UTC(2026, 4, 1, 7)`; `'2026-05-01T07:00+07:00'` gives `Date.UTC(2026, 4, 1)`; `'2026-05-01T07:00:00.500Z'` is kept.
   - `parseSampleDate('2026', 'until')` is `Date.UTC(2026, 11, 31, 23, 59, 59, 999)`; `'2026'` as `since` is `Date.UTC(2026, 0, 1)`.
   - `invalid_argument` for `'2026-13'`, `'2026-05-01T25:00Z'`, `'2026-05-01T24:00'`, `'2026-05-01T07:00+99:99'`, `'2026-05-01Tfoo'`, `'2026-05-01 07:00 PM'`, `'2026-05-01 (x)'`.
   - Tool test: `createMessageReader` itself rejects with `LineNotAuthenticatedError`; the answer is `line_session_expired` without the account id.
 - [ ] **Step 2: Implement.** Append `Z` to a time without an offset before the runtime reads it; expand a bare year in `parseSampleUntilBound`; a date-only `since` and `until` keep their instants.
-- [ ] **Step 3: Guide.** A failing saved template is corrected or deleted, not deactivated, because every saved template is run.
+- [ ] **Step 3: Guide.** A failing saved template is corrected or deleted, not deactivated, because every saved template is run. Say that a time without an offset is UTC and that a bare year in `until` includes all of it.
 - [ ] **Step 4: Verify** with the command of task 2.2 — passes.
 - [ ] **Step 5: Commit** `fix(bank-mcp): accept only ISO 8601 dates in sample_messages`.
 
