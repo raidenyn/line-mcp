@@ -7,8 +7,8 @@
 
 ## State
 
-- Current task: `all tasks done; whole-branch review and finalize next`
-- Head commit: `95ec25a` (load proof at `01808a3`) or later on `fix/200-fix-the-tests-that-fail-on-a-busy-machin`
+- Current task: `none — change complete and archived; pull request #202 open`
+- Head commit: `a8be719` (merge of `main`) or later on `fix/200-fix-the-tests-that-fail-on-a-busy-machin` (first load proof at `01808a3`)
 - Tasks: `5` of `5` complete
 
 ## Verified
@@ -21,7 +21,7 @@
 
 ## Remaining
 
-- Whole-branch review, receipt, verify, finalize.
+- Mark pull request #202 ready after its head review, then merge.
 
 ## Risks
 

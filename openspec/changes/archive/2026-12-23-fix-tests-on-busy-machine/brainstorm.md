@@ -74,6 +74,7 @@ Re-check: holds (apply)
 - Retrospective skipped: a small bug fix.
 - Merged `main` (#201) into the branch: both sides' new requirements kept in `expense-ledger`; the one new expected-error call of #201 in `list-transactions.test.ts` now uses `refused`. Load proof repeated on the merged tree: 20 of 20.
 - The required `check` job failed once on `oauth-router.test.ts` ("automatically starts QR login with the only saved certificate"), which this change does not touch; it passed on one rerun.
+- Head review: clean in 1 round (0 critical, 0 high, 1 low). The low finding, a stale `handoff.md`, is fixed.
 
 ## Open Questions
 
