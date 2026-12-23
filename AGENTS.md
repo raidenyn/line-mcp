@@ -61,11 +61,7 @@ real LINE authorization headers, so only point it at a trusted endpoint.
 - Never commit directly to `main`.
 - Worktrees are created by the host: T3 Code can create one per thread, and
   `claude --worktree` starts Claude Code in one. Work in the checkout the
-  host gave you; do not create ad-hoc `git worktree` checkouts. This
-  includes OpenSpec apply: when it calls `superpowers:using-git-worktrees`
-  inside a host worktree, implement in place (no `.worktrees/<change>`); at
-  finalize skip only merge and cleanup, then commit `finalize.md` (Outcome
-  `pr-updated`, Cleanup `preserved (harness-owned)`), push, and post its PR comment.
+  host gave you; do not create ad-hoc `git worktree` checkouts.
 - If `origin/master` is requested but absent, use `origin/main`.
 
 **Change type → required process**
@@ -74,7 +70,7 @@ real LINE authorization headers, so only point it at a trusted endpoint.
 | --- | --- |
 | typo, docs, dependency bump | no spec |
 | bug fix | `openspec-propose` (quick path), or a regression test referenced in the PR |
-| feature, protocol or auth change | full OpenSpec flow: `openspec-new-change` → `openspec-continue-change` (through plan) → `openspec-apply-change` → `openspec-verify-change` → `openspec-continue-change` (finalize) → `openspec-archive-change` |
+| feature, protocol or auth change | full OpenSpec flow: `openspec-new-change` → `openspec-continue-change` (through plan) → `openspec-apply-change` → `openspec-verify-change` → `openspec-continue-change` (finalize: archives, then carries the PR to its merge) |
 
 Other types (refactor, test, ci, build, perf): match the risk row; release/publish changes count as features; unsure → heavier row.
 
@@ -120,11 +116,13 @@ Linux container with a warm `node_modules`. CI keeps the existing verbose jobs
 
 **Code review**
 
-- Independent review before human review for every feature, protocol or
-  auth change, and any other change over ~100 changed lines (lockfiles
-  excluded) or touching more than one package. The reviewer starts with
-  fresh context — a new session or a subagent — and gets only the spec
-  (issue or `openspec/changes/<name>/`) and `git diff origin/main...HEAD`,
+- A PR with an OpenSpec change is reviewed by the schema's own flow, which
+  records a `Head review:` line in the PR. The rest of this section is for
+  other PRs.
+- Independent review before human review for any change over ~100 changed lines
+  (lockfiles excluded) or touching more than one package. The reviewer starts
+  with fresh context — a new session or a subagent — and gets only the issue
+  and `git diff origin/main...HEAD`,
   never the implementer's narrative. Use whatever the host offers, e.g.
   Claude Code's `/code-review`, or `superpowers:requesting-code-review` where
   Superpowers is installed.
@@ -147,8 +145,7 @@ Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) they:
 - run the fast level after a ticked task in `openspec/changes/*/tasks.md` and at
   every turn end; a failing turn end blocks up to three times per failure, and an
   unchanged tree runs nothing. An edit alone starts no check;
-- deliver the rules below at the moments they name, and deny commands and edits
-  that a rule gates.
+- deliver the rules below at their moments, and deny what a rule gates.
 
 `.claude/hooks/session-context.mjs` adds up to 30 lines at session start
 (branch, status, diff vs `origin/main`, active OpenSpec changes, last CI run);
@@ -190,11 +187,14 @@ run on every tool call and turn end.
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
 - Conventional Commits for commits and PR titles — .agents/hooked-rules/commit-types.md
+- In a conductor run, hand off the phase before you stop; see task-run. — .agents/harness/conductor-guards/rules/conductor-run.md
 - Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
+- Ready and merge need a Head review line that covers the PR head — .agents/harness/conductor-guards/rules/head-review-ready.md
 - Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
 - A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
 - Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
 - Verify the committed head before creating a PR — .agents/hooked-rules/repo-pr-verified.md
 - Never edit LTSM assets, credentials, `.git/` or `data/` — .agents/hooked-rules/repo-protected-paths.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/harness/hooked-rules/rules/search-first.md
+- Superspec: before each step reread its instructions; decide by openspec/decision-policy.md — .agents/hooked-rules/superspec-reminder.md
 <!-- hooked-rules:end -->

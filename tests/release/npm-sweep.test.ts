@@ -22,6 +22,8 @@ const EXCLUDES = [
   ':!docs/superpowers/**',
   ':!specs/**',
   ':!packages/line-client/assets/**',
+  // Unchanged template of superspec-setup: its pattern must match legacy runs of the OpenSpec CLI too.
+  ':!.agents/hooked-rules/superspec-reminder.md',
 ];
 
 /** Intentional matches, as `file:text` (no line numbers). */

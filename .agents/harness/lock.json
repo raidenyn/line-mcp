@@ -25,6 +25,30 @@
         "tool.json": "cae374029168fccbe9119da06e788078027ae516a09b59ecb4cf5c9b6a537aa2"
       }
     },
+    "conductor-guards": {
+      "version": "0.1.0",
+      "files": {
+        "cli.mjs": "ff5f1b2dc9ad29bb72684e05aadbce1ca6ac4efcf7ee255b71662ed3881de25b",
+        "lib/child-tool.mjs": "4c02edac899c8f0c08b02f1207de825c0a76d4887d08a44917b261ac6a2920d4",
+        "lib/config.mjs": "a179042bd523f37c0f94ab89f5f62b68d34d20952767748e378f0a8a6c1b9e15",
+        "lib/exec-runner.mjs": "aeb49d2a18b87791427d070aee38660403e70c9b72e438b3ff491661fffb6d6b",
+        "lib/foreground.mjs": "4d527c31a6b3f257e6737406e5a1943ebbe74bf9fef79c113797e90188588356",
+        "lib/git-layout.mjs": "c817298f672282c8194f8e9a326cb5b4cb025f2b3806d571c72955127772ba3e",
+        "lib/head-review-proof.mjs": "33f4bf041fa8c2918e7a45e471c0c5da2268acf1c653bb65743770988d70aa73",
+        "lib/head-review.mjs": "ce35763e1b83e8c127c47de5a00f6cf9cfdfb13b2fb7b600439ff313ac44d8fe",
+        "lib/install.mjs": "fcfd643b8fdfcb35331d6356855783e2306d883a9a5ff03f68058e01c7da9cdb",
+        "lib/mask.mjs": "f3a21f542c83ac5beff11306a2d90dd927ca8b721b3e170885255cf42b2e359f",
+        "lib/plugin-cli.mjs": "a2e55b2b00846f4b612f7bf0bcda7c27db439f1c925c99cd1fa3eb41c3d75442",
+        "lib/run-mark.mjs": "c891613da381ca433031e93efb63ece05b0735dcb430afc0da87d1da39a0222d",
+        "lib/selector.mjs": "307aed7b6cdb437dc8c27213922986e05ab5747243f230d954352d2b1541b247",
+        "lib/state.mjs": "5ae7deee1b0d7b05ab21602ff0e4b4496911d5e0e3d9c50ea9a4208c0bddae2d",
+        "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
+        "plugin.mjs": "a39e42566697b29c7d82a4156982d81bd88d225f9aa898d50b0f0f9812f3f1a2",
+        "rules/conductor-run.md": "b568cee5a0b2ea9b1658f0d9377d767bf55bf31c1c7559780a64747a0dfc9403",
+        "rules/head-review-ready.md": "46176af28bb24eb43cad17e85559ddc80840eb0ea41bf1f3f695b76a5e013632",
+        "tool.json": "92719a4226be5d44c6a2b7ddd19ff42fa32a88cd50d9c62730dceebee2d29867"
+      }
+    },
     "hook-runtime": {
       "version": "0.11.0",
       "files": {
@@ -125,6 +149,29 @@
         "lib/stops-config.mjs": "8160da5b1778b4ec365de43013721ed5eaab545676c5796f2d56bce8ce072706",
         "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
         "tool.json": "2a9de2d736471e0a7c9f0037f280c67e2af2bf8631859e580c0e8bc340432189"
+      }
+    },
+    "superspec-guards": {
+      "version": "0.1.0",
+      "files": {
+        "cli.mjs": "4919e12a4291dc2e4d67556b9677a04ce36cb1446451aa1b4dbc0e31c4439e11",
+        "lib/child-tool.mjs": "4c02edac899c8f0c08b02f1207de825c0a76d4887d08a44917b261ac6a2920d4",
+        "lib/children-close.mjs": "c2114b016289a46c45f63fb4886b92c53f3c897cdbe144da51356b27f851dfec",
+        "lib/children-state.mjs": "13c3cdda36cc70cf48de1aee8ce02adb3e41f68342575bd8848b65acd8c92ecf",
+        "lib/children.mjs": "3674d8b3af60c09b6bd54dce0b6a351194a2e2a74a4d759d28bb11bb411f9dca",
+        "lib/config.mjs": "a179042bd523f37c0f94ab89f5f62b68d34d20952767748e378f0a8a6c1b9e15",
+        "lib/finalize.mjs": "b41c558fc5a573d8d5558da0f8613a5841ec28957fdc894c513b330dfce9c445",
+        "lib/git-layout.mjs": "c817298f672282c8194f8e9a326cb5b4cb025f2b3806d571c72955127772ba3e",
+        "lib/install.mjs": "fcfd643b8fdfcb35331d6356855783e2306d883a9a5ff03f68058e01c7da9cdb",
+        "lib/mask.mjs": "f3a21f542c83ac5beff11306a2d90dd927ca8b721b3e170885255cf42b2e359f",
+        "lib/plugin-cli.mjs": "a2e55b2b00846f4b612f7bf0bcda7c27db439f1c925c99cd1fa3eb41c3d75442",
+        "lib/prompt.mjs": "8bbee0217b02622c7553f62e41f0d210d685a3933cf33d16d4bb2d5968ade189",
+        "lib/session.mjs": "cdd2d64da2500c7c1bfc003378e1f5af701fbfae6fc4a78aa4cc8ae8b20f909f",
+        "lib/state.mjs": "5ae7deee1b0d7b05ab21602ff0e4b4496911d5e0e3d9c50ea9a4208c0bddae2d",
+        "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
+        "plugin.mjs": "4d2c511aa03601427621fbca7f1f3c1aec9761cd2901af792f6e569ffc79a041",
+        "rules/superspec-finalize.md": "3d501ef660d8d4df8f562b75589bf42417e63bc776822e5da53697e6cf3d6ef5",
+        "tool.json": "d42db288729ae81a42eacdd15aa1816c787f75b2215fb9554e148f6131c43474"
       }
     },
     "verify-gate": {

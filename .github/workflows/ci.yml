@@ -136,6 +136,8 @@ jobs:
           node .agents/harness/hooked-rules/cli.mjs check
           node .agents/harness/commits/cli.mjs check
           node .agents/harness/instruction-files/cli.mjs check
+          node .agents/harness/superspec-guards/cli.mjs check
+          node .agents/harness/conductor-guards/cli.mjs check
 
       - name: Check the instruction files and the rule pointers
         run: |

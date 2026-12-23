@@ -78,7 +78,13 @@
       "commit-types",
       "push-verified",
       "search-first",
-      "harness-read-only"
+      "harness-read-only",
+      "conductor-run",
+      "head-review-ready"
+    ],
+    "stops": [
+      "conductor-phase-open",
+      "superspec-finalize-pending"
     ]
   },
   "commits": {
