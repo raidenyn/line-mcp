@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildComposedFixture, mkdtemp, type ComposedFixture } from './test-support';
 import { buildRegistrations } from './registrations';
+import { confirmWrite } from '../../../tests/support/confirm-write';
 
 const AUTH_DATA_TEMPLATE = {
   accessToken: 'access', refreshToken: 'refresh', certificate: 'cert',
@@ -221,9 +222,10 @@ describe('composed server — ledger owner isolation', () => {
       }]);
     }
     const save = async (pattern: string): Promise<void> => {
-      const saved = await aliceClient.callTool({
-        name: 'manage_templates', arguments: { chatMid: chat, action: 'upsert', template: { name: 'pay', pattern } },
-      }) as CallToolResult;
+      const saved = await confirmWrite(
+        (args) => aliceClient.callTool({ name: 'manage_templates', arguments: args }) as Promise<CallToolResult>,
+        { chatMid: chat, action: 'upsert', template: { name: 'pay', pattern } },
+      );
       expect(saved.isError).toBeFalsy();
     };
     const amounts = async (client: Client): Promise<Array<{ id: string; amount: string }>> => {
@@ -242,5 +244,31 @@ describe('composed server — ledger owner isolation', () => {
     await save('PAY \\S+ of (?<original_amount>\\S+) (?<original_currency>\\S+)');
     expect(await amounts(bobClient)).toEqual([{ id: bob.id, amount: '20.00' }]);
     expect(await amounts(aliceClient)).toEqual([{ id: alice.id, amount: '10.00' }]);
+  });
+
+  it('shows each owner the effect on their own messages only', async () => {
+    const chat = 'c-effect';
+    for (const [client, mid, text] of [[aliceClient, 'u-alice', 'EFFECT 1 of 10 THB'], [bobClient, 'u-bob', 'EFFECT 2 of 20 THB']] as const) {
+      await callManage(client, { action: 'add_source', provider: 'line', source_id: chat });
+      fixture.cache.upsertMessages(mid, chat, [{
+        id: `e-${mid}`, from: 'bank', to: chat, toType: 2, createdTime: String(Date.parse('2026-06-01T03:00:00Z')),
+        contentType: 0, hasContent: false, text,
+      }]);
+    }
+    const args = {
+      chatMid: chat, action: 'upsert',
+      template: { name: 'effect', pattern: 'EFFECT (?<original_amount>\\S+) of \\S+ (?<original_currency>\\S+)' },
+    };
+    const effect = async (client: Client): Promise<string> => JSON.stringify(
+      (await client.callTool({ name: 'manage_templates', arguments: args })).structuredContent,
+    );
+    const alice = await effect(aliceClient);
+    const bob = await effect(bobClient);
+    for (const [mine, theirs] of [[alice, 'EFFECT 2 of 20 THB'], [bob, 'EFFECT 1 of 10 THB']]) {
+      expect((JSON.parse(mine) as { effect: { newly_read: { count: number } } }).effect.newly_read.count).toBe(1);
+      expect(mine).not.toContain(theirs);
+    }
+    expect(alice).toContain('EFFECT 1 of 10 THB');
+    expect(bob).toContain('EFFECT 2 of 20 THB');
   });
 });

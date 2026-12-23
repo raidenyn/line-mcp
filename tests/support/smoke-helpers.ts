@@ -5,6 +5,7 @@ import { expect } from 'vitest';
 import type { Client } from '@modelcontextprotocol/sdk/client';
 import { createTokenCodec } from '@raidenyn/mcp-runtime';
 import { persistAuthData } from '@raidenyn/line-mcp';
+import { confirmWrite } from './confirm-write';
 import {
   MOCK_ACCOUNT_MID,
   MOCK_GROUP_MID,
@@ -166,28 +167,29 @@ export async function runComposedBankAssertions(client: Client, fixtures: MockFi
   expect(sampleText).toContain('MOCK TX -125.50 THB at Mock Cafe');
   expect(sampleText).toContain('MOCK TX +500.00 THB at Mock Employer');
 
-  const upsert = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_GROUP_MID, action: 'upsert', template } });
-  expect(extractText(upsert)).toBe(`Template '${template.name}' saved for chat ${MOCK_GROUP_MID}.`);
+  const manage = (args: Record<string, unknown>) => client.callTool({ name: 'manage_templates', arguments: args });
+  const written = async (args: Record<string, unknown>): Promise<void> => {
+    expect((await confirmWrite(manage, args)).structuredContent).toMatchObject({ status: 'saved' });
+  };
+  await written({ chatMid: MOCK_GROUP_MID, action: 'upsert', template });
 
   const listTemplates = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_GROUP_MID, action: 'list' } });
-  const listed = extractJson<Array<{ name: string }>>(extractText(listTemplates));
+  const { templates: listed } = listTemplates.structuredContent as { templates: Array<{ name: string }> };
   expect(listed.some((t) => t.name === template.name)).toBe(true);
 
   const listPresets = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_DIRECT_MID, action: 'list_presets' } });
-  const presets = extractJson<Array<{ name: string }>>(extractText(listPresets));
+  const { presets } = listPresets.structuredContent as { presets: Array<{ name: string }> };
   const presetNames = presets.map((p) => p.name);
   expect(presetNames).toContain('cardx');
   expect(presetNames).toContain('scb');
 
-  const applyPreset = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_DIRECT_MID, action: 'apply_preset', preset_name: 'cardx' } });
-  expect(extractText(applyPreset)).toContain(`Applied preset 'cardx'`);
+  await written({ chatMid: MOCK_DIRECT_MID, action: 'apply_preset', preset_name: 'cardx' });
 
   const listDirect = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_DIRECT_MID, action: 'list' } });
-  const directTemplates = extractJson<Array<{ name: string }>>(extractText(listDirect));
+  const { templates: directTemplates } = listDirect.structuredContent as { templates: Array<{ name: string }> };
   expect(directTemplates.some((t) => t.name === 'cardx-debit')).toBe(true);
 
-  const deleteCardx = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_DIRECT_MID, action: 'delete', name: 'cardx-debit' } });
-  expect(extractText(deleteCardx)).toBe(`Template 'cardx-debit' deleted from chat ${MOCK_DIRECT_MID}.`);
+  await written({ chatMid: MOCK_DIRECT_MID, action: 'delete', name: 'cardx-debit' });
 
   const catUpsert = await client.callTool({
     name: 'manage_categories',
@@ -230,8 +232,7 @@ export async function runComposedBankAssertions(client: Client, fixtures: MockFi
   const catDelete = await client.callTool({ name: 'manage_categories', arguments: { action: 'delete', name: 'Smoke Banking' } });
   expect(extractText(catDelete)).toBe(`Category 'Smoke Banking' deleted.`);
 
-  const tmplDelete = await client.callTool({ name: 'manage_templates', arguments: { chatMid: MOCK_GROUP_MID, action: 'delete', name: template.name } });
-  expect(extractText(tmplDelete)).toBe(`Template '${template.name}' deleted from chat ${MOCK_GROUP_MID}.`);
+  await written({ chatMid: MOCK_GROUP_MID, action: 'delete', name: template.name });
 }
 
 export interface OAuthTokens {

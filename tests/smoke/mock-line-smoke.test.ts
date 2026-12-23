@@ -20,6 +20,7 @@ import {
   MOCK_LEDGER_MID,
 } from '../support/mock-line-server/fixtures';
 import { loadStoredAuthRecord } from '@raidenyn/line-mcp';
+import { confirmWrite } from '../support/confirm-write';
 import {
   prepareSeededDataRoot,
   assertTargetSurface,
@@ -53,12 +54,14 @@ const epochSeconds = Math.floor(Date.now() / 1000);
 //                      get_messages #1 contact-name resolution (1) +
 //                      get_messages #2 contact-name resolution (1) +
 //                      ledger_status catch-up name resolution (1).
-//   recent:10        — get_messages #1 (1) + get_messages #2 (1) +
+//   recent:13        — get_messages #1 (1) + get_messages #2 (1) +
 //                      bank sample_messages (1) + get_transactions x2 (2) +
 //                      get_transactions with `since` (1) +
 //                      summarize_transactions x2 (2) + the third cache-backed
 //                      get_messages repeat (1) + ledger_status (1) +
-//                      list_transactions (1).
+//                      list_transactions (1) + the first call of the
+//                      manage_templates upsert and delete on the group,
+//                      which refreshes its ledger source (2).
 //                      (get_messages warms the cache
 //                      for MOCK_GROUP_MID, so bank reads and the repeat hit
 //                      the getRecentMessagesV2 first page only.)
@@ -75,7 +78,7 @@ const SEEDED_COMPOSED_ROUTE_COUNTS = {
   allContactIds: 2,
   chats: 2,
   contacts: 5,
-  recent: 11,
+  recent: 13,
   previous: 2,
 } as const;
 
@@ -90,12 +93,12 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
 } as const;
 
 // The ledger scenario: one token refresh, then one getRecentMessagesV2 page per
-// ledger_status or list_transactions call. Only the first call finds messages, so only it resolves
-// a sender name.
+// ledger_status or list_transactions call and one for the first call of the manage_templates
+// upsert on the registered chat. Only the first call finds messages, so only it resolves a sender name.
 const LEDGER_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 4,
+  recent: 5,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -120,12 +123,12 @@ const OAUTH_ROUTE_COUNTS = {
   contacts: 1,
 } as const;
 
-// The outage scenario: one catch-up before the outage and one after it. The
-// calls during the outage never reach the mock.
+// The outage scenario: a catch-up before the outage, the first call of the template
+// upsert, and a catch-up after it. The calls during the outage never reach the mock.
 const OUTAGE_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 2,
+  recent: 3,
 } as const;
 
 /** Forwards to the mock until `down()`, then resets every connection until `up()`. */
@@ -266,15 +269,12 @@ describe.sequential('mock-backed LINE smoke', () => {
         },
       });
       expect(setup.isError).toBeFalsy();
-      await client.callTool({
-        name: 'manage_templates',
-        arguments: {
-          chatMid: MOCK_LEDGER_MID, action: 'upsert',
-          template: {
-            name: 'ledger-tx',
-            pattern: 'LEDGER TX (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)',
-            amount_sign: 'debit',
-          },
+      await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), {
+        chatMid: MOCK_LEDGER_MID, action: 'upsert',
+        template: {
+          name: 'ledger-tx',
+          pattern: 'LEDGER TX (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)',
+          amount_sign: 'debit',
         },
       });
 
@@ -368,7 +368,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       await call('manage_accounts', {
         action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
       });
-      await call('manage_templates', {
+      await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), {
         chatMid: MOCK_LEDGER_MID, action: 'upsert',
         template: {
           name: 'ledger-tx',

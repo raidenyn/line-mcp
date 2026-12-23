@@ -4,9 +4,11 @@ import { createMcpHost } from '@raidenyn/mcp-runtime';
 import { LineAuthProvider, FileCredentialStore, publicEndpointConfig, type LinePrincipal } from '@raidenyn/line-mcp';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as fs from 'fs';
 import { buildComposedFixture, mkdtemp, type ComposedFixture } from './test-support';
 import { buildRegistrations } from './registrations';
+import { confirmWrite } from '../../../tests/support/confirm-write';
 
 const AUTH_DATA_TEMPLATE = {
   accessToken: 'access', refreshToken: 'refresh', certificate: 'cert',
@@ -132,25 +134,24 @@ describe('composed server — account isolation vs. trusted-tenant sharing', () 
   });
 
   it('shares per-chat templates across principals by design (trusted-tenant, not owner-scoped)', async () => {
-    const upsert = await aliceClient.callTool({
-      name: 'manage_templates',
-      arguments: {
-        chatMid: CHAT_MID,
-        action: 'upsert',
-        template: {
-          name: 'Trusted-Tenant-Template',
-          pattern: '(?<original_amount>\\d+) (?<original_currency>THB)',
-        },
+    const manage = (client: Client) => (args: Record<string, unknown>) =>
+      client.callTool({ name: 'manage_templates', arguments: args }) as Promise<CallToolResult>;
+    const upsert = await confirmWrite(manage(aliceClient), {
+      chatMid: CHAT_MID,
+      action: 'upsert',
+      template: {
+        name: 'Trusted-Tenant-Template',
+        pattern: '(?<original_amount>\\d+) (?<original_currency>THB)',
       },
     });
     expect(upsert.isError).toBeFalsy();
 
     // Bob — a DIFFERENT principal — sees the SAME chat's template Alice saved.
     const bobList = await bobClient.callTool({ name: 'manage_templates', arguments: { chatMid: CHAT_MID, action: 'list' } });
-    const templates = JSON.parse(extractText(bobList as never)) as Array<{ name: string }>;
+    const { templates } = bobList.structuredContent as { templates: Array<{ name: string }> };
     expect(templates.some((t) => t.name === 'Trusted-Tenant-Template')).toBe(true);
 
-    const del = await bobClient.callTool({ name: 'manage_templates', arguments: { chatMid: CHAT_MID, action: 'delete', name: 'Trusted-Tenant-Template' } });
+    const del = await confirmWrite(manage(bobClient), { chatMid: CHAT_MID, action: 'delete', name: 'Trusted-Tenant-Template' });
     expect(del.isError).toBeFalsy();
   });
 });
