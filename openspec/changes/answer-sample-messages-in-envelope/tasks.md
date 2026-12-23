@@ -12,7 +12,7 @@
 
 ## 3. Docs and gate
 
-- [ ] 3.1 Update `README.md`, the bank overview, the guide of `get_messages` and `docs/ARCHITECTURE.md`, and pass the full gate on the committed tree (acceptance criterion 4).
-  Verify: `grep -q 'line-read-failure' docs/ARCHITECTURE.md && ! grep -q 'still returns the full text' docs/ARCHITECTURE.md && ./verify task-end && pnpm exec vitest run tests/artifacts/line-client-pack.test.ts`
+- [x] 3.1 Update `README.md`, the bank overview, the guide of `get_messages` and `docs/ARCHITECTURE.md`, and pass the full gate on the committed tree (acceptance criterion 4).
+  Verify: `grep -q 'line-read-failure' docs/ARCHITECTURE.md && ! grep -q 'still returns the full text' docs/ARCHITECTURE.md && ./verify task-end && pnpm exec vitest run tests/artifacts/line-client-pack.test.ts` (evidence: ./verify task-end and pack test at 5029ab8)
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
