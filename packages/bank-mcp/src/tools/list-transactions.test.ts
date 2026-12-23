@@ -11,6 +11,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { registerBankTools } from './index';
 import { RAW_TEXT_MAX } from './raw-text';
 import { CategoryStore } from '../category-store';
+import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage } from '../ledger/source-port';
 import { PresetStore } from '../preset-store';
@@ -88,13 +89,18 @@ beforeEach(async () => {
   server = new McpServer({ name: 'test', version: '0.0.0' });
   registerBankTools(server, context, {
     createMessageReader: async () => ({ getMessages: async () => [], getMessagesInRange: async () => [] }),
-    createSourcePort: () => ({
+    refresher: new LedgerRefresher({
+      store,
+      openPort: () => ({
       catchUp: async () => {
         fetches += 1;
         if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
         return { ok: true, messages: [], caughtUpAt: now };
       },
       read: (source) => messages[source.source_id] ?? [],
+      }),
+      templates,
+      regex,
     }),
     templates,
     categories: new CategoryStore(':memory:'),

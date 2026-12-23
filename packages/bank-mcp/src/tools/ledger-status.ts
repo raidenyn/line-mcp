@@ -3,7 +3,6 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
 import { PAGING_FIELDS, planSourcePage } from './paging';
-import { refreshSources } from '../ledger/refresh';
 
 const DESCRIPTION =
   'Fetch new messages of every source (chat) from LINE into the expense ledger, then report its status for the signed-in owner: ' +
@@ -27,11 +26,7 @@ export function registerLedgerStatus<P extends Principal>(
       const readPage = planSourcePage(args);
       // Before setup this throws `setup_required`, so nothing is fetched.
       const registered = store.listSources(owner).sources;
-      await refreshSources(
-        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex },
-        owner,
-        registered,
-      );
+      await deps.refresher.refresh(owner, registered);
       const page = readPage(store, owner);
       return {
         ...page,

@@ -10,6 +10,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { LineReadResult, Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
+import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import { TemplateStore } from '../template-store';
 import { CategoryStore } from '../category-store';
@@ -113,8 +114,8 @@ beforeEach(async () => {
   const deps: BankToolDeps<Principal> = {
     createMessageReader: async () => emptyReader(),
     // The real LINE adapter over a fake client and an in-memory cache.
-    createSourcePort: (principal) => createLineSourcePort({
-      ownerMid: principal.subject,
+    refresher: new LedgerRefresher({ store, templates, regex, openPort: (owner) => createLineSourcePort({
+      ownerMid: owner,
       cache: {
         getMessages: () => cached,
         upsertMessages: (_owner, _chat, messages) => {
@@ -128,7 +129,7 @@ beforeEach(async () => {
         },
       }),
       now: () => currentNow,
-    }),
+    }) }),
     templates,
     categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir),

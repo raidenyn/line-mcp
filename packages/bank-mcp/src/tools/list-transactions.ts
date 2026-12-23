@@ -6,7 +6,6 @@ import { invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits } from '../ledger/money';
-import { refreshSources } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
@@ -102,11 +101,7 @@ export function registerListTransactions<P extends Principal>(
 
       const resolved = store.resolveFilter(owner, filter, cursor && { from: cursor.period[0], to: cursor.period[1] });
       if (ids) store.requireTransactions(owner, ids);
-      const refreshed = await refreshSources(
-        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex },
-        owner,
-        resolved.sources,
-      );
+      const refreshed = await deps.refresher.refresh(owner, resolved.sources);
 
       const { rows, last } = store.listTransactions(owner, { resolved, ids, order, limit, after: cursor?.after, text: withText });
       const { from, to } = resolved.period;

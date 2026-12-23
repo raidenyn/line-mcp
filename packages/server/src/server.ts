@@ -21,6 +21,7 @@ import {
   PresetStore,
   RegexExecutor,
   LedgerStore,
+  LedgerRefresher,
   createLineSourcePort,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
@@ -102,6 +103,7 @@ export function createServer(options: ServerOptions): ComposedServer {
   // The owner-scoped ledger store: one connection on the same bank.db as the
   // category store, closed by stop() alongside it.
   let ledgerStore: LedgerStore | undefined;
+  let refresher: LedgerRefresher | undefined;
   // RegexExecutor owns a small worker pool; retained here so stop() can close
   // it before resolving, releasing the worker threads cleanly across repeated
   // start/stop cycles (e.g. tests).
@@ -193,14 +195,24 @@ export function createServer(options: ServerOptions): ComposedServer {
       });
 
       const lineToolDeps: LineToolDeps = { createRequestClient, importService };
+      // One per server: it owns the running fetches, so tool calls share them.
+      refresher = new LedgerRefresher({
+        store: ledger,
+        openPort: (owner) => {
+          const principal: LinePrincipal = { provider: 'line', subject: owner, mid: owner, scopes: [] };
+          return createLineSourcePort({
+            ownerMid: owner,
+            cache: messageCache,
+            openClient: async () =>
+              (await authProvider.resolveCredentials(principal)) ? (await createRequestClient(principal)).api : null,
+          });
+        },
+        templates,
+        regex: regexExecutor,
+      });
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
-        createSourcePort: (principal) => createLineSourcePort({
-          ownerMid: principal.mid,
-          cache: messageCache,
-          openClient: async () =>
-            (await authProvider.resolveCredentials(principal)) ? (await createRequestClient(principal)).api : null,
-        }),
+        refresher,
         templates,
         categories,
         presets,
@@ -256,6 +268,8 @@ export function createServer(options: ServerOptions): ComposedServer {
     },
 
     async stop(): Promise<void> {
+      // Running fetches end first, so nothing writes to the stores later.
+      await refresher?.close();
       // Stop the sync loop FIRST and await its in-flight run, so the cache
       // and category store are never closed while a sync is still using them.
       await syncHandle?.stop();

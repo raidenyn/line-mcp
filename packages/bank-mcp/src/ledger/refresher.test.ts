@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RegexExecutorPort } from '../regex-executor';
+import { LedgerStore, type LedgerSource } from './ledger-store';
+import { FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type SourceRefresh } from './refresh';
+import type { CatchUpResult, SourceMessage } from './source-port';
+
+const START = Date.parse('2026-06-01T03:00:00Z');
+const OWNER = 'u-owner';
+
+interface Call { source: string; signal?: AbortSignal; end(result?: CatchUpResult): void; fail(error: Error): void }
+
+let store: LedgerStore;
+let refresher: LedgerRefresher;
+let calls: Call[];
+let stored: SourceMessage[];
+let logged: string[];
+const exec = vi.fn<RegexExecutorPort['exec']>();
+
+/** Each fetch runs until the test ends it, or the refresher aborts it. */
+function openPort() {
+  return {
+    catchUp: (source: { source_id: string }, _deadlineMs: number | null, signal?: AbortSignal) =>
+      new Promise<CatchUpResult>((resolve, reject) => {
+        const startedAt = Date.now();
+        signal?.addEventListener('abort', () => resolve({ ok: false, error: { code: 'unavailable', message: 'aborted' } }));
+        calls.push({
+          source: source.source_id,
+          signal,
+          end: (result = { ok: true, messages: [], caughtUpAt: startedAt }) => resolve(result),
+          fail: reject,
+        });
+      }),
+    read: () => stored,
+  };
+}
+
+function addSource(sourceId: string, owner = OWNER): void {
+  store.addSource(owner, { provider: 'line', source_id: sourceId, base_currency: 'THB', owner_timezone: 'UTC' }, {});
+}
+const sources = (owner = OWNER): LedgerSource[] => store.listSources(owner).sources;
+const refresh = (waitMs?: number | null): Promise<SourceRefresh[]> => refresher.refresh(OWNER, sources(), waitMs);
+const tick = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+const recorded = (): number => store.recordedMessageIds(OWNER, sources()[0]).size;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: START });
+  store = new LedgerStore(':memory:');
+  calls = [];
+  logged = [];
+  exec.mockReset().mockResolvedValue(null);
+  stored = [{ id: 'm1', createdAtMs: START - 1000, text: 'hello', imported: false }];
+  refresher = new LedgerRefresher({
+    store,
+    openPort,
+    templates: { load: () => ({ templates: [{ name: 'pay', pattern: 'PAY' }], currency_aliases: {} }) },
+    regex: { exec, test: () => Promise.resolve(false), validate: () => Promise.resolve() },
+    log: (line) => logged.push(line),
+  });
+  addSource('c-1');
+});
+
+afterEach(async () => {
+  await refresher.close();
+  store.close();
+  vi.useRealTimers();
+});
+
+describe('refresh: last error', () => {
+  it('keeps a failure with its time until the next successful fetch', async () => {
+    const [before] = sources();
+    const failing = refresh();
+    await tick(100);
+    calls[0].end({ ok: false, error: { code: 'session_expired', message: 'sign in' } });
+    await failing;
+    expect(sources()[0]).toEqual({ ...before, last_error: { code: 'line_session_expired', message: 'sign in', at: START + 100 } });
+
+    const working = refresh();
+    await tick(100);
+    calls[1].end();
+    await working;
+    expect(sources()[0]).toEqual({ ...before, last_caught_up_at: START + 100, last_error: null });
+  });
+
+  it('lets no older failure replace newer news', async () => {
+    stored = [];
+    const early = refresh();
+    // The source holds a message whose template is still running at the deadline.
+    stored = [{ id: 'm1', createdAtMs: START, text: 'slow', imported: false }];
+    let finish!: () => void;
+    exec.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(null); }));
+    await tick(FETCH_WAIT_MS);
+    calls[0].end();
+    await tick();
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: null });
+
+    finish();
+    expect((await early)[0].error).toMatchObject({ code: 'unavailable' });
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: null });
+  });
+});
+
+describe('refresh: late success', () => {
+  it('keeps the time of a success that is stored after newer news of the source', async () => {
+    addSource('c-2');
+    const patient = refresh(null);
+    await tick();
+    calls[0].end();
+    await tick();
+    // c-1 is wanted again; its next fetch waits behind c-2 and passes the deadline of this call.
+    const hurried = refresher.refresh(OWNER, [sources()[0]]);
+    await tick(FETCH_WAIT_MS);
+    await hurried;
+    calls[1].end();
+    await patient;
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: { code: 'unavailable' } });
+  });
+});
+
+describe('refresh: deadline', () => {
+  it('answers at the deadline, shares the running fetch, and stores its late result', async () => {
+    let first: SourceRefresh[] | undefined;
+    void refresh().then((result) => { first = result; });
+    await tick(FETCH_WAIT_MS - 1);
+    expect(first).toBeUndefined();
+    await tick(1);
+    expect(first).toMatchObject([{ last_caught_up_at: null, error: { code: 'unavailable' } }]);
+    expect(recorded()).toBe(1);
+    expect(sources()[0].last_error).toMatchObject({ code: 'unavailable', at: START + FETCH_WAIT_MS });
+
+    const second = refresh();
+    await tick(FETCH_WAIT_MS);
+    expect((await second)[0].error).not.toBeNull();
+    expect(calls).toHaveLength(1);
+
+    stored = [...stored, { id: 'm2', createdAtMs: START, text: 'late', imported: false }];
+    calls[0].end();
+    await tick();
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: START, last_error: null });
+    expect(recorded()).toBe(2);
+
+    void refresh();
+    await tick();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('holds one deadline over all sources, which are fetched one after another', async () => {
+    addSource('c-2');
+    const result = refresh();
+    await tick(FETCH_WAIT_MS - 1000);
+    expect(calls.map((call) => call.source)).toEqual(['c-1']);
+    calls[0].end();
+    await tick(1000);
+    expect((await result).map((entry) => entry.error?.code ?? null)).toEqual([null, 'unavailable']);
+    calls[1].end();
+    await tick();
+    expect(sources().map((source) => source.last_error)).toEqual([null, null]);
+  });
+
+  it('logs and stores a fetch that throws after every caller has left', async () => {
+    void refresh();
+    await tick(FETCH_WAIT_MS);
+    calls[0].fail(new TypeError('private text'));
+    await tick();
+    expect(logged).toContain('ledger refresh in the background failed (TypeError)');
+    expect(logged.join()).not.toContain('private');
+    expect(sources()[0].last_error).toMatchObject({ code: 'unavailable', message: expect.stringContaining('could not be stored') as string });
+  });
+
+  it('rejects when the port throws, and goes on with the next fetch', async () => {
+    const broken = refresh().catch((error: Error) => error.message);
+    await tick();
+    calls[0].fail(new Error('disk'));
+    expect(await broken).toBe('disk');
+    void refresh();
+    await tick();
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('refresh: timer', () => {
+  it('refreshes every source of every owner after each interval, one run at a time', async () => {
+    addSource('c-9', 'u-other');
+    const runs = vi.spyOn(store, 'owners');
+    refresher.start(60_000);
+    await tick(59_999);
+    expect(calls).toEqual([]);
+    await tick(1);
+    expect(calls.map((call) => call.source).sort()).toEqual(['c-1', 'c-9']);
+    // Longer than a tool call would wait, and past the next interval.
+    await tick(60_000);
+    expect(runs).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
+    expect(sources()[0].last_error).toBeNull();
+    for (const call of calls) call.end();
+    await tick();
+    expect(sources()[0].last_caught_up_at).toBe(START + 60_000);
+    await tick(60_000);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('goes on for the other owners when one fails, and logs only the kind of the error', async () => {
+    addSource('c-9', 'u-other');
+    refresher.start(60_000);
+    await tick(60_000);
+    calls.find((call) => call.source === 'c-1')!.fail(new TypeError('private text'));
+    calls.find((call) => call.source === 'c-9')!.end();
+    await tick();
+    expect(logged).toEqual(['ledger refresh in the background failed (TypeError)']);
+    expect(sources('u-other')[0].last_caught_up_at).toBe(START + 60_000);
+  });
+
+  it.each([
+    [undefined, 3_600_000], [Number.NaN, 3_600_000], [0, 60_000], [120_000.9, 120_000], [1e12, 86_400_000],
+  ])('takes %s as %s ms', (value, expected) => {
+    expect(normalizeRefreshIntervalMs(value)).toBe(expected);
+  });
+});
+
+describe('refresh: close', () => {
+  it('ends the running fetch, waits for its refresh, and stores no error', async () => {
+    refresher.start(60_000);
+    await tick(60_000);
+    await refresher.close();
+    expect(calls[0].signal?.aborted).toBe(true);
+    expect(recorded()).toBe(1);
+    expect(sources()[0]).toMatchObject({ last_caught_up_at: null, last_error: null });
+    await tick(120_000);
+    expect((await refresh())[0].error).toMatchObject({ code: 'unavailable' });
+    expect(calls).toHaveLength(1);
+  });
+});
