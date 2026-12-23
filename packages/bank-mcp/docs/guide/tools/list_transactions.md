@@ -30,7 +30,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
 | `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
-| `needs_review` | `true`: open, dated on or after the source's `review_from`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
+| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `categories` | `["uncategorised"]`: transactions without a category. |
 | `currency` | The transaction's own currency, such as `THB`. |
