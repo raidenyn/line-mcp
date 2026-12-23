@@ -408,7 +408,7 @@ describe('classify_transactions tags', () => {
       VALUES (?, ?, ?, ?, 1, ?, ?, 'out', ?, 'unidentified', 100)`);
     const source = database().prepare('SELECT id FROM ledger_sources WHERE owner = ?').pluck();
     for (const subject of [ALICE, BOB]) {
-      for (let index = 0; index < 600; index += 1) {
+      for (let index = 0; index < 900; index += 1) {
         add.run(
           `${subject}-${index}`, subject, source.get(subject), 100 + index, index * 100, index % 2 ? 'THB' : 'JPY',
           index % 3 ? '2026-05-20' : '2026-04-20',
@@ -427,11 +427,11 @@ describe('classify_transactions tags', () => {
     };
     const filter = { period: 'previous_month', currency: 'JPY', amount_min: '50' };
     const expected = await listed(filter);
-    expect(expected.length).toBeGreaterThan(150);
+    expect(expected.length).toBeGreaterThan(200);
     fetches = 0;
     const entries = [{ add: ['trip'], filter }];
     expect(await tag(entries)).toEqual({
-      checked: 0, changed: 0, open: 604, tags: [{ matched: expected.length, changed: expected.length }], classification_revision: 2,
+      checked: 0, changed: 0, open: 904, tags: [{ matched: expected.length, changed: expected.length }], classification_revision: 2,
     });
     expect(fetches).toBe(0);
     expect(await listed({ tags: ['Trip'] })).toEqual(expected);
