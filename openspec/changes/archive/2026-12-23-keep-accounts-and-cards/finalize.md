@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/138-keep-accounts-and-their-cards`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/180`
+- **Archive**: `openspec/changes/archive/2026-12-23-keep-accounts-and-cards/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-138-keep-accounts--d37ca75123e551ba`
