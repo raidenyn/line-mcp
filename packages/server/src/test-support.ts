@@ -11,10 +11,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { withMessageCache, type LineApiClient, type MessageCache } from '@raidenyn/line-client';
+import { withMessageCache, type LineReadClient, type MessageCache } from '@raidenyn/line-client';
 import { SqliteMessageCache } from '@raidenyn/line-client-sqlite';
 import { ImportService, type LineToolDeps, type LinePrincipal } from '@raidenyn/line-mcp';
-import { CategoryStore, TemplateStore, PresetStore, RegexExecutor, LedgerStore, type BankToolDeps } from '@raidenyn/bank-mcp';
+import { CategoryStore, TemplateStore, PresetStore, RegexExecutor, LedgerStore, createLineSourcePort, type BankToolDeps } from '@raidenyn/bank-mcp';
 import type { RequestLineClient } from './request-client';
 import { buildRegistrations, type ComposedDeps } from './registrations';
 
@@ -22,11 +22,11 @@ export function mkdtemp(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-/** A LineApiClient stub that never touches the network — every LINE call site
+/** A LineReadClient stub that never touches the network — every LINE call site
  * used by the composed tools returns an empty/no-op result, so the ONLY data
  * a test observes comes from whatever was pre-seeded directly into the real
  * SqliteMessageCache. */
-export function fakeLineApi(): LineApiClient {
+export function fakeLineApi(): LineReadClient {
   return {
     isAuthenticated: () => true,
     getCompletedAuth: () => null,
@@ -37,6 +37,10 @@ export function fakeLineApi(): LineApiClient {
     listChats: () => Promise.resolve([]),
     getMessages: () => Promise.resolve([]),
     getMessagesInRange: () => Promise.resolve([]),
+    getMessagesBetween: () => Promise.resolve({
+      ok: true,
+      value: { messages: [], coverage: 'complete', oldestReachedMs: null },
+    }),
     getImageBuffer: () => Promise.reject(
       new Error('fakeLineApi: getImageBuffer is not exercised by this test fixture'),
     ),
@@ -89,6 +93,11 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
   const line: LineToolDeps = { createRequestClient, importService };
   const bank: BankToolDeps<LinePrincipal> = {
     createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
+    createSourcePort: (principal) => createLineSourcePort({
+      ownerMid: principal.mid,
+      cache: cacheInstance,
+      openClient: () => Promise.resolve(fakeLineApi()),
+    }),
     templates,
     categories,
     presets,

@@ -1,5 +1,6 @@
 import {
   createRequestClientFactory,
+  type LineReadRequestClient,
   type RequestLineClient,
   type LinePrincipal,
 } from '@raidenyn/line-mcp';
@@ -29,10 +30,10 @@ export interface ServerRequestClientOptions {
   lineApiBaseUrl?: string;
 }
 
-/** Builds the `(principal) => Promise<RequestLineClient>` factory the composed server wires everywhere. */
+/** Builds the `(principal) => Promise<LineReadRequestClient>` factory the composed server wires everywhere. */
 export function createServerRequestClientFactory(
   options: ServerRequestClientOptions,
-): (principal: LinePrincipal) => Promise<RequestLineClient> {
+): (principal: LinePrincipal) => Promise<LineReadRequestClient> {
   return createRequestClientFactory({
     cache: options.cache,
     resolveCredentials: options.resolveCredentials,

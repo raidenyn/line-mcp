@@ -3,6 +3,7 @@ import {
   withMessageCache,
   type AuthData,
   type LineApiClient,
+  type LineReadClient,
   type MessageCache,
   type MessageReader,
 } from '@raidenyn/line-client';
@@ -20,6 +21,11 @@ export interface RequestLineClient {
   messages: MessageReader;
 }
 
+/** What the factory builds: `api` also has the typed read of a time range. */
+export interface LineReadRequestClient extends RequestLineClient {
+  api: LineReadClient;
+}
+
 export interface RequestClientFactoryOptions {
   cache: MessageCache;
   /**
@@ -34,7 +40,7 @@ export interface RequestClientFactoryOptions {
 }
 
 /**
- * Builds a `(principal) => Promise<RequestLineClient>` factory — the single
+ * Builds a `(principal) => Promise<LineReadRequestClient>` factory — the single
  * seam both `registerLineTools` (via `LineToolDeps.createRequestClient`) and
  * the sync loop use to construct a LINE client for a given account. Kept as
  * one function so both call sites share identical credential-resolution and
@@ -42,8 +48,8 @@ export interface RequestClientFactoryOptions {
  */
 export function createRequestClientFactory(
   options: RequestClientFactoryOptions,
-): (principal: LinePrincipal) => Promise<RequestLineClient> {
-  return async (principal: LinePrincipal): Promise<RequestLineClient> => {
+): (principal: LinePrincipal) => Promise<LineReadRequestClient> {
+  return async (principal: LinePrincipal): Promise<LineReadRequestClient> => {
     const authData = await options.resolveCredentials(principal);
     if (!authData) {
       throw new Error(`No LINE credentials available for ${principal.mid}`);

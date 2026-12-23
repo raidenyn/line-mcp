@@ -11,7 +11,7 @@
 
 - [x] 2.1 Add `ledger/source-port.ts`, `ledger/facts.ts`, the ingest reads and the one publishing write of `LedgerStore`, and `ledger/refresh.ts`, with tests for a repeated refresh, order, two owners, an amount that cannot be read, a later timezone change, a failed fetch, the last catch-up time, a failure injected while writing, overlapping refreshes and retries, bounded retries, unloadable templates, a closed executor and the private log (design § Source port, Refresh; spec Refresh, Last catch-up time, Ingest record, Failed template reads, Bounded retries, Unloadable templates, Transactions, Direction and currency, Merchant code and account, Private failure log, Source attributes, and the scenarios "Not a number" and "Timezone changed later"; acceptance criterion 3). (evidence: the Verify command at c746751)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/ledger tests/architecture/import-boundaries.test.ts`
-- [ ] 2.2 Add the LINE adapter `line-source-port.ts` outside `ledger/`, export it, and test the fetched range, the overlap, a truncated walk, missing credentials, the deadline signal and `read` (design § LINE adapter; spec Source port, LINE catch-up range).
+- [x] 2.2 Add the LINE adapter `line-source-port.ts` outside `ledger/`, export it, and test the fetched range, the overlap, a truncated walk, missing credentials, the deadline signal and `read` (design § LINE adapter; spec Source port, LINE catch-up range). (evidence: the Verify command at cc35fc7)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/line-source-port.test.ts`
 
 ## 3. Wiring and `ledger_status`
