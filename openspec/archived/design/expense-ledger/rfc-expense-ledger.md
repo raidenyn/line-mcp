@@ -524,7 +524,11 @@ Accepted on 2026-11-24 by RaidenYN, without conditions. The open questions are a
 
 ## Amendments
 
-None.
+- **2026-12-23, clarification: the four assumptions M1 owns.** No decision and no contract changes. Task: [#144](https://github.com/raidenyn/line-mcp/issues/144).
+  - **Compare cost:** measured. A refresh of one chat with nothing new takes a median of 17 ms with 1,000 cached messages, 121 ms with 10,000 and 626 ms with 50,000 (half of them read by one template, Node 26.15.1, development container). It grows with the number of messages, and the server answers nothing else while it compares. The first read of the same chat, which runs the templates on every message, took 0.4 s, 4.0 s and 21.0 s; a changed template reads all recorded messages again. The RFC sets no target.
+  - **FX coverage:** checked. The provider has THB, USD, EUR, GBP, JPY, HUF, IDR, KRW and ISK. It does not have KWD, CLF, BHD and VND; a transaction in a currency it does not have is stored and listed as unvalued, unless the message states its amount in the base currency.
+  - **Session error:** not observed. The owner approved a deferral on 2026-12-23 ("Defer both checks"). Due before the M4 release. Until then a session displaced by another device may be reported as `unavailable` instead of `session_expired`, because only HTTP 401 and a missing local sign-in are known to mean the latter.
+  - **Hourly fetch:** not observed. Deferred with the same decision, and due before the M4 release.
 
 ## Appendix
 

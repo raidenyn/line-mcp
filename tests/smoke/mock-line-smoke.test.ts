@@ -130,6 +130,15 @@ const OUTAGE_ROUTE_COUNTS = {
   recent: 3,
 } as const;
 
+// The M1 flow: one page for each call that refreshes the source while LINE is up (the first
+// call of two template writes, five lists, ledger_status) and one for the re-request. The first
+// catch-up and the re-request return messages, so each resolves a sender name.
+const FLOW_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 2,
+  recent: 9,
+} as const;
+
 /** Forwards to the mock until `down()`, then resets every connection until `up()`. */
 async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
   const target = new URL(origin);
@@ -411,6 +420,137 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(after).not.toHaveProperty('incomplete');
       expect(after.transactions).toHaveLength(4);
       expect(after.sources[0].last_caught_up_at).toBeGreaterThan(caughtUpAt);
+
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+      await line.close();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('walks the whole M1 flow', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-flow-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    const line = await startLineGate(mock.origin);
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-flow', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: FLOW_ROUTE_COUNTS,
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      app = await startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: line.origin, extraEnv: OFFLINE_RATES,
+      });
+      connection = await connectMcp(app.mcpUrl, bearer);
+      const { client } = connection;
+      const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, extractText(result as Parameters<typeof extractText>[0])).toBeFalsy();
+        return result.structuredContent as Record<string, unknown>;
+      };
+      interface Listed {
+        transactions: Array<{ id: string; merchant_code: string; amount: string; base_amount: string; changes?: unknown[] }>;
+        incomplete?: unknown[];
+      }
+      const list = async (args: Record<string, unknown> = {}): Promise<Listed> =>
+        await call('list_transactions', args) as unknown as Listed;
+      const amounts = ({ transactions }: Listed): string[][] => transactions.map((row) => [row.merchant_code, row.amount]);
+
+      // Register the source, then import an export. LINE serves its second message too.
+      await call('manage_accounts', {
+        action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID,
+        base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-07-01',
+      });
+      const { upload_url: uploadUrl } = JSON.parse(extractText(
+        await client.callTool({ name: 'initiate_import', arguments: {} }),
+      )) as { upload_url: string };
+      const upload = await fetch(uploadUrl.replace(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+/, app.origin), {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: [
+          'Chat history with Ledger Bank', '',
+          'Mon, 6/15/2026', '09:00\tBank\tLEDGER TX 55.00 THB at Exported Shop', '',
+          'Fri, 7/17/2026', '12:00\tBank\tLEDGER TX 100.00 THB at Mock Shop A',
+        ].join('\n'),
+      });
+      const { file_ref_id: fileRef } = await upload.json() as { file_ref_id: string };
+      const imported = JSON.parse(extractText(await client.callTool({
+        name: 'complete_import', arguments: { file_ref_id: fileRef, timezone: 'Asia/Bangkok', chat_mid: MOCK_LEDGER_MID },
+      }))) as { imported: number };
+      expect(imported.imported).toBe(2);
+
+      // Catch up from LINE with a template whose amount stops at the first comma or point.
+      const template = {
+        name: 'ledger-tx',
+        pattern: 'LEDGER TX (?<original_amount>\\d+)[\\d,.]* (?<original_currency>[A-Z]+) at (?<merchant>.+)',
+        amount_sign: 'debit',
+      };
+      const write = (args: Record<string, unknown>): ReturnType<typeof client.callTool> =>
+        client.callTool({ name: 'manage_templates', arguments: args });
+      expect((await confirmWrite(write, { chatMid: MOCK_LEDGER_MID, action: 'upsert', template })).structuredContent)
+        .toMatchObject({ status: 'saved' });
+      const before = await list();
+      expect(before).not.toHaveProperty('incomplete');
+      expect(amounts(before)).toEqual([
+        ['Exported Shop', '55.00'], ['Mock Shop A', '100.00'], ['Mock Shop B', '1.00'], ['Mock Shop C', '7'],
+      ]);
+      expect((await list({ filter: { needs_review: true } })).transactions).toEqual(before.transactions.slice(1));
+
+      // Without LINE the stored list is answered and says that it may not be full.
+      line.down();
+      const during = await list();
+      expect(during.transactions).toEqual(before.transactions);
+      expect(during.incomplete).toMatchObject([{ source_id: MOCK_LEDGER_MID, error: { code: 'unavailable' } }]);
+      const range = {
+        action: 'request_range', provider: 'line', source_id: MOCK_LEDGER_MID, date_from: '2026-07-17', date_to: '2026-07-17',
+      };
+      expect(await call('manage_accounts', range)).toMatchObject({ range: { status: 'failed', error: { code: 'unavailable' } } });
+
+      // Once LINE is back, the same range is served and what is stored keeps its identity.
+      line.up();
+      expect(await call('manage_accounts', range)).toMatchObject({
+        range: { status: 'done', messages_found: 4, transactions_added: 0 },
+      });
+      const recovered = await list();
+      expect(recovered).not.toHaveProperty('incomplete');
+      expect(recovered.transactions).toEqual(before.transactions);
+
+      // Repair the template: the first call shows the effect and changes nothing, the second saves.
+      const repair = {
+        chatMid: MOCK_LEDGER_MID, action: 'upsert',
+        template: { ...template, pattern: template.pattern.replace('\\d+)[\\d,.]*', '[\\d,.]+)') },
+      };
+      const { id } = before.transactions[2];
+      const shown = (await write(repair)).structuredContent as {
+        status: string; confirm_token: string; effect: { changed_transactions: unknown };
+      };
+      expect(shown.status).toBe('not_saved');
+      expect(shown.effect.changed_transactions).toMatchObject({
+        count: 1, items: [{ id, old_values: { amount: '1.00' }, new_values: { amount: '1234.50' } }],
+      });
+      expect((await list()).transactions).toEqual(before.transactions);
+      await call('manage_templates', { ...repair, confirm_token: shown.confirm_token });
+
+      const after = await list({ include_changes: true });
+      expect(after.transactions.map((row) => row.id)).toEqual(before.transactions.map((row) => row.id));
+      expect(amounts(after).map(([, amount]) => amount)).toEqual(['55.00', '100.00', '1234.50', '7']);
+      expect(after.transactions[2]).toMatchObject({
+        base_amount: '1234.50',
+        changes: [{ kind: 'new' }, { kind: 'revised', old_values: { amount: '1.00' }, new_values: { amount: '1234.50' } }],
+      });
+      expect(after.transactions.map((row) => row.changes?.length)).toEqual([1, 1, 2, 1]);
+      expect(await call('ledger_status', {})).toMatchObject({
+        sources: [{ last_error: null, transactions: { open: 4, needs_review: 3 } }],
+      });
 
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);

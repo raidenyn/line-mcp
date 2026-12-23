@@ -1,0 +1,452 @@
+// The four contracts of the expense ledger RFC in their complete M1 shape
+// (openspec/archived/design/expense-ledger/rfc-expense-ledger.md, Contracts).
+// M2 to M4 build on them: a later milestone adds to these lists and changes or removes nothing.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import Database from 'better-sqlite3';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { LineNotAuthenticatedError, type LineReadResult, type Message } from '@raidenyn/line-client';
+import { confirmWrite } from '../../../tests/support/confirm-write';
+import { LedgerStore } from './ledger/ledger-store';
+import { LedgerRefresher } from './ledger/refresh';
+import type { SourcePort } from './ledger/source-port';
+import { createLineSourcePort } from './line-source-port';
+import { PresetStore } from './preset-store';
+import { RegexExecutor } from './regex-executor';
+import { TemplateStore } from './template-store';
+import { registerBankTools } from './tools';
+
+type Args = Record<string, unknown>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Body = Record<string, any>;
+
+// Friday 2026-06-05, 23:00 in Bangkok.
+const NOW = Date.parse('2026-06-05T16:00:00Z');
+/** Inside the ten minutes that a later catch-up reads again. */
+const SENT = NOW - 300_000;
+const OWNER = 'u-owner';
+const BANK = 'c-bank';
+const OTHER = 'c-other';
+const PAY = {
+  name: 'pay',
+  pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)(?: FROM (?<account>\\S+))?',
+};
+const BANK_REF = { provider: 'line', native_id: BANK, source_id: BANK } as const;
+
+let root: string;
+let store: LedgerStore;
+let regex: RegexExecutor;
+let templates: TemplateStore;
+let port: SourcePort;
+let server: McpServer;
+let client: Client;
+/** What LINE holds, what the cache holds, and the error LINE answers with instead. */
+let line: Message[];
+let cached: Message[];
+let failure: Extract<LineReadResult, { ok: false }>['error'] | null;
+
+const message = (id: string, chat: string, text: string, createdAtMs: number): Message => ({
+  id, from: 'bank', to: chat, toType: 2, createdTime: String(createdAtMs), contentType: 0, hasContent: false, text,
+});
+
+/** A bank message that LINE serves from now on. */
+function pay(chat: string, text: string): void {
+  line.push(message(`m${line.length}`, chat, `PAY ${text}`, SENT + line.length));
+}
+
+const call = (name: string, args: Args = {}): Promise<CallToolResult> =>
+  client.callTool({ name, arguments: args }) as Promise<CallToolResult>;
+
+async function ok(name: string, args: Args = {}): Promise<Body> {
+  const result = await call(name, args);
+  expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+  return result.structuredContent as Body;
+}
+
+const accounts = (args: Args): Promise<Body> => ok('manage_accounts', args);
+const saveTemplates = (args: Args): Promise<Body> =>
+  confirmWrite(async (input) => ({ structuredContent: await ok('manage_templates', input) }), args)
+    .then((result) => result.structuredContent);
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'bank-contracts-'));
+  line = [];
+  cached = [];
+  failure = null;
+  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW });
+  regex = new RegexExecutor();
+  templates = new TemplateStore(join(root, 'templates'));
+  const presets = join(root, 'presets');
+  mkdirSync(presets);
+  for (const name of ['first', 'second']) {
+    writeFileSync(join(presets, `${name}.json`), JSON.stringify({
+      description: name, templates: [{ ...PAY, name, pattern: `${name} ${PAY.pattern}` }], currency_aliases: {},
+    }));
+  }
+  port = createLineSourcePort({
+    ownerMid: OWNER,
+    cache: {
+      getMessages: (_owner, chat, sinceMs = 0, untilMs = Infinity) => cached.filter((held) =>
+        held.to === chat && Number(held.createdTime) >= sinceMs && Number(held.createdTime) <= untilMs),
+      upsertMessages: (_owner, _chat, fetched) => {
+        cached.push(...fetched.filter(({ id }) => !cached.some((held) => held.id === id)));
+      },
+    },
+    openClient: () => Promise.resolve({
+      getMessagesBetween: (chat, sinceMs, untilMs) => Promise.resolve(failure ? { ok: false, error: failure } : {
+        ok: true,
+        value: {
+          messages: line.filter((held) => held.to === chat && Number(held.createdTime) >= sinceMs && Number(held.createdTime) <= untilMs),
+          coverage: 'complete', oldestReachedMs: null,
+        },
+      }),
+    }),
+    now: () => NOW,
+  });
+  const readChat = (chat: string): Promise<Message[]> => failure
+    ? Promise.reject(new LineNotAuthenticatedError('no session'))
+    : Promise.resolve(line.filter((held) => held.to === chat));
+  server = new McpServer({ name: 'test', version: '0.0.0' });
+  const context = { principal: { subject: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<Principal>;
+  registerBankTools(server, context, {
+    createMessageReader: () => Promise.resolve({ getMessages: readChat, getMessagesInRange: readChat }),
+    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(2), openPort: () => port }),
+    templates,
+    presets: new PresetStore(presets),
+    regex,
+    ledger: store,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(clientSide);
+});
+
+afterEach(async () => {
+  await client.close();
+  await server.close();
+  store.close();
+  await regex.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** Two sources, their templates, and two transactions of the first one. */
+async function setUp(): Promise<void> {
+  for (const source of [BANK, OTHER]) {
+    await accounts({
+      action: 'add_source', provider: 'line', source_id: source, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+      review_from: '2026-05-01',
+    });
+    await saveTemplates({ chatMid: source, action: 'upsert', template: PAY });
+  }
+  pay(BANK, '-100.00 THB 2026-06-01 lunch FROM x1');
+  pay(BANK, '-20.50 USD 2026-06-02 book FROM x2');
+}
+
+describe('contract: Source port', () => {
+  const FETCHES = {
+    catchUp: () => port.catchUp({ ...BANK_REF, last_caught_up_at: null }, null),
+    fetchRange: () => port.fetchRange(BANK_REF, 0, NOW, null),
+  };
+
+  it('has the members catchUp, fetchRange and read', () => {
+    expect(Object.keys(port).sort()).toEqual(['catchUp', 'fetchRange', 'read']);
+  });
+
+  it('returns messages from both fetches, and what is stored from read', async () => {
+    pay(BANK, 'one');
+    cached.push(message('export-1', BANK, 'imported', 5));
+    const fetched = { id: 'm0', createdAtMs: SENT, text: 'PAY one', imported: false };
+    expect(await FETCHES.catchUp()).toEqual({ ok: true, messages: [fetched], caughtUpAt: NOW });
+    expect(await FETCHES.fetchRange()).toEqual({ ok: true, messages: [fetched], reachedStart: true });
+    expect(port.read(BANK_REF, {})).toEqual([{ id: 'export-1', createdAtMs: 5, text: 'imported', imported: true }, fetched]);
+  });
+
+  it('keeps each member to its range', async () => {
+    const hour = 3_600_000;
+    line.push(message('old', BANK, 'old', NOW - 3 * hour), message('new', BANK, 'new', NOW - hour));
+    const ids = (messages: Array<{ id: string }>): string[] => messages.map(({ id }) => id);
+    const range = await port.fetchRange(BANK_REF, NOW - 4 * hour, NOW - 2 * hour, null);
+    expect(range.ok && ids(range.messages)).toEqual(['old']);
+    const later = await port.catchUp({ ...BANK_REF, last_caught_up_at: NOW - 2 * hour }, null);
+    expect(later.ok && ids(later.messages)).toEqual(['new']);
+    expect(ids(port.read(BANK_REF, {}))).toEqual(['old', 'new']);
+    expect(ids(port.read(BANK_REF, { sinceMs: NOW - 2 * hour }))).toEqual(['new']);
+    expect(ids(port.read(BANK_REF, { untilMs: NOW - 2 * hour }))).toEqual(['old']);
+  });
+
+  it.each(['session_expired', 'unavailable'] as const)('answers %s as a typed error of both fetches', async (kind) => {
+    failure = { kind, message: 'no LINE' };
+    for (const fetch of Object.values(FETCHES)) {
+      expect(await fetch()).toEqual({ ok: false, error: { code: kind, message: 'no LINE' } });
+    }
+  });
+
+  it('names a source by its provider, native_id and source_id, which no write changes', async () => {
+    await setUp();
+    const { source } = await accounts({
+      action: 'update_source', provider: 'line', source_id: BANK, label: 'Bank', timezone: 'Asia/Tokyo', review_from: '2026-01-01',
+    });
+    expect(source).toMatchObject({ ...BANK_REF, label: 'Bank' });
+  });
+});
+
+describe('contract: Tool envelope', () => {
+  const TOOLS: Record<string, Args> = {
+    ledger_status: {},
+    list_transactions: {},
+    manage_accounts: { action: 'get_settings' },
+    manage_templates: { chatMid: BANK, action: 'list' },
+    sample_messages: { chatMid: BANK },
+  };
+
+  it('answers every bank tool with structured content, and an error with the typed form', async () => {
+    await setUp();
+    expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(TOOLS));
+    for (const [name, args] of Object.entries(TOOLS)) {
+      const good = await call(name, args);
+      expect(good.isError, name).toBeFalsy();
+      expect(good.content, name).toEqual([{ type: 'text', text: JSON.stringify(good.structuredContent) }]);
+      const bad = await call(name, { ...args, cursor: 5 });
+      expect(bad.isError, name).toBe(true);
+      expect(bad.content, name).toEqual([{ type: 'text', text: JSON.stringify(bad.structuredContent) }]);
+      expect(bad.structuredContent, name).toEqual({
+        error: { code: 'invalid_argument', message: expect.any(String) as string, details: { field: 'cursor' } },
+      });
+    }
+  });
+
+  it('uses each of the six codes', async () => {
+    const error = async (name: string, args: Args = {}): Promise<Body> => ((await call(name, args)).structuredContent as Body).error;
+    expect(await error('ledger_status')).toMatchObject({ code: 'setup_required', action: expect.stringContaining('add_source') as string });
+    await setUp();
+    const source = { provider: 'line', source_id: BANK };
+    expect(await error('manage_accounts', { action: 'nothing' })).toMatchObject({ code: 'invalid_argument' });
+    expect(await error('manage_accounts', { action: 'get_source', ...source, source_id: 'c-none' })).toMatchObject({ code: 'not_found' });
+    expect(await error('manage_accounts', { action: 'add_source', ...source })).toMatchObject({ code: 'conflict' });
+    failure = { kind: 'session_expired', message: 'no LINE' };
+    expect(await error('sample_messages', { chatMid: BANK })).toMatchObject({ code: 'line_session_expired' });
+    store.close();
+    expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
+  });
+
+  /** Every action of the two tools that have them, by what the contract asks of it. */
+  const ACTIONS = {
+    manage_accounts: {
+      reads: ['get_source', 'get_settings', 'request_range'],
+      lists: ['list_sources', 'list_accounts', 'list_cards'],
+      writes: ['add_source', 'update_source', 'update_settings', 'add_account', 'update_account', 'add_card', 'update_card'],
+    },
+    manage_templates: {
+      reads: [],
+      lists: ['list', 'list_aliases', 'list_presets'],
+      writes: ['upsert', 'deactivate', 'reactivate', 'delete', 'upsert_alias', 'delete_alias', 'apply_preset'],
+    },
+  };
+
+  it('sorts every action into reads, lists and writes', async () => {
+    const { tools } = await client.listTools();
+    for (const [name, { reads, lists, writes }] of Object.entries(ACTIONS)) {
+      const action = tools.find((tool) => tool.name === name)!.inputSchema.properties!.action as { description: string };
+      const named = /One of ([a-z_, ]+)\./.exec(action.description)![1].split(', ');
+      expect(named.sort(), name).toEqual([...reads, ...lists, ...writes].sort());
+    }
+  });
+
+  it('gives every list a cursor that continues after the last row', async () => {
+    await setUp();
+    for (const [name, identifier] of [['Savings', 'x1'], ['Daily', 'x3']]) {
+      const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name });
+      await accounts({ action: 'add_card', account_id: account.id, name: `${name} card`, identifier });
+    }
+    for (const alias of ['baht', 'dollar']) await saveTemplates({ chatMid: BANK, action: 'upsert_alias', alias, canonical: 'THB' });
+    await saveTemplates({ chatMid: BANK, action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } });
+    const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
+
+    const lists: Array<[string, Args, (body: Body) => Body, string]> = [
+      ['ledger_status', {}, (body) => body, 'sources'],
+      ['list_transactions', {}, (body) => body, 'transactions'],
+      ['list_transactions', { order: 'date' }, (body) => body, 'transactions'],
+      ['manage_accounts', { action: 'list_sources' }, (body) => body, 'sources'],
+      ['manage_accounts', { action: 'list_accounts' }, (body) => body, 'accounts'],
+      ['manage_accounts', { action: 'list_cards' }, (body) => body, 'cards'],
+      ['manage_templates', { action: 'list', chatMid: BANK }, (body) => body, 'templates'],
+      ['manage_templates', { action: 'list_aliases', chatMid: BANK }, (body) => body, 'aliases'],
+      ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
+      ['manage_templates', effect, (body) => body.effect.changed_transactions, 'items'],
+      ['sample_messages', { chatMid: BANK, since: '2026-01-01' }, (body) => body, 'messages'],
+    ];
+    expect(lists.filter(([name]) => name === 'manage_accounts').map(([, { action }]) => action)).toEqual(ACTIONS.manage_accounts.lists);
+    for (const [name, args, pick, rows] of lists) {
+      const label = `${name} ${JSON.stringify(args)}`;
+      const size = name === 'sample_messages' ? 'count' : 'limit';
+      const whole = pick(await ok(name, args));
+      expect(whole.next_cursor, label).toBeNull();
+      expect(whole[rows], label).toHaveLength(2);
+      const first = pick(await ok(name, { ...args, [size]: 1 }));
+      const second = pick(await ok(name, { ...args, [size]: 1, cursor: first.next_cursor }));
+      expect([...first[rows], ...second[rows]], label).toEqual(whole[rows]);
+      expect(second.next_cursor, label).toBeNull();
+    }
+  });
+
+  it('lists in ingest order unless date order is asked for, and new rows do not break a cursor', async () => {
+    await setUp();
+    pay(BANK, '-5.00 THB 2026-05-31 early');
+    const codes = ({ transactions }: Body): string[] => transactions.map((row: Body) => row.merchant_code);
+    expect(codes(await ok('list_transactions'))).toEqual(['lunch', 'book', 'early']);
+    expect(codes(await ok('list_transactions', { order: 'date' }))).toEqual(['early', 'lunch', 'book']);
+
+    const first = await ok('list_transactions', { limit: 1 });
+    pay(BANK, '-6.00 THB 2026-05-30 late');
+    expect((await ok('ledger_status')).sources).toMatchObject([{ transactions: { open: 4 } }, {}]);
+    const rest = await ok('list_transactions', { cursor: first.next_cursor });
+    expect([...codes(first), ...codes(rest)]).toEqual(['lunch', 'book', 'early', 'late']);
+  });
+
+  it('takes both write keys on every write', async () => {
+    await setUp();
+    const source = { provider: 'line', source_id: BANK };
+    const { account } = await accounts({ action: 'add_account', ...source, name: 'Savings' });
+    const { card } = await accounts({ action: 'add_card', account_id: account.id, name: 'Visa', identifier: 'x1' });
+    const accountWrites: Args[] = [
+      { action: 'add_source', provider: 'line', source_id: 'c-third' },
+      { action: 'update_source', ...source, label: 'Bank' },
+      { action: 'update_settings', timezone: 'Asia/Tokyo' },
+      { action: 'add_account', ...source, name: 'Daily' },
+      { action: 'update_account', account_id: account.id, name: 'Reserve' },
+      { action: 'add_card', account_id: account.id, name: 'Master', identifier: 'x2' },
+      { action: 'update_card', card_id: card.id, name: 'Visa Gold' },
+    ];
+    const templateWrites: Args[] = [
+      { action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } },
+      { action: 'deactivate', name: 'spare' },
+      { action: 'reactivate', name: 'spare' },
+      { action: 'delete', name: 'spare' },
+      { action: 'upsert_alias', alias: 'baht', canonical: 'THB' },
+      { action: 'delete_alias', alias: 'baht' },
+      { action: 'apply_preset', preset_name: 'first' },
+    ].map((args) => ({ ...args, chatMid: BANK }));
+    expect(accountWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_accounts.writes);
+    expect(templateWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_templates.writes);
+
+    const check = async (name: string, args: Args, stale: unknown): Promise<void> => {
+      const label = `${name} ${String(args.action)}`;
+      const refused = await call(name, { ...args, expected_revision: stale });
+      expect(refused.structuredContent, label).toMatchObject({ error: { code: 'conflict' } });
+      const keyed = { ...args, idempotency_key: label };
+      const answer = await ok(name, keyed);
+      expect(await ok(name, keyed), label).toEqual(answer);
+    };
+    for (const args of accountWrites) await check('manage_accounts', args, 999);
+    for (const args of templateWrites) {
+      const { confirm_token } = await ok('manage_templates', args);
+      await check('manage_templates', { ...args, confirm_token }, 'another');
+    }
+    // Each repeated write was applied once.
+    expect((await accounts({ action: 'list_accounts' })).accounts).toMatchObject([{ revision: 2 }, { revision: 1 }]);
+    expect((await accounts({ action: 'list_cards' })).cards).toMatchObject([{ revision: 2 }, { revision: 1 }]);
+    expect((await accounts({ action: 'list_sources' })).sources).toMatchObject([{ revision: 2 }, { revision: 1 }, { revision: 1 }]);
+    expect((await ok('manage_templates', { chatMid: BANK, action: 'list' })).templates).toMatchObject([{ name: 'pay' }, { name: 'first' }]);
+  });
+});
+
+describe('contract: Filter set', () => {
+  it('declares every field', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
+    const { filter } = tool.inputSchema.properties as Record<string, { properties: Record<string, { enum?: string[] }> }>;
+    expect(Object.keys(filter.properties)).toEqual(expect.arrayContaining([
+      'period', 'date_from', 'date_to', 'sources', 'accounts', 'cards', 'categories', 'state', 'needs_review', 'changed_since',
+      'merchants', 'tags', 'currency', 'direction', 'amount_min', 'amount_max', 'counts_in_totals',
+    ]));
+    expect(filter.properties.state.enum).toEqual(expect.arrayContaining(['open', 'auto', 'suggested', 'unidentified', 'checked']));
+  });
+
+  it('combines every M1 filter, and each of them narrows', async () => {
+    await setUp();
+    const add = async (name: string, identifier: string): Promise<{ account: string; card: string }> => {
+      const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name });
+      const { card } = await accounts({ action: 'add_card', account_id: account.id, name, identifier });
+      return { account: account.id, card: card.id };
+    };
+    const own = await add('Savings', 'x1');
+    const other = await add('Daily', 'x9');
+    const shops = async (filter: Args): Promise<string[]> =>
+      (await ok('list_transactions', { filter })).transactions.map((row: Body) => row.merchant_code);
+
+    const dated = {
+      sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['uncategorised'],
+      state: 'unidentified', needs_review: true, changed_since: '2026-06-05', currency: 'THB', direction: 'out',
+      amount_min: 99, amount_max: '100.00', counts_in_totals: true,
+    };
+    const all = { ...dated, period: 'this_week' };
+    expect(await shops(all)).toEqual(['lunch']);
+    expect(await shops({ ...dated, date_from: '2026-06-01', date_to: '2026-06-01' })).toEqual(['lunch']);
+    for (const change of [
+      { period: 'previous_week' }, { sources: [OTHER] }, { accounts: [other.account] }, { cards: [other.card] }, { state: 'checked' },
+      { needs_review: false }, { changed_since: '2026-06-06' }, { currency: 'USD' }, { direction: 'in' },
+      { amount_min: 100.01, amount_max: 200 }, { amount_max: 99.99 }, { counts_in_totals: false },
+    ]) {
+      expect(await shops({ ...all, ...change }), JSON.stringify(change)).toEqual([]);
+    }
+    expect(await shops({ ...dated, date_from: '2026-06-02' })).toEqual([]);
+    expect(await shops({ ...dated, date_to: '2026-05-31' })).toEqual([]);
+    // M1 gives no transaction a category, so one is written past the tools.
+    const db = new Database(join(root, 'bank.db'));
+    db.exec('UPDATE ledger_transactions SET category_id = 1');
+    db.close();
+    expect(await shops(all)).toEqual([]);
+  });
+
+  it.each(['merchants', 'tags'])('knows %s, of which M1 has none', async (field) => {
+    await setUp();
+    const result = await call('list_transactions', { filter: { [field]: ['any'] } });
+    expect(result.structuredContent).toMatchObject({ error: { code: 'not_found', details: { field: `filter.${field}` } } });
+  });
+});
+
+describe('contract: Ledger data model', () => {
+  /** The tables Appendix D assigns to M1, under their names in `bank/bank.db`, with the columns that hold what it lists. */
+  const TABLES: Record<string, string[]> = {
+    ledger_sources: [
+      'provider', 'native_id', 'source_id', 'timezone', 'last_caught_up_at', 'last_error', 'template_revision', 'review_from',
+    ],
+    ledger_messages: ['source', 'message_id', 'created_at_ms', 'text', 'imported', 'transaction_id'],
+    ledger_accounts: ['source', 'parent', 'name', 'identifier'],
+    ledger_transactions: [
+      'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
+      'base_amount', 'fx_rate', 'state', 'category_id', 'reversal', 'refunded', 'duplicate_of',
+    ],
+    ledger_changes: ['transaction_id', 'kind', 'at', 'old_values', 'new_values'],
+    ledger_fx_rates: ['date', 'from_currency', 'to_currency', 'rate'],
+  };
+
+  it('has the M1 tables, every row with its owner', async () => {
+    await setUp();
+    await ok('ledger_status');
+    const db = new Database(join(root, 'bank.db'), { readonly: true });
+    try {
+      const columns = (table: string): string[] => db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table) as string[];
+      for (const [table, expected] of Object.entries(TABLES)) {
+        expect(columns(table), table).toEqual(expect.arrayContaining(['owner', ...expected]));
+      }
+      const all = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ledger\\_%' ESCAPE '\\'`).pluck().all() as string[];
+      for (const table of all) if (table !== 'ledger_schema_steps') expect(columns(table), table).toContain('owner');
+
+      // Whole numbers in the minor unit: 20.50 USD at the rate 2 is 41.00 THB.
+      expect(db.prepare('SELECT owner, seq, amount, currency, base_amount, fx_rate, state, typeof(amount) AS type FROM ledger_transactions ORDER BY seq').all())
+        .toEqual([
+          { owner: OWNER, seq: 1, amount: 10_000, currency: 'THB', base_amount: 10_000, fx_rate: null, state: 'unidentified', type: 'integer' },
+          { owner: OWNER, seq: 2, amount: 2050, currency: 'USD', base_amount: 4100, fx_rate: 2, state: 'unidentified', type: 'integer' },
+        ]);
+    } finally {
+      db.close();
+    }
+  });
+});

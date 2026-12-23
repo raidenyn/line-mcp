@@ -1,6 +1,6 @@
 # Bank Transaction Tools — Usage Guide
 
-These tools turn bank notification messages from a LINE chat into structured transactions. They read messages through the same LINE connection used by the messenger tools, then parse them locally with regex templates you save per chat.
+These tools keep an expense ledger of the bank notification messages in LINE chats. They read messages through the same LINE connection used by the messenger tools, parse them locally with regex templates you save per chat, and store each transaction once.
 
 ## Workflow Map
 
