@@ -99,6 +99,8 @@ Catch-up review: 1 rounds, clean
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Implementation follows the throwaway prototype made during planning; each test was run and failed before its code was added, and tests for found messages in `ledger-store.test.ts` were written anew.
 - Revision: proposal, design, specs, tasks, plan after their per-artifact reviews (PR #181 took schema step 5 and changed the publish)
 - Catch-up review: 1 rounds, clean
 - A re-request that takes longer than 15 seconds answers `running`; repeating the call takes the result, a failure included, once within
