@@ -14,6 +14,11 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
+/** JSON that does not depend on the order of object keys. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(canonical(value));
+}
+
 /**
  * SHA-256 (hex) of the canonical arguments of a `manage_accounts` write,
  * without `idempotency_key` — so a retry after a lost answer matches the
@@ -24,5 +29,5 @@ function canonical(value: unknown): unknown {
 export function requestHash(args: Record<string, unknown>): string {
   const { idempotency_key: _idempotencyKey, ...rest } = args;
   void _idempotencyKey;
-  return createHash('sha256').update(JSON.stringify(canonical(rest))).digest('hex');
+  return createHash('sha256').update(canonicalJson(rest)).digest('hex');
 }

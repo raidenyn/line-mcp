@@ -16,6 +16,11 @@ export interface TransactionFacts {
   merchant_code: string | null;
 }
 
+/** A currency as the ledger stores it: a three-letter code in upper case, other text as it is. */
+export function currencyCode(text: string): string {
+  return /^[a-z]{3}$/i.test(text) ? text.toUpperCase() : text;
+}
+
 /**
  * Turns a template's captures into facts. `null` when the captured amount is
  * not a number the ledger can store.
@@ -28,8 +33,7 @@ export function readFacts(
 ): TransactionFacts | null {
   const { template, captures } = match;
   const captured = captures.original_currency.trim();
-  const aliased = Object.hasOwn(aliases, captured) ? aliases[captured] : captured;
-  const currency = /^[a-z]{3}$/i.test(aliased) ? aliased.toUpperCase() : aliased;
+  const currency = currencyCode(Object.hasOwn(aliases, captured) ? aliases[captured] : captured);
   const parsed = parseAmount(captures.original_amount, minorDigits(currency));
   if (!parsed) return null;
 

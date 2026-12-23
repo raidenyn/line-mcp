@@ -12,7 +12,7 @@ import {
   optionalRevision,
   optionalString,
   parseLineSourceId,
-  parseReviewFrom,
+  parseDay,
 } from '../ledger/validation';
 import type { WriteKeys } from '../ledger/ledger-store';
 import type { BankToolDeps } from './deps';
@@ -138,7 +138,7 @@ function planAction<P extends Principal>(
       const label = optionalString(input.label, 'label', LABEL_MAX);
       const reviewFrom = input.review_from === undefined
         ? undefined
-        : parseReviewFrom(input.review_from, 'review_from');
+        : parseDay(input.review_from, 'review_from');
       return (keys) => deps.ledger.addSource(owner, {
         provider,
         source_id: sourceId,
@@ -166,7 +166,7 @@ function planAction<P extends Principal>(
         : normalizeTimezone(rawTimezone, 'timezone');
       const reviewFrom = input.review_from === undefined
         ? undefined
-        : parseReviewFrom(input.review_from, 'review_from');
+        : parseDay(input.review_from, 'review_from');
       if (label === undefined && timezone === undefined && reviewFrom === undefined) {
         throw invalidArgument('action', 'update_source needs a label, a timezone or a review_from');
       }
