@@ -7,7 +7,7 @@
 
 ## 2. List
 
-- [ ] 2.1 Show `account` and `card` on the rows of `list_transactions` and make the filters `accounts` and `cards` work, with tool tests for an account with two cards, an account added after its transactions, a cleared and moved identifier, a card moved to another account, a message that changes its identifier, and ids of another owner or of the other kind (design § Tie and filters; spec One level of cards (Move within the source), Account of a transaction, Account and card filters, Transaction row, Names in a filter; acceptance criteria 1, 2 and 3 (filter)).
+- [x] 2.1 Show `account` and `card` on the rows of `list_transactions` and make the filters `accounts` and `cards` work, with tool tests for an account with two cards, an account added after its transactions, a cleared and moved identifier, a card moved to another account, a message that changes its identifier, and ids of another owner or of the other kind (design § Tie and filters; spec One level of cards (Move within the source), Account of a transaction, Account and card filters, Transaction row, Names in a filter; acceptance criteria 1, 2 and 3 (filter)). (evidence: filter.test.ts and tools tests 141 passed at ef99ca5)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger/filter.test.ts packages/bank-mcp/src/tools`
 
 ## 3. Docs and gate
