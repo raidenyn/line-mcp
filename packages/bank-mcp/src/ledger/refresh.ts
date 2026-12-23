@@ -4,7 +4,9 @@ import { matchTemplate } from '../transaction-parser';
 import { compareMessages, type PlannedRead } from './compare';
 import { readFacts } from './facts';
 import type { IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
+import { askRates, type RateKey, type RateLookup } from './rates';
 import type { SourceError, SourcePort } from './source-port';
+import { needsRate } from './valuation';
 
 /** Recorded failures tried again per source and refresh. */
 export const RETRY_LIMIT = 5;
@@ -16,6 +18,8 @@ export interface RefreshDeps {
   port: SourcePort;
   templates: Pick<TemplateStore, 'load'>;
   regex: RegexExecutorPort;
+  /** Asked for the rates that the transactions of a refresh need. */
+  rates: RateLookup;
   /** One line per problem, without chat ids, message text or templates. */
   log?: (line: string) => void;
 }
@@ -39,7 +43,8 @@ const logToStderr = (line: string): void => {
  * are new or changed since the ledger recorded them, and publishes everything
  * in one database transaction. Tools call this and never the source port.
  *
- * Templates run in worker threads, so all reading happens before the write.
+ * Templates run in worker threads and rates come from a service, so all reading
+ * and asking happens before the write.
  * One compare runs per owner at a time: an overlapping refresh waits and then
  * compares with what the first one wrote.
  */
@@ -78,7 +83,8 @@ export async function refreshSources(
       a.message.createdAtMs - b.message.createdAtMs
       || position.get(a.source)! - position.get(b.source)!
       || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0));
-    store.publishRefresh(owner, caughtUp, outcomes);
+    const rates = await lookUpRates(deps, owner, sources, outcomes);
+    store.publishRefresh(owner, caughtUp, outcomes, rates, sources);
   });
 
   return sources.map((source, index) => ({
@@ -88,6 +94,21 @@ export async function refreshSources(
     error: errors[index],
     failed_reads: failedReads[index],
   }));
+}
+
+/** Asks for the rates that the outcomes and the unvalued transactions of the sources need. */
+async function lookUpRates(
+  { store, rates }: RefreshDeps,
+  owner: string,
+  sources: readonly LedgerSource[],
+  outcomes: readonly IngestOutcome[],
+) {
+  const base = store.getSettings(owner).base_currency;
+  const read = outcomes.flatMap(({ result }): RateKey[] =>
+    result !== null && result !== 'failed' && needsRate(result.facts, result.account, base)
+      ? [{ date: result.facts.date, currency: result.facts.currency }]
+      : []);
+  return askRates(rates, base, store.ratesToAsk(owner, sources, read));
 }
 
 /** Reads what is new or changed in one source, then a few messages that failed before. */

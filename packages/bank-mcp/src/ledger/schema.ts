@@ -134,6 +134,37 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_messages_duplicate_group ON ledger_messages (duplicate_group) WHERE duplicate_group IS NOT NULL;
     `,
   },
+  {
+    // Step 4: amounts in the base currency. `base_amount` is in minor units and
+    // NULL while unvalued; `fx_rate` is the rate applied, NULL when none was.
+    // A rate row without a rate records when the pair was last asked for.
+    step: 4,
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN base_amount INTEGER NULL;
+      ALTER TABLE ledger_transactions ADD COLUMN fx_rate REAL NULL;
+      ALTER TABLE ledger_transactions ADD COLUMN balance_mismatch INTEGER NOT NULL DEFAULT 0
+        CHECK (balance_mismatch IN (0, 1));
+      ALTER TABLE ledger_transactions ADD COLUMN balance TEXT NULL;
+      ALTER TABLE ledger_transactions ADD COLUMN balance_currency TEXT NULL;
+
+      CREATE TABLE ledger_fx_rates (
+        owner         TEXT NOT NULL,
+        date          TEXT NOT NULL,
+        from_currency TEXT NOT NULL,
+        to_currency   TEXT NOT NULL,
+        rate          REAL NULL,
+        asked_at      INTEGER NOT NULL,
+        PRIMARY KEY (owner, date, from_currency, to_currency)
+      );
+
+      CREATE INDEX ledger_transactions_unvalued ON ledger_transactions (owner, source) WHERE base_amount IS NULL;
+      CREATE INDEX ledger_transactions_account ON ledger_transactions (source, account_identifier)
+        WHERE account_identifier IS NOT NULL;
+
+      UPDATE ledger_transactions SET base_amount = amount
+       WHERE currency = (SELECT base_currency FROM ledger_owners o WHERE o.owner = ledger_transactions.owner);
+    `,
+  },
 ];
 
 /**

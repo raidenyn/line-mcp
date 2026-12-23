@@ -101,6 +101,7 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
     presets: new PresetStore(presetsDir), // empty dir → no built-in presets
     regex,
     ledger: makeLedger(),
+    rates: () => Promise.resolve(null),
   };
 }
 
@@ -306,6 +307,7 @@ describe('registerBankTools', () => {
         presets: new PresetStore(presetsDir),
         regex: executor,
         ledger: makeLedger(),
+        rates: () => Promise.resolve(null),
       };
     }
 

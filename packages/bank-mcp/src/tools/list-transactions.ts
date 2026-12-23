@@ -5,7 +5,7 @@ import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cur
 import { invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition, LoggedValues } from '../ledger/ledger-store';
-import { formatAmount, minorDigits } from '../ledger/money';
+import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import { refreshSources } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
@@ -54,12 +54,19 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
   return { period: [from, to], after };
 }
 
-function toLoggedValues(values: LoggedValues | null): Record<string, unknown> | null {
-  return values && { ...values, amount: formatAmount(values.amount, minorDigits(values.currency)) };
+function toLoggedValues(values: LoggedValues | null, base: string): Record<string, unknown> | null {
+  if (values === null) return null;
+  const { base_amount: baseAmount = null, fx_rate: rate = null, ...rest } = values;
+  return {
+    ...rest,
+    amount: formatAmount(values.amount, minorDigits(values.currency)),
+    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
+    rate: rate === null ? null : rateText(rate),
+  };
 }
 
 function toRow(
-  { amount, currency, text, changes, ...row }: LedgerTransaction, withText: boolean, withChanges: boolean,
+  { amount, currency, text, changes, ...row }: LedgerTransaction, base: string, withText: boolean, withChanges: boolean,
 ): Record<string, unknown> {
   return {
     id: row.id,
@@ -81,7 +88,7 @@ function toRow(
     possible_duplicates: row.possible_duplicates,
     ...(withChanges ? {
       changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
-        kind, at, old_values: toLoggedValues(before), new_values: toLoggedValues(after),
+        kind, at, old_values: toLoggedValues(before, base), new_values: toLoggedValues(after, base),
       })),
     } : {}),
     ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
@@ -119,7 +126,7 @@ export function registerListTransactions<P extends Principal>(
       const resolved = store.resolveFilter(owner, filter, cursor && { from: cursor.period[0], to: cursor.period[1] });
       if (ids) store.requireTransactions(owner, ids);
       const refreshed = await refreshSources(
-        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex },
+        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex, rates: deps.rates },
         owner,
         resolved.sources,
       );
@@ -128,9 +135,10 @@ export function registerListTransactions<P extends Principal>(
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
       const { from, to } = resolved.period;
+      const base = store.getSettings(owner).base_currency;
       return {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
-        transactions: rows.map((row) => toRow(row, withText, withChanges)),
+        transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
       };

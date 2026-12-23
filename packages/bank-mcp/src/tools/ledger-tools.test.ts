@@ -134,6 +134,7 @@ beforeEach(async () => {
     presets: new PresetStore(presetsDir),
     regex,
     ledger: store,
+    rates: () => Promise.resolve(null),
   };
   server = new McpServer({ name: 'ledger-tools-test', version: '0.0.0' });
   registerBankTools(server, makeContext(), deps);

@@ -103,6 +103,7 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
     presets,
     regex,
     ledger,
+    rates: () => Promise.resolve(null),
   };
 
   return {

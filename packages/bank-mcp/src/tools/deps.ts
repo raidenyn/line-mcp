@@ -5,6 +5,7 @@ import type { CategoryStore } from '../category-store';
 import type { PresetStore } from '../preset-store';
 import type { RegexExecutorPort } from '../regex-executor';
 import type { LedgerStore } from '../ledger/ledger-store';
+import type { RateLookup } from '../ledger/rates';
 import type { SourcePort } from '../ledger/source-port';
 
 /**
@@ -30,4 +31,6 @@ export interface BankToolDeps<P extends Principal> {
   presets: PresetStore;
   regex: RegexExecutorPort;
   ledger: LedgerStore;
+  /** Historical exchange rates for the ledger's base amounts. */
+  rates: RateLookup;
 }

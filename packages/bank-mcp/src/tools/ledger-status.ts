@@ -28,7 +28,7 @@ export function registerLedgerStatus<P extends Principal>(
       // Before setup this throws `setup_required`, so nothing is fetched.
       const registered = store.listSources(owner).sources;
       await refreshSources(
-        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex },
+        { store, port: deps.createSourcePort(principal), templates: deps.templates, regex: deps.regex, rates: deps.rates },
         owner,
         registered,
       );

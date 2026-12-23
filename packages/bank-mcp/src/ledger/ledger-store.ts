@@ -12,8 +12,10 @@ import {
 } from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
+import type { RateAnswer, RateKey } from './rates';
 import type { SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
+import { valueOf, type Valuation } from './valuation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
 export const SETUP_ACTION =
@@ -24,6 +26,9 @@ export const IDEMPOTENCY_TTL_MS = 86_400_000;
 
 /** The one tool whose writes carry idempotency keys in this task. */
 export const MANAGE_ACCOUNTS_TOOL = 'manage_accounts';
+
+/** How long a pair that had no rate waits before it is asked for again. */
+export const RATE_RETRY_MS = 1_800_000;
 
 export interface LedgerSettings {
   base_currency: string;
@@ -115,8 +120,8 @@ export interface TransactionQuery {
   changes: boolean;
 }
 
-/** What a log entry holds of a transaction. */
-export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] };
+/** What a log entry holds of a transaction; entries written before base amounts existed lack the two names. */
+export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] } & Partial<Valuation>;
 
 /** One entry of a transaction's change log. */
 export interface TransactionChange {
@@ -616,13 +621,48 @@ export class LedgerStore {
   }
 
   /**
-   * Writes everything one refresh found, in one transaction. An outcome whose
-   * message is by now recorded elsewhere is dropped.
+   * The pairs to ask a rate for: those just read and those of the unvalued
+   * transactions of these sources, without the ones that have a rate or were
+   * asked for lately. Never asked first, then asked longest ago, then newest day.
+   */
+  ratesToAsk(owner: string, sources: readonly SourceRef[], read: readonly RateKey[]): RateKey[] {
+    const base = this.requireSettings(owner).base_currency;
+    const unvalued = this.database.prepare(
+      'SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL',
+    );
+    const keys = [
+      ...read,
+      ...sources.flatMap((source) => unvalued.all(owner, this.sourceNumber(owner, source)) as RateKey[]),
+    ];
+    const find = this.database.prepare(
+      'SELECT rate, asked_at FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
+    );
+    const now = this.now();
+    const due = new Map<string, RateKey & { asked: number }>();
+    for (const { date, currency } of keys) {
+      if (currency === base || !/^[A-Z]{3}$/.test(currency)) continue;
+      const row = find.get(owner, date, currency, base) as { rate: number | null; asked_at: number } | undefined;
+      // A time in the future is a clock that was set back, not a recent try.
+      if (row && (row.rate !== null || (row.asked_at <= now && now - row.asked_at < RATE_RETRY_MS))) continue;
+      due.set(`${date} ${currency}`, { date, currency, asked: row?.asked_at ?? -1 });
+    }
+    return [...due.values()]
+      .sort((a, b) => a.asked - b.asked || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+      .map(({ date, currency }) => ({ date, currency }));
+  }
+
+  /**
+   * Writes everything one refresh found, in one transaction: the catch-up
+   * times, the rates asked for, the late values of the refreshed sources and
+   * then the outcomes. An outcome whose message is by now recorded elsewhere is
+   * dropped.
    */
   publishRefresh(
     owner: string,
     caughtUp: ReadonlyArray<{ source: SourceRef; at: number }>,
     outcomes: readonly IngestOutcome[],
+    rates: readonly RateAnswer[] = [],
+    sources: readonly SourceRef[] = [],
   ): void {
     const publish = this.database.transaction((): void => {
       const now = this.now();
@@ -633,12 +673,48 @@ export class LedgerStore {
       for (const { source, at } of caughtUp) {
         setCaughtUp.run({ id: this.sourceNumber(owner, source), at, now });
       }
-      for (const outcome of outcomes) this.writeOutcome(owner, outcome, now);
+      const base = this.requireSettings(owner).base_currency;
+      this.storeRates(owner, base, rates, now);
+      for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
+      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, now);
     });
     publish.immediate();
   }
 
-  private writeOutcome(owner: string, outcome: IngestOutcome, now: number): void {
+  private storeRates(owner: string, base: string, rates: readonly RateAnswer[], now: number): void {
+    const store = this.database.prepare(`
+      INSERT INTO ledger_fx_rates (owner, date, from_currency, to_currency, rate, asked_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET rate = excluded.rate, asked_at = excluded.asked_at
+      WHERE ledger_fx_rates.rate IS NULL
+    `);
+    for (const { date, currency, rate } of rates) store.run(owner, date, currency, base, rate, now);
+  }
+
+  private storedRate(owner: string, date: string, currency: string, base: string): number | null {
+    return (this.database.prepare(
+      'SELECT rate FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
+    ).pluck().get(owner, date, currency, base) as number | null | undefined) ?? null;
+  }
+
+  /** Values the unvalued transactions of a source that have a rate by now, whatever their state. */
+  private valueLate(owner: string, sourceNumber: number, base: string, now: number): void {
+    const rows = this.database.prepare(`
+      SELECT id, amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
+             base_amount, fx_rate
+      FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL ORDER BY seq
+    `).all(owner, sourceNumber) as Array<LoggedValues & { id: string }>;
+    for (const { id, ...before } of rows) {
+      const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
+      if (value.base_amount === null) continue;
+      this.database
+        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate WHERE id = @id')
+        .run({ ...value, id });
+      this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
+    }
+  }
+
+  private writeOutcome(owner: string, outcome: IngestOutcome, base: string, now: number): void {
     const { source, message, record, possibleDuplicates, result } = outcome;
     const sourceNumber = this.sourceNumber(owner, source);
     const taken = this.database
@@ -669,8 +745,8 @@ export class LedgerStore {
       .get(recordId) as string | null;
     const reread = transactionId !== null;
     if (result !== 'failed') {
-      if (transactionId !== null) this.applyReread(owner, transactionId, result?.facts ?? null, now);
-      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result.facts, now);
+      if (transactionId !== null) this.applyReread(owner, transactionId, result, base, now);
+      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, base, now);
     }
     // The schema allows no read_failed_at on a message that has a transaction.
     const failedAt = result === 'failed' ? now : null;
@@ -695,28 +771,37 @@ export class LedgerStore {
   }
 
   /**
-   * Applies a new read of a message to its transaction. Facts are replaced only
-   * by a successful read that gives others, and never on a checked transaction.
+   * Applies a new read of a message to its transaction. Facts and the base
+   * amount are replaced only by a successful read that gives others, and never
+   * on a checked transaction.
    */
-  private applyReread(owner: string, id: string, facts: TransactionFacts | null, now: number): void {
-    if (facts === null) {
+  private applyReread(owner: string, id: string, read: MessageRead | null, base: string, now: number): void {
+    if (read === null) {
       this.logChange(owner, id, 'unreadable', now, null, null);
       return;
     }
     const before = this.database.prepare(`
-      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state
+      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
+             base_amount, fx_rate
       FROM ledger_transactions WHERE id = ?
     `).get(id) as LoggedValues;
-    const after: LoggedValues = { ...facts, state: before.state };
+    if (before.state === 'checked') return;
+    const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
-    if (before.state === 'checked' || !changed) return;
+    if (!changed) return;
     this.database.prepare(`
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
-             account_identifier = @account_identifier, merchant_code = @merchant_code
+             account_identifier = @account_identifier, merchant_code = @merchant_code,
+             base_amount = @base_amount, fx_rate = @fx_rate
        WHERE id = @id
-    `).run({ ...facts, id });
+    `).run({ ...after, id });
     this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  /** The base amount of what a message says, at the stored rate of its day. */
+  private value(owner: string, { facts, account }: MessageRead, base: string): Valuation {
+    return valueOf(facts, account, base, this.storedRate(owner, facts.date, facts.currency, base));
   }
 
   private logChange(
@@ -730,19 +815,23 @@ export class LedgerStore {
   }
 
   /** Until merchants exist, every transaction starts `unidentified` without a category. */
-  private insertTransaction(owner: string, sourceNumber: number, facts: TransactionFacts, now: number): string {
+  private insertTransaction(
+    owner: string, sourceNumber: number, read: MessageRead, base: string, now: number,
+  ): string {
     const id = randomUUID();
     const state = 'unidentified';
+    const values: LoggedValues = { ...read.facts, state, ...this.value(owner, read, base) };
     this.database.prepare(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
-         account_identifier, merchant_code, state)
+         account_identifier, merchant_code, state, base_amount, fx_rate)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
-         @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state)
-    `).run({ ...facts, id, owner, source: sourceNumber, now, state });
-    this.logChange(owner, id, 'new', now, null, { ...facts, state });
+         @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
+         @base_amount, @fx_rate)
+    `).run({ ...values, id, owner, source: sourceNumber, now });
+    this.logChange(owner, id, 'new', now, null, values);
     return id;
   }
 

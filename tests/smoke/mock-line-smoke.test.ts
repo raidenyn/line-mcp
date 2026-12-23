@@ -210,7 +210,11 @@ describe.sequential('mock-backed LINE smoke', () => {
         expectedRouteCounts: LEDGER_ROUTE_COUNTS,
       });
       const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
-      app = await startApplication({ target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin });
+      app = await startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin,
+        // The yen transaction needs a rate, and a test reaches no rate service.
+        extraEnv: { NODE_OPTIONS: '--require ' + JSON.stringify(path.join(PROJECT_ROOT, 'tests/support/offline-rates.cjs')) },
+      });
       connection = await connectMcp(app.mcpUrl, bearer);
       const { client } = connection;
 
@@ -240,7 +244,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         const db = new Database(bankDb, { readonly: true });
         try {
           return {
-            transactions: db.prepare('SELECT id, seq, amount, currency FROM ledger_transactions ORDER BY seq').all(),
+            transactions: db.prepare('SELECT id, seq, amount, currency, base_amount FROM ledger_transactions ORDER BY seq').all(),
             messages: db.prepare('SELECT message_id, transaction_id FROM ledger_messages ORDER BY id').all(),
           };
         } finally {
@@ -255,9 +259,10 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(await counts()).toEqual({ open: 3, needs_review: 3 });
       const first = readLedger();
       expect(first.transactions).toMatchObject([
-        { seq: 1, amount: 10_000, currency: 'THB' },
-        { seq: 2, amount: 123_450, currency: 'THB' },
-        { seq: 3, amount: 7, currency: 'JPY' },
+        { seq: 1, amount: 10_000, currency: 'THB', base_amount: 10_000 },
+        { seq: 2, amount: 123_450, currency: 'THB', base_amount: 123_450 },
+        // 7 JPY at the stub's 0.215 is 1.505 THB, rounded half up.
+        { seq: 3, amount: 7, currency: 'JPY', base_amount: 151 },
       ]);
       expect(first.messages).toHaveLength(4);
       expect(first.messages[3]).toEqual({ message_id: 'ledger-4', transaction_id: null });

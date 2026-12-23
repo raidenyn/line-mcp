@@ -22,6 +22,7 @@ import {
   RegexExecutor,
   LedgerStore,
   createLineSourcePort,
+  getHistoricalRate,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
 import { resolveDataLayout } from './data-layout';
@@ -206,6 +207,7 @@ export function createServer(options: ServerOptions): ComposedServer {
         presets,
         regex: regexExecutor,
         ledger,
+        rates: getHistoricalRate,
       };
 
       const host: McpHost = createMcpHost<LinePrincipal>({

@@ -39,6 +39,7 @@ let now: number;
 let owner: string;
 let fetches: number;
 let offline: boolean;
+let rate: number | null;
 let store: LedgerStore;
 let regex: RegexExecutor;
 let server: McpServer;
@@ -77,6 +78,7 @@ beforeEach(async () => {
   owner = 'u-alice';
   fetches = 0;
   offline = false;
+  rate = null;
   messages = {};
   store = new LedgerStore(':memory:', { now: () => now });
   regex = new RegexExecutor();
@@ -101,6 +103,7 @@ beforeEach(async () => {
     presets: new PresetStore(join(root, 'presets')),
     regex,
     ledger: store,
+    rates: async () => rate,
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -394,19 +397,40 @@ describe('list_transactions changes', () => {
     change(CARD, 0, 'PAY -7 JPY 2026-06-04 dinner');
     const body = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
     const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified' };
-    const before = { ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch' };
+    const before = {
+      ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch',
+      base_amount: '1234.50', rate: null,
+    };
     expect(body.transactions).toEqual([expect.objectContaining({
       id, amount: '7', currency: 'JPY', merchant_code: 'dinner', first_seen_at: NOW,
       changes: [
         { kind: 'new', at: NOW, old_values: null, new_values: before },
         {
           kind: 'revised', at: now, old_values: before,
-          new_values: { ...same, amount: '7', currency: 'JPY', date: '2026-06-04', merchant_code: 'dinner' },
+          new_values: {
+            ...same, amount: '7', currency: 'JPY', date: '2026-06-04', merchant_code: 'dinner', base_amount: null, rate: null,
+          },
         },
       ],
     })]);
     expect(await shops({ changed_since: '2026-06-05' })).toEqual(['dinner', 'other']);
     expect(await shops({ changed_since: '2026-06-07' })).toEqual([]);
+  });
+
+  it('shows a late rate as decimal text, and null for names an old entry lacks', async () => {
+    pay(CARD, '-10 USD 2026-06-05 book');
+    await list();
+    (store as unknown as { db: Database }).db.prepare(
+      `UPDATE ledger_changes SET new_values = json_remove(new_values, '$.base_amount', '$.fx_rate')`,
+    ).run();
+    rate = 33.835;
+    now += 3_600_000;
+    const [row] = (await list({ include_changes: true })).transactions;
+    expect(row.changes).toMatchObject([
+      { kind: 'new', new_values: { amount: '10.00', base_amount: null, rate: null } },
+      { kind: 'valued', old_values: { base_amount: null, rate: null }, new_values: { base_amount: '338.35', rate: '33.835' } },
+    ]);
+    expect((row.changes as Array<{ new_values: object }>)[1].new_values).not.toHaveProperty('fx_rate');
   });
 
   it('keeps the row and shows unreadable when no template reads the new text', async () => {
