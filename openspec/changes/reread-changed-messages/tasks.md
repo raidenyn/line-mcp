@@ -16,7 +16,7 @@
 
 - [x] 3.1 Update the guides of `list_transactions`, `ledger_status` and `manage_accounts`, `README.md` and `docs/ARCHITECTURE.md` for re-reads, possible duplicates, the change log and `changed_since`. (evidence: lint, composition and release tests, grep checks at d9d14b9)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'compare.ts' docs/ARCHITECTURE.md && ! git grep -n -i -E 'and not read again|not available yet' -- README.md docs/ARCHITECTURE.md packages`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`.
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, and record its result, the change size and the changed existing assertions in `handoff.md`. (evidence: ./verify task-end passed at abe72c6)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
