@@ -63,9 +63,28 @@ function instantOf(timezone: string, wallMs: number): number {
   return wallMs - offsetAt(wallMs - offsetAt(wallMs));
 }
 
-function dayOf(utcMs: number): string {
+/** The calendar day of a UTC time. */
+export function dayText(utcMs: number): string {
   const date = new Date(utcMs);
   return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+/** The UTC midnight of a day written `YYYY-MM-DD`. */
+export function dayMs(day: string): number {
+  return Date.parse(`${day}T00:00:00Z`);
+}
+
+/** The calendar day of an instant in `timezone`. */
+export function dayAt(timezone: string, instantMs: number): string {
+  return dayText(wallClockAt(timezone, instantMs));
+}
+
+/** The first instant of a day in `timezone`, also when a clock change skips or repeats midnight. */
+export function startOfDay(timezone: string, utcMidnightMs: number): number {
+  // Nothing stored is older than 1970, and the runtime cannot tell the first years AD from BC.
+  const wall = Math.max(utcMidnightMs, 0);
+  const offsets = [wall - DAY_MS, wall + DAY_MS].map((near) => wallClockAt(timezone, near) - near);
+  return Math.min(...offsets.map((offset) => wall - offset).filter((instant) => wallClockAt(timezone, instant) >= wall));
 }
 
 /** The time after a day: `null` when there is none, `undefined` when it is not real. */
@@ -154,7 +173,7 @@ export function readDate(
   timezone: string,
 ): TransactionDate {
   const messageWall = wallClockAt(timezone, messageMs);
-  const fallback: TransactionDate = { date: dayOf(messageWall), occurred_at: messageMs };
+  const fallback: TransactionDate = { date: dayText(messageWall), occurred_at: messageMs };
   const text = captured?.trim();
   if (!text) return fallback;
 
@@ -169,10 +188,10 @@ export function readDate(
   const day = resolveDay(read.day, messageDay);
   const clock = readClock(time);
   if (day === null || clock === undefined || Math.abs(day - messageDay) > MAX_DISTANCE_MS) return fallback;
-  if (clock === null) return { date: dayOf(day), occurred_at: null };
+  if (clock === null) return { date: dayText(day), occurred_at: null };
 
   const wall = day + ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.ms;
-  if (clock.offset === null) return { date: dayOf(day), occurred_at: instantOf(timezone, wall) };
+  if (clock.offset === null) return { date: dayText(day), occurred_at: instantOf(timezone, wall) };
   const instant = wall - clock.offset * 60_000;
-  return { date: dayOf(wallClockAt(timezone, instant)), occurred_at: instant };
+  return { date: dayText(wallClockAt(timezone, instant)), occurred_at: instant };
 }
