@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/137-value-every-transaction-in-the-base-curr`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/181`
+- **Archive**: `openspec/changes/archive/2026-12-23-value-transactions-in-base-currency/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-137-value-every-tr-e7f6b63f4cd998e6`
@@ -24,4 +24,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-- Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+- Monitor the draft, head review, ready, then the merge.
