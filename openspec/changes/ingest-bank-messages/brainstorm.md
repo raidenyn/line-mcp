@@ -104,6 +104,7 @@ Source: criteria
 
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - The ledger reads captured dates and amounts itself instead of taking `parseTransaction`'s result, which the task names as the starting point; see Approach.
 - A source whose template file cannot be loaded is skipped by the compare of that refresh; the others go on.
