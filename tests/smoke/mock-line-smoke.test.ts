@@ -519,6 +519,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       interface Listed {
         transactions: Array<{ id: string; merchant_code: string; amount: string; base_amount: string; changes?: unknown[] }>;
         incomplete?: unknown[];
+        summary?: unknown;
       }
       const list = async (args: Record<string, unknown> = {}): Promise<Listed> =>
         await call('list_transactions', args) as unknown as Listed;
@@ -599,7 +600,10 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect((await list()).transactions).toEqual(before.transactions);
       await call('manage_templates', { ...repair, confirm_token: shown.confirm_token });
 
-      const after = await list({ include_changes: true });
+      const after = await list({ include_changes: true, include_summary: true });
+      // 55.00 + 100.00 + 1234.50 + 1.51, the 7 JPY at the served rate
+      const all = { income: '0.00', outcome: '1391.01', net: '-1391.01', count: 4 };
+      expect(after.summary).toEqual({ total: all, groups: [{ category: 'uncategorised', ...all }], other: null, left_out: [] });
       expect(after.transactions.map((row) => row.id)).toEqual(before.transactions.map((row) => row.id));
       expect(amounts(after).map(([, amount]) => amount)).toEqual(['55.00', '100.00', '1234.50', '7']);
       expect(after.transactions[2]).toMatchObject({

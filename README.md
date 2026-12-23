@@ -42,10 +42,10 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
-| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
+| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages; a summary by category over everything the query matches, the change log and the bank message text only on request |
 | `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. Also puts tags on transactions or takes them off, by id or for everything a filter matches |
 
-> **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). No tool returns totals yet. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
+> **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). Figures by category come from `list_transactions` with `include_summary`. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
 ### Expense ledger
 
@@ -63,6 +63,7 @@ ledger feature:
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
    possible duplicates, and `include_changes` shows how a row changed after the bank message or a template did.
+   `include_summary` adds income, outcome, net and count by category over the whole filter, and names what was left out.
 6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
    identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
    takes `accounts` and `cards`.

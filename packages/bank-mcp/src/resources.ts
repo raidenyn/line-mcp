@@ -34,7 +34,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, base currency set once, timezone inheritance, write keys' },
   { name: 'manage_categories', description: 'When to use manage_categories, category and tag names, the built-in internal transfer, categories and tags in use, write keys' },
   { name: 'manage_merchants', description: 'When to use manage_merchants, patterns for merchant codes, automatic and suggested categories, merchants in use, write keys' },
-  { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, paging with next_cursor, raw text' },
+  { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, the summary by category, paging with next_cursor, raw text' },
   { name: 'classify_transactions', description: 'When to use classify_transactions, the owner answers, category and refunded mark, changing an answer, tags by id or by filter, write keys' },
 ];
 
