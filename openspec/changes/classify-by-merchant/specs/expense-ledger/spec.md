@@ -50,7 +50,7 @@ A merchant name SHALL be 1 to 200 characters after trimming, unique within the o
 - **THEN** the answer is `invalid_argument` and names the argument
 
 ### Requirement: Matching a merchant code
-A pattern SHALL match a merchant code when it is equal to the whole code, `*` in the pattern standing for any text, also none. Case, the Unicode encoding of an accented letter, outer white space and the length of a run of white space SHALL NOT matter. White space between a `*` and other text of the pattern is part of that text: the code SHALL have it there, on each side where the pattern has it, also when the `*` stands for none. No other character SHALL have a special meaning, and the time to decide SHALL NOT grow beyond the product of the lengths of pattern and code.
+A pattern SHALL match a merchant code when it is equal to the whole code, `*` in the pattern standing for any text, also none. Case, the Unicode encoding of an accented letter, outer white space and the length of a run of white space SHALL NOT matter. White space beside a `*` SHALL be in the code. No other character SHALL have a special meaning, and the time to decide SHALL NOT grow beyond the product of the lengths of pattern and code.
 
 #### Scenario: Whole code
 - **WHEN** the pattern is "Grab" and the codes are "GRAB", "Grab_1234" and "My Grab"
@@ -63,6 +63,10 @@ A pattern SHALL match a merchant code when it is equal to the whole code, `*` in
 #### Scenario: White space
 - **WHEN** the pattern is "  7-11   bangkok " and the code "7-11 Bangkok"
 - **THEN** it matches
+
+#### Scenario: White space beside a wildcard
+- **WHEN** the patterns are "7-11 *" and "grab * bangkok" and the codes "7-11" and "Grab Bangkok", and the `*` would stand for none
+- **THEN** neither matches, since the code lacks white space on a side where the pattern has it
 
 #### Scenario: Characters of a regular expression
 - **WHEN** the pattern is "a.c" and the codes are "A.C" and "abc"
