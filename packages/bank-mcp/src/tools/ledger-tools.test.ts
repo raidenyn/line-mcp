@@ -27,6 +27,10 @@ interface ToolBody {
   sources?: Array<Record<string, unknown>>;
   next_cursor?: string | null;
   source?: Record<string, unknown>;
+  account?: Record<string, unknown>;
+  accounts?: Array<Record<string, unknown>>;
+  card?: Record<string, unknown>;
+  cards?: Array<Record<string, unknown>>;
   error?: { code: string; message: string; action?: string; details?: Record<string, unknown> };
 }
 
@@ -256,6 +260,20 @@ describe('validation stays inside the envelope', () => {
       { action: 'update_source', provider: 'line', source_id: 'c-one' },
       { action: 'update_settings' },
       { action: 'update_settings', idempotency_key: 'k' },
+      { action: 'add_account', provider: 'line', source_id: 'c-one' },
+      { action: 'add_account', provider: 'line', source_id: 'c-one', name: '  ' },
+      { action: 'add_account', source_id: 'c-one', name: 'Savings' },
+      { action: 'add_account', provider: 'line', source_id: 'c-one', name: 'Savings', identifier: 1234 },
+      { action: 'add_account', provider: 'line', source_id: 'c-one', name: 'Savings', account_id: 'a' },
+      { action: 'add_card', account_id: 'a', name: 'Visa' },
+      { action: 'add_card', account_id: 'a', name: 'Visa', identifier: null },
+      { action: 'add_card', account_id: 'a', name: 'Visa', identifier: '  ' },
+      { action: 'update_account', account_id: 'a' },
+      { action: 'update_account', account_id: 'a', name: null },
+      { action: 'update_card', card_id: 'a' },
+      { action: 'list_accounts', source_id: 'c-one' },
+      { action: 'list_accounts', idempotency_key: 'k' },
+      { action: 'list_cards', expected_revision: 1 },
     ];
     for (const args of cases) {
       const result = await call(args);
@@ -330,6 +348,12 @@ describe('manage_accounts and ledger_status (acceptance criterion 2)', () => {
       { action: 'update_source', provider: 'line', source_id: 'c-one', label: 'x' },
       { action: 'get_settings' },
       { action: 'update_settings', timezone: 'UTC' },
+      { action: 'add_account', provider: 'line', source_id: 'c-one', name: 'Savings' },
+      { action: 'list_accounts' },
+      { action: 'update_account', account_id: 'a', name: 'Savings' },
+      { action: 'add_card', account_id: 'a', name: 'Visa', identifier: 'x1' },
+      { action: 'list_cards' },
+      { action: 'update_card', card_id: 'a', name: 'Visa' },
     ];
     for (const args of cases) {
       const result = await call(args);
@@ -422,6 +446,106 @@ describe('source lists', () => {
     await setupLedger('u-alice');
     expect(body(await call(args, tool)).error).toMatchObject({ code: 'invalid_argument', details: { field } });
     expect(fetches).toBe(0);
+  });
+});
+
+describe('accounts and cards', () => {
+  const add = async (args: Record<string, unknown>): Promise<string> => {
+    const { account, card, error } = body(await call(args));
+    expect(error).toBeUndefined();
+    return (account ?? card)!.id as string;
+  };
+  const addAccount = (name: string, identifier?: string, source = 'c-primary'): Promise<string> =>
+    add({ action: 'add_account', provider: 'line', source_id: source, name, identifier });
+  const addCard = (account: string, name: string, identifier: string): Promise<string> =>
+    add({ action: 'add_card', account_id: account, name, identifier });
+
+  it('creates, changes and lists an account and its cards', async () => {
+    await setupLedger('u-alice');
+    const account = await addAccount(' Savings ', ' x1000 ');
+    const card = await addCard(account, 'Visa', ' x1234 ');
+    const { cards } = body(await call({ action: 'list_cards', account_id: account }));
+    expect(cards).toEqual([{
+      id: card, account_id: account, provider: 'line', source_id: 'c-primary', name: 'Visa', identifier: 'x1234',
+      revision: 1, created_at: currentNow, updated_at: currentNow,
+    }]);
+    const update = { action: 'update_account', account_id: account, identifier: null, idempotency_key: 'k', expected_revision: 1 };
+    const changed = body(await call(update));
+    expect(changed.account).toMatchObject({ name: 'Savings', identifier: null, revision: 2 });
+    expect(body(await call(update))).toEqual(changed);
+    expect(body(await call({ action: 'list_accounts' }))).toEqual({ accounts: [changed.account], next_cursor: null });
+    expect(body(await call({ action: 'update_card', card_id: card, name: 'Master' })).card).toMatchObject({ name: 'Master', revision: 2 });
+  });
+
+  it('refuses a card under a card, in every way to ask for it', async () => {
+    await setupLedger('u-alice');
+    const account = await addAccount('Savings');
+    const [card, other] = [await addCard(account, 'Visa', 'x1'), await addCard(account, 'Master', 'x2')];
+    for (const args of [
+      { action: 'add_card', account_id: card, name: 'Extra', identifier: 'x3' },
+      { action: 'update_card', card_id: other, account_id: card },
+      { action: 'list_cards', account_id: card },
+    ]) {
+      expect(body(await call(args)).error, args.action).toMatchObject({ code: 'invalid_argument', details: { field: 'account_id' } });
+    }
+    expect(body(await call({ action: 'list_cards' })).cards).toHaveLength(2);
+  });
+
+  it('answers what another owner has like what nobody has', async () => {
+    await setupLedger('u-alice');
+    const account = await addAccount('Savings');
+    const card = await addCard(account, 'Visa', 'x1');
+    await setupLedger('u-bob');
+    const mine = await addCard(await addAccount('Mine'), 'Mine', 'x1');
+    const tries = (accountId: string, cardId: string): Array<Record<string, unknown>> => [
+      { action: 'update_account', account_id: accountId, name: 'Stolen' },
+      { action: 'add_card', account_id: accountId, name: 'Stolen', identifier: 'x9' },
+      { action: 'list_cards', account_id: accountId },
+      { action: 'update_card', card_id: cardId, name: 'Stolen' },
+      { action: 'update_card', card_id: mine, account_id: accountId },
+    ];
+    const errors = async (accountId: string, cardId: string): Promise<unknown[]> => {
+      const answers = [];
+      for (const args of tries(accountId, cardId)) {
+        const { error } = body(await call(args));
+        expect(error?.code, String(args.action)).toBe('not_found');
+        answers.push({ ...error, details: { ...error?.details, value: 'the id' } });
+      }
+      return answers;
+    };
+    expect(await errors(account, card)).toEqual(await errors('nobody', 'nobody'));
+    expect(body(await call({ action: 'list_accounts' })).accounts).toMatchObject([{ name: 'Mine' }]);
+    asOwner('u-alice');
+    expect(body(await call({ action: 'list_accounts' })).accounts).toMatchObject([{ name: 'Savings', revision: 1 }]);
+    expect(body(await call({ action: 'list_cards' })).cards).toMatchObject([{ name: 'Visa', revision: 1 }]);
+  });
+
+  it.each(['accounts', 'cards'] as const)('pages %s without repeats, also with one added in between', async (list) => {
+    await setupLedger('u-alice');
+    await setupLedger('u-alice', { sourceId: 'c-other' });
+    const account = await addAccount('Parent', undefined, 'c-other');
+    const added: string[] = [];
+    const addOne = async (): Promise<void> => {
+      const name = `n${added.length}`;
+      added.push(list === 'accounts' ? await addAccount(name) : await addCard(account, name, name));
+    };
+    for (let index = 0; index < 51; index += 1) await addOne();
+    const args = list === 'accounts'
+      ? { action: 'list_accounts', provider: 'line', source_id: 'c-primary' }
+      : { action: 'list_cards', account_id: account };
+    const page = async (extra: Record<string, unknown> = {}): Promise<ToolBody> => body(await call({ ...args, ...extra }));
+    const ids = (answer: ToolBody): unknown[] => (answer[list] ?? []).map((row) => row.id);
+    const first = await page();
+    expect(ids(first)).toHaveLength(50);
+    await addOne();
+    const second = await page({ cursor: first.next_cursor });
+    expect([...ids(first), ...ids(second)]).toEqual(added);
+    expect(second.next_cursor).toBeNull();
+    // The cursor belongs to this list only.
+    for (const other of [{ action: 'list_accounts' }, { action: 'list_cards' }, { action: 'list_sources' }]) {
+      expect(body(await call({ ...other, cursor: first.next_cursor })).error)
+        .toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+    }
   });
 });
 

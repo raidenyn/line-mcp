@@ -13,11 +13,12 @@ import {
   optionalString,
   parseLineSourceId,
   parseDay,
+  parseText,
 } from '../ledger/validation';
 import type { WriteKeys } from '../ledger/ledger-store';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
-import { PAGING_FIELDS, planSourcePage } from './paging';
+import { PAGING_FIELDS, planAccountPage, planSourcePage } from './paging';
 
 const ACTIONS = [
   'add_source',
@@ -26,6 +27,12 @@ const ACTIONS = [
   'update_source',
   'get_settings',
   'update_settings',
+  'add_account',
+  'list_accounts',
+  'update_account',
+  'add_card',
+  'list_cards',
+  'update_card',
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
@@ -42,11 +49,17 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
   update_source: ['provider', 'source_id', 'label', 'timezone', 'review_from', ...WRITE_KEYS],
   get_settings: [],
   update_settings: ['timezone', 'base_currency', ...WRITE_KEYS],
+  add_account: ['provider', 'source_id', 'name', 'identifier', ...WRITE_KEYS],
+  list_accounts: ['provider', 'source_id', 'limit', 'cursor'],
+  update_account: ['account_id', 'name', 'identifier', ...WRITE_KEYS],
+  add_card: ['account_id', 'name', 'identifier', ...WRITE_KEYS],
+  list_cards: ['account_id', 'limit', 'cursor'],
+  update_card: ['card_id', 'account_id', 'name', 'identifier', ...WRITE_KEYS],
 };
 
 const DECLARED_FIELDS = [
   'action', 'provider', 'source_id', 'label', 'timezone', 'review_from',
-  'base_currency', 'owner_timezone', 'limit', 'cursor', ...WRITE_KEYS,
+  'base_currency', 'owner_timezone', 'account_id', 'card_id', 'name', 'identifier', 'limit', 'cursor', ...WRITE_KEYS,
 ] as const;
 
 type FieldType = 'string' | 'integer' | ['string', 'null'];
@@ -56,13 +69,16 @@ function field(description: string, type: FieldType): z.ZodOptional<z.ZodUnknown
 }
 
 const DESCRIPTION =
-  'Manage the expense ledger: its LINE chat sources and the owner settings (base currency, timezone). ' +
-  '`action` is required and is one of add_source, get_source, list_sources, update_source, get_settings, update_settings. ' +
+  'Manage the expense ledger: its LINE chat sources, the accounts of a source with the cards under them, and the owner settings (base currency, timezone). ' +
+  `\`action\` is required and is one of ${ACTIONS.join(', ')}. ` +
   'add_source needs provider "line", source_id (the chat MID), and for the first source base_currency and owner_timezone; label, timezone, review_from are optional. ' +
-  'list_sources comes in pages: follow next_cursor until it is null. ' +
+  'The list actions come in pages: follow next_cursor until it is null. ' +
   'get_source and update_source need provider and source_id. update_source changes label, timezone or review_from. ' +
   'update_settings changes the owner timezone or repeats the base currency, which can never change after the first source. ' +
-  'update_source and update_settings accept idempotency_key and expected_revision; read actions do not. ' +
+  'add_account needs provider, source_id and name; add_card needs account_id, name and identifier. A card sits under an account, never under a card. ' +
+  'identifier is the text that the messages of the bank carry for the account or card, exactly as account_identifier in list_transactions shows it: ' +
+  'every transaction of the source with that identifier, stored before or after, belongs to it. ' +
+  'Every write accepts idempotency_key and expected_revision; read actions do not. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 export function registerManageAccounts<P extends Principal>(
@@ -75,7 +91,7 @@ export function registerManageAccounts<P extends Principal>(
     {
       description: DESCRIPTION,
       inputSchema: {
-        action: field('Required. One of add_source, get_source, list_sources, update_source, get_settings, update_settings.', 'string'),
+        action: field(`Required. One of ${ACTIONS.join(', ')}.`, 'string'),
         provider: field('The source provider. Only "line" is supported.', 'string'),
         source_id: field('The LINE chat MID of the source, a string of 1-100 letters, digits, underscores or hyphens.', 'string'),
         label: field('A label for the source, up to 200 characters. On update_source, null clears it.', ['string', 'null']),
@@ -83,6 +99,10 @@ export function registerManageAccounts<P extends Principal>(
         review_from: field('The first date to review, written YYYY-MM-DD. Defaults to three calendar months before today.', 'string'),
         base_currency: field('The owner base currency as an ISO 4217 code. Required for the first source and never changes after.', 'string'),
         owner_timezone: field('The owner IANA timezone. Required for the first source; later changes use update_settings.', 'string'),
+        account_id: field('The id of an account. On update_card, the account of the same source to move the card to. On list_cards, only its cards.', 'string'),
+        card_id: field('The id of a card.', 'string'),
+        name: field('A name for the account or card, 1-200 characters.', 'string'),
+        identifier: field('What bank messages carry for this account or card, such as "x1234": the account_identifier of its transactions. Compared exactly. On an update, null clears it.', ['string', 'null']),
         idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
         expected_revision: field('Refuse the write with conflict when this does not match the current revision.', 'integer'),
         ...PAGING_FIELDS,
@@ -198,7 +218,64 @@ function planAction<P extends Principal>(
         base_currency: baseCurrency,
       }, keys);
     }
+    case 'add_account': {
+      requireProvider(input.provider);
+      const account = {
+        source_id: parseLineSourceId(input.source_id),
+        name: parseText(input.name, 'name'),
+        identifier: input.identifier === undefined ? null : parseText(input.identifier, 'identifier'),
+      };
+      return (keys) => deps.ledger.addAccount(owner, account, keys);
+    }
+    case 'list_accounts': {
+      let sourceId: string | undefined;
+      if (input.provider !== undefined || input.source_id !== undefined) {
+        requireProvider(input.provider);
+        sourceId = parseLineSourceId(input.source_id);
+      }
+      return planAccountPage(input, 'accounts', sourceId, (limit, after) => deps.ledger.accountPage(owner, sourceId, limit, after));
+    }
+    case 'update_account': {
+      const accountId = parseText(input.account_id, 'account_id');
+      const patch = parseAccountPatch(input);
+      if (patch.name === undefined && patch.identifier === undefined) {
+        throw invalidArgument('action', 'update_account needs a name or an identifier');
+      }
+      return (keys) => deps.ledger.updateAccount(owner, accountId, patch, keys);
+    }
+    case 'add_card': {
+      const card = {
+        account_id: parseText(input.account_id, 'account_id'),
+        name: parseText(input.name, 'name'),
+        identifier: parseText(input.identifier, 'identifier'),
+      };
+      return (keys) => deps.ledger.addCard(owner, card, keys);
+    }
+    case 'list_cards': {
+      const accountId = input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id');
+      return planAccountPage(input, 'cards', accountId, (limit, after) => deps.ledger.cardPage(owner, accountId, limit, after));
+    }
+    case 'update_card': {
+      const cardId = parseText(input.card_id, 'card_id');
+      const patch = {
+        ...parseAccountPatch(input),
+        account_id: input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id'),
+      };
+      if (patch.name === undefined && patch.identifier === undefined && patch.account_id === undefined) {
+        throw invalidArgument('action', 'update_card needs a name, an identifier or an account_id');
+      }
+      return (keys) => deps.ledger.updateCard(owner, cardId, patch, keys);
+    }
   }
+}
+
+function parseAccountPatch(input: Record<string, unknown>): { name?: string; identifier?: string | null } {
+  return {
+    name: input.name === undefined ? undefined : parseText(input.name, 'name'),
+    identifier: input.identifier === undefined || input.identifier === null
+      ? input.identifier
+      : parseText(input.identifier, 'identifier'),
+  };
 }
 
 function parseAction(value: unknown): Action {
