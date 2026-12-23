@@ -16,7 +16,7 @@
 
 ## 3. Wiring and `ledger_status`
 
-- [ ] 3.1 Give the ledger tools a source port per signed-in owner: `LineReadRequestClient` in `@raidenyn/line-mcp` and in the wrapper of `packages/server`, `BankToolDeps.createSourcePort`, `server.ts`, and the fixtures `test-support.ts` and `register-tools.test.ts`. No tool behaves differently yet (design § LINE adapter).
+- [x] 3.1 Give the ledger tools a source port per signed-in owner: `LineReadRequestClient` in `@raidenyn/line-mcp` and in the wrapper of `packages/server`, `BankToolDeps.createSourcePort`, `server.ts`, and the fixtures `test-support.ts` and `register-tools.test.ts`. No tool behaves differently yet (design § LINE adapter). (evidence: the Verify command at 24269b8)
   Verify: `pnpm run build && pnpm exec vitest run packages/server packages/line-mcp packages/bank-mcp/src/register-tools.test.ts`
 - [ ] 3.2 Make `ledger_status` refresh and report the counts, with tool tests over the real adapter (three transactions once, the review start, LINE unavailable, no fetch before setup), a two-principal test over HTTP, a smoke scenario on a new mock chat that compares the stored ids, and the raised route counts of the composed smoke scenario (design § `ledger_status`, Proof; spec Ledger status counts, Transactions; acceptance criteria 1, 2 and 4).
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/tools packages/server/src/ledger-isolation.test.ts tests/smoke`

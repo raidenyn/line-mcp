@@ -2,18 +2,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import type { Database } from 'better-sqlite3';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
-import type { MessageReader } from '@raidenyn/line-client';
+import type { LineReadResult, Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerStore } from '../ledger/ledger-store';
 import { TemplateStore } from '../template-store';
 import { CategoryStore } from '../category-store';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
+import { createLineSourcePort } from '../line-source-port';
 
 interface ToolBody {
   settings?: {
@@ -34,12 +36,27 @@ let currentNow: number;
 let regex: RegexExecutor;
 let templatesDir: string;
 let presetsDir: string;
+let templates: TemplateStore;
+let cached: Message[];
+let liveFetch: (chatMid: string, sinceMs: number, untilMs: number) => LineReadResult;
+let fetches: number;
 
 function emptyReader(): MessageReader {
   return {
     getMessages: async () => [],
     getMessagesInRange: async () => [],
   };
+}
+
+/** A LINE text message; the fake LINE below serves it to every chat. */
+function lineMessage(id: string, text: string, createdAt: string): Message {
+  return {
+    id, from: 'bank', to: 'c', toType: 1, createdTime: String(Date.parse(createdAt)), contentType: 0, hasContent: false, text,
+  } as Message;
+}
+
+function served(messages: Message[]): LineReadResult {
+  return { ok: true, value: { messages, coverage: 'complete', oldestReachedMs: null } };
 }
 
 function makeContext(): RequestContext<Principal> {
@@ -88,9 +105,30 @@ beforeEach(async () => {
   presetsDir = mkdtempSync(join(tmpdir(), 'ledger-tools-presets-'));
   store = new LedgerStore(':memory:', { now: () => currentNow });
   regex = new RegexExecutor();
+  templates = new TemplateStore(templatesDir);
+  cached = [];
+  fetches = 0;
+  liveFetch = () => served([]);
   const deps: BankToolDeps<Principal> = {
     createMessageReader: async () => emptyReader(),
-    templates: new TemplateStore(templatesDir),
+    // The real LINE adapter over a fake client and an in-memory cache.
+    createSourcePort: (principal) => createLineSourcePort({
+      ownerMid: principal.subject,
+      cache: {
+        getMessages: () => cached,
+        upsertMessages: (_owner, _chat, messages) => {
+          cached.push(...messages.filter((message) => !cached.some((known) => known.id === message.id)));
+        },
+      },
+      openClient: () => Promise.resolve({
+        getMessagesBetween: (chatMid, sinceMs, untilMs) => {
+          fetches += 1;
+          return Promise.resolve(liveFetch(chatMid, sinceMs, untilMs));
+        },
+      }),
+      now: () => currentNow,
+    }),
+    templates,
     categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir),
     regex,
@@ -122,6 +160,70 @@ describe('ledger_status (acceptance criteria 1)', () => {
     expect(body(result).error?.action).toMatch(/manage_accounts.*add_source.*base_currency.*owner_timezone/s);
     // The text carries the same structured JSON.
     expect(result.content[0]).toEqual({ type: 'text', text: JSON.stringify(result.structuredContent) });
+    expect(fetches).toBe(0);
+  });
+});
+
+describe('ledger_status ingests', () => {
+  const PAY = {
+    name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) on (?<date>\\S+)', date_format: 'DD/MM/YYYY',
+  };
+  const BANK = [
+    lineMessage('m1', 'PAY 100.00 THB on 30/05/2026', '2026-05-30T05:00:00Z'),
+    lineMessage('m2', 'PAY 200.00 THB on 31/05/2026', '2026-05-31T05:00:00Z'),
+    lineMessage('m3', 'PAY 300.00 THB on 31/05/2026', '2026-05-31T06:00:00Z'),
+    lineMessage('m4', 'Your statement is ready', '2026-05-31T07:00:00Z'),
+  ];
+  const recorded = (): Array<{ message_id: string; transaction_id: string | null }> =>
+    // The store keeps its connection private; the test reads the same in-memory database.
+    (store as unknown as { db: Database }).db
+      .prepare('SELECT message_id, transaction_id FROM ledger_messages ORDER BY id')
+      .all() as ReturnType<typeof recorded>;
+
+  it('stores three transactions once and records the unread message', async () => {
+    await setupLedger('u-alice');
+    templates.upsert('c-primary', PAY);
+    liveFetch = () => served(BANK);
+
+    const first = body(await call({}, 'ledger_status')).sources?.[0];
+    expect(first).toMatchObject({
+      last_caught_up_at: currentNow, revision: 1, last_error: null, transactions: { open: 3, needs_review: 3 },
+    });
+    const rows = recorded();
+    expect(rows.map((row) => [row.message_id, row.transaction_id !== null])).toEqual([
+      ['m1', true], ['m2', true], ['m3', true], ['m4', false],
+    ]);
+
+    currentNow += 60_000;
+    const second = body(await call({}, 'ledger_status')).sources?.[0];
+    expect(second).toMatchObject({ last_caught_up_at: currentNow, transactions: { open: 3, needs_review: 3 } });
+    expect(recorded()).toEqual(rows);
+
+    const update = await call({
+      action: 'update_source', provider: 'line', source_id: 'c-primary', label: 'Bank', expected_revision: 1,
+    });
+    expect(update.isError).toBeFalsy();
+  });
+
+  it('counts an open transaction from before review_from, but not for review', async () => {
+    await setupLedger('u-alice');
+    await call({ action: 'update_source', provider: 'line', source_id: 'c-primary', review_from: '2026-05-31' });
+    templates.upsert('c-primary', PAY);
+    liveFetch = () => served(BANK.slice(0, 2));
+    expect(body(await call({}, 'ledger_status')).sources?.[0]).toMatchObject({ transactions: { open: 2, needs_review: 1 } });
+  });
+
+  it('answers from the stored ledger when LINE cannot be read', async () => {
+    await setupLedger('u-alice');
+    templates.upsert('c-primary', PAY);
+    liveFetch = () => served(BANK);
+    await call({}, 'ledger_status');
+    const caughtUpAt = currentNow;
+    currentNow += 60_000;
+    liveFetch = () => ({ ok: false, error: { kind: 'session_expired', message: 'expired' } });
+    const status = await call({}, 'ledger_status');
+    expect(status.isError).toBeFalsy();
+    expect(body(status).sources?.[0]).toMatchObject({ last_caught_up_at: caughtUpAt, transactions: { open: 3 } });
   });
 });
 
