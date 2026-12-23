@@ -77,6 +77,32 @@ describe('LINE source port, catchUp', () => {
   });
 });
 
+describe('LINE source port, fetchRange', () => {
+  it.each([['complete', true], ['history_end', false]] as const)('fetches exactly the range, coverage %s', async (coverage, reachedStart) => {
+    const { port, cache, getMessagesBetween } = setup({
+      ok: true, value: { messages: [message('m1'), message('m2', { contentType: 1 })], coverage, oldestReachedMs: 1 },
+    });
+    expect(await port.fetchRange(SOURCE, 5, 9, null)).toEqual({
+      ok: true, reachedStart, messages: [{ id: 'm1', createdAtMs: 1000, text: 'text m1', imported: false }],
+    });
+    expect(getMessagesBetween).toHaveBeenCalledWith('c-1', 5, 9, { signal: undefined });
+    expect(cache.upsertMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores nothing when the walk was truncated or the fetch is stopped', async () => {
+    const { port, cache } = setup({ ok: true, value: { messages: [message('m1')], coverage: 'truncated', oldestReachedMs: 1 } });
+    expect(await port.fetchRange(SOURCE, 5, 9, 5000)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await port.fetchRange(SOURCE, 5, 9, null, AbortSignal.abort())).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(cache.upsertMessages).not.toHaveBeenCalled();
+  });
+
+  it('is session_expired without credentials', async () => {
+    const { port, openClient } = setup();
+    openClient.mockResolvedValueOnce(null);
+    expect(await port.fetchRange(SOURCE, 5, 9, null)).toMatchObject({ ok: false, error: { code: 'session_expired' } });
+  });
+});
+
 describe('LINE source port, read', () => {
   it('returns stored text messages without opening a client', () => {
     const { port, stored, cache, openClient } = setup();

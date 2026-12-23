@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -274,6 +274,11 @@ describe('validation stays inside the envelope', () => {
       { action: 'list_accounts', source_id: 'c-one' },
       { action: 'list_accounts', idempotency_key: 'k' },
       { action: 'list_cards', expected_revision: 1 },
+      { action: 'request_range', provider: 'line', source_id: 'c-one', date_from: '2026-01-01' },
+      { action: 'request_range', provider: 'line', source_id: 'c-one', date_from: '2026-02-30', date_to: '2026-03-01' },
+      { action: 'request_range', provider: 'line', source_id: 'c-one', date_from: '2026-01-02', date_to: '2026-01-01' },
+      { action: 'request_range', provider: 'line', source_id: 'c-one', date_from: '2026-01-01', date_to: '2026-01-02', idempotency_key: 'k' },
+      { action: 'list_sources', date_from: '2026-01-01' },
     ];
     for (const args of cases) {
       const result = await call(args);
@@ -354,6 +359,7 @@ describe('manage_accounts and ledger_status (acceptance criterion 2)', () => {
       { action: 'add_card', account_id: 'a', name: 'Visa', identifier: 'x1' },
       { action: 'list_cards' },
       { action: 'update_card', card_id: 'a', name: 'Visa' },
+      { action: 'request_range', provider: 'line', source_id: 'c-one', date_from: '2026-01-01', date_to: '2026-01-31' },
     ];
     for (const args of cases) {
       const result = await call(args);
@@ -546,6 +552,121 @@ describe('accounts and cards', () => {
       expect(body(await call({ ...other, cursor: first.next_cursor })).error)
         .toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
     }
+  });
+});
+
+describe('request_range', () => {
+  const JANUARY = { action: 'request_range', provider: 'line', source_id: 'c-primary', date_from: '2026-01-01', date_to: '2026-01-31' };
+  const range = async (args: Record<string, unknown> = JANUARY): Promise<unknown> => (await call(args)).structuredContent;
+  const list = async (args: Record<string, unknown> = {}): Promise<{ transactions: Array<{ id: string; date: string; amount: string }>; incomplete?: unknown[] }> =>
+    (await call(args, 'list_transactions')).structuredContent as never;
+  const done = (found: number, added: number): object => ({
+    range: {
+      provider: 'line', source_id: 'c-primary', date_from: '2026-01-01', date_to: '2026-01-31', timezone: 'Asia/Bangkok',
+      status: 'done', messages_found: found, transactions_added: added, reached_start: true,
+    },
+  });
+  let march: string;
+
+  beforeEach(async () => {
+    await setupLedger('u-alice');
+    await call({ action: 'update_source', provider: 'line', source_id: 'c-primary', review_from: '2026-03-01' });
+    templates.upsert('c-primary', { name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)', amount_sign: 'debit' });
+    liveFetch = () => served([lineMessage('m-march', 'PAY 5.00 THB', '2026-03-10T03:00:00Z')]);
+    march = (await list()).transactions[0].id;
+  });
+
+  it('adds the transactions of the range, which need review whatever their date', async () => {
+    const bounds: number[] = [];
+    liveFetch = (_chat, sinceMs, untilMs) => {
+      bounds.push(sinceMs, untilMs);
+      return served([
+        lineMessage('m-jan-1', 'PAY 1.00 THB', '2026-01-05T03:00:00Z'), lineMessage('m-jan-2', 'PAY 2.00 THB', '2026-01-06T03:00:00Z'),
+        lineMessage('m-jan-3', 'hello', '2026-01-07T03:00:00Z'),
+      ]);
+    };
+    // Cached by another tool and outside the range: ingested as usual, but not found by the re-request.
+    cached.push(lineMessage('m-feb', 'PAY 3.00 THB', '2026-02-01T03:00:00Z'));
+    expect(await range()).toEqual(done(3, 2));
+    expect(bounds).toEqual([Date.parse('2026-01-01T00:00:00+07:00'), Date.parse('2026-02-01T00:00:00+07:00') - 1]);
+
+    liveFetch = () => served([]);
+    expect((await list()).transactions.map((row) => row.id)).toContain(march);
+    const review = (await list({ filter: { needs_review: true }, order: 'date' })).transactions;
+    expect(review.map((row) => row.date)).toEqual(['2026-01-05', '2026-01-06', '2026-03-10']);
+    expect(body(await call({}, 'ledger_status')).sources?.[0].transactions).toEqual({ open: 4, needs_review: 3 });
+  });
+
+  it('reports a failure only in its own answer', async () => {
+    const before = body(await call({ action: 'get_source', provider: 'line', source_id: 'c-primary' })).source;
+    liveFetch = () => ({ ok: false, error: { kind: 'session_expired', message: 'sign in' } });
+    const failed = await call(JANUARY);
+    expect(failed.isError).toBeFalsy();
+    expect(failed.structuredContent).toMatchObject({
+      range: { status: 'failed', error: { code: 'line_session_expired', message: 'sign in' } },
+    });
+    expect(body(await call({ action: 'get_source', provider: 'line', source_id: 'c-primary' })).source).toEqual(before);
+    liveFetch = () => served([]);
+    expect(await list()).not.toHaveProperty('incomplete');
+  });
+
+  it('changes nothing in a range already stored, and revises a message that has another text', async () => {
+    const JAN = lineMessage('m-jan-1', 'PAY 1.00 THB', '2026-01-05T03:00:00Z');
+    cached.push(JAN);
+    liveFetch = () => served([]);
+    const rows = (await list({ include_changes: true })).transactions;
+    liveFetch = () => served([JAN]);
+    expect(await range()).toEqual(done(1, 0));
+    expect((await list({ include_changes: true })).transactions).toEqual(rows);
+
+    // The real cache replaces the row; this one keeps the first, so the test does it.
+    cached.splice(cached.indexOf(JAN), 1);
+    liveFetch = () => served([{ ...JAN, text: 'PAY 9.00 THB' }]);
+    expect(await range()).toEqual(done(1, 0));
+    liveFetch = () => served([]);
+    const revised = (await list({ include_changes: true })).transactions;
+    expect(revised.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(revised[1]).toMatchObject({ amount: '9.00', needs_review: false, changes: [{ kind: 'new' }, { kind: 'revised' }] });
+  });
+
+  it('tells that LINE serves nothing older, and that the fetch still runs', async () => {
+    liveFetch = () => ({ ok: true, value: { messages: [], coverage: 'history_end', oldestReachedMs: null } });
+    expect(await range()).toMatchObject({ range: { status: 'done', reached_start: false } });
+    const spy = vi.spyOn(LedgerRefresher.prototype, 'requestRange').mockResolvedValue(null);
+    try {
+      const running = await call(JANUARY);
+      expect(running.isError).toBeFalsy();
+      expect(running.structuredContent).toEqual({ range: {
+        provider: 'line', source_id: 'c-primary', date_from: '2026-01-01', date_to: '2026-01-31', timezone: 'Asia/Bangkok',
+        status: 'running', message: expect.any(String),
+      } });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('marks a found message also when a template reads it only later', async () => {
+    liveFetch = () => served([lineMessage('m-jan-1', 'SPENT 1.00 THB', '2026-01-05T03:00:00Z')]);
+    expect(await range()).toEqual(done(1, 0));
+    cached.find((message) => message.id === 'm-jan-1')!.text = 'PAY 1.00 THB';
+    liveFetch = () => served([]);
+    expect((await list({ filter: { needs_review: true } })).transactions).toHaveLength(2);
+  });
+
+  it('refuses an unknown source without a fetch, and takes days before 1970', async () => {
+    const before = fetches;
+    expect(body(await call({ ...JANUARY, source_id: 'c-other' })).error?.code).toBe('not_found');
+    asOwner('u-bob');
+    await setupLedger('u-bob', { sourceId: 'c-bob' });
+    expect(body(await call(JANUARY)).error?.code).toBe('not_found');
+    expect(fetches).toBe(before);
+    const seen: number[] = [];
+    liveFetch = (_chat, sinceMs, untilMs) => { seen.push(sinceMs, untilMs); return served([]); };
+    expect(await range({ ...JANUARY, source_id: 'c-bob', date_from: '0001-01-01', date_to: '1969-12-31' })).toMatchObject({ range: { status: 'done' } });
+    expect(seen).toEqual([0, 0]);
+    await call({ action: 'update_settings', timezone: 'America/New_York' });
+    expect(await range({ ...JANUARY, source_id: 'c-bob', date_from: '1969-01-01', date_to: '1969-12-31' })).toMatchObject({ range: { status: 'done' } });
+    expect(seen[3]).toBeGreaterThanOrEqual(seen[2]);
   });
 });
 

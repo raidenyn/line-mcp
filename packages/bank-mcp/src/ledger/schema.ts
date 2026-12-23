@@ -187,11 +187,26 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
     `,
   },
   {
-    // Step 6: reading again after a template change. `template_revision` is the
+    // Step 6: messages a re-request of a time range found. Only a transaction
+    // stored after `after_seq` was made from one. A row may come before the
+    // record of its message, which a template failure can hold back.
+    step: 6,
+    sql: `
+      CREATE TABLE ledger_found_messages (
+        owner TEXT NOT NULL,
+        source INTEGER NOT NULL REFERENCES ledger_sources(id),
+        message_id TEXT NOT NULL,
+        after_seq INTEGER NOT NULL,                -- the owner's last transaction when the re-request started
+        PRIMARY KEY (source, message_id)
+      );
+    `,
+  },
+  {
+    // Step 7: reading again after a template change. `template_revision` is the
     // one last applied to the source, NULL before the first; `reread_due` marks
     // the messages it did not reach yet. `unreadable` is set while no template
     // reads the message of a transaction, so that is logged once.
-    step: 6,
+    step: 7,
     sql: `
       ALTER TABLE ledger_sources ADD COLUMN template_revision TEXT NULL;
       ALTER TABLE ledger_messages ADD COLUMN reread_due INTEGER NOT NULL DEFAULT 0 CHECK (reread_due IN (0, 1));

@@ -24,10 +24,11 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `add_card` | `account_id`, `name`, `identifier` | `idempotency_key`, `expected_revision` | `{ card }` |
 | `list_cards` | — | `account_id`, `limit`, `cursor` | `{ cards, next_cursor }` |
 | `update_card` | `card_id`, and at least one of `name`, `identifier`, `account_id` | `idempotency_key`, `expected_revision` | `{ card }` |
+| `request_range` | `provider`, `source_id`, `date_from`, `date_to` | — | `{ range }` |
 | `get_settings` | — | — | `{ settings }` |
 | `update_settings` | at least one of `timezone`, `base_currency` | `idempotency_key`, `expected_revision` | `{ settings }` |
 
-Read actions (`get_source`, `get_settings` and the `list_` actions) refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. The `list_` actions return up to `limit` rows (1 to 200, default 50), in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
+Read actions (`get_source`, `get_settings` and the `list_` actions) and `request_range` refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. The `list_` actions return up to `limit` rows (1 to 200, default 50), in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
 
 ## Setup flow
 
@@ -66,6 +67,18 @@ An account belongs to one source; a card sits under one account, one level deep.
 
 **Changes.** `update_card` with `account_id` moves the card, and its transactions with it, to another account of the same source. Accounts and cards cannot be deleted: rename one that was added by mistake, or clear its identifier.
 
+## Ask for a time range again
+
+Use `request_range` when the stored history has a gap, or to reach history from before the ledger. `date_from` and `date_to` are days `YYYY-MM-DD` in the owner timezone, both included; `date_to` may not be before `date_from`, and a range of any length is accepted.
+
+The answer is `{ range: { provider, source_id, date_from, date_to, timezone, status, … } }`:
+
+- `status: "done"` carries `messages_found` (text messages LINE served from the range), `transactions_added` (transactions made from them since the request started) and `reached_start`. Added transactions need review whatever their date; stored ones keep their id.
+- `status: "running"` comes after 15 seconds. The work goes on and stores its result; repeat the same call to get it. The result waits ten minutes and is given once.
+- `status: "failed"` carries `error: { code, message }` with `line_session_expired` or `unavailable`. Tell the owner: no later answer repeats it, and the source's `last_error` is not changed.
+
+`reached_start: false` means that LINE serves nothing as old as `date_from`: import a chat export for that part. LINE is read back from today, so a long or old range is slow; a fetch ends after ten minutes. A refresh of the same chat goes first and makes the range start again. A fetch that runs out of time or is stopped is `failed` and caches nothing.
+
 ## Write keys
 
 - `idempotency_key` (1–200 characters) makes a write safe to retry. A repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`. Keys are per account, so two owners may use the same key. Only successful writes are remembered, so a refused write can be retried with the same key after fixing the cause.
@@ -81,6 +94,6 @@ An account belongs to one source; a card sits under one account, one level deep.
 | `not_found` | The source, account or card does not exist for this LINE account (one of another LINE account looks identical). |
 | `conflict` | A duplicate source, an identifier that another account or card of the source holds, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |
-| `line_session_expired` | Never an error of this tool; it appears in a source's `last_error`. |
+| `line_session_expired` | Never an error of this tool; it appears in a source's `last_error` and in the answer of `request_range`. |
 
 JSON types are checked inside the tool, not by the transport: sending `provider: 5` or `label: null` on `add_source` returns `invalid_argument`, not a transport-level failure.

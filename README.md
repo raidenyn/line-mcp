@@ -42,7 +42,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `get_transactions` | Parse bank notifications into structured transactions; paginates full history with `since`; auto-loads saved templates; filters by category, currency, merchant regex, amount range |
 | `summarize_transactions` | Aggregate transactions into totals grouped by month, merchant, or category |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
-| `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone |
+| `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `list_transactions` | List the ledger's stored transactions by period, source, account, card, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
 
 ### Expense ledger
@@ -64,6 +64,9 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
 6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
    identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
    takes `accounts` and `cards`.
+7. `manage_accounts` (`request_range`) — optional: fetch a range of days of a chat again, to close a gap in history.
+   Transactions it adds need review whatever their date; stored ones keep their id. A long range answers `running`,
+   and repeating the call takes the result.
 
 Every transaction also gets a base amount in the base currency: its own amount, the amount the bank message
 states in that currency, or a conversion at the rate of its date. Those rates come from `api.frankfurter.dev`,

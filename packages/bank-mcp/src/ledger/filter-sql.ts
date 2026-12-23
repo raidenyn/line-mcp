@@ -7,7 +7,12 @@ const DAY_MS = 86_400_000;
 
 /** Appendix A of the RFC, over a transaction `t` and its source `s`. */
 export const OPEN = `t.state <> 'checked'`;
-export const NEEDS_REVIEW = `(${OPEN} AND t.date >= s.review_from AND t.duplicate_of IS NULL)`;
+/** The transaction was made from a message that a re-request of a time range found. */
+const FOUND = `EXISTS (
+  SELECT 1 FROM ledger_messages m
+  JOIN ledger_found_messages f ON f.source = m.source AND f.message_id = m.message_id
+  WHERE m.transaction_id = t.id AND t.seq > f.after_seq)`;
+export const NEEDS_REVIEW = `(${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL)`;
 export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
 
 /**

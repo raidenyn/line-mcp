@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { CategoryStore } from '../category-store';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import { LedgerError } from './errors';
-import { IDEMPOTENCY_TTL_MS, SETUP_ACTION, LedgerStore } from './ledger-store';
+import { IDEMPOTENCY_TTL_MS, SETUP_ACTION, LedgerStore, type IngestOutcome } from './ledger-store';
 import { requestHash } from './request-hash';
 
 function tempDbPath(): { dir: string; path: string } {
@@ -38,7 +38,7 @@ describe('LedgerStore lifecycle', () => {
       );
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }]);
       } finally {
         db.close();
       }
@@ -92,7 +92,7 @@ describe('LedgerStore lifecycle', () => {
         expect(check.prepare('SELECT owner, base_currency FROM ledger_owners').all()).toEqual([
           { owner: 'u-owner', base_currency: 'THB' },
         ]);
-        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }]);
+        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }]);
       } finally {
         check.close();
       }
@@ -127,7 +127,7 @@ describe('LedgerStore lifecycle', () => {
     try {
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }, { step: 6 }, { step: 7 }]);
       } finally {
         db.close();
       }
@@ -180,7 +180,7 @@ describe('LedgerStore lifecycle', () => {
       ];
       const before = rows();
       const applied = applySchemaSteps(db, undefined, 1500);
-      expect(applied).toEqual([2, 3, 4, 5, 6]);
+      expect(applied).toEqual([2, 3, 4, 5, 6, 7]);
       const [owners, [source]] = before as object[][];
       expect(rows()).toEqual([owners, [{ ...source, template_revision: null }]]);
       const again = applySchemaSteps(db, undefined, 2000);
@@ -192,6 +192,7 @@ describe('LedgerStore lifecycle', () => {
         { step: 4, applied_at: 1500 },
         { step: 5, applied_at: 1500 },
         { step: 6, applied_at: 1500 },
+        { step: 7, applied_at: 1500 },
       ]);
     } finally {
       db.close();
@@ -199,7 +200,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 5 and 6 and values what is in the base currency', () => {
+  it('adds steps 5 to 7 and values what is in the base currency', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 4), 1000);
@@ -213,7 +214,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): object[] => db.prepare('SELECT * FROM ledger_transactions ORDER BY seq').all() as object[];
       const [thb, usd] = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([5, 6]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([5, 6, 7]);
       const added = { fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null };
       expect(rows()).toEqual([{ ...thb, ...added, base_amount: 100 }, { ...usd, ...added, base_amount: null }]);
       expect(db.prepare('SELECT * FROM ledger_changes').all()).toEqual([]);
@@ -222,7 +223,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 3 to 6 to a ledger that has messages', () => {
+  it('adds steps 3 to 7 to a ledger that has messages', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 2), 1000);
@@ -234,7 +235,7 @@ describe('LedgerStore lifecycle', () => {
           VALUES ('u-owner', 1, 'm1', 5, 'hello', 0, 6);
       `);
       const [before] = db.prepare('SELECT * FROM ledger_messages').all() as object[];
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4, 5, 6]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4, 5, 6, 7]);
       expect(db.prepare('SELECT * FROM ledger_messages').all())
         .toEqual([{ ...before, reread_failed_at: null, duplicate_group: null, reread_due: 0, unreadable: 0 }]);
     } finally {
@@ -242,7 +243,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds steps 4 to 6 to a ledger at step 3 and keeps its rows', () => {
+  it('adds steps 4 to 7 to a ledger at step 3 and keeps its rows', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 3), 1000);
@@ -255,7 +256,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
       const before = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4, 5, 6]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4, 5, 6, 7]);
       const [[source], [transaction]] = before as object[][];
       const added = { base_amount: 100, fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null };
       expect(rows()).toEqual([[{ ...source, template_revision: null }], [{ ...transaction, ...added }]]);
@@ -264,10 +265,10 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds step 6 and marks the messages whose last read found no template', () => {
+  it('adds step 7 and marks the messages whose last read found no template', () => {
     const db = new Database(':memory:');
     try {
-      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 5), 1000);
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 6), 1000);
       db.exec(`
         INSERT INTO ledger_owners VALUES ('u-owner', 'THB', 'UTC', 1, 1, 1);
         INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
@@ -287,12 +288,33 @@ describe('LedgerStore lifecycle', () => {
       add('read', 'new');
       add('unread', 'new', 'unreadable', 'valued');
       add('read-again', 'new', 'unreadable', 'revised');
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([6]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([7]);
       expect(db.prepare('SELECT message_id, unreadable, reread_due FROM ledger_messages ORDER BY id').all()).toEqual([
         { message_id: 'read', unreadable: 0, reread_due: 0 },
         { message_id: 'unread', unreadable: 1, reread_due: 0 },
         { message_id: 'read-again', unreadable: 0, reread_due: 0 },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adds steps 6 and 7 to a ledger at step 5 and keeps its rows', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 5), 1000);
+      db.exec(`
+        INSERT INTO ledger_owners VALUES ('u-owner', 'THB', 'UTC', 1, 1, 1);
+        INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
+          VALUES ('u-owner', 'line', 'c-1', 'c-1', '2026-01-01', 1, 1, 1);
+        INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, state)
+          VALUES ('t1', 'u-owner', 1, 1, 6, 100, 'THB', 'out', '2026-01-02', 'unidentified');
+      `);
+      const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+      const before = rows();
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([6, 7]);
+      const [[source], transactions] = before as object[][];
+      expect(rows()).toEqual([[{ ...source, template_revision: null }], transactions]);
     } finally {
       db.close();
     }
@@ -927,6 +949,62 @@ describe('LedgerStore accounts and cards', () => {
     expect(store.cardPage(ALICE, undefined, 10).cards).toEqual([card]);
     store.updateCard(ALICE, card.id, { name: 'Master' }, {});
     expect(fail(() => store.updateCard(ALICE, card.id, { name: 'Old' }, stale))).toEqual({ code: 'conflict', current_revision: 2 });
+    store.close();
+  });
+});
+
+describe('LedgerStore found messages', () => {
+  const facts = {
+    amount: 100, currency: 'THB', direction: 'out' as const, date: '2026-01-05', occurred_at: null,
+    account_identifier: null, merchant_code: null,
+  };
+  function setup() {
+    const store = makeStore();
+    store.addSource(ALICE, {
+      provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: 'UTC', review_from: '2026-03-01',
+    }, {});
+    const [source] = store.listSources(ALICE).sources;
+    const outcome = (id: string): IngestOutcome => ({
+      source,
+      message: { id, createdAtMs: 1, text: 'PAY', imported: false },
+      record: null,
+      possibleDuplicates: [],
+      result: { facts, account: { amount: null, currency: null, balance: null } },
+    });
+    const publish = (outcomes: IngestOutcome[], found?: { ids: string[]; afterSeq: number }): number =>
+      store.publishRefresh(ALICE, [], outcomes, [], [], [], found && { source, ...found });
+    return { store, source, outcome, publish };
+  }
+
+  it('counts what a found message added and marks it whatever its date', () => {
+    const { store, source, outcome, publish } = setup();
+    expect(store.lastSeq(ALICE)).toBe(0);
+    expect(publish([outcome('m1')], { ids: ['m1'], afterSeq: 0 })).toBe(1);
+    expect(store.transactionCounts(ALICE, source)).toEqual({ open: 1, needs_review: 1 });
+    expect(store.lastSeq(ALICE)).toBe(1);
+    store.close();
+  });
+
+  it('does not mark a transaction stored before the re-request', () => {
+    const { store, source, outcome, publish } = setup();
+    publish([outcome('m1')]);
+    expect(publish([], { ids: ['m1'], afterSeq: store.lastSeq(ALICE) })).toBe(0);
+    expect(store.transactionCounts(ALICE, source)).toEqual({ open: 1, needs_review: 0 });
+    store.close();
+  });
+
+  it('accepts the same find twice', () => {
+    const { store, outcome, publish } = setup();
+    expect(publish([outcome('m1')], { ids: ['m1'], afterSeq: 0 })).toBe(1);
+    expect(publish([], { ids: ['m1'], afterSeq: 0 })).toBe(1);
+    store.close();
+  });
+
+  it('marks a found message that is recorded later', () => {
+    const { store, source, outcome, publish } = setup();
+    expect(publish([], { ids: ['m1'], afterSeq: 0 })).toBe(0);
+    publish([outcome('m1')]);
+    expect(store.transactionCounts(ALICE, source)).toEqual({ open: 1, needs_review: 1 });
     store.close();
   });
 });
