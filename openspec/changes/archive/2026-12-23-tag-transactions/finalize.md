@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/193-tag-transactions-by-id-or-by-filter`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/206`
+- **Archive**: `openspec/changes/archive/2026-12-23-tag-transactions/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-193-tag-transactio-a881657785345743`
