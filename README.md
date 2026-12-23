@@ -50,11 +50,11 @@ The composed server keeps a per-account expense ledger in `bank/bank.db`. Set it
 ledger feature:
 
 1. `ledger_status` — before setup it answers `setup_required` with an `action`.
-2. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
+2. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
+   without a transaction and read again only when LINE later serves another text or time for it.
+3. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
    IANA `owner_timezone`. The base currency is set once with the first source and can never change;
    the owner timezone changes only through `update_settings`.
-3. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
-   without a transaction and read again only when LINE later serves another text or time for it.
 4. `ledger_status` — fetches the chat, stores one transaction per bank message, and lists the source with its effective
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
@@ -107,7 +107,7 @@ The server runs over the [Streamable HTTP MCP transport](https://spec.modelconte
 
 **Legacy persistence migration:** On first start against a pre-modular data root, the composed server performs a one-time migration of the old combined `cache/messages.db` into separate per-generation line and bank databases. Rows whose owning MID cannot be unambiguously determined are **quarantined** (never dropped or arbitrarily assigned) and can be recovered later. The migration is generation-based and pointer-committed: an interrupted restart (before or after the pointer is published) converges on a single authoritative generation. Saved categories keep their ids and order and stay in the bank database, unread, so that a rollback to an earlier release still finds them.
 
-**Regex execution safety:** All bank template and preset regexes execute in a bounded worker pool rather than on the server event loop. Each match has a 100 ms budget by default. Set `BANK_REGEX_TIMEOUT_MS` to tune the budget; values are clamped to 10-1000 ms. Workers return only the capture groups transaction parsing consumes and cap reply size, so a pattern cannot stall the server by amplifying captures. An invalid, oversized-output, or timed-out pattern fails a `sample_messages` or `manage_templates` call, while the ledger records the message as failed, so results are never silently partial.
+**Regex execution safety:** All bank template and preset regexes execute in a bounded worker pool rather than on the server event loop. Each match has a 100 ms budget by default. Set `BANK_REGEX_TIMEOUT_MS` to tune the budget; values are clamped to 10-1000 ms. Workers return only the capture groups transaction parsing consumes and cap reply size, so a pattern cannot stall the server by amplifying captures. `manage_templates` rejects a pattern with invalid syntax. A pattern that times out or returns too much fails a `sample_messages` call, so its results are never silently partial; the ledger instead records the message as failed and retries at most five per source on later refreshes, and until one succeeds `list_transactions` lists nothing for it and does not report it in `incomplete`.
 
 ### One process per data root
 

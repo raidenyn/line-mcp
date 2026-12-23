@@ -6,12 +6,12 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 
 | Workflow | Tool sequence |
 |----------|--------------|
-| Set up the expense ledger | `ledger_status` (expect `setup_required`) → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for that chat → `ledger_status` |
+| Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_templates` for the chat → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
-| Write templates for a chat | `sample_messages` → `manage_templates` → `list_transactions` |
+| Write templates for a chat | `sample_messages` → `manage_templates` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `list_transactions` |
 | Import historical chat export | `initiate_import` → *(curl upload)* → `complete_import` |
 
 ## Key Facts

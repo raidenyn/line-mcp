@@ -79,6 +79,7 @@ const DESCRIPTION =
   'Manage the expense ledger: its LINE chat sources, the accounts of a source with the cards under them, and the owner settings (base currency, timezone). ' +
   `\`action\` is required and is one of ${ACTIONS.join(', ')}. ` +
   'add_source needs provider "line", source_id (the chat MID), and for the first source base_currency and owner_timezone; label, timezone, review_from are optional. ' +
+  'Save a chat\'s templates with manage_templates first, then add_source: a message that no template reads is not read again when a template is added later. ' +
   'The list actions come in pages: follow next_cursor until it is null. ' +
   'get_source and update_source need provider and source_id. update_source changes label, timezone or review_from. ' +
   'update_settings changes the owner timezone or repeats the base currency, which can never change after the first source. ' +
