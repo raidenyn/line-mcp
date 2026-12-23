@@ -11,7 +11,7 @@
 
 - [x] 2.1 Measure the compare step with the script in `plan.md`, and record the four assumptions of M1 in the RFC under `## Amendments`, with the owner's deferral of Session error and Hourly fetch (acceptance criterion 5). Describe the tests and the compare cost in `docs/ARCHITECTURE.md`, and correct both guide overviews. (evidence: lint and 249 tests of the Verify command and its greps passed at e84cf18)
   Verify: `pnpm run lint && pnpm exec vitest run packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts tests/release && grep -q 'Defer both checks' openspec/archived/design/expense-ledger/rfc-expense-ledger.md && grep -q 'contracts.test.ts' docs/ARCHITECTURE.md && ! grep -q 'data/cache/messages.db' packages/server/docs/guide/overview.md`
-- [ ] 2.2 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criteria 3 and 6).
+- [x] 2.2 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criteria 3 and 6). (evidence: ./verify task-end and verify:all exit 0 at ac75955)
   Verify: `./verify task-end && pnpm run verify:all`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
