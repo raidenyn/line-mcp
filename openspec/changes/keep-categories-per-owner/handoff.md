@@ -7,21 +7,30 @@
 
 ## State
 
-- Current task: planning is complete; next is 1.1 (schema step 8 and the store)
-- Head commit: the commit that adds this file, on `feat/189-keep-categories-per-owner-in-manage-cate` (base `eb52aab`)
-- Tasks: `0` of `6` complete
+- Current task: all tasks done; next is the whole-branch review, then verify and finalize
+- Head commit: `5dd734a` on `feat/189-keep-categories-per-owner-in-manage-cate` (base `eb52aab`)
+- Tasks: `6` of `6` complete
 
 ## Verified
 
-- `openspec validate keep-categories-per-owner --strict` — valid
-- Planning reviews, per artifact — each ended with a round of 0 critical and 0 high: proposal 1 round, design 1, specs 2, tasks 2, plan 2
-- `pnpm run verify` in a throwaway prototype outside this worktree — 1883 tests passed. The assertions added after the plan review ran there too: the unit tests of `packages/bank-mcp/src/{ledger,tools}`, `contracts.test.ts`, `packages/server` and the smoke test of the mock passed
+- `./verify task-end` at `5dd734a` — passed
+- What `pnpm run verify:all` adds to it, at `5dd734a`: both `docker build` targets passed; `tests/docker/docker-smoke.test.ts` 8 passed (eleven tools composed, five standalone); `tests/artifacts/line-client-pack.test.ts` 7 passed
+
+## Change size
+
+- 41 files changed, 896 insertions(+), 151 deletions(-) outside `openspec/changes/`
+
+## Changed existing assertions (report in the pull request)
+
+- `manage_categories` was an unknown tool: `packages/server/src/composition.test.ts`, `tests/support/smoke-helpers.ts` no longer list it; the two other removed names stay
+- The numbers and lists of tools and resources grow by one (`composition.test.ts`, `register-tools.test.ts`, `docker-smoke.test.ts`, `e2e.test.ts`, `smoke-helpers.ts`)
+- `ledger-store.test.ts`: the schema step lists end at step 8
+- `contracts.test.ts`: additions only; the title "has the M1 tables" became "has the tables"
 
 ## Remaining
 
-- Tasks 1.1 to 3.3 by `plan.md`; no product code is changed yet
+- Whole-branch review, apply receipt, verify, finalize
 
 ## Risks
 
-- `pnpm run verify:all` (Docker) did not run on the prototype; task 3.3 runs it
 - `regex-executor.test.ts`, which this change does not touch, has timing tests that fail now and then under load and pass alone
