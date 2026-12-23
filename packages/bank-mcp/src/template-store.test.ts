@@ -26,6 +26,8 @@ import {
   upsertAlias,
   deleteAlias,
   listAliases,
+  setTemplateActive,
+  templateRevision,
   NamedTemplate,
 } from './template-store';
 
@@ -453,5 +455,58 @@ describe('atomic template writes', () => {
 
     expect(fs.readdirSync(dir)).toEqual(['mid123.json']);
     expect(loadTemplates('mid123', dir).templates).toEqual([TMPL_A, TMPL_B]);
+  });
+});
+
+describe('setTemplateActive', () => {
+  it('takes a template out of use and back, in place and with its own end', () => {
+    upsertTemplate('chat', TMPL_A, dir);
+    upsertTemplate('chat', TMPL_B, dir);
+    expect(setTemplateActive('chat', TMPL_A.name, false, dir)).toBe(true);
+    const inactive = listTemplates('chat', dir);
+    expect(inactive).toEqual([{ ...TMPL_A, active: false }, TMPL_B]);
+    expect(filterByTime(inactive, Date.parse('2025-01-01T00:00:00Z'))).toEqual([]);
+    expect(setTemplateActive('chat', TMPL_A.name, true, dir)).toBe(true);
+    expect(listTemplates('chat', dir)).toEqual([TMPL_A, TMPL_B]);
+  });
+
+  it('keeps a template deactivated when it is saved again', () => {
+    upsertTemplate('chat', TMPL_B, dir);
+    setTemplateActive('chat', TMPL_B.name, false, dir);
+    upsertTemplate('chat', { ...TMPL_B, pattern: 'new' }, dir);
+    expect(listTemplates('chat', dir)).toEqual([{ ...TMPL_B, pattern: 'new', active: false }]);
+  });
+
+  it('returns false for an unknown name', () => {
+    expect(setTemplateActive('chat', 'nope', false, dir)).toBe(false);
+  });
+});
+
+describe('templateRevision', () => {
+  const revision = (): string => templateRevision(loadTemplates('chat', dir));
+
+  it('changes with every kind of write and comes back with the content', () => {
+    const seen = [revision()];
+    const step = (write: () => unknown): void => { write(); seen.push(revision()); };
+    step(() => upsertTemplate('chat', TMPL_A, dir));
+    step(() => upsertTemplate('chat', { ...TMPL_A, timezone: 'Asia/Tokyo' }, dir));
+    step(() => upsertTemplate('chat', TMPL_B, dir));
+    upsertTemplate('chat', TMPL_B, dir);
+    expect(revision()).toBe(seen[3]);
+    step(() => setTemplateActive('chat', TMPL_A.name, false, dir));
+    step(() => upsertAlias('chat', 'บาท', 'THB', dir));
+    step(() => upsertAlias('chat', 'บาท', 'LAK', dir));
+    step(() => deleteAlias('chat', 'บาท', dir));
+    expect(seen.pop()).toBe(seen[4]);
+    expect(new Set(seen).size).toBe(seen.length);
+    deleteTemplate('chat', TMPL_A.name, dir);
+    expect(seen).not.toContain(revision());
+  });
+
+  it('does not depend on the order of the fields, but on the order of the templates', () => {
+    const set = { templates: [TMPL_A, TMPL_B], currency_aliases: { a: 'A', b: 'B' } };
+    const reversed = Object.fromEntries(Object.entries(TMPL_A).reverse()) as NamedTemplate;
+    expect(templateRevision({ templates: [reversed, TMPL_B], currency_aliases: { b: 'B', a: 'A' } })).toBe(templateRevision(set));
+    expect(templateRevision({ ...set, templates: [TMPL_B, TMPL_A] })).not.toBe(templateRevision(set));
   });
 });
