@@ -43,7 +43,7 @@ Optional `label` is free text up to 200 characters. On `update_source`, `label: 
 
 **Review start.** `review_from` is the first date the ledger reviews, written `YYYY-MM-DD`; it can be set and changed. Without a value it defaults to today in the source's effective timezone minus three calendar months, with the day clamped to the month's end (31 May → 28 or 29 February). When an imported history is shorter, pass an explicit date.
 
-**Freshness fields.** `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, set by `ledger_status` and `list_transactions`, and `null` before the first one. `last_error` is always `null` for now.
+**Freshness fields.** `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, set by `ledger_status`, `list_transactions` and the hourly refresh, and `null` before the first one. `last_error` is `null` when the latest catch-up succeeded or none has run, else `{ code, message, at }` with `line_session_expired` (the owner signs in to LINE again) or `unavailable` (try later).
 
 ## Write keys
 
@@ -60,6 +60,6 @@ Optional `label` is free text up to 200 characters. On `update_source`, `label: 
 | `not_found` | The source does not exist for this account (another account's source looks identical). |
 | `conflict` | A duplicate source, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |
-| `line_session_expired` | Reserved for message ingestion; never returned by this tool today. |
+| `line_session_expired` | Never an error of this tool; it appears in a source's `last_error`. |
 
 JSON types are checked inside the tool, not by the transport: sending `provider: 5` or `label: null` on `add_source` returns `invalid_argument`, not a transport-level failure.

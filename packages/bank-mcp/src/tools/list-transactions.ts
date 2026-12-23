@@ -20,7 +20,9 @@ const DESCRIPTION =
   '`filter` narrows the list: every field given must match. All filter fields go inside `filter`. ' +
   'Rows come in ingest order, or by transaction date with order "date"; follow next_cursor with the same arguments until it is null. ' +
   'Amounts are exact decimals in the currency of the transaction. The answer has rows and no totals: do not add them up. ' +
-  'sources gives the last successful catch-up of every source in the query; when it is old, newer transactions may be missing. ' +
+  'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
+  'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
+  'Without incomplete the list is complete up to last_caught_up_at. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
 const INPUT = {

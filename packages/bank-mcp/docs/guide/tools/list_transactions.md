@@ -4,7 +4,7 @@
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
-**Next steps:** Follow `next_cursor` for more rows. When a source's `last_caught_up_at` is old, tell the owner that newer transactions may be missing.
+**Next steps:** Follow `next_cursor` for more rows. When the answer has `incomplete`, tell the owner that the list may not be full.
 
 ## Arguments
 
@@ -70,7 +70,23 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `occurred_at` is when it happened, `null` when the message states only a day; `first_seen_at` is when the ledger first saw it. Both are epoch milliseconds.
 - `amount` is an exact decimal without a sign; `direction` says which way the money went.
 - `period` is the resolved period, `null` without one.
-- `sources` holds the last successful catch-up of every source in the query. When LINE cannot be read, the stored rows are returned and this time stays as it was.
+- `sources` holds the last successful catch-up of every source in the query.
+
+## When LINE cannot be read
+
+A call waits at most 15 seconds for LINE and then answers from the stored ledger. For each source of the query that could not be caught up, the answer also has an entry in `incomplete`:
+
+```json
+"incomplete": [{
+  "provider": "line",
+  "source_id": "C0123456789abcdef",
+  "last_caught_up_at": 1780643160000,
+  "error": { "code": "unavailable", "message": "LINE unavailable: network error" },
+  "message": "The transaction list may not be full: LINE could not be read, so messages after last_caught_up_at may be missing. Tell the owner."
+}]
+```
+
+Tell the owner. `code` is `line_session_expired` (the owner signs in to LINE again) or `unavailable` (try later); a first catch-up that takes longer than the call goes on, so call again. `last_caught_up_at` is `null` when the source has never been read to the end. Without a failure the field is absent, and the list is complete up to each source's `last_caught_up_at`. Messages imported from a chat export are listed even while LINE is down.
 
 ## Paging
 
