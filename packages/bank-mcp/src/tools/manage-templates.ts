@@ -298,7 +298,7 @@ async function saveWrite<P extends Principal>(write: Write<P>, keys: WriteKeys):
 }
 
 function outdated(revision: string): LedgerError {
-  return new LedgerError('conflict', 'The templates, the messages or the arguments are not those of this effect.', {
+  return new LedgerError('conflict', 'The templates, the messages, the owner\'s merchants or the arguments are not those of this effect.', {
     action: 'Ask for the effect again, without confirm_token.',
     details: { reason: 'effect_outdated', current_revision: revision },
   });

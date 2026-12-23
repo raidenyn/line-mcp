@@ -29,6 +29,9 @@ export const ACCOUNT_JOIN = `
 /** Ties a transaction `t` to its category `g`; one without a category has none. */
 export const CATEGORY_JOIN = 'LEFT JOIN ledger_categories g ON g.id = t.category_id AND g.owner = t.owner';
 
+/** Ties a transaction `t` to its merchant `h`; one without a merchant has none. */
+export const MERCHANT_JOIN = 'LEFT JOIN ledger_merchants h ON h.id = t.merchant_id AND h.owner = t.owner';
+
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
@@ -59,7 +62,8 @@ export interface SqlConditions {
  * only a day belongs to that day.
  */
 export function filterConditions(
-  filter: TransactionFilter, categories: CategoryChoice | null, period: Period, timezone: string,
+  filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null,
+  period: Period, timezone: string,
 ): SqlConditions {
   const where: string[] = [];
   const params: SqlConditions['params'] = {};
@@ -90,6 +94,10 @@ export function filterConditions(
   if (categories) {
     where.push(`(t.category_id IN (SELECT value FROM json_each(@category_ids))${categories.uncategorised ? ' OR t.category_id IS NULL' : ''})`);
     params.category_ids = JSON.stringify(categories.ids);
+  }
+  if (merchants) {
+    where.push('t.merchant_id IN (SELECT value FROM json_each(@merchant_ids))');
+    params.merchant_ids = JSON.stringify(merchants);
   }
   if (filter.state === 'open') {
     where.push(OPEN);

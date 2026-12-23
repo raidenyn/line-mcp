@@ -66,6 +66,10 @@ const trace = (shop: string): unknown[] => database().prepare(`
   SELECT set_by, at, state, merchant, category, reversal, refunded, duplicate_of
   FROM ledger_classification_trace WHERE transaction_id = ? ORDER BY id
 `).all(ids[shop]);
+/** What the ingest wrote: these shops have no merchant. */
+const INGESTED = {
+  set_by: 'auto', at: NOW, state: 'unidentified', merchant: null, category: null, reversal: 0, refunded: 0, duplicate_of: null,
+};
 const entry = (category: string | null, refunded: 0 | 1, at = NOW): unknown =>
   ({ set_by: 'owner', at, state: 'checked', merchant: null, category, reversal: 0, refunded, duplicate_of: null });
 
@@ -164,7 +168,9 @@ describe('classify_transactions answers', () => {
     expect((await call('list_transactions', { limit: 1 })).classification_revision).toBe(2);
     expect(await call('ledger_status')).toMatchObject({ sources: [{ transactions: { open: 1, needs_review: 1 } }] });
     expect([trace('lunch'), trace('card-bill'), trace('shoes'), trace('taxi')])
-      .toEqual([[entry('Food', 0)], [entry('internal transfer', 0)], [entry(null, 1)], []]);
+      .toEqual([
+        [INGESTED, entry('Food', 0)], [INGESTED, entry('internal transfer', 0)], [INGESTED, entry(null, 1)], [INGESTED],
+      ]);
     // An answer is no change of the facts: the change log keeps its one entry.
     expect((await call('list_transactions', { include_changes: true })).transactions.map(({ changes }) => (changes as Args[]).length))
       .toEqual([1, 1, 1, 1]);
@@ -274,8 +280,8 @@ describe('classify_transactions on a checked transaction', () => {
       lunch, { transaction_id: ids.taxi, category: 'FOOD', refunded: false }, { transaction_id: ids['card-bill'], category: 'internal transfer' },
     ])).toEqual({ checked: 1, changed: 1, open: 0, classification_revision: 3 });
     expect(await row('lunch')).toMatchObject({ state: 'checked', category: 'Travel', refunded: false });
-    expect(trace('lunch')).toEqual([entry('Food', 0), entry('Travel', 0, now)]);
-    expect(trace('taxi')).toEqual([entry('Food', 0)]);
+    expect(trace('lunch')).toEqual([INGESTED, entry('Food', 0), entry('Travel', 0, now)]);
+    expect(trace('taxi')).toEqual([INGESTED, entry('Food', 0)]);
   });
 
   it('writes nothing when every answer is the stored one', async () => {
@@ -295,7 +301,7 @@ describe('classify_transactions on a checked transaction', () => {
     expect(await row('shoes')).toMatchObject({ category: 'Food', refunded: true });
     expect(await classify([{ transaction_id: ids.shoes, refunded: false }])).toMatchObject({ changed: 1 });
     expect(trace('shoes')).toEqual([
-      entry(null, 1), entry('Travel', 0, now), entry('Travel', 1, now), entry('Food', 1, now), entry('Food', 0, now),
+      INGESTED, entry(null, 1), entry('Travel', 0, now), entry('Travel', 1, now), entry('Food', 1, now), entry('Food', 0, now),
     ]);
   });
 });

@@ -33,7 +33,7 @@ const DESCRIPTION =
   'Names are compared without regard to case and returned as the owner wrote them. ' +
   'Every owner has the built-in category "internal transfer", for money moved between their own accounts; it cannot be renamed or deleted. ' +
   `"${UNCATEGORISED}" is reserved: in a filter it means the transactions without a category. ` +
-  'A rename shows on every transaction of the category at once. A category that a transaction is in cannot be deleted: conflict, with the number of uses. ' +
+  'A rename shows on every transaction of the category at once. A category that a transaction is in or that a merchant has cannot be deleted: conflict, with the numbers of uses. ' +
   'list_categories comes in pages: follow next_cursor until it is null. ' +
   'Every write accepts idempotency_key and expected_revision; list_categories does not. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';

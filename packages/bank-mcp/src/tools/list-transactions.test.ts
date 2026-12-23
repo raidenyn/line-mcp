@@ -507,7 +507,8 @@ describe('list_transactions answer', () => {
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null, refunded: false,
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
+        merchant: null, category: null, suggested_categories: [], refunded: false,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       classification_revision: 1,
@@ -515,6 +516,21 @@ describe('list_transactions answer', () => {
       sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
     });
     expect((await list()).sources.map((source) => source.source_id)).toEqual([CARD, BANK]);
+  });
+
+  it('shows the merchant and its categories to choose from, and filters by merchant', async () => {
+    for (const name of ['Food', 'Taxi']) store.addCategory(owner, name, {});
+    store.addMerchant(owner, { name: 'Cafe', patterns: ['cafe*'], categories: ['Food'] }, {});
+    store.addMerchant(owner, { name: 'Grab', patterns: ['grab*'], categories: ['Taxi', 'Food'] }, {});
+    for (const shop of ['cafe_1', 'grab_1', 'other']) pay(CARD, `-1.00 THB 2026-06-01 ${shop}`);
+    expect((await list()).transactions).toMatchObject([
+      { state: 'auto', merchant: 'Cafe', category: 'Food', suggested_categories: [] },
+      { state: 'suggested', merchant: 'Grab', category: null, suggested_categories: ['Taxi', 'Food'] },
+      { state: 'unidentified', merchant: null, category: null, suggested_categories: [] },
+    ]);
+    expect(await shops({ merchants: ['GRAB'] })).toEqual(['grab_1']);
+    const first = await list({ limit: 1, filter: { merchants: ['Cafe', 'Grab'] } });
+    expect(names(await list({ limit: 1, cursor: first.next_cursor, filter: { merchants: ['grab', 'CAFE'] } }))).toEqual(['grab_1']);
   });
 
   it('returns message text only on request, shortened', async () => {

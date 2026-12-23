@@ -29,6 +29,9 @@ const DESCRIPTION =
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
+  'state is auto when the merchant of the row gave it its category, suggested when the merchant has several, listed in suggested_categories, ' +
+  'unidentified when no merchant or more than one matches merchant_code, and checked when the owner answered. ' +
+  'merchant is the name of a merchant of manage_merchants, null without one. ' +
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
   'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer and a refunded transaction: they are no income or spending. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
@@ -88,7 +91,9 @@ function toRow(
     account: row.account,
     card: row.card,
     state: row.state,
+    merchant: row.merchant,
     category: row.category,
+    suggested_categories: row.suggested_categories,
     refunded: row.refunded,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,

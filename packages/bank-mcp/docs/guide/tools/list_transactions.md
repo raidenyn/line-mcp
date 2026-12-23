@@ -4,7 +4,7 @@
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
-**Next steps:** Follow `next_cursor` for more rows. Store what the owner says about a row with `classify_transactions`. When the answer has `incomplete`, tell the owner that the list may not be full.
+**Next steps:** Follow `next_cursor` for more rows. Store what the owner says about a row with `classify_transactions`, and what holds for every transaction of a merchant with `manage_merchants`. When the answer has `incomplete`, tell the owner that the list may not be full.
 
 ## Arguments
 
@@ -32,12 +32,13 @@ All are optional. Without any, the answer is the first page of every transaction
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
 | `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
+| `merchants` | Merchant names of `manage_merchants`, in any case. |
 | `categories` | Category names of `manage_categories`, in any case, such as `["Groceries"]`. `uncategorised` stands for the transactions without a category and can be combined with names. |
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
 | `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones, reversals and marked duplicates. |
-| `merchants`, `tags` | Declared, but none can exist yet: any name is answered with `not_found`. |
+| `tags` | Declared, but none can exist yet: any name is answered with `not_found`. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -67,8 +68,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "account_identifier": "x1234",
       "account": { "id": "0b9c4c52-6a53-4c0e-8a8e-3a1f4f0f7a11", "name": "Savings" },
       "card": { "id": "a7f0de0e-52f7-4b53-93c5-5e0a3f1b2c22", "name": "Visa" },
-      "state": "unidentified",
+      "state": "suggested",
+      "merchant": "7-Eleven",
       "category": null,
+      "suggested_categories": ["Groceries", "Snacks"],
       "refunded": false,
       "needs_review": true,
       "counts_in_totals": true,
@@ -91,7 +94,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
-- `category` is the name of the transaction's category, `null` without one. A category renamed with `manage_categories` shows its new name on every row.
+- `state` says how the transaction got its category: `auto` from its merchant, `suggested` when its merchant has several, `unidentified` when no merchant or more than one matches its `merchant_code`, `checked` by the owner.
+- `merchant` is the name of the merchant that matches, `null` without one. A checked transaction keeps the merchant it had.
+- `suggested_categories` lists the categories to choose from, in the owner's order. It is empty unless the state is `suggested`.
+- `category` is the name of the transaction's category, `null` without one. A category or merchant that was renamed shows its new name on every row.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row and one in `internal transfer` have `counts_in_totals: false`.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
@@ -124,7 +130,7 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 | Kind | Meaning | Values |
 |---|---|---|
 | `new` | The transaction was stored. | new |
-| `revised` | The bank message or the chat's templates changed, and with it the facts or the base amount of the transaction. | old and new |
+| `revised` | The bank message or the chat's templates changed, and with it the facts or the base amount of the transaction. A change of `state` alone, by a merchant or an answer, is not logged. | old and new |
 | `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
 | `unreadable` | The bank message or the chat's templates changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 

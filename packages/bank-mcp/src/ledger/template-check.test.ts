@@ -300,3 +300,37 @@ describe('template check: token and cache', () => {
     expect(done).toBe(true);
   });
 });
+
+describe('template check: merchants', () => {
+  const AT = named('at', 'AT (?<merchant>\\S+) (?<original_amount>\\d+) (?<original_currency>[A-Z]{3})');
+  const FIRST = named('at', 'AT (?<merchant>\\S)\\S* (?<original_amount>\\d+) (?<original_currency>[A-Z]{3})');
+  const addCafe = (categories = ['internal transfer']): void => {
+    store.addMerchant(OWNER, { name: 'Cafe', patterns: ['cafe'], categories }, {});
+  };
+
+  it('shows the state that the merchants give', async () => {
+    addCafe();
+    messages('AT cafe 1 THB');
+    expect((await check(set(), set(AT), ['at'])).newlyRead.examples[0].values).toMatchObject({ merchant_code: 'cafe', state: 'auto' });
+    const { changed } = await check(set(AT), set(FIRST), ['at']);
+    expect(changed).toMatchObject([{ before: { state: 'auto' }, after: { merchant_code: 'c', state: 'unidentified' } }]);
+  });
+
+  it('is outdated by a merchant that would change it', async () => {
+    store.addCategory(OWNER, 'Food', {});
+    messages('AT cafe 1 THB');
+    await ingest(set());
+    const write = { before: set(), after: set(AT), written: ['at'] };
+    const { token } = snapshot(write);
+    expect(snapshot(write).token).toBe(token);
+    addCafe();
+    const outdated = snapshot(write).token;
+    expect(outdated).not.toBe(token);
+    store.updateMerchant(OWNER, 'Cafe', { categories: ['Food'] }, {});
+    const another = snapshot(write).token;
+    expect(another).not.toBe(outdated);
+    // The name of a category is not in the effect.
+    store.renameCategory(OWNER, 'Food', 'Meals', {});
+    expect(snapshot(write).token).toBe(another);
+  });
+});

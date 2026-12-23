@@ -35,7 +35,7 @@ export function planSourcePage(input: Record<string, unknown>): (store: LedgerSt
  */
 export function planListPage<T extends object>(
   input: Record<string, unknown>,
-  list: 'accounts' | 'cards' | 'categories',
+  list: 'accounts' | 'cards' | 'categories' | 'merchants',
   within: string | undefined,
   read: (limit: number, after: number | undefined) => T & { last: number | null },
 ): () => Record<string, unknown> {

@@ -6,14 +6,16 @@ import { registerSampleMessages } from './sample-messages';
 import { registerLedgerStatus } from './ledger-status';
 import { registerManageAccounts } from './manage-accounts';
 import { registerManageCategories } from './manage-categories';
+import { registerManageMerchants } from './manage-merchants';
 import { registerListTransactions } from './list-transactions';
 import { registerClassifyTransactions } from './classify-transactions';
 
 export type { BankToolDeps } from './deps';
 
 /**
- * Registers all seven bank tools (manage_templates, sample_messages,
- * ledger_status, manage_accounts, manage_categories, list_transactions, classify_transactions) against `server`.
+ * Registers all eight bank tools (manage_templates, sample_messages,
+ * ledger_status, manage_accounts, manage_categories, manage_merchants,
+ * list_transactions, classify_transactions) against `server`.
  *
  * `context.principal`/`context.request` are read via property access inside
  * each handler body — never destructured here — so the exact same function
@@ -31,6 +33,7 @@ export function registerBankTools<P extends Principal>(
   registerLedgerStatus(server, context, deps);
   registerManageAccounts(server, context, deps);
   registerManageCategories(server, context, deps);
+  registerManageMerchants(server, context, deps);
   registerListTransactions(server, context, deps);
   registerClassifyTransactions(server, context, deps);
 }
