@@ -7,20 +7,29 @@
 
 ## State
 
-- Current task: `none started; planning is complete`
-- Head commit: `6dc43f2` on `feat/141-show-the-effect-of-a-template-write-befo`
-- Tasks: `0` of `6` complete
+- Current task: `3.2 pre-PR gate`
+- Head commit: `18d8e49` on `feat/141-show-the-effect-of-a-template-write-befo`
+- Tasks: `5` of `6` complete
 
 ## Verified
 
-- `pnpm exec openspec validate show-template-write-effect --strict` — valid
-- `./verify` — passed (planning files only)
-- Batched review of the planning files — 3 rounds, clean
+- `pnpm exec vitest run packages/bank-mcp packages/server` and `pnpm run test:smoke` — passed at the commits named in `tasks.md`
 
 ## Remaining
 
-- 1.1, once the instruction to implement arrives
+- The gate of task 3.2, the apply reviews, verification and finalize
 
 ## Risks
 
-- The smoke tests pin LINE request counts that the first call of a write raises; see plan task 2.2.
+- None known.
+
+## Changed existing assertions
+
+- `register-tools.test.ts`: saves confirm their writes; the deactivate, "still deactivated" and timezone checks read `structuredContent` instead of answer texts.
+- `trusted-tenant.test.ts`, `ledger-isolation.test.ts`: writes are confirmed; the template list is read from `structuredContent`.
+- `tests/support/smoke-helpers.ts`: `status: saved` instead of the old answer texts; templates and presets from `structuredContent`.
+- `tests/smoke/mock-line-smoke.test.ts`: `recent` 11 → 13, 4 → 5 and 2 → 3, because the first call of a write refreshes a registered chat.
+
+## Size
+
+25 files, 2121 insertions and 325 deletions outside `openspec/` against `origin/main`.
