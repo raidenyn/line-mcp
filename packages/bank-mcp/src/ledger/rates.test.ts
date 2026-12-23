@@ -67,4 +67,28 @@ describe('askRates', () => {
     expect(answers).toHaveLength(10);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('ends at once when stopped, without an answer for what it cut off', async () => {
+    const stop = new AbortController();
+    const signals: AbortSignal[] = [];
+    const lookup = vi.fn<RateLookup>((_date, from, _to, signal) => {
+      signals.push(signal);
+      return from === 'C0' ? Promise.resolve(2) : new Promise(() => undefined);
+    });
+    let answers: unknown;
+    void askRates(lookup, 'THB', keys(12), stop.signal).then((result) => { answers = result; });
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toEqual([{ ...key('C0'), rate: 2 }]);
+    expect(lookup).toHaveBeenCalledTimes(6);
+    expect(signals.slice(1).every((signal) => signal.aborted)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('asks nothing when stopped before it starts', async () => {
+    const lookup = vi.fn<RateLookup>(never);
+    expect(await askRates(lookup, 'THB', keys(3), AbortSignal.abort())).toEqual([]);
+    expect(lookup).not.toHaveBeenCalled();
+  });
 });

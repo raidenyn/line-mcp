@@ -641,7 +641,7 @@ describe('refresh: a new id for a known message', () => {
   });
 });
 
-describe('refreshSources: base amount', () => {
+describe('refresh: base amount', () => {
   /** A template that also reads the amount and currency of the account, and the balance. */
   const FULL = {
     name: 'pay',
@@ -806,6 +806,25 @@ describe('refreshSources: base amount', () => {
     expect(asked.map(([, from]) => from)).toEqual(['EUR', 'USD']);
   });
 
+  it('does not hold up a stop for a lookup that hangs', async () => {
+    let started!: () => void;
+    const hanging = new Promise<void>((resolve) => { started = resolve; });
+    lookup = () => {
+      started();
+      return new Promise(() => undefined);
+    };
+    hold(message('m1', 'PAY 10 USD'));
+    const running = refresh();
+    await hanging;
+    const before = Date.now();
+    await refresher.close();
+    await running;
+    expect(Date.now() - before).toBeLessThan(1000);
+    expect(valued()).toEqual([expect.objectContaining({ amount: 1000, base_amount: null })]);
+    // A lookup the stop cut off is no miss: the pair is asked for again at once.
+    expect(stored_rates()).toEqual([]);
+  });
+
   it('stores a refresh although the lookup throws', async () => {
     lookup = () => Promise.reject(new Error('offline'));
     hold(message('m1', 'PAY 10 USD'));
@@ -848,7 +867,7 @@ describe('refreshSources: base amount', () => {
   });
 });
 
-describe('refreshSources: balance cross-check', () => {
+describe('refresh: balance cross-check', () => {
   /** Also reads the account, its currency (`=- USD` names it without an amount) and the balance. */
   const FULL = {
     name: 'pay',

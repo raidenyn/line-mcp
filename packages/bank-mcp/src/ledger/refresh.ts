@@ -275,8 +275,7 @@ export class LedgerRefresher {
         result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
       const news = states.map((state, index) => ({ ...state, source: sources[index] }))
         .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
-      // A stopping server waits for this write, so it does not wait for rates too.
-      const rates = this.stopping.signal.aborted ? [] : await this.lookUpRates(owner, sources, outcomes);
+      const rates = await this.lookUpRates(owner, sources, outcomes);
       store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
         ({ source, error: result.ok ? null : result.error })), rates, sources);
       for (const { key, order } of news) this.published.set(key, order);
@@ -302,7 +301,8 @@ export class LedgerRefresher {
       result !== null && result !== 'failed' && needsRate(result.facts, result.account, base)
         ? [{ date: result.facts.date, currency: result.facts.currency }]
         : []);
-    return askRates(rates, base, store.ratesToAsk(owner, sources, read));
+    // A stopping server waits for this write, so the stop also ends the lookups.
+    return askRates(rates, base, store.ratesToAsk(owner, sources, read), this.stopping.signal);
   }
 
   private track<T>(work: Promise<T>): Promise<T> {

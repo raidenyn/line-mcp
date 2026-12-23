@@ -87,7 +87,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 
 ## When LINE cannot be read
 
-A call waits at most 15 seconds for LINE and then answers from the stored ledger. For each source of the query that could not be caught up, the answer also has an entry in `incomplete`:
+A call waits at most 15 seconds for LINE and then answers from the stored ledger; asking for exchange rates can add up to about 15 seconds. For each source of the query that could not be caught up, the answer also has an entry in `incomplete`:
 
 ```json
 "incomplete": [{

@@ -29,7 +29,7 @@ packages/bank-mcp/src/
   ledger/schema.ts         + step 4
   ledger/refresh.ts        asks for the rates between reading and publishing
   ledger/ledger-store.ts   ratesToAsk, writing values, late valuation, unvalued()
-  tools/deps.ts            + rates: RateLookup
+  ledger/refresh.ts        + RefresherOptions.rates: RateLookup
   tools/envelope.ts        + transactionsResult()
   tools/list-transactions.ts
 packages/server/src/server.ts   rates: getHistoricalRate, on the LedgerRefresher
