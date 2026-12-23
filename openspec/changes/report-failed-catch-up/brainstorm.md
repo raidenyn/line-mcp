@@ -106,6 +106,7 @@ Batched review: 2 rounds, clean
 - A fetch continues after the tool call's deadline, for at most 10 minutes, and its result is stored later. If it cannot be stored, that is logged and shown as `unavailable`.
 - Changed after the apply review: fetches of one owner no longer wait for a slow one to end; the next starts after 5 seconds. Otherwise a healthy chat behind a slow one was stored as a LINE failure.
 - Changed after the apply review: a late result is read with the source as it is when the fetch ends, so a timezone changed meanwhile is used.
+- Apply review: two rounds, no critical or high finding open. Deferred low findings: a cache write error while a timed refresh shares a fetch leaves the "did not answer" text and drops the other sources' successes; with three or more slow chats ahead, a fourth is stored as late although LINE was not asked; a timezone changed while a long chat is being read still applies the old zone to the rest; no test for a port error shared by a timed refresh and an expired call.
 - Accepted risk: a stop in the middle of a LINE token refresh may lose the new token; see design § Risks.
 - The smoke scenario takes LINE down with a TCP gate in front of the mock, not by stopping the mock, whose request counts it still checks.
 - Size: about 700 added lines in 19 files, plus docs, against about 550 in 9. More than half is tests; no size stop in a conductor run.
