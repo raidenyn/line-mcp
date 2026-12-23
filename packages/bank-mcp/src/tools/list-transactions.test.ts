@@ -28,6 +28,7 @@ interface Body {
   next_cursor: string | null;
   sources: Array<{ source_id: string; last_caught_up_at: number | null }>;
   error?: { code: string; message: string; details?: Record<string, unknown> };
+  incomplete?: Array<Record<string, unknown>>;
 }
 
 // Friday 2026-06-05, 23:00 in Bangkok.
@@ -372,6 +373,18 @@ describe('list_transactions answer', () => {
     const body = await list();
     expect(names(body)).toEqual(['lunch']);
     expect(body.sources.map((source) => source.last_caught_up_at)).toEqual([NOW, NOW]);
+    expect(body.incomplete).toEqual([CARD, BANK].map((id) => ({
+      provider: 'line', source_id: id, last_caught_up_at: NOW, error: { code: 'unavailable', message: 'offline' },
+      message: expect.stringContaining('may not be full') as string,
+    })));
+    expect((await list({ filter: { sources: [CARD] } })).incomplete).toHaveLength(1);
+    store.addSource(owner, { provider: 'line', source_id: 'c-new' }, {});
+    expect((await list({ filter: { sources: ['c-new'] } })).incomplete).toEqual([expect.objectContaining({
+      last_caught_up_at: null, message: expect.stringContaining('never been read to the end') as string,
+    })]);
+
+    offline = false;
+    expect(await list()).not.toHaveProperty('incomplete');
   });
 
   it('never shows or accepts what another owner has', async () => {

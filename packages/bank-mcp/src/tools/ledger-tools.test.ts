@@ -226,6 +226,10 @@ describe('ledger_status ingests', () => {
     const status = await call({}, 'ledger_status');
     expect(status.isError).toBeFalsy();
     expect(body(status).sources?.[0]).toMatchObject({ last_caught_up_at: caughtUpAt, transactions: { open: 3 } });
+    expect(body(status).sources?.[0].last_error).toEqual({ code: 'line_session_expired', message: 'expired', at: currentNow });
+    const list = (await call({}, 'list_transactions')).structuredContent;
+    expect(list).toMatchObject({ incomplete: [{ error: { code: 'line_session_expired' }, last_caught_up_at: caughtUpAt }] });
+    expect(status.structuredContent).not.toHaveProperty('incomplete');
   });
 });
 

@@ -2,10 +2,11 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
-import { invalidArgument } from '../ledger/errors';
+import { fetchError, invalidArgument } from '../ledger/errors';
 import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits } from '../ledger/money';
+import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
@@ -72,6 +73,21 @@ function toRow({ amount, currency, text, ...row }: LedgerTransaction, withText: 
   };
 }
 
+/** Says, for each source whose catch-up failed, that the list may not be full. */
+function incompleteEntries(refreshed: readonly SourceRefresh[]): Array<Record<string, unknown>> {
+  return refreshed.flatMap(({ provider, source_id, last_caught_up_at, error }) => error
+    ? [{
+        provider,
+        source_id,
+        last_caught_up_at,
+        error: fetchError(error),
+        message: 'The transaction list may not be full: LINE could not be read, so ' + (last_caught_up_at === null
+          ? 'any message may be missing: this source has never been read to the end.'
+          : 'messages after last_caught_up_at may be missing.') + ' Tell the owner.',
+      }]
+    : []);
+}
+
 export function registerListTransactions<P extends Principal>(
   server: McpServer,
   context: RequestContext<P>,
@@ -105,11 +121,13 @@ export function registerListTransactions<P extends Principal>(
 
       const { rows, last } = store.listTransactions(owner, { resolved, ids, order, limit, after: cursor?.after, text: withText });
       const { from, to } = resolved.period;
+      const incomplete = incompleteEntries(refreshed);
       return {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
         transactions: rows.map((row) => toRow(row, withText)),
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
+        ...(incomplete.length > 0 ? { incomplete } : {}),
       };
     });
   });
