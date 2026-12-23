@@ -114,15 +114,14 @@ meets an unlisted build script MUST fail rather than silently skip it.
 ### Requirement: Docker images ship a production-only, link-complete tree
 
 Both runtime images MUST contain no broken symlinks under `/app`, MUST NOT
-contain development-only packages (TypeScript, Vitest, ESLint, semantic-release,
-commitlint) in the shipped `node_modules`, and the standalone `line-mcp` image
+contain development-only packages (TypeScript, Vitest, ESLint, semantic-release) in the shipped `node_modules`, and the standalone `line-mcp` image
 MUST NOT contain or link to the `bank-mcp` or `server` packages.
 
 #### Scenario: Composed image layout
 
 - **WHEN** the `server` image is inspected
 - **THEN** no symlink under `/app` is dangling
-- **AND** `/app/node_modules/.pnpm` contains no `typescript@`, `vitest@`, `eslint@`, `semantic-release@` or `@commitlint+` entries
+- **AND** `/app/node_modules/.pnpm` contains no `typescript@`, `vitest@`, `eslint@` or `semantic-release@` entries
 
 #### Scenario: Standalone image layout
 
@@ -156,16 +155,11 @@ roots, and MUST NOT auto-approve a broad `vitest run` or any e2e pattern.
 - **THEN** the committed policy allows it without a prompt
 - **AND** neither `pnpm exec vitest run *` nor any e2e pattern is allow-listed
 
-### Requirement: Hooks and hard rules use pnpm
+### Requirement: Scripts and hard rules use pnpm
 
-The commit-message hook and the lint-on-edit hook MUST invoke tools through
+Repository scripts and hooks that run an installed tool MUST invoke it through
 pnpm or the local `node_modules/.bin`, never through a runner that downloads packages. The `AGENTS.md` hard rule
 MUST name both `npm publish` and `pnpm publish` as forbidden.
-
-#### Scenario: Commit messages are checked through pnpm
-
-- **WHEN** a commit is made with the Husky hooks installed
-- **THEN** `.husky/commit-msg` runs `pnpm exec commitlint --edit`
 
 #### Scenario: Publishing stays forbidden for both managers
 

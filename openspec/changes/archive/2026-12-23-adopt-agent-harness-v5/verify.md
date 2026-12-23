@@ -1,7 +1,7 @@
 # Verification Report
 
 **Change**: `adopt-agent-harness-v5`
-**Verified at**: `2026-12-23`, commit `8d4f6c2`
+**Verified at**: `2026-12-23`, commit `836abbe`
 
 ## Result
 
@@ -27,6 +27,10 @@
 ## Open
 
 - OpenCode and a fresh Claude Code session: to be shown live after the merge, with the telemetry report.
+- CI on `53d0afa` failed one existing test, `oauth-router.test.ts` "automatically starts QR login with the only saved
+  certificate". Likely cause: the login started by an earlier case saves `umid.json` after the store was cleared, so the
+  page offers two accounts. Adding that file by hand gives the same error; the timing did not reproduce locally. The
+  test and the code it covers are unchanged here.
 - A rule at its skill: covered by `commit-types` and `search-first`; to be shown in the same sessions.
 
 **Decision**: PASS WITH WARNINGS (the live checks above).
