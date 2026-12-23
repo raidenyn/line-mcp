@@ -120,3 +120,25 @@ describe('startOfDay', () => {
     expect(new Date(startOfDay(timezone, dayMs(day))).toISOString()).toBe(instant.replace('Z', '.000Z'));
   });
 });
+
+describe('readDate with the timezone of a template', () => {
+  const read = (captured: string | undefined, format?: string, messageMs = MESSAGE) =>
+    readDate(captured, format, messageMs, BANGKOK, 'America/New_York');
+
+  it('reads wall-clock time in it, day included', () => {
+    expect(read('31 May 2026 14:30')).toEqual({ date: '2026-05-31', occurred_at: at('2026-05-31T18:30:00Z') });
+    expect(read('31/05/2026', 'DD/MM/YYYY')).toEqual({ date: '2026-05-31', occurred_at: null });
+  });
+
+  it('keeps the timezone of the source for an instant and for the time of the message', () => {
+    expect(read('2026-05-31T23:30:00Z')).toEqual({ date: '2026-06-01', occurred_at: at('2026-05-31T23:30:00Z') });
+    expect(read(undefined)).toEqual(FROM_MESSAGE);
+    expect(read('no date')).toEqual(FROM_MESSAGE);
+  });
+
+  it('counts the distance to the message from the day it is there', () => {
+    // 03:00 UTC on 1 January is still 31 December in New York.
+    expect(read('1 Jan 2026', undefined, at('2027-01-01T03:00:00Z')).date).toBe('2026-01-01');
+    expect(read('30 Dec 2025', undefined, at('2027-01-01T03:00:00Z')).date).toBe('2025-12-30');
+  });
+});

@@ -1,6 +1,6 @@
 /** When a transaction happened, as the ledger stores it. */
 export interface TransactionDate {
-  /** Calendar day `YYYY-MM-DD` in the source's timezone. */
+  /** Calendar day `YYYY-MM-DD`: as written for wall-clock time, else in the source's timezone. */
   date: string;
   /** Epoch milliseconds, or `null` when the message states only a day. */
   occurred_at: number | null;
@@ -160,8 +160,9 @@ const MAX_DISTANCE_MS = 366 * DAY_MS;
 const FORMATS = new Set(['DD/MM', 'DD/MM/YYYY', 'DD/MM/YYYY HH:mm']);
 
 /**
- * Reads a captured date as wall-clock time in `timezone`, or as an instant
- * when it carries an offset. Only real days in a closed set of forms, within a
+ * Reads a captured date as wall-clock time in `writtenIn`, or as an instant
+ * when it carries an offset; `timezone` is the source's, which gives the day of
+ * an instant. Only real days in a closed set of forms, within a
  * year of the message, are read;
  * anything else falls back to the message's own time, because a wrong date
  * stored silently is worse. Never depends on the process timezone.
@@ -171,9 +172,9 @@ export function readDate(
   format: string | undefined,
   messageMs: number,
   timezone: string,
+  writtenIn: string = timezone,
 ): TransactionDate {
-  const messageWall = wallClockAt(timezone, messageMs);
-  const fallback: TransactionDate = { date: dayText(messageWall), occurred_at: messageMs };
+  const fallback: TransactionDate = { date: dayAt(timezone, messageMs), occurred_at: messageMs };
   const text = captured?.trim();
   if (!text) return fallback;
 
@@ -184,14 +185,14 @@ export function readDate(
   const unread = read.rest.slice(time?.[0].length ?? 0);
   if (formatted ? time !== null && UNREAD_SUFFIX.test(unread) : unread.trim() !== '') return fallback;
 
-  const messageDay = Math.floor(messageWall / DAY_MS) * DAY_MS;
+  const messageDay = Math.floor(wallClockAt(writtenIn, messageMs) / DAY_MS) * DAY_MS;
   const day = resolveDay(read.day, messageDay);
   const clock = readClock(time);
   if (day === null || clock === undefined || Math.abs(day - messageDay) > MAX_DISTANCE_MS) return fallback;
   if (clock === null) return { date: dayText(day), occurred_at: null };
 
   const wall = day + ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.ms;
-  if (clock.offset === null) return { date: dayText(day), occurred_at: instantOf(timezone, wall) };
+  if (clock.offset === null) return { date: dayText(day), occurred_at: instantOf(writtenIn, wall) };
   const instant = wall - clock.offset * 60_000;
-  return { date: dayText(wallClockAt(timezone, instant)), occurred_at: instant };
+  return { date: dayAt(timezone, instant), occurred_at: instant };
 }

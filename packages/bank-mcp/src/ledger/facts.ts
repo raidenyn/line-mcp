@@ -1,4 +1,4 @@
-import type { TemplateMatch } from '../transaction-parser';
+import type { TemplateMatch, TransactionTemplate } from '../transaction-parser';
 import { readDate } from './dates';
 import { minorDigits, parseAmount, readDecimal } from './money';
 
@@ -8,7 +8,7 @@ export interface TransactionFacts {
   amount: number;
   currency: string;
   direction: 'in' | 'out';
-  /** Calendar day `YYYY-MM-DD` in the source's timezone. */
+  /** Calendar day `YYYY-MM-DD`, as `readDate` gives it. */
   date: string;
   /** Epoch milliseconds, or `null` when the message states only a day. */
   occurred_at: number | null;
@@ -52,7 +52,7 @@ export function currencyCode(text: string): string {
  * captured original amount is not a number the ledger can store.
  */
 export function readFacts(
-  match: TemplateMatch,
+  match: TemplateMatch<TransactionTemplate & { timezone?: string }>,
   aliases: Record<string, string>,
   createdAtMs: number,
   timezone: string,
@@ -67,7 +67,7 @@ export function readFacts(
     amount: parsed.amount,
     currency,
     direction: outgoing ? 'out' : 'in',
-    ...readDate(captures.date, template.date_format, createdAtMs, timezone),
+    ...readDate(captures.date, template.date_format, createdAtMs, timezone, template.timezone),
     account_identifier: captures.account?.trim() || null,
     merchant_code: captures.merchant?.trim().replace(/\s+/g, ' ') || null,
   };
