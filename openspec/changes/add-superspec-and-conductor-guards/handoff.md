@@ -20,7 +20,7 @@
 
 ## Remaining
 
-- Live finalize hold on Claude Code and OpenCode; then the pull request
+- The pull request, then the board
 
 ## Risks
 
