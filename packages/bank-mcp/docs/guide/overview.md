@@ -19,7 +19,7 @@ These tools turn bank notification messages from a LINE chat into structured tra
 - **Templates persist per chat:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
 - **Templates are shared, not per-account:** on one data root every account sees the same saved templates — the intentional trusted-tenant model.
 - **Built-in presets:** `manage_templates` (action: list_presets / apply_preset) bootstraps templates for common banks; `sample_messages` hints when a preset would cover messages your saved templates miss.
-- **`since` matters:** without `since`, `sample_messages` returns only the latest `count` messages (20 by default, at most 50). Pass `since` to look further back.
+- **`since` matters:** without `since`, `sample_messages` returns only the latest `count` messages (20 by default, at most 50). Pass `since` to look further back, and follow `next_cursor` for the rest.
 
 ## Per-Tool Guides
 
