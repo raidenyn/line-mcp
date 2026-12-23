@@ -29,7 +29,9 @@ const DESCRIPTION =
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
-  'category is the name of the transaction\'s category of manage_categories, null without one. ' +
+  'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer and a refunded transaction: they are no income or spending. ' +
+  'classification_revision is the expected_revision of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
@@ -87,6 +89,7 @@ function toRow(
     card: row.card,
     state: row.state,
     category: row.category,
+    refunded: row.refunded,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
     possible_duplicates: row.possible_duplicates,
@@ -151,12 +154,14 @@ export function registerListTransactions<P extends Principal>(
       });
       // Read with no await after the page, so both show one state.
       const unvalued = store.unvalued(owner, { resolved, ids });
+      const classificationRevision = store.classificationRevision(owner);
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
       const base = store.getSettings(owner).base_currency;
       return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
         transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
+        classification_revision: classificationRevision,
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
         ...(incomplete.length > 0 ? { incomplete } : {}),

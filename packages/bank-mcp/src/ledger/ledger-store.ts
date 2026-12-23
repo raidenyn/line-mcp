@@ -195,6 +195,8 @@ export interface LedgerTransaction extends TransactionFacts {
   card: { id: string; name: string } | null;
   /** The name of its category, `null` without one. */
   category: string | null;
+  /** The owner marked it as refunded in full. */
+  refunded: boolean;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** Minor units of the base currency, without a sign; `null` while unvalued. */
@@ -1032,7 +1034,8 @@ export class LedgerStore {
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
-             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate, t.balance_mismatch,
+             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.refunded, t.base_amount, t.fx_rate,
+             t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, g.name AS category,
@@ -1051,9 +1054,9 @@ export class LedgerStore {
       limit: limit + 1,
     }) as Array<Omit<
       LedgerTransaction,
-      'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
+      'needs_review' | 'counts_in_totals' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; refunded: number; possible_duplicates: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
@@ -1068,6 +1071,7 @@ export class LedgerStore {
         card: cardId === null ? null : { id: cardId, name: ownName },
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
+        refunded: row.refunded === 1,
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
         changes: log?.get(row.id) ?? [],
