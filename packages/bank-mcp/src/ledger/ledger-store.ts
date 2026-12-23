@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import {
@@ -168,6 +169,8 @@ export interface TransactionQuery {
   order: ListOrder;
   limit: number;
   after?: ListPosition;
+  /** The number (`seq`) of the last row to return, in ingest order. */
+  until?: number;
   /** Read the message text too. */
   text: boolean;
   /** Read the change log too. */
@@ -1080,11 +1083,12 @@ export class LedgerStore {
   }
 
   /**
-   * Stores the owner's answers and tags, all or none. Each answered transaction
-   * becomes `checked`: this is the only way into that state, and nothing leads
-   * out of it. Tags change no classification.
+   * Stores the owner's answers, tags and acknowledgements, all or none. Each
+   * answered transaction and each `auto` one of an acknowledged page becomes
+   * `checked`: this is the only way into that state, and nothing leads out of
+   * it. Tags change no classification.
    */
-  classify(owner: string, { answers = [], tags }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+  classify(owner: string, { answers = [], tags, acknowledge }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
       // Every entry is checked on the state before the call, and only then is one written.
@@ -1096,6 +1100,7 @@ export class LedgerStore {
         });
       }
       const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
+      const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
       const now = this.now();
       for (const { id, categoryId, refunded } of changes) {
         this.prepared(`
@@ -1103,20 +1108,61 @@ export class LedgerStore {
         `).run(categoryId, refunded, id);
         this.traceClassification(id, 'owner', now);
       }
+      // An answer wins over the acknowledgement of its page: its transaction is checked by now.
+      const accept = this.prepared(`UPDATE ledger_transactions AS t SET state = 'checked' WHERE t.id = ? AND ${OPEN}`);
+      const accepted = (pages?.auto ?? []).filter((id) => accept.run(id).changes > 0);
+      for (const id of accepted) this.traceClassification(id, 'owner', now);
       const tagged = planned && this.applyTags(owner, planned);
-      if (changes.length > 0 || tagged?.some(({ changed }) => changed > 0)) {
+      if (changes.length + accepted.length > 0 || tagged?.some(({ changed }) => changed > 0)) {
         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
+      const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL`;
       return {
-        checked: changes.length - again.length,
+        checked: changes.length - again.length + accepted.length,
         changed: again.length,
-        open: this.database.prepare(`
-          SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL
-        `).pluck().get(owner) as number,
+        open: this.prepared(open).pluck().get(owner) as number,
+        ...(pages ? {
+          open_on_pages: this.prepared(`${open} AND t.id IN (SELECT value FROM json_each(?))`)
+            .pluck().get(owner, JSON.stringify(pages.shown)) as number,
+        } : {}),
         ...(tagged ? { tags: tagged } : {}),
         classification_revision: this.classificationRevision(owner),
       };
     });
+  }
+
+  /**
+   * The transactions of acknowledged pages, as they are before the call: all of
+   * them, and the `auto` ones. Throws when a page would show other `auto` rows now.
+   */
+  private planAcknowledge(owner: string, pages: readonly Acknowledged[]): { shown: string[]; auto: string[] } {
+    const found = pages.map((page) => this.shownAgain(owner, page));
+    const stale = pages.flatMap(({ token }, index) => found[index] ? [] : [{ field: `acknowledge[${index}]`, ack_token: token }]);
+    if (stale.length > 0) {
+      throw new LedgerError('conflict', 'Transactions of an acknowledged page changed after it was read, so nothing was stored.', {
+        action: 'Read the pages of details.stale_tokens again, show the owner what changed, and repeat the call with their new tokens.',
+        details: { field: 'acknowledge', stale_tokens: stale },
+      });
+    }
+    const rows = found.flatMap((page) => page ?? []);
+    const ids = (of: readonly LedgerTransaction[]): string[] => [...new Set(of.map(({ id }) => id))];
+    return { shown: ids(rows), auto: ids(rows.filter(({ state }) => state === 'auto')) };
+  }
+
+  /** The rows of a page selected again, `null` when its `auto` rows are not the ones that were shown. */
+  private shownAgain(owner: string, { filter, period, first, last, fingerprint: shown }: Acknowledged): LedgerTransaction[] | null {
+    let resolved: ResolvedFilter;
+    try {
+      resolved = this.resolveFilter(owner, filter, period);
+    } catch (error) {
+      // A name in the filter was changed or deleted after the page was read.
+      if (error instanceof LedgerError && error.code === 'not_found') return null;
+      throw error;
+    }
+    const { rows } = this.listTransactions(owner, {
+      resolved, order: 'ingest', after: [first - 1], until: last, limit: last - first + 1, text: false, changes: false,
+    });
+    return fingerprint(rows) === shown ? rows : null;
   }
 
   /** The transactions and tags an entry is about, as they are before the call. `field` names the entry in a refusal. */
@@ -1376,12 +1422,18 @@ export class LedgerStore {
     }
   }
 
-  /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
-  listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
-    const { resolved, ids, order, limit, after, text, changes } = query;
+  /**
+   * One page of the owner's transactions, where the next one starts (`null` on the last page), and the numbers
+   * (`seq`) of its first and last row (`null` without one).
+   */
+  listTransactions(owner: string, query: TransactionQuery): {
+    rows: LedgerTransaction[]; last: ListPosition | null; range: { first: number; last: number } | null;
+  } {
+    const { resolved, ids, order, limit, after, until, text, changes } = query;
     const { conditions, params } = this.matching(owner, resolved, ids);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
+    if (until !== undefined) conditions.push('t.seq <= @until');
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
@@ -1402,6 +1454,7 @@ export class LedgerStore {
     `).all({
       ...params,
       ...Object.fromEntries((after ?? []).map((value, index) => [`after${index}`, value])),
+      ...(until === undefined ? {} : { until }),
       limit: limit + 1,
     }) as Array<Omit<
       LedgerTransaction,
@@ -1433,6 +1486,7 @@ export class LedgerStore {
         changes: log?.get(row.id) ?? [],
       })),
       last,
+      range: end ? { first: page[0].seq, last: end.seq } : null,
     };
   }
 
