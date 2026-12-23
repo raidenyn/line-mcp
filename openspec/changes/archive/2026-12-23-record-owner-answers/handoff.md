@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `record-owner-answers`
-- Change folder: `openspec/changes/record-owner-answers/`
+- Change folder: `openspec/changes/archive/2026-12-23-record-owner-answers/`
 - Issue: https://github.com/raidenyn/line-mcp/issues/190
 
 ## State
