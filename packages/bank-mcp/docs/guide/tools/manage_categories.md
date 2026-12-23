@@ -1,0 +1,54 @@
+# manage_categories
+
+**When to use:** To keep the owner's categories, such as "Groceries" or "Rent": add, list, rename and delete them. A transaction has at most one category; `list_transactions` shows it on the row and filters by it.
+
+Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
+
+**Prerequisites:** A source (`manage_accounts`, `add_source`). Before the first one every action answers `setup_required`.
+
+**Next steps:** `list_transactions` with `categories` in `filter`.
+
+## Actions
+
+`action` is **required**.
+
+| Action | Required fields | Optional fields | Result |
+|---|---|---|---|
+| `add_category` | `name` | `idempotency_key`, `expected_revision` | `{ category }` |
+| `list_categories` | — | `limit`, `cursor` | `{ categories, next_cursor }` |
+| `rename_category` | `name`, `new_name` | `idempotency_key`, `expected_revision` | `{ category }` |
+| `delete_category` | `name` | `idempotency_key`, `expected_revision` | `{ deleted }`, the name of the deleted category |
+
+A category is `{ name, built_in, revision, created_at, updated_at }`, with the times in epoch milliseconds. `list_categories` returns up to `limit` rows (1 to 200, default 50), the built-in category first and then in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
+
+## Names
+
+- A category has no id: use its name in every argument and filter. Names have 1 to 200 characters, without outer white space.
+- Names are compared without regard to case, so "groceries" finds "Groceries", and a second one is refused with `conflict` and the existing category in `details.category`. Answers show the name as the owner wrote it.
+- `uncategorised` is reserved: in a filter it means the transactions without a category.
+- Categories belong to one LINE account. Another account's category is `not_found`, like one that does not exist.
+
+## Built-in category
+
+Every owner has `internal transfer` from the start (`built_in: true`), for money moved between their own accounts, such as the bank debit that pays the card bill. It cannot be renamed or deleted: `conflict`.
+
+## Rename and delete
+
+A rename shows on every transaction of the category at once and changes nothing else about them. `new_name` may also be the same name in another case.
+
+A category that a transaction is in cannot be deleted. The answer is `conflict`, with the number of its transactions in `details.uses.transactions`. Rename it instead, or keep it.
+
+## Write keys
+
+- `idempotency_key` (1–200 characters) makes a write safe to retry: a repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`.
+- `expected_revision` refuses the write with `conflict` and `details.current_revision` when it does not match: the category's `revision` for `rename_category` and `delete_category`, the revision of the owner settings (`manage_accounts`, `get_settings`) for `add_category`.
+
+## Errors
+
+| Code | Typical cause |
+|---|---|
+| `setup_required` | No source exists yet. The `action` field says how to set up. |
+| `invalid_argument` | A wrong JSON type, a missing or unknown `action`, an empty or too long name, the reserved name `uncategorised`, or a field the action does not use. `details.field` names the argument. |
+| `not_found` | This account has no category with that name. |
+| `conflict` | A name that is taken, the built-in category, a category in use, a stale `expected_revision`, or an idempotency key reused with other arguments. |
+| `internal_error` | An unexpected failure; the message is fixed and carries no internals. |

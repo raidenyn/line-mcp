@@ -18,7 +18,7 @@ import {
 
 const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
 const BANK_TOOLS = [
-  'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'list_transactions',
+  'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(BANK_TOOLS.map((name) => `line://guide/tools/${name}`));
@@ -191,7 +191,7 @@ export async function runComposedBankAssertions(client: Client): Promise<void> {
   }
   expect(sampled.filter((sample) => sample.startsWith('MOCK TX -125.50 THB at Mock Cafe'))).toHaveLength(1);
 
-  for (const name of ['get_transactions', 'summarize_transactions', 'manage_categories']) {
+  for (const name of ['get_transactions', 'summarize_transactions']) {
     const removed = await client.callTool({ name, arguments: {} });
     expect(removed.isError).toBe(true);
     expect(JSON.stringify(removed.content)).toContain(`Tool ${name} not found`);

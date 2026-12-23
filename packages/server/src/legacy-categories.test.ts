@@ -122,6 +122,16 @@ describe('composed server — legacy categories table', () => {
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toContain('not_found');
 
+    const categories = async (): Promise<string[]> =>
+      (JSON.parse(await ok('manage_categories', { action: 'list_categories' })) as { categories: Array<{ name: string }> })
+        .categories.map(({ name }) => name);
+    expect(await categories()).toEqual(['internal transfer']);
+    // The owner's own "Food" has nothing to do with the legacy one.
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    await ok('manage_categories', { action: 'rename_category', name: 'Food', new_name: 'Rent' });
+    expect(await categories()).toEqual(['internal transfer', 'Rent']);
+    await ok('manage_categories', { action: 'delete_category', name: 'Rent' });
+
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());
 

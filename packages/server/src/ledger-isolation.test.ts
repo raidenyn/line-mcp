@@ -199,6 +199,47 @@ describe('composed server — ledger owner isolation', () => {
     expect((await list(bobClient, { transaction_ids: [alice[0]] })).error?.code).toBe('not_found');
   });
 
+  it('filters by the caller\u2019s own categories and answers another owner\u2019s name with not_found', async () => {
+    interface ListBody { transactions: Array<{ id: string; category: string | null }>; error?: { code: string; details?: unknown } }
+    const list = async (client: Client, categories?: string[]): Promise<ListBody> => (await client.callTool({
+      name: 'list_transactions', arguments: { filter: { sources: [SHARED_CHAT], ...(categories ? { categories } : {}) } },
+    })).structuredContent as unknown as ListBody;
+    const add = (client: Client, name: string) =>
+      client.callTool({ name: 'manage_categories', arguments: { action: 'add_category', name } });
+    for (const [client, name] of [[aliceClient, 'Groceries'], [aliceClient, 'Rent'], [bobClient, 'groceries']] as const) {
+      expect((await add(client, name)).isError).toBeFalsy();
+    }
+    const [first, second] = (await list(aliceClient)).transactions.map(({ id }) => id);
+    const [bobs] = (await list(bobClient)).transactions.map(({ id }) => id);
+
+    // No tool gives a transaction a category yet, so the test writes it.
+    const db = new Database(path.join(fixture.dataRoot, 'bank', 'bank.db'));
+    try {
+      const put = db.prepare(`
+        UPDATE ledger_transactions SET category_id =
+          (SELECT id FROM ledger_categories c WHERE c.owner = ledger_transactions.owner AND c.name = ?)
+        WHERE id = ?`);
+      put.run('Groceries', first);
+      put.run('groceries', bobs);
+    } finally {
+      db.close();
+    }
+
+    const rows = async (client: Client, categories: string[]): Promise<unknown[]> =>
+      (await list(client, categories)).transactions.map(({ id, category }) => [id, category]);
+    expect(await rows(aliceClient, ['groceries'])).toEqual([[first, 'Groceries']]);
+    expect(await rows(aliceClient, ['uncategorised'])).toEqual([[second, null]]);
+    expect(await rows(aliceClient, ['Groceries', 'uncategorised'])).toEqual([[first, 'Groceries'], [second, null]]);
+    expect(await rows(aliceClient, ['Rent'])).toEqual([]);
+    expect(await rows(bobClient, ['Groceries'])).toEqual([[bobs, 'groceries']]);
+
+    // Only Alice has "Rent"; nobody has "Travel".
+    for (const name of ['Rent', 'Travel']) {
+      expect((await list(bobClient, ['Groceries', name])).error)
+        .toMatchObject({ code: 'not_found', details: { field: 'filter.categories', value: name } });
+    }
+  });
+
   it('treats the same idempotency key as a new write for the other owner', async () => {
     const aliceUpdate = await callManage(aliceClient, {
       action: 'update_source', provider: 'line', source_id: ALICE_CHAT, label: 'alice-renamed', idempotency_key: 'same-key',

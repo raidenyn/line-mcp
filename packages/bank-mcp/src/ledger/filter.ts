@@ -2,7 +2,7 @@ import { invalidArgument } from './errors';
 import { currencyCode } from './facts';
 import { PERIOD_PRESETS, type PeriodPreset } from './period';
 import {
-  LABEL_MAX, optionalBoolean, optionalChoice, optionalString, optionalTexts, parseDay, parseLineSourceId,
+  LABEL_MAX, labelKey, optionalBoolean, optionalChoice, optionalString, optionalTexts, parseDay, parseLineSourceId,
 } from './validation';
 
 /** The category value for transactions without a category. */
@@ -52,7 +52,7 @@ export const FILTER_SCHEMA = {
     sources: texts('source_id values of the owner.'),
     accounts: texts('Account ids of manage_accounts list_accounts. The transactions of an account include those of its cards.'),
     cards: texts('Card ids of manage_accounts list_cards.'),
-    categories: texts(`Categories. "${UNCATEGORISED}" selects transactions without one; no named category exists yet, so a name is not_found.`),
+    categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
     needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
@@ -115,6 +115,12 @@ export function parseFilter(value: unknown): TransactionFilter {
     throw invalidArgument('filter.amount_min', 'filter.amount_min must not be above filter.amount_max');
   }
   return filter;
+}
+
+/** The filter as two are compared: category names that count as the same are the same. */
+export function comparedFilter(filter: TransactionFilter): TransactionFilter {
+  if (!filter.categories) return filter;
+  return { ...filter, categories: [...new Set(filter.categories.map(labelKey))].sort() };
 }
 
 /** At most 14 whole digits, so a bound in minor units always fits SQLite's integers. */

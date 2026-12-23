@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { dayMs, startOfDay } from '../ledger/dates';
@@ -18,9 +17,10 @@ import {
   parseText,
 } from '../ledger/validation';
 import type { WriteKeys } from '../ledger/ledger-store';
+import { field, parseAction, refuseUnusedFields } from './actions';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
-import { PAGING_FIELDS, planAccountPage, planSourcePage } from './paging';
+import { PAGING_FIELDS, planListPage, planSourcePage } from './paging';
 
 const ACTIONS = [
   'add_source',
@@ -64,16 +64,10 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
 };
 
 const DECLARED_FIELDS = [
-  'action', 'provider', 'source_id', 'label', 'timezone', 'review_from',
+  'provider', 'source_id', 'label', 'timezone', 'review_from',
   'base_currency', 'owner_timezone', 'account_id', 'card_id', 'name', 'identifier',
   'date_from', 'date_to', 'limit', 'cursor', ...WRITE_KEYS,
 ] as const;
-
-type FieldType = 'string' | 'integer' | ['string', 'null'];
-
-function field(description: string, type: FieldType): z.ZodOptional<z.ZodUnknown> {
-  return z.unknown().optional().meta({ type, description });
-}
 
 const DESCRIPTION =
   'Manage the expense ledger: its LINE chat sources, the accounts of a source with the cards under them, and the owner settings (base currency, timezone). ' +
@@ -125,13 +119,8 @@ export function registerManageAccounts<P extends Principal>(
       const input = args as Record<string, unknown>;
       const owner = context.principal.subject;
       return runTool(() => {
-        const action = parseAction(input.action);
-        for (const name of DECLARED_FIELDS) {
-          if (name === 'action') continue;
-          if (input[name] !== undefined && !ALLOWED_FIELDS[action].includes(name)) {
-            throw invalidArgument(name, `${name} is not used by action ${action}`);
-          }
-        }
+        const action = parseAction(input.action, ACTIONS);
+        refuseUnusedFields(input, action, DECLARED_FIELDS, ALLOWED_FIELDS[action]);
 
         // Validate every field of the chosen action (including that an update
         // actually changes something) before hashing or touching the store, so
@@ -246,7 +235,7 @@ function planAction<P extends Principal>(
         requireProvider(input.provider);
         sourceId = parseLineSourceId(input.source_id);
       }
-      return planAccountPage(input, 'accounts', sourceId, (limit, after) => deps.ledger.accountPage(owner, sourceId, limit, after));
+      return planListPage(input, 'accounts', sourceId, (limit, after) => deps.ledger.accountPage(owner, sourceId, limit, after));
     }
     case 'update_account': {
       const accountId = parseText(input.account_id, 'account_id');
@@ -266,7 +255,7 @@ function planAction<P extends Principal>(
     }
     case 'list_cards': {
       const accountId = input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id');
-      return planAccountPage(input, 'cards', accountId, (limit, after) => deps.ledger.cardPage(owner, accountId, limit, after));
+      return planListPage(input, 'cards', accountId, (limit, after) => deps.ledger.cardPage(owner, accountId, limit, after));
     }
     case 'update_card': {
       const cardId = parseText(input.card_id, 'card_id');
@@ -321,16 +310,6 @@ function parseAccountPatch(input: Record<string, unknown>): { name?: string; ide
       ? input.identifier
       : parseText(input.identifier, 'identifier'),
   };
-}
-
-function parseAction(value: unknown): Action {
-  if (value === undefined) {
-    throw invalidArgument('action', 'action is required');
-  }
-  if (typeof value !== 'string' || !(ACTIONS as readonly string[]).includes(value)) {
-    throw invalidArgument('action', `action must be one of ${ACTIONS.join(', ')}`);
-  }
-  return value as Action;
 }
 
 function requireProvider(value: unknown): 'line' {

@@ -14,6 +14,7 @@ import {
   NamedTemplateSchema, currentPattern, templateRevision, withAlias, withTemplate, withTemplateActive,
   withoutAlias, withoutTemplate, type NamedTemplate, type TemplateSet,
 } from '../template-store';
+import { field, parseAction, refuseUnusedFields } from './actions';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
 import { toLoggedValues } from './logged-values';
@@ -91,12 +92,6 @@ const DESCRIPTION =
   'The list actions come in pages: follow next_cursor until it is null. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
-type FieldType = 'string' | 'integer';
-
-function field(description: string, type: FieldType): z.ZodOptional<z.ZodUnknown> {
-  return z.unknown().optional().meta({ type, description });
-}
-
 /** The template argument as `tools/list` shows it; the handler applies the schema itself. */
 function templateField(): z.ZodOptional<z.ZodUnknown> {
   const json: Record<string, unknown> = { ...z.toJSONSchema(NamedTemplateSchema) };
@@ -156,12 +151,8 @@ export function registerManageTemplates<P extends Principal>(
     async (args) => {
       const input = args as Record<string, unknown>;
       return runTool(async () => {
-        const action = parseAction(input.action);
-        for (const name of DECLARED_FIELDS) {
-          if (input[name] !== undefined && !ALLOWED_FIELDS[action].includes(name)) {
-            throw invalidArgument(name, `${name} is not used by action ${action}`);
-          }
-        }
+        const action = parseAction(input.action, ACTIONS);
+        refuseUnusedFields(input, action, DECLARED_FIELDS, ALLOWED_FIELDS[action]);
         if (action === 'list_presets') return listPresets(input, deps);
         const chatMid = parseChatMid(input.chatMid);
         if (action === 'list') return listTemplates(chatMid, input, deps);
@@ -528,14 +519,6 @@ async function planWrite<P extends Principal>(
 function parseName(value: unknown, field: string): string {
   if (typeof value !== 'string' || value === '') throw invalidArgument(field, `${field} is required, as a text`);
   return value;
-}
-
-function parseAction(value: unknown): Action {
-  if (value === undefined) throw invalidArgument('action', 'action is required');
-  if (typeof value !== 'string' || !(ACTIONS as readonly string[]).includes(value)) {
-    throw invalidArgument('action', `action must be one of ${ACTIONS.join(', ')}`);
-  }
-  return value as Action;
 }
 
 function parseChatMid(value: unknown): string {

@@ -75,6 +75,12 @@ function mark(shop: string, column: string, value: unknown): void {
     .prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE merchant_code = ?`).run(value, shop);
 }
 
+/** What `category_id` holds for a category of the owner. */
+function categoryId(name: string): number {
+  return (store as unknown as { db: Database }).db
+    .prepare('SELECT id FROM ledger_categories WHERE owner = ? AND name = ?').pluck().get(owner, name) as number;
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'list-transactions-'));
   now = NOW;
@@ -215,6 +221,9 @@ describe('list_transactions paging', () => {
     expect(names(await list({ cursor: plain, filter: {}, order: 'ingest' }))).toEqual(['two']);
     const { next_cursor: named } = await list({ limit: 1, filter: { sources: [CARD, BANK], currency: 'THB' } });
     expect(names(await list({ cursor: named, filter: { currency: 'thb', sources: [BANK, CARD, BANK] } }))).toEqual(['two']);
+    await call('manage_categories', { action: 'add_category', name: 'Caf\u00e9' });
+    const { next_cursor: sorted } = await list({ limit: 1, filter: { categories: ['Caf\u00e9', 'uncategorised'] } });
+    expect(names(await list({ cursor: sorted, filter: { categories: ['Uncategorised', 'CAFE\u0301', 'caf\u00e9'] } }))).toEqual(['two']);
   });
 
   it('neither repeats nor skips a row when an earlier one leaves the filter between pages', async () => {
@@ -286,6 +295,52 @@ describe('list_transactions filters', () => {
   it('leaves out a categorised row under "uncategorised"', async () => {
     mark('lunch', 'category_id', 1);
     expect(await shops({ categories: ['uncategorised'] })).not.toContain('lunch');
+  });
+
+  it('selects by category name, by "uncategorised" and by both, and shows the name', async () => {
+    const manage = async (args: Record<string, unknown>): Promise<unknown> => (await call('manage_categories', args)).structuredContent;
+    for (const name of ['Food', 'Books', 'Продукты']) await manage({ action: 'add_category', name });
+    mark('lunch', 'category_id', categoryId('Food'));
+    mark('snack', 'category_id', categoryId('Food'));
+    mark('book', 'category_id', categoryId('Books'));
+    mark('salary', 'category_id', categoryId('Продукты'));
+    expect(await shops({ categories: ['ПРОДУКТЫ'] })).toEqual(['salary']);
+    mark('salary', 'category_id', null);
+    mark('rent', 'category_id', categoryId('internal transfer'));
+    for (const [categories, expected] of [
+      [['food'], ['lunch', 'snack']],
+      [['Food', 'BOOKS'], ['lunch', 'book', 'snack']],
+      [['Internal Transfer'], ['rent']],
+      [['uncategorised'], ['salary']],
+      [['Uncategorised', 'Books'], ['book', 'salary']],
+    ]) {
+      expect((await shops({ categories })).sort(), String(categories)).toEqual([...expected].sort());
+    }
+    expect(await shops({ categories: ['Food'], currency: 'JPY' })).toEqual(['snack']);
+    // The remainder without a base amount follows the filter too.
+    expect((await list({ filter: { categories: ['Books'] } })).unvalued.count).toBe(1);
+    expect((await list({ filter: { categories: ['Food', 'uncategorised'] } })).unvalued.count).toBe(1);
+
+    const before = (await list({ include_changes: true })).transactions;
+    expect(Object.fromEntries(before.map((row) => [row.merchant_code, row.category])))
+      .toEqual({ lunch: 'Food', book: 'Books', snack: 'Food', salary: null, rent: 'internal transfer' });
+    await manage({ action: 'rename_category', name: 'Food', new_name: 'Meals' });
+    // Only the name changes: no state, no mark and no entry in the change log.
+    expect((await list({ include_changes: true })).transactions)
+      .toEqual(before.map((row) => (row.category === 'Food' ? { ...row, category: 'Meals' } : row)));
+    expect(await shops({ categories: ['Meals'] })).toEqual(['lunch', 'snack']);
+    expect((await list({ filter: { categories: ['Food'] } })).error?.code).toBe('not_found');
+  });
+
+  it('keeps a category that transactions are in, and deletes it once they are not', async () => {
+    const manage = async (args: Record<string, unknown>): Promise<unknown> => (await call('manage_categories', args)).structuredContent;
+    await manage({ action: 'add_category', name: 'Food' });
+    for (const shop of ['lunch', 'rent']) mark(shop, 'category_id', categoryId('Food'));
+    expect(await manage({ action: 'delete_category', name: 'food' })).toMatchObject({
+      error: { code: 'conflict', details: { uses: { transactions: 2 } } },
+    });
+    for (const shop of ['lunch', 'rent']) mark(shop, 'category_id', null);
+    expect(await manage({ action: 'delete_category', name: 'food' })).toEqual({ deleted: 'Food' });
   });
 
   it.each(['reversal', 'refunded', 'duplicate_of'])('does not count a row with %s in the totals', async (column) => {

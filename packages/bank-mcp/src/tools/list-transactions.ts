@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
-import { FILTER_SCHEMA, parseFilter } from '../ledger/filter';
+import { FILTER_SCHEMA, comparedFilter, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
@@ -29,6 +29,7 @@ const DESCRIPTION =
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
+  'category is the name of the transaction\'s category of manage_categories, null without one. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
@@ -85,8 +86,7 @@ function toRow(
     account: row.account,
     card: row.card,
     state: row.state,
-    // No category exists yet.
-    category: null,
+    category: row.category,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
     possible_duplicates: row.possible_duplicates,
@@ -139,7 +139,7 @@ export function registerListTransactions<P extends Principal>(
       const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
       const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
       const limit = parseLimit(input.limit);
-      const query = queryHash({ filter, ids, order });
+      const query = queryHash({ filter: comparedFilter(filter), ids, order });
       const cursor = readCursor(input.cursor, query, order);
 
       const resolved = store.resolveFilter(owner, filter, cursor && { from: cursor.period[0], to: cursor.period[1] });
