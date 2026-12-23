@@ -92,13 +92,13 @@ Source: criteria
 - Downstream cost: holds — the RFC and the task settle the behavior; what is open is local to one tool, and the one cost risk was measured.
 - Reversible: holds — no schema step, no change of the file format, no removed or renamed requirement.
 - No staged review required: holds — the one incompatible change, a write in two calls, is what the task asks for; no other row marks the planned work Ask or Stop.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
