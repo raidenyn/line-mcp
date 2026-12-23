@@ -55,11 +55,12 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
    IANA `owner_timezone`. The base currency is set once with the first source and can never change;
    the owner timezone changes only through `update_settings`.
 3. `manage_templates` — save the templates (or a preset) of that chat. A message that no template reads is recorded
-   without a transaction and read again only when LINE later serves another text or time for it.
+   without a transaction and read again when the chat's templates or aliases change, or when LINE later serves another
+   text or time for it.
 4. `ledger_status` — fetches the chat, stores one transaction per bank message, and lists the source with its effective
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
-   possible duplicates, and `include_changes` shows how a row changed after the bank message did.
+   possible duplicates, and `include_changes` shows how a row changed after the bank message or a template did.
 6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
    identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
    takes `accounts` and `cards`.

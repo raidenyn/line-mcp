@@ -1,11 +1,12 @@
 import { RegexExecutionError, type RegexExecutorPort } from '../regex-executor';
-import { filterByTime, type TemplateStore } from '../template-store';
+import { filterByTime, templateRevision, type TemplateSet, type TemplateStore } from '../template-store';
 import { matchTemplate } from '../transaction-parser';
-import { compareMessages, type PlannedRead } from './compare';
+import { compareMessages, type RecordedMessage } from './compare';
 import { readFacts } from './facts';
 import type { FoundMessages, IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
 import { askRates, type RateKey, type RateLookup } from './rates';
 import type { RangeResult, SourceError, SourcePort } from './source-port';
+import { normalizeTimezone } from './validation';
 import { needsRate } from './valuation';
 
 /** Recorded failures tried again per source and refresh. */
@@ -409,10 +410,12 @@ export class LedgerRefresher {
 
       const outcomes: IngestOutcome[] = [];
       const failedReads: number[] = [];
+      const revisions: Array<{ source: LedgerSource; revision: string }> = [];
       for (const source of sources) {
         const read = await readSource(this.options, port, owner, source, this.log);
-        outcomes.push(...read);
-        const failed = read.filter((outcome) => outcome.result === 'failed').length;
+        outcomes.push(...read?.outcomes ?? []);
+        if (read) revisions.push({ source, revision: read.revision });
+        const failed = (read?.outcomes ?? []).filter((outcome) => outcome.result === 'failed').length;
         failedReads.push(failed);
         if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
       }
@@ -431,7 +434,7 @@ export class LedgerRefresher {
         .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
       const rates = await this.lookUpRates(owner, sources, outcomes);
       const added = store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
-        ({ source, error: result.ok ? null : result.error })), rates, sources, found);
+        ({ source, error: result.ok ? null : result.error })), rates, sources, found, revisions);
       for (const { key, order } of news) this.published.set(key, order);
 
       const refreshed = states.map(({ result }, index) => {
@@ -476,37 +479,52 @@ export class LedgerRefresher {
 const fetchKey = (owner: string, { provider, source_id }: LedgerSource): string =>
   JSON.stringify([owner, provider, source_id]);
 
-/** Reads what is new or changed in one source, then a few messages that failed before. */
+/**
+ * Reads what is new or changed in one source, then what a template change makes
+ * due, then a few messages that failed before. `null` when the templates cannot
+ * be used.
+ */
 async function readSource(
   { store, templates, regex }: RefresherOptions,
   port: SourcePort,
   owner: string,
   source: LedgerSource,
   log: (line: string) => void,
-): Promise<IngestOutcome[]> {
-  let saved: ReturnType<TemplateStore['load']>;
+): Promise<{ outcomes: IngestOutcome[]; revision: string } | null> {
+  let saved: TemplateSet;
   try {
     saved = templates.load(source.source_id);
+    // A file edited by hand may hold anything, and an unknown timezone would end the whole refresh.
+    for (const { timezone } of saved.templates) if (timezone !== undefined) normalizeTimezone(timezone, 'timezone');
   } catch {
     // The error may quote the file, so only the fact is logged.
     log(`ledger source ${store.sourceNumber(owner, source)}: templates could not be loaded`);
-    return [];
+    return null;
   }
 
   // SQLite cannot hold half of a surrogate pair, so such a text would differ from its record for ever.
   const stored = port.read(source, {}).map((message) => ({ ...message, text: Buffer.from(message.text).toString() }));
-  const plan = compareMessages(store.recordedMessages(owner, source), stored);
-  const compared = new Set(plan.map(({ record }) => record));
-  const retries = store.failedMessages(owner, source, RETRY_LIMIT)
-    .filter(({ record }) => !compared.has(record))
-    .map(({ record, ...message }): PlannedRead => ({ message, record, possibleDuplicates: [] }));
+  const recorded = store.recordedMessages(owner, source);
+  const plan = compareMessages(recorded, stored);
+  const planned = new Set(plan.map(({ record }) => record));
+  const again = (messages: readonly RecordedMessage[]): void => {
+    for (const { record, id, createdAtMs, text, imported } of messages) {
+      if (planned.has(record)) continue;
+      planned.add(record);
+      plan.push({ message: { id, createdAtMs, text, imported }, record, possibleDuplicates: [] });
+    }
+  };
+  const revision = templateRevision(saved);
+  const changed = store.templateRevision(owner, source) !== revision;
+  again(recorded.filter(({ due }) => changed || due));
+  again(store.failedMessages(owner, source, RETRY_LIMIT));
 
   // Read again here: the source may have changed while this refresh waited for its turn.
   const { timezone } = store.getSource(owner, source.provider, source.source_id).source;
   const outcomes: IngestOutcome[] = [];
   let failuresInARow = 0;
-  for (const planned of [...plan, ...retries]) {
-    const { message } = planned;
+  for (const read of plan) {
+    const { message } = read;
     let result: IngestOutcome['result'];
     try {
       const candidates = filterByTime(saved.templates, message.createdAtMs);
@@ -519,8 +537,8 @@ async function readSource(
       result = 'failed';
       failuresInARow += 1;
     }
-    outcomes.push({ ...planned, source, result });
+    outcomes.push({ ...read, source, result });
     if (failuresInARow === FAILURE_LIMIT) break;
   }
-  return outcomes;
+  return { outcomes, revision };
 }

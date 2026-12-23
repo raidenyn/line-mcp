@@ -80,6 +80,8 @@ export async function fetchParsedTransactions<P extends Principal>(
   }
 
   for (const t of savedTemplates) {
+    // A deactivated template reads nothing, whatever its dates say.
+    if (t.active === false) continue;
     if (t.valid_from && !Number.isFinite(new Date(t.valid_from).getTime())) {
       warnings.push(`Template "${t.name}": valid_from "${t.valid_from}" could not be parsed — treating as always-valid.`);
     }

@@ -187,27 +187,31 @@ The `ledger_` tables in `bank/bank.db` SHALL be created and extended only by ord
 
 #### Scenario: Fresh database
 - **WHEN** the ledger is opened on a `bank.db` without ledger tables
-- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 creates `ledger_accounts`, step 5 extends `ledger_transactions` and creates `ledger_fx_rates`, step 6 creates `ledger_found_messages`, `ledger_schema_steps` records all six steps, and `PRAGMA user_version` is unchanged
+- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 creates `ledger_accounts`, step 5 extends `ledger_transactions` and creates `ledger_fx_rates`, step 6 creates `ledger_found_messages`, step 7 extends `ledger_sources` and `ledger_messages`, `ledger_schema_steps` records all seven steps, and `PRAGMA user_version` is unchanged
 
 #### Scenario: Database at step 1
 - **WHEN** the ledger is opened on a `bank.db` that has step 1 with an owner and a source
-- **THEN** only steps 2 to 6 run and the owner and the source are unchanged
+- **THEN** only steps 2 to 7 run and the values the owner and the source had are unchanged
 
 #### Scenario: Database at step 2
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 and 2 with a recorded message
-- **THEN** only steps 3 to 6 run and the values the message had are unchanged
+- **THEN** only steps 3 to 7 run and the values the message had are unchanged
 
 #### Scenario: Database at step 3
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 3 with a source and a transaction
-- **THEN** only steps 4 to 6 run and the source and the transaction are unchanged
+- **THEN** only steps 4 to 7 run and the values the source and the transaction had are unchanged
 
 #### Scenario: Database at step 4
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 4 with one transaction in the owner's base currency and one in another
-- **THEN** only steps 5 and 6 run, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
+- **THEN** only steps 5 to 7 run, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
 
 #### Scenario: Database at step 5
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 5 with a source and a transaction
-- **THEN** only step 6 runs and the source and the transaction are unchanged
+- **THEN** only steps 6 and 7 run and the values the source and the transaction had are unchanged
+
+#### Scenario: Database at step 6
+- **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 6 with a transaction whose latest read found no template
+- **THEN** only step 7 runs, the facts and the change log are unchanged, and a next read that finds no template logs nothing
 
 #### Scenario: Reopen
 - **WHEN** the ledger is opened a second time on the same file
@@ -308,7 +312,7 @@ A successful catch-up SHALL set the source's `last_caught_up_at` to the end of t
 - **THEN** the source still has `revision: 1`, and an `update_source` with `expected_revision: 1` is accepted
 
 ### Requirement: Ingest record
-The refresh SHALL record each text message of a source once per owner, with its message id, creation time, text, whether it was imported, and the transaction it produced, if any. A message no template reads SHALL be recorded without a transaction. A recorded message SHALL NOT be read again, except after a failed read or a change. Besides the ledger's own tables, a refresh SHALL write no database but the LINE cache, and that only through the fetch.
+The refresh SHALL record each text message of a source once per owner, with its id, creation time, text, whether it was imported, and the transaction it produced, if any. A message no template reads SHALL be recorded without a transaction. A recorded message SHALL NOT be read again, except after a failed read, a change or a first or other template revision. Besides the ledger's own tables, a refresh SHALL write no database but the LINE cache, and that only through the fetch.
 
 #### Scenario: Repeated refresh
 - **WHEN** a source holds three messages that a template reads and one that none reads, and the owner's sources are refreshed twice
@@ -334,7 +338,7 @@ When a template fails to run on a message, the refresh SHALL record the message 
 - **THEN** the refresh fails and nothing of it is stored
 
 ### Requirement: Bounded retries
-Each refresh SHALL read the new and changed messages of a source, oldest first, before it retries failed ones, and SHALL read a failed message that also changed only once. It SHALL retry at most five failed ones per source, the least recently tried first, and SHALL stop reading a source after five failures in a row. New messages not reached SHALL stay unrecorded, and changed and failed ones not reached SHALL stay as they are.
+Each refresh SHALL read the new and changed messages of a source first, then those that a template change makes due, then retry failed ones, the first two oldest first, and SHALL read each message at most once. It SHALL retry at most five failed ones per source, the least recently tried first, and SHALL stop reading a source after five failures in a row. New messages not reached SHALL stay unrecorded, and changed, due and failed ones not reached SHALL stay as they are.
 
 #### Scenario: Failed message that changed
 - **WHEN** a message recorded as failed changes its text
@@ -353,11 +357,15 @@ Each refresh SHALL read the new and changed messages of a source, oldest first, 
 - **THEN** the refresh records the five oldest as failed, the sixth stays unrecorded, and the next refresh reads it first
 
 ### Requirement: Unloadable templates
-When the templates of a source cannot be loaded, the refresh SHALL skip reading that source and record none of its messages. The other sources SHALL go on.
+When the templates of a source cannot be loaded, the refresh SHALL skip reading that source, record none of its messages and leave its template revision. Templates of which one has a timezone that is not an IANA name SHALL count as templates that cannot be loaded. The other sources SHALL go on.
 
 #### Scenario: Template file is not valid
 - **WHEN** the template file of one of two sources is not valid JSON
 - **THEN** no message of that source is recorded, and the other source is ingested
+
+#### Scenario: Unknown timezone in the file
+- **WHEN** a template file edited by hand holds the timezone `Mars/Base`, and is repaired after one refresh
+- **THEN** the first refresh skips the source with one line on stderr that does not hold the chat id or file content, and ingests the others; the next one reads the source
 
 ### Requirement: Transactions
 Each message that a template reads SHALL become one transaction, unless it takes over the record of an imported one, with a random id that never changes, the owner, the source, the time the ledger first saw it, its facts, the state `unidentified`, no category and no mark. Each transaction SHALL get the next value of a per-owner sequence number, in the order of message creation time within one refresh, and a change entry `new` that holds the stored values.
@@ -401,7 +409,7 @@ A transaction SHALL have a direction, `in` or `out`: a sign in the captured text
 - **THEN** the currency is `THB` and the amount has two minor digits
 
 ### Requirement: Date of a transaction
-A transaction SHALL have a date, the calendar day in the source's effective timezone at the time the message is read, and the instant when it happened, or no instant when the message states only a day. A captured date without an offset SHALL be read as wall-clock time in that timezone. The result SHALL NOT depend on the timezone of the server process, and a later change of the source's timezone alone SHALL NOT alter it. A changed message SHALL be read in the timezone in effect at that time.
+A transaction SHALL have a date and the instant when it happened, or no instant when the message states only a day. A captured date without an offset SHALL be read as wall-clock time in the timezone of the template, else of the source, its day stored as written; otherwise the date SHALL be the day of the instant in the source's effective timezone. Neither the timezone of the server process nor a later change of the source's timezone alone SHALL alter it.
 
 #### Scenario: Wall clock
 - **WHEN** a source in `Asia/Bangkok` captures `31 May 2026 23:30`
@@ -414,6 +422,14 @@ A transaction SHALL have a date, the calendar day in the source's effective time
 #### Scenario: Timezone changed later
 - **WHEN** the owner changes the source's timezone after a message was ingested
 - **THEN** the stored date and instant are unchanged
+
+#### Scenario: Timezone of the template
+- **WHEN** a template with the timezone `America/New_York` captures `31 May 2026 23:30` for a source in `Asia/Bangkok`
+- **THEN** the date is `2026-05-31` and the instant is `2026-06-01T03:30:00Z`
+
+#### Scenario: Offset or no date with a template timezone
+- **WHEN** that template captures `2026-05-31T23:30:00Z`, or no date from a message created at `2026-06-01T03:00:00Z`
+- **THEN** the date is `2026-06-01`, the day in `Asia/Bangkok`, and the instant is the captured one or the message's creation time
 
 ### Requirement: Reading a captured date
 A template's `date_format` of `DD/MM`, `DD/MM/YYYY` or `DD/MM/YYYY HH:mm` SHALL decide how a captured date is read. Any other or no format SHALL accept only the forms listed in the `manage_templates` guide: a numeric year-first day or a day with an English month name, optionally with a time and an offset. A day without a year SHALL take the year nearest to the message.
@@ -764,11 +780,15 @@ When a changed message gives other facts, another base amount or another rate, i
 - **THEN** the facts stay and no `revised` entry is written
 
 ### Requirement: Changed message that no template reads
-When no template reads the changed message of a transaction, the transaction SHALL keep its id and its facts, and the change log SHALL get one entry `unreadable`.
+When no template reads the message of a transaction any more, after a change of the message or of the templates, the transaction SHALL keep its id and its facts, and the change log SHALL get one entry `unreadable`. No further entry SHALL be written until a template has read the message again.
 
 #### Scenario: Unreadable text
 - **WHEN** the text of a message with a transaction changes so that no template reads it, the templates are unchanged, and the source is refreshed twice
 - **THEN** the transaction has its id and facts, and the log has exactly one `unreadable` entry
+
+#### Scenario: Still unreadable
+- **WHEN** the message of an unreadable transaction changes to another text that no template reads, or another template change leaves it unreadable
+- **THEN** the log gets no further `unreadable` entry
 
 ### Requirement: Failed re-read
 When a template fails to run on the changed message of a transaction, the transaction SHALL keep its facts and the change log SHALL get no entry. The read SHALL be retried like other failed ones, from the ledger's own copy of the message.
@@ -1136,6 +1156,109 @@ Every ledger bank tool that returns or totals transactions SHALL report the base
 - **WHEN** 5.000 KWD coming in, 1.000 KWD going out and 100 VND going out are unvalued
 - **THEN** the count is 3, `KWD` has `in: "5.000"` and `out: "1.000"`, and `VND` has `in: "0"` and `out: "100"`
 
+### Requirement: Template revision
+Each chat's set of templates and currency aliases SHALL have a revision that depends only on its content, the order of the templates included. A write that changes the set SHALL change it; saving equal content SHALL NOT. The ledger SHALL store per source of an owner the revision it applied last.
+
+#### Scenario: Every kind of write
+- **WHEN** a template is saved, changed, deactivated or deleted, or an alias is saved, changed or deleted
+- **THEN** the chat's revision differs from the one before the write
+
+#### Scenario: Equal content
+- **WHEN** a template is saved again with the same content
+- **THEN** the revision is the same, and the next refresh reads no recorded message again
+
+### Requirement: Reading again after a template change
+When the revision of a chat differs from the one last applied to a source, or none was applied yet, the next refresh SHALL read every recorded message of that source again, from the ledger's own copy, also one that no template read before and one the source no longer holds. The rules for a changed message SHALL apply to each. The revision SHALL be stored in the same database transaction as the results.
+
+#### Scenario: Edited template
+- **WHEN** the template of an open transaction of 1 THB is edited so that it reads 2.50 THB, and the source is refreshed twice
+- **THEN** the transaction has the same id and 2.50 THB, and the log has one `revised` entry with both amounts
+
+#### Scenario: Newly readable message
+- **WHEN** a template that reads a recorded message without a transaction is saved and the source is refreshed
+- **THEN** the message has a transaction with a `new` entry, last in ingest order
+
+#### Scenario: Template no longer reads
+- **WHEN** the only template that reads the message of a transaction is deactivated and the source is refreshed twice
+- **THEN** the transaction keeps its id and facts, and the log has exactly one `unreadable` entry
+
+#### Scenario: Alias
+- **WHEN** an alias is saved that maps the captured currency of an open transaction to another code
+- **THEN** the next refresh gives the transaction that currency, with a `revised` entry
+
+#### Scenario: Checked transaction
+- **WHEN** a template edit would give a checked transaction other facts
+- **THEN** its facts stay and no `revised` entry is written
+
+#### Scenario: Write fails
+- **WHEN** the refresh after a template change fails while it writes
+- **THEN** no fact, change entry or revision of it is stored, and the next refresh reads every recorded message again
+
+#### Scenario: Ledger from before template revisions
+- **WHEN** a ledger whose source has recorded messages and no template revision is refreshed twice, with unchanged templates
+- **THEN** the first refresh reads each recorded message once, and the second reads none
+
+### Requirement: Template change for every owner
+Templates SHALL stay shared per chat. A template write by one owner SHALL reach every owner who has the chat as a source, each in their own next refresh and only through their own recorded messages.
+
+#### Scenario: Two owners
+- **WHEN** two owners follow one chat and the first saves an edited template
+- **THEN** the second owner's next refresh gives their own transactions the new facts, with their own ids
+
+### Requirement: Interrupted reading after a template change
+When a refresh stops reading a source before it has read every message that a template change made due, the next refresh SHALL go on with the messages not yet read. A due message whose template fails SHALL count as read and be retried like other failed ones.
+
+#### Scenario: Five failures in a row
+- **WHEN** a template change makes seven messages due and the template fails on the five oldest
+- **THEN** the first refresh stores the other new messages and tries those five, and the next one reads the two left before it retries the five
+
+### Requirement: Deactivated template
+`manage_templates` SHALL deactivate and reactivate a saved template by name; an unknown name SHALL be an error. A deactivated template SHALL read no message for any tool that uses saved templates to find transactions, SHALL keep its place and all its fields, and SHALL be listed with `active: false`. Saving a template or applying a preset SHALL NOT reactivate one, and the answer SHALL name the templates that stay deactivated.
+
+#### Scenario: Off and on again
+- **WHEN** a template with a `valid_until` is deactivated and then reactivated
+- **THEN** it reads no message in between, and afterwards the list shows it as it was, in the same place
+
+#### Scenario: Saved while deactivated
+- **WHEN** a deactivated template is saved again, alone or by a preset
+- **THEN** its new content is stored, it stays deactivated, and the answer says so
+
+### Requirement: Timezone of a template
+A template SHALL have an optional IANA timezone, stored in its canonical form; another value SHALL be refused and nothing saved.
+
+#### Scenario: Canonical name
+- **WHEN** a template is saved with the timezone `asia/tokyo`
+- **THEN** it is listed with `Asia/Tokyo`
+
+#### Scenario: Fixed offset
+- **WHEN** a template is saved with the timezone `+09:00`
+- **THEN** the answer is an error and the stored templates are unchanged
+
+### Requirement: Timezone of a read
+A message that is read again, because it or the templates changed, SHALL be read in the timezone in effect at that time.
+
+#### Scenario: Template changed afterwards
+- **WHEN** a template is edited after the source's timezone was changed
+- **THEN** the next refresh reads the wall-clock dates of all recorded messages in the new timezone, unless their template has its own
+
+### Requirement: Template files after a rollback
+The previous release, v0.2.0, SHALL be able to read every template file that this release writes: it SHALL find the active templates and the aliases, and SHALL use no deactivated template. A file that v0.2.0 wrote SHALL load, with the timezone, deactivation and own end of the templates it did not save itself.
+
+#### Scenario: Old loader on a new file
+- **WHEN** the loader of v0.2.0 reads a file with an active template that has a timezone, a deactivated template and an alias
+- **THEN** the active template and the alias come back and parse a representative message, and the deactivated template is not valid at any message's time
+
+#### Scenario: Old release writes
+- **WHEN** v0.2.0 adds a template to that file and this release loads it
+- **THEN** the other templates are as they were, and the revision has changed
+
+### Requirement: Guidance for a new message format
+The description of `manage_templates` SHALL tell the agent to add a new template, valid from the time of the change, when the bank changes its message format, and to edit a template only to repair a mistake in it.
+
+#### Scenario: Tool description
+- **WHEN** a client lists the tools
+- **THEN** the description of `manage_templates` names `valid_from` for a new format and says that an edit is for a mistake
+
 ### Requirement: Re-request of a time range
 `manage_accounts` SHALL have the action `request_range`, which needs `provider`, `source_id`, `date_from` and `date_to` and fetches the source again from the first instant of `date_from` to the last millisecond of `date_to` in the owner's timezone, but nothing before 1970. It SHALL NOT refuse a range for its length.
 
@@ -1155,7 +1278,7 @@ After its fetch, also a failed one, a re-request SHALL compare the source's stor
 - **THEN** two transactions are added and those of March keep their ids
 
 #### Scenario: Range already stored
-- **WHEN** a range is requested whose messages are all recorded and unchanged, and no transaction of the source is unvalued
+- **WHEN** a range is requested whose messages are all recorded and unchanged, the templates are unchanged since the last refresh, and no transaction of the source is unvalued
 - **THEN** no transaction is added or changed and no change is logged
 
 #### Scenario: Foreign currency

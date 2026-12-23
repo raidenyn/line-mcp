@@ -201,6 +201,24 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       );
     `,
   },
+  {
+    // Step 7: reading again after a template change. `template_revision` is the
+    // one last applied to the source, NULL before the first; `reread_due` marks
+    // the messages it did not reach yet. `unreadable` is set while no template
+    // reads the message of a transaction, so that is logged once.
+    step: 7,
+    sql: `
+      ALTER TABLE ledger_sources ADD COLUMN template_revision TEXT NULL;
+      ALTER TABLE ledger_messages ADD COLUMN reread_due INTEGER NOT NULL DEFAULT 0 CHECK (reread_due IN (0, 1));
+      ALTER TABLE ledger_messages ADD COLUMN unreadable INTEGER NOT NULL DEFAULT 0 CHECK (unreadable IN (0, 1));
+
+      UPDATE ledger_messages SET unreadable = 1
+       WHERE 'unreadable' = (
+         SELECT kind FROM ledger_changes c
+         WHERE c.transaction_id = ledger_messages.transaction_id AND kind IN ('new', 'revised', 'unreadable')
+         ORDER BY id DESC LIMIT 1);
+    `,
+  },
 ];
 
 /**

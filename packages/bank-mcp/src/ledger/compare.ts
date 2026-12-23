@@ -4,6 +4,8 @@ import type { SourceMessage } from './source-port';
 export interface RecordedMessage extends SourceMessage {
   /** The ledger's own number of the record; it stays when the message gets another id. */
   record: number;
+  /** A template change that did not reach the message yet. */
+  due: boolean;
 }
 
 /** A stored message that has to be read, and what the record knows about it. */

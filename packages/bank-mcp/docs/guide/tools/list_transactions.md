@@ -119,9 +119,9 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 | Kind | Meaning | Values |
 |---|---|---|
 | `new` | The transaction was stored. | new |
-| `revised` | The bank message changed, and with it the facts or the base amount of the transaction. | old and new |
+| `revised` | The bank message or the chat's templates changed, and with it the facts or the base amount of the transaction. | old and new |
 | `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
-| `unreadable` | The bank message changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
+| `unreadable` | The bank message or the chat's templates changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 
 ## Paging
 
