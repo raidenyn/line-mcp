@@ -78,7 +78,8 @@ interface WorkerJob {
 
 type WorkerReply =
   | { id: number; ok: true; value: unknown }
-  | { id: number; ok: false; message: string; code?: 'output_too_large' };
+  | { id: number; ok: false; message: string; code?: 'output_too_large' }
+  | { ready: true };
 
 interface PendingJob extends WorkerJob {
   context: string;
@@ -198,12 +199,12 @@ export class RegexExecutor implements RegexExecutorPort {
     const slot: WorkerSlot = { worker, ready: false, replacing: false };
     this.slots[index] = slot;
 
-    worker.once('online', () => {
+    worker.on('message', (reply: WorkerReply) => {
+      if (!('ready' in reply)) return this.handleReply(index, worker, reply);
       if (this.slots[index]?.worker !== worker || this.closed) return;
       slot.ready = true;
       this.dispatch();
     });
-    worker.on('message', (reply: WorkerReply) => this.handleReply(index, worker, reply));
     worker.once('error', (error) => this.handleWorkerFailure(index, worker, error instanceof Error ? error : new Error(String(error))));
     worker.once('exit', (code) => {
       if (!this.closed && this.slots[index]?.worker === worker) {
@@ -223,7 +224,9 @@ export class RegexExecutor implements RegexExecutorPort {
       const job = this.queue.shift();
       if (!job) return;
       slot.active = job;
-      job.timer = setTimeout(() => {
+      // A late timer can run before a reply that is already waiting. setImmediate
+      // runs after waiting messages are read, so such a reply still wins.
+      job.timer = setTimeout(() => setImmediate(() => {
         if (this.slots[index]?.worker !== slot.worker || slot.active?.id !== job.id) return;
         slot.active = undefined;
         job.reject(this.failure(
@@ -231,7 +234,7 @@ export class RegexExecutor implements RegexExecutorPort {
           `compilation or execution exceeded ${this.timeoutMs} ms`,
         ));
         this.replace(index, slot.worker);
-      }, this.timeoutMs);
+      }), this.timeoutMs);
       const message: WorkerJob = {
         id: job.id,
         operation: job.operation,
@@ -244,7 +247,7 @@ export class RegexExecutor implements RegexExecutorPort {
     }
   }
 
-  private handleReply(index: number, worker: Worker, reply: WorkerReply): void {
+  private handleReply(index: number, worker: Worker, reply: Exclude<WorkerReply, { ready: true }>): void {
     const slot = this.slots[index];
     if (!slot || slot.worker !== worker || slot.active?.id !== reply.id) return;
     const job = slot.active;
@@ -258,7 +261,9 @@ export class RegexExecutor implements RegexExecutorPort {
   private handleWorkerFailure(index: number, worker: Worker, error: Error): void {
     const slot = this.slots[index];
     if (!slot || slot.worker !== worker) return;
-    const job = slot.active;
+    // A worker that was never ready has no job. One waiting job fails for it, so
+    // a script that fails at every start cannot keep jobs waiting for ever.
+    const job = slot.ready ? slot.active : this.queue.shift();
     slot.active = undefined;
     if (job?.timer) clearTimeout(job.timer);
     job?.reject(this.failure('worker_failure', job.context, job.pattern, error.message));
