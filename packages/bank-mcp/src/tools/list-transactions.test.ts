@@ -1,0 +1,408 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import type { Database } from 'better-sqlite3';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { registerBankTools } from './index';
+import { RAW_TEXT_MAX } from './raw-text';
+import { CategoryStore } from '../category-store';
+import { LedgerStore } from '../ledger/ledger-store';
+import type { SourceMessage } from '../ledger/source-port';
+import { PresetStore } from '../preset-store';
+import { RegexExecutor } from '../regex-executor';
+import { TemplateStore } from '../template-store';
+
+interface Row extends Record<string, unknown> {
+  id: string;
+  merchant_code: string;
+}
+interface Body {
+  period: { from: string | null; to: string | null; timezone: string } | null;
+  transactions: Row[];
+  next_cursor: string | null;
+  sources: Array<{ source_id: string; last_caught_up_at: number | null }>;
+  error?: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+// Friday 2026-06-05, 23:00 in Bangkok.
+const NOW = Date.parse('2026-06-05T16:00:00Z');
+const CARD = 'c-card';
+const BANK = 'c-bank';
+
+let root: string;
+let now: number;
+let owner: string;
+let fetches: number;
+let offline: boolean;
+let store: LedgerStore;
+let regex: RegexExecutor;
+let server: McpServer;
+let client: Client;
+/** What the message source holds, per chat. */
+let messages: Record<string, SourceMessage[]>;
+
+async function call(tool: string, args?: Record<string, unknown>): Promise<CallToolResult> {
+  return client.callTool({ name: tool, arguments: args }) as Promise<CallToolResult>;
+}
+
+async function list(args?: Record<string, unknown>): Promise<Body> {
+  const result = await call('list_transactions', args);
+  expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
+  return result.structuredContent as unknown as Body;
+}
+
+const names = (body: Body): string[] => body.transactions.map((row) => row.merchant_code);
+const shops = async (filter: Record<string, unknown>): Promise<string[]> => names(await list({ filter }));
+
+/** A bank message: sign, amount, currency, date and shop, as the template below reads them. */
+function pay(chat: string, text: string): void {
+  const held = (messages[chat] ??= []);
+  held.push({ id: `${chat}-${held.length}`, createdAtMs: NOW - 1_000_000 + held.length, text: `PAY ${text}`, imported: false });
+}
+
+/** No tool sets states and marks yet, so the test writes them. */
+function mark(shop: string, column: string, value: unknown): void {
+  (store as unknown as { db: Database }).db
+    .prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE merchant_code = ?`).run(value, shop);
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'list-transactions-'));
+  now = NOW;
+  owner = 'u-alice';
+  fetches = 0;
+  offline = false;
+  messages = {};
+  store = new LedgerStore(':memory:', { now: () => now });
+  regex = new RegexExecutor();
+  const templates = new TemplateStore(join(root, 'templates'));
+  const context = {
+    get principal(): Principal { return { subject: owner, scopes: [] }; },
+    request: {},
+  } as unknown as RequestContext<Principal>;
+  server = new McpServer({ name: 'test', version: '0.0.0' });
+  registerBankTools(server, context, {
+    createMessageReader: async () => ({ getMessages: async () => [], getMessagesInRange: async () => [] }),
+    createSourcePort: () => ({
+      catchUp: async () => {
+        fetches += 1;
+        if (offline) return { ok: false, error: { code: 'unavailable', message: 'offline' } };
+        return { ok: true, messages: [], caughtUpAt: now };
+      },
+      read: (source) => messages[source.source_id] ?? [],
+    }),
+    templates,
+    categories: new CategoryStore(':memory:'),
+    presets: new PresetStore(join(root, 'presets')),
+    regex,
+    ledger: store,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(clientSide);
+
+  for (const source of [CARD, BANK]) {
+    store.addSource(owner, {
+      provider: 'line', source_id: source, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
+    }, {});
+    templates.upsert(source, {
+      name: 'pay',
+      pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)',
+    });
+  }
+});
+
+afterEach(async () => {
+  await client.close();
+  await server.close();
+  store.close();
+  await regex.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('list_transactions paging', () => {
+  it.each(['ingest', 'date'])('returns 25 transactions once each in %s order', async (order) => {
+    // Three days, some with a time and some without, so that dates repeat across pages.
+    for (let index = 0; index < 25; index += 1) {
+      pay(CARD, `-1.00 THB 2026-06-0${3 - (index % 3)}${index % 2 ? `T10:0${index % 5}` : ''} shop${index}`);
+    }
+    const all = await list({ order });
+    expect(all.next_cursor).toBeNull();
+    expect(all.transactions).toHaveLength(25);
+    if (order === 'date') {
+      const dates = all.transactions.map((row) => row.date as string);
+      expect(dates).toEqual([...dates].sort());
+    } else {
+      expect(names(all)).toEqual(Array.from({ length: 25 }, (_, index) => `shop${index}`));
+    }
+
+    const paged: string[] = [];
+    let cursor: string | null | undefined;
+    do {
+      const page: Body = await list({ order, limit: 10, cursor: cursor ?? undefined });
+      expect(page.transactions.length).toBeLessThanOrEqual(10);
+      paged.push(...names(page));
+      cursor = page.next_cursor;
+    } while (cursor !== null);
+    expect(paged).toEqual(names(all));
+  });
+
+  it('returns a message ingested between pages last, whatever its date', async () => {
+    for (let index = 0; index < 25; index += 1) pay(CARD, `-1.00 THB 2026-06-01 shop${index}`);
+    const first = await list({ limit: 10 });
+    pay(BANK, '-1.00 THB 2026-05-01 late');
+    const second = await list({ limit: 10, cursor: first.next_cursor });
+    const third = await list({ limit: 10, cursor: second.next_cursor });
+    expect([first, second, third].flatMap(names)).toEqual([...Array.from({ length: 25 }, (_, index) => `shop${index}`), 'late']);
+    expect(third.next_cursor).toBeNull();
+  });
+
+  it('has no next page after exactly one page of rows', async () => {
+    pay(CARD, '-1.00 THB 2026-06-01 one');
+    pay(CARD, '-1.00 THB 2026-06-01 two');
+    expect((await list({ limit: 2 })).next_cursor).toBeNull();
+  });
+
+  it('keeps the days of a preset while paging over midnight', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-1.00 THB 2026-06-05 two');
+    const args = { filter: { period: 'today' }, limit: 1 };
+    const first = await list(args);
+    now += 2 * 3_600_000;
+    const second = await list({ ...args, cursor: first.next_cursor });
+    expect([names(first), names(second)]).toEqual([['one'], ['two']]);
+    expect(second.period).toEqual({ from: '2026-06-05', to: '2026-06-05', timezone: 'Asia/Bangkok' });
+    expect(names(await list(args))).toEqual([]);
+  });
+
+  it('refuses a cursor of another list, filter or order', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-1.00 THB 2026-06-05 two');
+    const { next_cursor: cursor } = await list({ limit: 1 });
+    const { next_cursor: sources } = (await call('ledger_status', { limit: 1 })).structuredContent as unknown as Body;
+    expect(typeof sources).toBe('string');
+    for (const args of [{ cursor, filter: { state: 'open' } }, { cursor, order: 'date' }, { cursor: sources }, { cursor: 'x' }]) {
+      expect((await list(args)).error, JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+    }
+    // The page size and the raw text may change between pages.
+    expect(names(await list({ cursor, limit: 5, include_raw_text: true }))).toEqual(['two']);
+  });
+
+  it('accepts the same query written differently with a cursor', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-1.00 THB 2026-06-05 two');
+    const { next_cursor: plain } = await list({ limit: 1 });
+    expect(names(await list({ cursor: plain, filter: {}, order: 'ingest' }))).toEqual(['two']);
+    const { next_cursor: named } = await list({ limit: 1, filter: { sources: [CARD, BANK], currency: 'THB' } });
+    expect(names(await list({ cursor: named, filter: { currency: 'thb', sources: [BANK, CARD, BANK] } }))).toEqual(['two']);
+  });
+
+  it('neither repeats nor skips a row when an earlier one leaves the filter between pages', async () => {
+    for (const shop of ['one', 'two', 'three']) pay(CARD, `-1.00 THB 2026-06-05 ${shop}`);
+    const args = { filter: { state: 'open' }, limit: 1 };
+    const first = await list(args);
+    mark('one', 'state', 'checked');
+    const second = await list({ ...args, cursor: first.next_cursor });
+    const third = await list({ ...args, cursor: second.next_cursor });
+    expect([first, second, third].map(names)).toEqual([['one'], ['two'], ['three']]);
+  });
+});
+
+describe('list_transactions filters', () => {
+  beforeEach(async () => {
+    pay(CARD, '-100.00 THB 2026-06-05 lunch');
+    pay(CARD, '-20.50 USD 2026-05-29 book');
+    pay(CARD, '-100 JPY 2026-04-30 snack');
+    pay(BANK, '+100.00 THB 2026-06-01 salary');
+    pay(BANK, '-250.00 THB 2026-05-30 rent');
+    await list();
+    mark('book', 'state', 'auto');
+    mark('salary', 'state', 'suggested');
+    mark('rent', 'state', 'checked');
+    mark('rent', 'refunded', 1);
+  });
+
+  it.each([
+    [{}, ['lunch', 'book', 'snack', 'salary', 'rent']],
+    [{ period: 'today' }, ['lunch']],
+    // Saturday 30 May to Friday 5 June
+    [{ period: 'this_week' }, ['lunch', 'salary', 'rent']],
+    [{ period: 'previous_week' }, ['book']],
+    [{ period: 'previous_month' }, ['book', 'rent']],
+    [{ date_from: '2026-05-30' }, ['lunch', 'salary', 'rent']],
+    [{ date_to: '2026-05-30' }, ['book', 'snack', 'rent']],
+    [{ date_from: '2026-05-29', date_to: '2026-05-30' }, ['book', 'rent']],
+    [{ sources: [BANK] }, ['salary', 'rent']],
+    [{ sources: [BANK, CARD] }, ['lunch', 'book', 'snack', 'salary', 'rent']],
+    [{ state: 'open' }, ['lunch', 'book', 'snack', 'salary']],
+    [{ state: 'auto' }, ['book']],
+    [{ state: 'suggested' }, ['salary']],
+    [{ state: 'unidentified' }, ['lunch', 'snack']],
+    [{ state: 'checked' }, ['rent']],
+    // snack is dated before review_from
+    [{ needs_review: true }, ['lunch', 'book', 'salary']],
+    [{ needs_review: false }, ['snack', 'rent']],
+    [{ categories: ['uncategorised'] }, ['lunch', 'book', 'snack', 'salary', 'rent']],
+    [{ currency: 'thb' }, ['lunch', 'salary', 'rent']],
+    [{ currency: 'EUR' }, []],
+    [{ direction: 'in' }, ['salary']],
+    [{ direction: 'out' }, ['lunch', 'book', 'snack', 'rent']],
+    // each amount in its own currency
+    [{ amount_min: 100 }, ['lunch', 'snack', 'salary', 'rent']],
+    [{ amount_min: '100.01' }, ['rent']],
+    [{ amount_max: '20.5' }, ['book']],
+    [{ amount_min: '20.50', amount_max: '100' }, ['lunch', 'book', 'snack', 'salary']],
+    [{ counts_in_totals: true }, ['lunch', 'book', 'snack', 'salary']],
+    [{ counts_in_totals: false }, ['rent']],
+    [{
+      period: 'this_week', sources: [BANK, CARD], state: 'open', needs_review: true, categories: ['uncategorised'],
+      currency: 'THB', direction: 'out', amount_min: 50, amount_max: 150, counts_in_totals: true,
+    }, ['lunch']],
+    [{ currency: 'THB', direction: 'out', sources: [BANK] }, ['rent']],
+  ])('%j', async (filter, expected) => {
+    expect((await shops(filter)).sort()).toEqual([...expected].sort());
+  });
+
+  it('leaves out a categorised row under "uncategorised"', async () => {
+    mark('lunch', 'category_id', 1);
+    expect(await shops({ categories: ['uncategorised'] })).not.toContain('lunch');
+  });
+
+  it.each(['reversal', 'refunded', 'duplicate_of'])('does not count a row with %s in the totals', async (column) => {
+    const [salary] = (await list({ filter: { direction: 'in' } })).transactions;
+    mark('lunch', column, column === 'duplicate_of' ? salary.id : 1);
+    expect(await shops({ counts_in_totals: false, currency: 'THB', sources: [CARD] })).toEqual(['lunch']);
+  });
+
+  it.each(['accounts', 'cards', 'categories', 'merchants', 'tags'])('answers a name in %s with not_found, without a fetch', async (field) => {
+    fetches = 0;
+    const { error } = await list({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
+    expect(error).toMatchObject({ code: 'not_found', details: { field: `filter.${field}`, value: 'Food' } });
+    expect(fetches).toBe(0);
+  });
+
+  it('agrees with the counts of ledger_status', async () => {
+    const { sources } = (await call('ledger_status')).structuredContent as unknown as {
+      sources: Array<{ source_id: string; transactions: { open: number; needs_review: number } }>;
+    };
+    for (const { source_id: id, transactions } of sources) {
+      expect(await shops({ sources: [id], state: 'open' })).toHaveLength(transactions.open);
+      expect(await shops({ sources: [id], needs_review: true })).toHaveLength(transactions.needs_review);
+    }
+  });
+
+  it('selects transactions by id', async () => {
+    const { transactions } = await list();
+    const ids = transactions.slice(0, 2).map((row) => row.id);
+    expect((await list({ transaction_ids: ids })).transactions.map((row) => row.id)).toEqual(ids);
+    expect((await list({ transaction_ids: [ids[0], 'nope'] })).error)
+      .toMatchObject({ code: 'not_found', details: { transaction_id: 'nope' } });
+  });
+});
+
+describe('list_transactions period', () => {
+  it('puts a known time on its day in the owner timezone, and a day alone on that day', async () => {
+    store.addSource(owner, { provider: 'line', source_id: 'c-tokyo', timezone: 'Asia/Tokyo' }, {});
+    new TemplateStore(join(root, 'templates')).upsert('c-tokyo', {
+      name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)',
+    });
+    // 01:30 on Saturday in Tokyo is 23:30 on Friday in Bangkok.
+    pay('c-tokyo', '-1.00 JPY 2026-05-30T01:30 night');
+    pay('c-tokyo', '-1.00 JPY 2026-05-30 day');
+    expect(await shops({ period: 'previous_week' })).toEqual(['night']);
+    expect(await shops({ period: 'this_week' })).toEqual(['day']);
+    expect((await list({ filter: { period: 'previous_week' } })).transactions[0].date).toBe('2026-05-30');
+  });
+});
+
+describe('list_transactions answer', () => {
+  it('shows both times, the exact amount and the last catch-up of each source in the query', async () => {
+    pay(CARD, '-1234.50 THB 2026-06-05T14:05 lunch');
+    const body = await list({ filter: { sources: [CARD] } });
+    expect(body).toEqual({
+      period: null,
+      transactions: [{
+        id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
+        occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
+        direction: 'out', merchant_code: 'lunch', account_identifier: null, state: 'unidentified', category: null,
+        needs_review: true, counts_in_totals: true,
+      }],
+      next_cursor: null,
+      sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
+    });
+    expect((await list()).sources.map((source) => source.source_id)).toEqual([CARD, BANK]);
+  });
+
+  it('returns message text only on request, shortened', async () => {
+    const tail = 'x'.repeat(RAW_TEXT_MAX);
+    pay(CARD, `-1.00 THB 2026-06-05 lunch ${tail}`);
+    const without = await call('list_transactions', {});
+    expect(JSON.stringify(without)).not.toContain('PAY');
+    expect(JSON.stringify(without)).not.toContain('raw_text');
+    const [row] = (await list({ include_raw_text: true })).transactions;
+    expect(row.raw_text).toMatch(/^PAY -1\.00 THB 2026-06-05 lunch x+…$/);
+    expect(row.raw_text).toHaveLength(RAW_TEXT_MAX);
+  });
+
+  it('works without arguments and answers setup_required before setup, without a fetch', async () => {
+    expect((await list()).transactions).toEqual([]);
+    fetches = 0;
+    owner = 'u-fresh';
+    expect((await list()).error?.code).toBe('setup_required');
+    expect(fetches).toBe(0);
+  });
+
+  it('answers from the stored ledger when LINE cannot be read', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    await list();
+    now += 60_000;
+    offline = true;
+    const body = await list();
+    expect(names(body)).toEqual(['lunch']);
+    expect(body.sources.map((source) => source.last_caught_up_at)).toEqual([NOW, NOW]);
+  });
+
+  it('never shows or accepts what another owner has', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    pay(CARD, '-1.00 THB 2026-06-05 dinner');
+    const { transactions: [mine], next_cursor: cursor } = await list({ limit: 1 });
+    owner = 'u-bob';
+    store.addSource(owner, { provider: 'line', source_id: 'c-bob', base_currency: 'USD', owner_timezone: 'UTC' }, {});
+    expect((await list()).transactions).toEqual([]);
+    expect((await list({ cursor })).transactions).toEqual([]);
+    expect((await list({ filter: { sources: [CARD] } })).error?.code).toBe('not_found');
+    expect((await list({ transaction_ids: [mine.id] })).error?.code).toBe('not_found');
+  });
+});
+
+describe('list_transactions arguments', () => {
+  it.each([
+    ['limit', { limit: 0 }],
+    ['limit', { limit: 201 }],
+    ['limit', { limit: '10' }],
+    ['order', { order: 'newest' }],
+    ['include_raw_text', { include_raw_text: 1 }],
+    ['transaction_ids', { transaction_ids: [] }],
+    ['cursor', { cursor: null }],
+    ['filter', { filter: 'today' }],
+    ['period', { period: 'today' }],
+    ['page', { page: 2 }],
+  ])('refuses %s: %j, also before setup', async (field, args) => {
+    owner = 'u-fresh';
+    expect((await list(args)).error).toMatchObject({ code: 'invalid_argument', details: { field } });
+  });
+
+  it('advertises every filter field', async () => {
+    const tool = (await client.listTools()).tools.find((entry) => entry.name === 'list_transactions');
+    const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
+    expect(filter.type).toBe('object');
+    expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(Object.keys(filter.properties)).toHaveLength(17);
+  });
+});

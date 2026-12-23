@@ -35,9 +35,10 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'summarize_transactions', description: 'When to use summarize_transactions, group_by options, final step in transaction workflow' },
   { name: 'ledger_status', description: 'When to use ledger_status, the setup_required answer, the owner settings and source list' },
   { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, base currency set once, timezone inheritance, write keys' },
+  { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, paging with next_cursor, raw text' },
 ];
 
-/** Registers the bank overview (optional) plus the seven bank tool guides. */
+/** Registers the bank overview (optional) plus the eight bank tool guides. */
 export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
   const { includeOverview = true } = options;
 

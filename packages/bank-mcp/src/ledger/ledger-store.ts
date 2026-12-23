@@ -5,6 +5,10 @@ import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import { LedgerError, invalidArgument } from './errors';
 import type { TransactionFacts } from './facts';
+import { UNCATEGORISED, type TransactionFilter } from './filter';
+import { COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, filterConditions } from './filter-sql';
+import { minorDigits } from './money';
+import { presetPeriod, type Period } from './period';
 import type { SourceMessage, SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
 
@@ -83,6 +87,42 @@ export interface TransactionCounts {
   open: number;
   /** Open, dated on or after the source's review start, not a marked duplicate. */
   needs_review: number;
+}
+
+/** A filter checked against the owner's ledger. */
+export interface ResolvedFilter {
+  filter: TransactionFilter;
+  /** The sources the filter covers: the named ones, else all of the owner. */
+  sources: LedgerSource[];
+  period: Period;
+  timezone: string;
+}
+
+export type ListOrder = 'ingest' | 'date';
+
+/** The place of a row in its list: `[seq]`, or `[date, instant or 0, seq]` in date order. */
+export type ListPosition = [number] | [string, number, number];
+
+export interface TransactionQuery {
+  resolved: ResolvedFilter;
+  ids?: readonly string[];
+  order: ListOrder;
+  limit: number;
+  after?: ListPosition;
+  /** Read the message text too. */
+  text: boolean;
+}
+
+export interface LedgerTransaction extends TransactionFacts {
+  id: string;
+  provider: 'line';
+  source_id: string;
+  first_seen_at: number;
+  state: 'auto' | 'suggested' | 'unidentified' | 'checked';
+  needs_review: boolean;
+  counts_in_totals: boolean;
+  /** The bank message, when asked for. */
+  text: string | null;
 }
 
 interface SourceRow {
@@ -168,6 +208,7 @@ export class LedgerStore {
     const db = new Database(dbPath);
     try {
       db.pragma('busy_timeout = 5000');
+      db.function(MINOR_DIGITS_FUNCTION, { deterministic: true }, (currency) => minorDigits(String(currency)));
       applySchemaSteps(db, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
       this.db = db;
     } catch (error) {
@@ -431,12 +472,92 @@ export class LedgerStore {
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
-      SELECT COUNT(*) AS open,
-             COUNT(*) FILTER (WHERE t.date >= s.review_from AND t.duplicate_of IS NULL) AS needs_review
+      SELECT COUNT(*) FILTER (WHERE ${OPEN}) AS open,
+             COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
-      WHERE t.owner = ? AND t.source = ? AND t.state <> 'checked'
+      WHERE t.owner = ? AND t.source = ?
     `).get(owner, this.sourceNumber(owner, source)) as TransactionCounts;
+  }
+
+  /**
+   * Checks what a filter names against the owner's ledger: anything unknown,
+   * another owner's included, is `not_found`. A preset becomes days, unless
+   * `period` holds those of an earlier page.
+   */
+  resolveFilter(owner: string, filter: TransactionFilter, period?: Period): ResolvedFilter {
+    const { settings, sources } = filter.sources
+      ? {
+          settings: this.requireSettings(owner),
+          sources: filter.sources.map((sourceId) => this.requireSource(owner, 'line', sourceId)),
+        }
+      : this.listSources(owner);
+    // The tables of these names come with later tasks, so no name can match yet.
+    for (const field of ['accounts', 'cards', 'categories', 'merchants', 'tags'] as const) {
+      const unknown = filter[field]?.find((name) => field !== 'categories' || name !== UNCATEGORISED);
+      if (unknown !== undefined) {
+        throw new LedgerError('not_found', `No such entry in filter.${field}.`, {
+          details: { field: `filter.${field}`, value: unknown },
+        });
+      }
+    }
+    return {
+      filter,
+      sources,
+      period: period ?? (filter.period
+        ? presetPeriod(filter.period, settings.timezone, this.now())
+        : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
+      timezone: settings.timezone,
+    };
+  }
+
+  /** Throws `not_found` for the first id that is not a transaction of the owner. */
+  requireTransactions(owner: string, ids: readonly string[]): void {
+    const find = this.database.prepare('SELECT 1 FROM ledger_transactions WHERE owner = ? AND id = ?');
+    for (const id of ids) {
+      if (!find.get(owner, id)) {
+        throw new LedgerError('not_found', 'No such transaction.', { details: { transaction_id: id } });
+      }
+    }
+  }
+
+  /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
+  listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
+    const { resolved, ids, order, limit, after, text } = query;
+    const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
+    const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
+    const conditions = ['t.owner = @owner', where];
+    if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
+    if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
+    const found = this.database.prepare(`
+      SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
+             t.occurred_at, t.account_identifier, t.merchant_code, t.state,
+             ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY ${position}
+      LIMIT @limit
+    `).all({
+      ...params,
+      ...Object.fromEntries((after ?? []).map((value, index) => [`after${index}`, value])),
+      ...(ids ? { ids: JSON.stringify(ids) } : {}),
+      owner,
+      limit: limit + 1,
+    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals'> & {
+      seq: number; needs_review: number; counts_in_totals: number;
+    }>;
+    const page = found.slice(0, limit);
+    const end = page[page.length - 1];
+    let last: ListPosition | null = null;
+    if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
+    return {
+      rows: page.map(({ seq: _seq, ...row }) => ({
+        ...row, needs_review: row.needs_review === 1, counts_in_totals: row.counts_in_totals === 1,
+      })),
+      last,
+    };
   }
 
   /**

@@ -124,13 +124,13 @@ function parsePayload(text: string): unknown {
 }
 
 describe('registerBankTools', () => {
-  it('registers exactly the seven bank tools', () => {
+  it('registers exactly the eight bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
         'get_transactions', 'manage_categories', 'manage_templates', 'sample_messages',
-        'summarize_transactions', 'ledger_status', 'manage_accounts',
+        'summarize_transactions', 'ledger_status', 'manage_accounts', 'list_transactions',
       ].sort(),
     );
   });
@@ -483,10 +483,10 @@ describe('registerBankTools', () => {
 });
 
 describe('registerBankResources', () => {
-  it('registers the shared overview plus seven tool guides by default', () => {
+  it('registers the shared overview plus eight tool guides by default', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(server.resources.size).toBe(8);
+    expect(server.resources.size).toBe(9);
     expect([...server.resources.keys()]).toContain('line://guide');
   });
 
@@ -494,14 +494,14 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = [...server.resources.keys()];
-    expect(uris).toHaveLength(7);
+    expect(uris).toHaveLength(8);
     expect(uris).not.toContain('line://guide');
   });
 
-  it('reads both ledger guides without a missing-file placeholder', async () => {
+  it('reads the ledger guides without a missing-file placeholder', async () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    for (const uri of ['line://guide/tools/ledger_status', 'line://guide/tools/manage_accounts']) {
+    for (const uri of ['ledger_status', 'manage_accounts', 'list_transactions'].map((name) => `line://guide/tools/${name}`)) {
       const reader = server.readers.get(uri);
       expect(reader, uri).toBeDefined();
       const read = await reader!(new URL(uri));

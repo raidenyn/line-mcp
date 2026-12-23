@@ -67,7 +67,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     fs.rmSync(authStoreDir, { recursive: true, force: true });
   });
 
-  it('lists exactly twelve tools, with no duplicates', async () => {
+  it('lists exactly thirteen tools, with no duplicates', async () => {
     const result = await client.listTools();
     const names = result.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length); // no duplicate registrations
@@ -75,12 +75,12 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
       [
         'list_chats', 'get_messages', 'get_image', 'initiate_import', 'complete_import',
         'manage_templates', 'manage_categories', 'sample_messages', 'get_transactions', 'summarize_transactions',
-        'ledger_status', 'manage_accounts',
+        'ledger_status', 'manage_accounts', 'list_transactions',
       ].sort(),
     );
   });
 
-  it('lists exactly thirteen resources: one composed overview + twelve tool guides, with no duplicates', async () => {
+  it('lists exactly fourteen resources: one composed overview + thirteen tool guides, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
@@ -99,11 +99,12 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'line://guide/tools/summarize_transactions',
         'line://guide/tools/ledger_status',
         'line://guide/tools/manage_accounts',
+        'line://guide/tools/list_transactions',
       ].sort(),
     );
   });
 
-  it('reads the composed (twelve-tool) overview at line://guide — not either package-relative one', async () => {
+  it('reads the composed (thirteen-tool) overview at line://guide — not either package-relative one', async () => {
     const result = await client.readResource({ uri: 'line://guide' });
     const item = result.contents[0];
     expect(item.mimeType).toBe('text/markdown');
