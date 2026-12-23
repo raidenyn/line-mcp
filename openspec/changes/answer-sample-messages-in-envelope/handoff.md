@@ -15,7 +15,7 @@
 
 - `./verify task-end` — passed
 - `pnpm exec vitest run tests/artifacts/line-client-pack.test.ts` — 7 passed
-- Apply review by claude-opus-5-6 at medium — 1 round, 0 critical, 0 high, 5 low
+- Apply review by claude-opus-5-6 at medium — 1 round, 0 critical, 0 high, 5 low; round 2 found all addressed
 
 ## Remaining
 
