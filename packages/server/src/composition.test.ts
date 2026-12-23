@@ -67,20 +67,20 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     fs.rmSync(authStoreDir, { recursive: true, force: true });
   });
 
-  it('lists exactly thirteen tools, with no duplicates', async () => {
+  it('lists exactly ten tools, with no duplicates', async () => {
     const result = await client.listTools();
     const names = result.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length); // no duplicate registrations
     expect(names.sort()).toEqual(
       [
         'list_chats', 'get_messages', 'get_image', 'initiate_import', 'complete_import',
-        'manage_templates', 'manage_categories', 'sample_messages', 'get_transactions', 'summarize_transactions',
+        'manage_templates', 'sample_messages',
         'ledger_status', 'manage_accounts', 'list_transactions',
       ].sort(),
     );
   });
 
-  it('lists exactly fourteen resources: one composed overview + thirteen tool guides, with no duplicates', async () => {
+  it('lists exactly eleven resources: one composed overview + ten tool guides, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
@@ -94,9 +94,6 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'line://guide/tools/complete_import',
         'line://guide/tools/sample_messages',
         'line://guide/tools/manage_templates',
-        'line://guide/tools/manage_categories',
-        'line://guide/tools/get_transactions',
-        'line://guide/tools/summarize_transactions',
         'line://guide/tools/ledger_status',
         'line://guide/tools/manage_accounts',
         'line://guide/tools/list_transactions',
@@ -104,7 +101,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     );
   });
 
-  it('reads the composed (thirteen-tool) overview at line://guide — not either package-relative one', async () => {
+  it('reads the composed (ten-tool) overview at line://guide — not either package-relative one', async () => {
     const result = await client.readResource({ uri: 'line://guide' });
     const item = result.contents[0];
     expect(item.mimeType).toBe('text/markdown');
@@ -114,8 +111,25 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
       // the trimmed line-mcp-only overview does not mention transaction
       // parsing at all (see packages/line-mcp/docs/guide/overview.md).
       expect(item.text).toMatch(/bank transaction/i);
-      expect(item.text).toMatch(/manage_categories/);
+      expect(item.text).toMatch(/list_transactions/);
       expect(item.text).toMatch(/list_chats/);
     }
+  });
+
+  const REMOVED = ['get_transactions', 'summarize_transactions', 'manage_categories'];
+
+  it.each(REMOVED)('answers %s as an unknown tool', async (name) => {
+    const result = await client.callTool({ name, arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain(`Tool ${name} not found`);
+  });
+
+  it('names no removed tool in any tool definition or guide', async () => {
+    const texts = [JSON.stringify(await client.listTools())];
+    for (const { uri } of (await client.listResources()).resources) texts.push(JSON.stringify(await client.readResource({ uri })));
+    // The two overviews that only the packages serve on their own.
+    for (const name of ['bank-mcp', 'line-mcp']) texts.push(fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8'));
+    expect(texts).toHaveLength(14);
+    for (const name of REMOVED) expect(texts.filter((text) => text.includes(name))).toEqual([]);
   });
 });

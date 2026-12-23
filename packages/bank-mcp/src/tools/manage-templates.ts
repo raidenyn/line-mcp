@@ -14,9 +14,10 @@ export function registerManageTemplates<P extends Principal>(
     {
       description:
         'Create, update, delete, or list saved transaction regex templates for a LINE chat. ' +
-        'Templates are persisted in data/templates/<chatMid>.json and auto-loaded by get_transactions. ' +
-        'Recommended workflow: call sample_messages first to inspect raw message text, ' +
-        'then upsert templates here, then call get_transactions with no templates argument.',
+        'Templates are persisted in data/templates/<chatMid>.json and used by the expense ledger. ' +
+        'Recommended workflow: call sample_messages first to inspect raw message text, then save every template the chat needs here, ' +
+        'and only then add the chat as a source (manage_accounts) and call ledger_status or list_transactions: ' +
+        'adding a template later does not make the ledger read an old message again.',
       inputSchema: {
         chatMid: z.string().describe('Chat MID from list_chats'),
         action: z.enum(['upsert', 'delete', 'list', 'upsert_alias', 'delete_alias', 'list_aliases', 'list_presets', 'apply_preset']).describe(
@@ -33,13 +34,13 @@ export function registerManageTemplates<P extends Principal>(
           'Required for action: upsert. Pattern rules: ' +
           'Use named capture groups — (?<original_amount>...) and (?<original_currency>...) are REQUIRED; ' +
           '(?<amount>...), (?<currency>...), (?<merchant>...), (?<date>...), (?<balance>...), (?<account>...) are optional. ' +
-          '(?<amount>) captures native-currency amount directly; if absent, it is computed from consecutive balance diffs. ' +
+          '(?<amount>) captures the amount in the account currency when the message states one. ' +
           '(?<currency>) captures the account default currency (e.g. "THB"); (?<original_currency>) captures the transaction currency (e.g. "USD" for foreign spends). ' +
           'In the expense ledger, amount with currency is the base amount when that currency is the base currency; balance and account serve a cross-check. ' +
           'Pattern is compiled with the "s" flag (dotAll) — . matches newlines, enabling one pattern for bilingual messages. ' +
           'Backslashes must be doubled in JSON strings: \\\\d, \\\\s, \\\\. — but / does NOT need escaping. ' +
           'Bank messages often use non-breaking spaces (U+00A0) — use \\\\s+ instead of a literal space at word boundaries. ' +
-          'amount_sign: "debit" stores amount as negative; "credit" as positive. ' +
+          'amount_sign: "debit" is money out, "credit" money in, unless the captured amount has a sign. ' +
           'date_format hint: "DD/MM", "DD/MM/YYYY", or "DD/MM/YYYY HH:mm" — omit if date is already ISO-parseable. ' +
           'valid_from / valid_until: ISO 8601 with timezone offset, e.g. "2025-03-01T00:00:00+07:00". ' +
           'Messages outside this window skip this template — use when the bank changed its message format.'
