@@ -4,7 +4,8 @@
 set -u
 runs=${1:?runs}
 loops=${2:?loops}
-cd "$(dirname "$0")/../../../.." || exit 1
+# Not by folder depth: archiving moves this script.
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 1
 
 pids=()
 log=$(mktemp)
@@ -15,6 +16,10 @@ for _ in $(seq "$loops"); do
 done
 
 for run in $(seq "$runs"); do
+  # A run without the load proves nothing: each loop ends by itself after 1800 s.
+  for pid in "${pids[@]}"; do
+    kill -0 "$pid" 2>/dev/null || { echo "run $run: FAILED, the load has ended"; exit 1; }
+  done
   if pnpm exec vitest run --reporter=dot \
       packages/bank-mcp/src/regex-executor.test.ts \
       packages/bank-mcp/src/tools/list-transactions.test.ts \

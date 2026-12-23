@@ -70,6 +70,7 @@ Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The fix changes the product too: the regex executor has two faults that report a timeout for a match that was fast enough.
 - Eight other test files use the default limit of 100 ms. They gain from the product fix and are otherwise left alone, because the issue names three files.
+- Apply, whole-branch review: clean in 1 round (0 critical, 0 high, 4 low). Three low findings fixed in the load script and `handoff.md`. Deferred: `expectedOutput` without `readyLine` is ignored (test harness only, no caller does it).
 
 ## Open Questions
 

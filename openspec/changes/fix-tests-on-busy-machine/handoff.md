@@ -8,7 +8,7 @@
 ## State
 
 - Current task: `all tasks done; whole-branch review and finalize next`
-- Head commit: `8ffde26` on `fix/200-fix-the-tests-that-fail-on-a-busy-machin`
+- Head commit: `95ec25a` (load proof at `01808a3`) or later on `fix/200-fix-the-tests-that-fail-on-a-busy-machin`
 - Tasks: `5` of `5` complete
 
 ## Verified
