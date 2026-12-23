@@ -38,7 +38,7 @@ describe('LedgerStore lifecycle', () => {
       );
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }]);
       } finally {
         db.close();
       }
@@ -92,7 +92,7 @@ describe('LedgerStore lifecycle', () => {
         expect(check.prepare('SELECT owner, base_currency FROM ledger_owners').all()).toEqual([
           { owner: 'u-owner', base_currency: 'THB' },
         ]);
-        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }]);
+        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }]);
       } finally {
         check.close();
       }
@@ -106,7 +106,7 @@ describe('LedgerStore lifecycle', () => {
     const { dir, path } = tempDbPath();
     const badSteps: readonly SchemaStep[] = [
       ...LEDGER_SCHEMA_STEPS,
-      { step: 3, sql: 'CREATE TABLE ledger_x (a); SELECT nope FROM missing;' },
+      { step: 99, sql: 'CREATE TABLE ledger_x (a); SELECT nope FROM missing;' },
     ];
     const closeSpy = vi.spyOn(Database.prototype, 'close');
     try {
@@ -127,13 +127,32 @@ describe('LedgerStore lifecycle', () => {
     try {
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }]);
       } finally {
         db.close();
       }
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs the work of one owner in turn, also after a failure, and never waits for another owner', async () => {
+    const store = new LedgerStore(':memory:');
+    try {
+      const steps: string[] = [];
+      let fail = (): void => undefined;
+      const first = store.oneAtATime('u-a', () => new Promise<void>((_resolve, reject) => {
+        fail = () => { steps.push('first'); reject(new Error('first failed')); };
+      }));
+      const second = store.oneAtATime('u-a', () => Promise.resolve(steps.push('second')));
+      await store.oneAtATime('u-b', () => Promise.resolve(steps.push('other')));
+      fail();
+      await expect(first).rejects.toThrow('first failed');
+      await second;
+      expect(steps).toEqual(['other', 'first', 'second']);
+    } finally {
+      store.close();
     }
   });
 
@@ -161,17 +180,38 @@ describe('LedgerStore lifecycle', () => {
       ];
       const before = rows();
       const applied = applySchemaSteps(db, undefined, 1500);
-      expect(applied).toEqual([2]);
+      expect(applied).toEqual([2, 3]);
       expect(rows()).toEqual(before);
       const again = applySchemaSteps(db, undefined, 2000);
       expect(again).toEqual([]);
       expect(db.prepare('SELECT step, applied_at FROM ledger_schema_steps').all()).toEqual([
         { step: 1, applied_at: 1000 },
         { step: 2, applied_at: 1500 },
+        { step: 3, applied_at: 1500 },
       ]);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adds step 3 to a ledger that has messages', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 2), 1000);
+      db.exec(`
+        INSERT INTO ledger_owners VALUES ('u-owner', 'THB', 'UTC', 1, 1, 1);
+        INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
+          VALUES ('u-owner', 'line', 'c-1', 'c-1', '2026-01-01', 1, 1, 1);
+        INSERT INTO ledger_messages (owner, source, message_id, created_at_ms, text, imported, first_seen_at)
+          VALUES ('u-owner', 1, 'm1', 5, 'hello', 0, 6);
+      `);
+      const [before] = db.prepare('SELECT * FROM ledger_messages').all() as object[];
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3]);
+      expect(db.prepare('SELECT * FROM ledger_messages').all())
+        .toEqual([{ ...before, reread_failed_at: null, duplicate_group: null }]);
+    } finally {
+      db.close();
     }
   });
 });

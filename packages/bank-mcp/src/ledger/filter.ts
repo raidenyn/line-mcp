@@ -26,6 +26,8 @@ export interface TransactionFilter {
   categories?: string[];
   state?: (typeof STATES)[number];
   needs_review?: boolean;
+  /** A day in the owner's timezone: rows with a change-log entry on or after it. */
+  changed_since?: string;
   merchants?: string[];
   tags?: string[];
   currency?: string;
@@ -53,7 +55,7 @@ export const FILTER_SCHEMA = {
     categories: texts(`Categories. "${UNCATEGORISED}" selects transactions without one; no named category exists yet, so a name is not_found.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
     needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source and not a marked duplicate. false: the others.' },
-    changed_since: { type: 'string', description: 'Not available yet; answered with invalid_argument.' },
+    changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchants. None exists yet, so any value is not_found.'),
     tags: texts('Tags. None exists yet, so any value is not_found.'),
     currency: { type: 'string', description: 'Currency of the transaction, such as THB.' },
@@ -76,9 +78,6 @@ export function parseFilter(value: unknown): TransactionFilter {
       throw invalidArgument(`filter.${name}`, `filter has no field ${JSON.stringify(name)}`);
     }
   }
-  if (input.changed_since !== undefined) {
-    throw invalidArgument('filter.changed_since', 'filter.changed_since is not available yet');
-  }
 
   const day = (name: string): string | undefined =>
     input[name] === undefined ? undefined : parseDay(input[name], `filter.${name}`);
@@ -96,6 +95,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     categories: names('categories'),
     state: optionalChoice(input.state, 'filter.state', STATES),
     needs_review: optionalBoolean(input.needs_review, 'filter.needs_review'),
+    changed_since: day('changed_since'),
     merchants: names('merchants'),
     tags: names('tags'),
     currency: currency === undefined ? undefined : currencyCode(currency),

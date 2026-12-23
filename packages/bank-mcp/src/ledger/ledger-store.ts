@@ -3,13 +3,16 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
+import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, invalidArgument } from './errors';
 import type { TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
-import { COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, filterConditions } from './filter-sql';
+import {
+  COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+} from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
-import type { SourceMessage, SourceRef } from './source-port';
+import type { SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
@@ -73,11 +76,8 @@ export interface UpdateSettingsPatch {
 }
 
 /** What a refresh learned about one message, before it is written. */
-export interface IngestOutcome {
+export interface IngestOutcome extends PlannedRead {
   source: LedgerSource;
-  message: SourceMessage;
-  /** The message was recorded as failed before. */
-  retry: boolean;
   /** Facts, `null` when no template reads the message, `failed` when one failed to run. */
   result: TransactionFacts | null | 'failed';
 }
@@ -111,6 +111,20 @@ export interface TransactionQuery {
   after?: ListPosition;
   /** Read the message text too. */
   text: boolean;
+  /** Read the change log too. */
+  changes: boolean;
+}
+
+/** What a log entry holds of a transaction. */
+export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] };
+
+/** One entry of a transaction's change log. */
+export interface TransactionChange {
+  /** `new`, `revised` or `unreadable`; later tasks add kinds. */
+  kind: string;
+  at: number;
+  old_values: LoggedValues | null;
+  new_values: LoggedValues | null;
 }
 
 export interface LedgerTransaction extends TransactionFacts {
@@ -121,8 +135,12 @@ export interface LedgerTransaction extends TransactionFacts {
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
   needs_review: boolean;
   counts_in_totals: boolean;
+  /** Ids of the transactions that may be the same payment; nothing is decided about them. */
+  possible_duplicates: string[];
   /** The bank message, when asked for. */
   text: string | null;
+  /** The change log, oldest entry first, when asked for. */
+  changes: TransactionChange[];
 }
 
 interface SourceRow {
@@ -199,6 +217,7 @@ export interface LedgerStoreOptions {
 export class LedgerStore {
   private db: Database.Database | undefined;
   private readonly now: () => number;
+  private readonly running = new Map<string, Promise<unknown>>();
 
   constructor(dbPath: string, options: LedgerStoreOptions = {}) {
     if (dbPath !== ':memory:') {
@@ -229,6 +248,18 @@ export class LedgerStore {
     if (!db) return;
     this.db = undefined;
     db.close();
+  }
+
+  /** Runs `work` once every earlier work of this owner has ended, whatever its result. */
+  async oneAtATime<T>(owner: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.running.get(owner) ?? Promise.resolve();
+    const current = previous.then(work, work);
+    this.running.set(owner, current);
+    try {
+      return await current;
+    } finally {
+      if (this.running.get(owner) === current) this.running.delete(owner);
+    }
   }
 
   getSettings(owner: string): LedgerSettings {
@@ -450,23 +481,24 @@ export class LedgerStore {
     return row.id;
   }
 
-  recordedMessageIds(owner: string, source: SourceRef): Set<string> {
-    const ids = this.database
-      .prepare('SELECT message_id FROM ledger_messages WHERE source = ?')
-      .pluck()
-      .all(this.sourceNumber(owner, source)) as string[];
-    return new Set(ids);
+  /** Every message the ledger recorded for a source. */
+  recordedMessages(owner: string, source: SourceRef): RecordedMessage[] {
+    return this.readRecords('WHERE source = ?', this.sourceNumber(owner, source));
   }
 
   /** Messages whose template failed to run, the least recently tried first. */
-  failedMessages(owner: string, source: SourceRef, limit: number): SourceMessage[] {
+  failedMessages(owner: string, source: SourceRef, limit: number): RecordedMessage[] {
+    return this.readRecords(`
+      WHERE source = ? AND (read_failed_at IS NOT NULL OR reread_failed_at IS NOT NULL)
+      ORDER BY COALESCE(read_failed_at, reread_failed_at), created_at_ms, id
+      LIMIT ?`, this.sourceNumber(owner, source), limit);
+  }
+
+  private readRecords(rest: string, ...params: number[]): RecordedMessage[] {
     const rows = this.database.prepare(`
-      SELECT message_id AS id, created_at_ms AS createdAtMs, text, imported
-      FROM ledger_messages
-      WHERE source = ? AND read_failed_at IS NOT NULL
-      ORDER BY read_failed_at, created_at_ms, id
-      LIMIT ?
-    `).all(this.sourceNumber(owner, source), limit) as Array<Omit<SourceMessage, 'imported'> & { imported: number }>;
+      SELECT id AS record, message_id AS id, created_at_ms AS createdAtMs, text, imported
+      FROM ledger_messages ${rest}
+    `).all(...params) as Array<Omit<RecordedMessage, 'imported'> & { imported: number }>;
     return rows.map((row) => ({ ...row, imported: row.imported === 1 }));
   }
 
@@ -523,7 +555,7 @@ export class LedgerStore {
 
   /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
   listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
-    const { resolved, ids, order, limit, after, text } = query;
+    const { resolved, ids, order, limit, after, text, changes } = query;
     const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     const conditions = ['t.owner = @owner', where];
@@ -533,6 +565,7 @@ export class LedgerStore {
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
@@ -545,25 +578,46 @@ export class LedgerStore {
       ...(ids ? { ids: JSON.stringify(ids) } : {}),
       owner,
       limit: limit + 1,
-    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals'> & {
-      seq: number; needs_review: number; counts_in_totals: number;
+    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'changes'> & {
+      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
     let last: ListPosition | null = null;
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
+    const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({ seq: _seq, ...row }) => ({
-        ...row, needs_review: row.needs_review === 1, counts_in_totals: row.counts_in_totals === 1,
+        ...row,
+        needs_review: row.needs_review === 1,
+        counts_in_totals: row.counts_in_totals === 1,
+        possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
+        changes: log?.get(row.id) ?? [],
       })),
       last,
     };
   }
 
+  private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {
+    const rows = this.database.prepare(`
+      SELECT transaction_id, kind, at, old_values, new_values
+      FROM ledger_changes
+      WHERE transaction_id IN (SELECT value FROM json_each(?))
+      ORDER BY id
+    `).all(JSON.stringify(ids)) as Array<{
+      transaction_id: string; kind: string; at: number; old_values: string | null; new_values: string | null;
+    }>;
+    const values = (text: string | null): LoggedValues | null => text === null ? null : JSON.parse(text) as LoggedValues;
+    const log = new Map<string, TransactionChange[]>(ids.map((id) => [id, []]));
+    for (const { transaction_id: id, kind, at, old_values: before, new_values: after } of rows) {
+      log.get(id)!.push({ kind, at, old_values: values(before), new_values: values(after) });
+    }
+    return log;
+  }
+
   /**
-   * Writes everything one refresh found, in one transaction. Each outcome is
-   * checked against the record again, because another refresh may have written
-   * since it was planned; one that no longer applies is dropped.
+   * Writes everything one refresh found, in one transaction. An outcome whose
+   * message is by now recorded elsewhere is dropped.
    */
   publishRefresh(
     owner: string,
@@ -584,32 +638,95 @@ export class LedgerStore {
     publish.immediate();
   }
 
-  private writeOutcome(owner: string, { source, message, retry, result }: IngestOutcome, now: number): void {
+  private writeOutcome(owner: string, outcome: IngestOutcome, now: number): void {
+    const { source, message, record, possibleDuplicates, result } = outcome;
     const sourceNumber = this.sourceNumber(owner, source);
-    const row = this.database
-      .prepare('SELECT id, read_failed_at FROM ledger_messages WHERE source = ? AND message_id = ?')
-      .get(sourceNumber, message.id) as { id: number; read_failed_at: number | null } | undefined;
-    // The schema allows no failure mark on a message that has a transaction.
-    if (retry ? !row || row.read_failed_at === null : row) return;
+    const taken = this.database
+      .prepare('SELECT id FROM ledger_messages WHERE source = ? AND message_id = ?')
+      .pluck()
+      .get(sourceNumber, message.id) as number | undefined;
+    if (taken !== undefined && taken !== record) return;
 
+    const values = { id: message.id, createdAtMs: message.createdAtMs, text: message.text, imported: message.imported ? 1 : 0 };
+    let recordId = record;
+    if (recordId === null) {
+      recordId = Number(this.database.prepare(`
+        INSERT INTO ledger_messages (owner, source, message_id, created_at_ms, text, imported, first_seen_at)
+        VALUES (@owner, @source, @id, @createdAtMs, @text, @imported, @now)
+      `).run({ ...values, owner, source: sourceNumber, now }).lastInsertRowid);
+    } else {
+      this.database.prepare(`
+        UPDATE ledger_messages
+           SET message_id = @id, created_at_ms = @createdAtMs, text = @text, imported = @imported
+         WHERE id = @recordId
+      `).run({ ...values, recordId });
+    }
+    if (possibleDuplicates.length > 0) this.groupDuplicates([...possibleDuplicates, recordId]);
+
+    let transactionId = this.database
+      .prepare('SELECT transaction_id FROM ledger_messages WHERE id = ?')
+      .pluck()
+      .get(recordId) as string | null;
+    const reread = transactionId !== null;
+    if (result !== 'failed') {
+      if (transactionId !== null) this.applyReread(owner, transactionId, result, now);
+      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, now);
+    }
+    // The schema allows no read_failed_at on a message that has a transaction.
     const failedAt = result === 'failed' ? now : null;
-    const transactionId = result === 'failed' || result === null
-      ? null
-      : this.insertTransaction(owner, sourceNumber, result, now);
-    if (row) {
-      this.database
-        .prepare('UPDATE ledger_messages SET transaction_id = ?, read_failed_at = ? WHERE id = ?')
-        .run(transactionId, failedAt, row.id);
+    this.database
+      .prepare('UPDATE ledger_messages SET transaction_id = ?, read_failed_at = ?, reread_failed_at = ? WHERE id = ?')
+      .run(transactionId, reread ? null : failedAt, reread ? failedAt : null, recordId);
+  }
+
+  /** Puts records into one possible-duplicate group, together with every group they are in already. */
+  private groupDuplicates(records: readonly number[]): void {
+    const params = { records: JSON.stringify(records) };
+    const group = this.database.prepare(`
+      SELECT MIN(COALESCE(duplicate_group, id)) FROM ledger_messages
+      WHERE id IN (SELECT value FROM json_each(@records))
+    `).pluck().get(params) as number;
+    this.database.prepare(`
+      UPDATE ledger_messages SET duplicate_group = @group
+      WHERE id IN (SELECT value FROM json_each(@records))
+         OR duplicate_group IN (
+           SELECT duplicate_group FROM ledger_messages WHERE id IN (SELECT value FROM json_each(@records)))
+    `).run({ ...params, group });
+  }
+
+  /**
+   * Applies a new read of a message to its transaction. Facts are replaced only
+   * by a successful read that gives others, and never on a checked transaction.
+   */
+  private applyReread(owner: string, id: string, facts: TransactionFacts | null, now: number): void {
+    if (facts === null) {
+      this.logChange(owner, id, 'unreadable', now, null, null);
       return;
     }
+    const before = this.database.prepare(`
+      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state
+      FROM ledger_transactions WHERE id = ?
+    `).get(id) as LoggedValues;
+    const after: LoggedValues = { ...facts, state: before.state };
+    const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
+    if (before.state === 'checked' || !changed) return;
     this.database.prepare(`
-      INSERT INTO ledger_messages
-        (owner, source, message_id, created_at_ms, text, imported, transaction_id, read_failed_at, first_seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      owner, sourceNumber, message.id, message.createdAtMs, message.text, message.imported ? 1 : 0,
-      transactionId, failedAt, now,
-    );
+      UPDATE ledger_transactions
+         SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
+             account_identifier = @account_identifier, merchant_code = @merchant_code
+       WHERE id = @id
+    `).run({ ...facts, id });
+    this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  private logChange(
+    owner: string, id: string, kind: string, now: number, before: LoggedValues | null, after: LoggedValues | null,
+  ): void {
+    const text = (values: LoggedValues | null): string | null => values && JSON.stringify(values);
+    this.database.prepare(`
+      INSERT INTO ledger_changes (owner, transaction_id, kind, at, old_values, new_values)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(owner, id, kind, now, text(before), text(after));
   }
 
   /** Until merchants exist, every transaction starts `unidentified` without a category. */
@@ -625,10 +742,7 @@ export class LedgerStore {
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state)
     `).run({ ...facts, id, owner, source: sourceNumber, now, state });
-    this.database.prepare(`
-      INSERT INTO ledger_changes (owner, transaction_id, kind, at, old_values, new_values)
-      VALUES (?, ?, 'new', ?, NULL, ?)
-    `).run(owner, id, now, JSON.stringify({ ...facts, state }));
+    this.logChange(owner, id, 'new', now, null, { ...facts, state });
     return id;
   }
 

@@ -122,6 +122,18 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_changes_transaction ON ledger_changes (transaction_id);
     `,
   },
+  {
+    // Step 3: messages that are read again. `read_failed_at` is only for a
+    // message without a transaction, so a failed re-read has its own mark.
+    // `duplicate_group` is the lowest record id of a possible-duplicate group.
+    step: 3,
+    sql: `
+      ALTER TABLE ledger_messages ADD COLUMN reread_failed_at INTEGER NULL;
+      ALTER TABLE ledger_messages ADD COLUMN duplicate_group INTEGER NULL;
+      CREATE INDEX ledger_messages_reread_failed ON ledger_messages (source) WHERE reread_failed_at IS NOT NULL;
+      CREATE INDEX ledger_messages_duplicate_group ON ledger_messages (duplicate_group) WHERE duplicate_group IS NOT NULL;
+    `,
+  },
 ];
 
 /**

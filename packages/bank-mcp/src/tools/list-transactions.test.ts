@@ -331,7 +331,7 @@ describe('list_transactions answer', () => {
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
         direction: 'out', merchant_code: 'lunch', account_identifier: null, state: 'unidentified', category: null,
-        needs_review: true, counts_in_totals: true,
+        needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       next_cursor: null,
       sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
@@ -381,6 +381,94 @@ describe('list_transactions answer', () => {
   });
 });
 
+describe('list_transactions changes', () => {
+  const change = (chat: string, index: number, text: string): void => {
+    messages[chat][index] = { ...messages[chat][index], text };
+  };
+
+  it('shows a revised row with old and new values and finds it by changed_since', async () => {
+    pay(CARD, '-1234.50 THB 2026-06-05 lunch');
+    pay(CARD, '-1.00 THB 2026-06-05 other');
+    const [{ id }] = (await list()).transactions;
+    now += 86_400_000;
+    change(CARD, 0, 'PAY -7 JPY 2026-06-04 dinner');
+    const body = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
+    const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified' };
+    const before = { ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch' };
+    expect(body.transactions).toEqual([expect.objectContaining({
+      id, amount: '7', currency: 'JPY', merchant_code: 'dinner', first_seen_at: NOW,
+      changes: [
+        { kind: 'new', at: NOW, old_values: null, new_values: before },
+        {
+          kind: 'revised', at: now, old_values: before,
+          new_values: { ...same, amount: '7', currency: 'JPY', date: '2026-06-04', merchant_code: 'dinner' },
+        },
+      ],
+    })]);
+    expect(await shops({ changed_since: '2026-06-05' })).toEqual(['dinner', 'other']);
+    expect(await shops({ changed_since: '2026-06-07' })).toEqual([]);
+  });
+
+  it('keeps the row and shows unreadable when no template reads the new text', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    const { transactions: [before] } = await list();
+    now += 86_400_000;
+    change(CARD, 0, 'Your payment was updated');
+    const { transactions: [after] } = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
+    expect(after).toEqual({ ...before, changes: [
+      expect.objectContaining({ kind: 'new' }),
+      { kind: 'unreadable', at: now, old_values: null, new_values: null },
+    ] });
+  });
+
+  it('starts changed_since at midnight in the owner timezone', async () => {
+    // 23:59:59.999 on Friday and midnight on Saturday, in Bangkok.
+    now = Date.parse('2026-06-05T16:59:59.999Z');
+    pay(CARD, '-1.00 THB 2026-05-01 friday');
+    await list();
+    now += 1;
+    pay(CARD, '-1.00 THB 2026-05-01 saturday');
+    await list();
+    expect(await shops({ changed_since: '2026-06-06' })).toEqual(['saturday']);
+  });
+
+  it('takes include_changes on a later page only', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-1.00 THB 2026-06-05 two');
+    const { next_cursor: cursor } = await list({ limit: 1 });
+    const { transactions: [row] } = await list({ limit: 1, cursor, include_changes: true });
+    expect(row).toMatchObject({ merchant_code: 'two', changes: [{ kind: 'new' }] });
+  });
+
+  it('leaves the change log out unless asked', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    expect((await list()).transactions[0]).not.toHaveProperty('changes');
+  });
+
+  it('names the possible duplicates of a row, which still count and need review', async () => {
+    const text = 'PAY -1.00 THB 2026-06-05 coffee';
+    const copy = (id: string, createdAtMs: number): SourceMessage =>
+      ({ id, createdAtMs, text, imported: id.startsWith('export-') });
+    const minute = Date.parse('2026-06-05T03:00:00Z');
+    messages[CARD] = [copy('export-a', minute), copy('export-b', minute)];
+    pay(BANK, '-1.00 THB 2026-06-05 alone');
+    const old = (await list({ filter: { sources: [CARD] } })).transactions;
+    expect(old.map((row) => row.possible_duplicates)).toEqual([[], []]);
+
+    messages[CARD] = [copy('export-b', minute), copy('f1', minute + 5000)];
+    const rows = (await list()).transactions;
+    const coffee = rows.filter((row) => row.merchant_code === 'coffee');
+    const ids = coffee.map((row) => row.id);
+    expect(ids).toHaveLength(3);
+    expect(ids.slice(0, 2)).toEqual(old.map((row) => row.id));
+    for (const row of coffee) {
+      expect(row.possible_duplicates).toEqual(ids.filter((id) => id !== row.id));
+      expect(row).toMatchObject({ needs_review: true, counts_in_totals: true });
+    }
+    expect(rows.find((row) => row.merchant_code === 'alone')?.possible_duplicates).toEqual([]);
+  });
+});
+
 describe('list_transactions arguments', () => {
   it.each([
     ['limit', { limit: 0 }],
@@ -388,6 +476,7 @@ describe('list_transactions arguments', () => {
     ['limit', { limit: '10' }],
     ['order', { order: 'newest' }],
     ['include_raw_text', { include_raw_text: 1 }],
+    ['include_changes', { include_changes: 'yes' }],
     ['transaction_ids', { transaction_ids: [] }],
     ['cursor', { cursor: null }],
     ['filter', { filter: 'today' }],
