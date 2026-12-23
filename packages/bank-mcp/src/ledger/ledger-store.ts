@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import type { Answer, ClassifyResult } from './answers';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
@@ -264,6 +265,10 @@ function toSource(row: SourceRow): LedgerSource {
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+function unknownTransaction(id: string): LedgerError {
+  return new LedgerError('not_found', 'No such transaction.', { details: { transaction_id: id } });
 }
 
 function sameTimezone(a: string, b: string): boolean {
@@ -781,6 +786,87 @@ export class LedgerStore {
     }
   }
 
+  /** Rises with each `classify` that changed something. */
+  classificationRevision(owner: string): number {
+    this.requireSettings(owner);
+    return this.database.prepare('SELECT classification_revision FROM ledger_owners WHERE owner = ?').pluck().get(owner) as number;
+  }
+
+  /**
+   * Stores the owner's answers, all or none: each answered transaction becomes
+   * `checked`. This is the only way into that state, and nothing leads out of it.
+   */
+  classify(owner: string, answers: readonly Answer[], keys: WriteKeys): ClassifyResult {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
+      // Every entry is checked on the state before the call, and only then is one written.
+      const changes = answers.flatMap((answer, index) => this.planAnswer(owner, answer, `answers[${index}]`) ?? []);
+      const again = changes.filter(({ wasChecked }) => wasChecked);
+      if (again.length > 1) {
+        throw new LedgerError('invalid_argument', 'One call can change the answer of one checked transaction; send the others in calls of their own.', {
+          details: { field: 'answers', transaction_ids: again.map(({ id }) => id) },
+        });
+      }
+      const now = this.now();
+      for (const { id, categoryId, refunded } of changes) {
+        this.prepared(`
+          UPDATE ledger_transactions SET state = 'checked', category_id = ?, refunded = ? WHERE id = ?
+        `).run(categoryId, refunded, id);
+        this.traceClassification(id, 'owner', now);
+      }
+      if (changes.length > 0) {
+        this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
+      }
+      return {
+        checked: changes.length - again.length,
+        changed: again.length,
+        open: this.database.prepare(`
+          SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL
+        `).pluck().get(owner) as number,
+        classification_revision: this.classificationRevision(owner),
+      };
+    });
+  }
+
+  /** What an answer changes, `null` when it repeats the stored one. `field` names its entry in a refusal. */
+  private planAnswer(owner: string, answer: Answer, field: string): {
+    id: string; wasChecked: boolean; categoryId: number | null; refunded: 0 | 1;
+  } | null {
+    const id = answer.transaction_id;
+    const before = this.prepared('SELECT state, category_id, refunded FROM ledger_transactions WHERE owner = ? AND id = ?')
+      .get(owner, id) as { state: LedgerTransaction['state']; category_id: number | null; refunded: 0 | 1 } | undefined;
+    if (!before) throw unknownTransaction(id);
+    let categoryId = before.category_id;
+    if (answer.category !== undefined) {
+      const category = this.findCategory(owner, answer.category);
+      if (!category) {
+        throw new LedgerError('not_found', 'No such category.', { details: { field: `${field}.category`, value: answer.category } });
+      }
+      categoryId = category.id;
+    }
+    const refunded = answer.refunded === undefined ? before.refunded : answer.refunded ? 1 : 0;
+    const wasChecked = before.state === 'checked';
+    if (!wasChecked && answer.category === undefined && answer.refunded !== true) {
+      throw invalidArgument(`${field}.category`, `${field} needs a category or refunded: true, because the transaction is still open`);
+    }
+    if (categoryId === null && refunded === 0) {
+      throw invalidArgument(`${field}.category`, `${field} needs a category: without the refunded mark the transaction would have no answer`);
+    }
+    if (wasChecked && categoryId === before.category_id && refunded === before.refunded) return null;
+    return { id, wasChecked, categoryId, refunded };
+  }
+
+  /** Records the classification a transaction has now. Call it in the transaction that set or changed it. */
+  private traceClassification(id: string, setBy: 'auto' | 'owner', now: number): void {
+    this.prepared(`
+      INSERT INTO ledger_classification_trace
+        (owner, transaction_id, set_by, at, state, category, reversal, refunded, duplicate_of)
+      SELECT t.owner, t.id, @setBy, @now, t.state, g.name, t.reversal, t.refunded, t.duplicate_of
+      FROM ledger_transactions t ${CATEGORY_JOIN}
+      WHERE t.id = @id
+    `).run({ id, setBy, now });
+  }
+
   /** The stored answer of an idempotency key, `undefined` when there is none. */
   replayed<T>(owner: string, keys: WriteKeys): T | undefined {
     return this.replay<T>(owner, keys, this.now());
@@ -934,9 +1020,7 @@ export class LedgerStore {
   requireTransactions(owner: string, ids: readonly string[]): void {
     const find = this.database.prepare('SELECT 1 FROM ledger_transactions WHERE owner = ? AND id = ?');
     for (const id of ids) {
-      if (!find.get(owner, id)) {
-        throw new LedgerError('not_found', 'No such transaction.', { details: { transaction_id: id } });
-      }
+      if (!find.get(owner, id)) throw unknownTransaction(id);
     }
   }
 

@@ -90,6 +90,7 @@ Source: criteria
 - Review mode: `per-artifact`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The result of `classify_transactions` also has `changed`, the number of already checked transactions with another answer.
 - `refunded: false` alone does not check an open transaction.
 - The category `uncategorised` in an answer is `invalid_argument`; an empty list of answers too.

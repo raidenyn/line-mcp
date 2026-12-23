@@ -1246,6 +1246,41 @@ describe('refresh: changed templates', () => {
   });
 });
 
+describe('refresh: the answers of the owner', () => {
+  it('keeps category, mark and state through a changed message, a changed template and a restart', async () => {
+    store.addCategory(OWNER, 'Food', {});
+    stored.set('c-1', [message('m1', 'PAY 1 THB'), message('m2', 'PAY 2 THB'), message('m3', 'PAY 3 THB')]);
+    await refresh();
+    const [first, second, open] = transactions().map(({ id }) => id);
+    store.classify(OWNER, [{ transaction_id: first, category: 'Food' }, { transaction_id: second, refunded: true }], {});
+    store.classify(OWNER, [{ transaction_id: first, category: 'internal transfer' }], {});
+    const checked = (): unknown[] => transactions().filter(({ id }) => id !== open);
+    const trace = (): unknown[] => db.prepare(
+      'SELECT transaction_id, set_by, state, category, refunded FROM ledger_classification_trace ORDER BY id',
+    ).all();
+    const before = checked();
+    expect(before).toMatchObject([{ state: 'checked', refunded: 0 }, { state: 'checked', category_id: null, refunded: 1 }]);
+    const entries = [[first, 'Food', 0], [second, null, 1], [first, 'internal transfer', 0]]
+      .map(([id, category, refunded]) => ({ transaction_id: id, set_by: 'owner', state: 'checked', category, refunded }));
+    expect(trace()).toEqual(entries);
+
+    stored.set('c-1', [message('m1', 'PAY 10 THB'), message('m2', 'PAY 20 THB'), message('m3', 'PAY 30 THB')]);
+    await refresh();
+    templates.upsert('c-1', { ...TEMPLATE, amount_sign: 'credit' });
+    await refresh();
+    store.close();
+    store = new LedgerStore(dbPath, { now: () => now });
+    refresher = makeRefresher();
+    await refresh();
+
+    expect(checked()).toEqual(before);
+    expect(trace()).toEqual(entries);
+    expect(store.classificationRevision(OWNER)).toBe(3);
+    // The open one followed both changes.
+    expect(transactions().find(({ id }) => id === open)).toMatchObject({ state: 'unidentified', amount: 3000, direction: 'in' });
+  });
+});
+
 describe('requestRange: marks', () => {
   it('values what it adds at the rate of its date', async () => {
     const old = START - 200 * 86_400_000;
