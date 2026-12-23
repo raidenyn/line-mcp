@@ -336,6 +336,8 @@ export class LineClient {
           if (isTransientStatus(failedStatus)) throw new LineHttpError(failedStatus, TOKEN_REFRESH_PATH);
           throw new LineNotAuthenticatedError(SESSION_EXPIRED_MESSAGE, { cause: err });
         }
+        // A login started meanwhile: never repeat with another session.
+        if (auth !== this.auth) throw err;
       }
     }
     return this.sendRequest<T>(path, args, opts);
@@ -464,7 +466,10 @@ export class LineClient {
       data = await this.sendRequest(TOKEN_REFRESH_PATH, { refreshToken: auth.refreshToken });
     } catch (err) {
       const failedStatus = refreshFailureStatus(err);
-      if (failedStatus === null) throw err;
+      if (failedStatus === null) {
+        process.stderr.write('[LINE] Token refresh failed: no answer\n');
+        throw err;
+      }
       return this.refreshFailed(failedStatus);
     }
     const accessToken = data?.accessToken;

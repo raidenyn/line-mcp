@@ -48,11 +48,15 @@ Source: criteria
 - Reversible: holds — no removed requirement, stored-format change or migration.
 - No staged review required: holds — no Ask or Stop row covers the planned work.
 - Re-check: holds
+- Re-check: holds (apply)
+- Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Review mode: batch (criteria).
 - Re-check: holds
+- Re-check: holds (apply)
+- Batched review: 2 rounds, clean
 - The `line-message-read` requirements gain one case: a refresh that LINE demands and refuses is `session_expired`. Before, it fell under "any other non-2xx answer" and told the user to try later. Treated as an additive extension.
 
 ## Open Questions

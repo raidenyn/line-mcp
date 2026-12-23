@@ -33,17 +33,17 @@ Clients are short-lived (one per MCP request) but the sync loop and overlapping 
 | any other error code with HTTP 200 | 400 | no |
 | success without a usable token; a missing or non-numeric `code`; a body that is not a JSON object | 502 | yes |
 
-Only a rejected `fetch` propagates. `sendRequest()` therefore needs to tell a rejected `fetch` from an unusable body; the refresh wraps only its body handling in the 502 case.
+Rejections of `fetch`, of the signer and of `onTokenRefreshed` propagate. `sendRequest()` therefore needs to tell a rejected `fetch` from an unusable body; the refresh wraps only its body handling in the 502 case.
 
 **D5. Demanded refresh.** `request()` catches a `LineHttpError` with `lineNestedCode` 119 or a `LineApiError` with `nestedCode` 119, only for paths under `/api/talk/thrift/Talk/` and only when the login is complete (`wrappedNonce` set). Then:
 - the client's token already differs from the one sent: repeat the request;
-- else, after `opts.read?.signal?.throwIfAborted()`, renew. Success: repeat; `sendRequest()` checks the signal again before its `fetch`. Transient failure: throw the original error (`unavailable`). Refusal: throw `LineNotAuthenticatedError(SESSION_EXPIRED_MESSAGE)` with the original as `cause` (`session_expired`).
+- else, after `opts.read?.signal?.throwIfAborted()`, renew. Success: repeat; `sendRequest()` checks the signal again before its `fetch`. Transient failure: throw `LineHttpError(failedStatus, "/api/auth/tokenRefresh")`, which is `unavailable` even when the demand itself was HTTP 401. Refusal: throw `LineNotAuthenticatedError(SESSION_EXPIRED_MESSAGE)` with the original as `cause` (`session_expired`).
 
 The request is repeated once; a second 119 is thrown as is. If a new login replaced the credentials meanwhile, the original error is thrown.
 
-**D6. Finished refreshes.** A static `lastRenewals` map keeps, per MID, the last renewed pair and the access token it replaced. A client about to refresh that still holds exactly that replaced token takes the renewed pair without a network call. Matching the exact old token keeps unrelated sessions of the same MID apart. A refresh that returns the same access token is not recorded.
+**D6. Finished refreshes.** A static `lastRenewals` map keeps, per MID, the last renewed pair and the access token it replaced. A client about to refresh that still holds exactly that replaced token takes the renewed pair without a network call. Matching the exact old token keeps unrelated sessions of the same MID apart. A refresh that returns the same access token is not recorded. The record is made before `onTokenRefreshed` runs.
 
-**D7. Logging.** Failures: `[LINE] Token refresh failed: status <n>`. Success: `[LINE] Token refreshed, valid for <h> h`. Integers only.
+**D7. Logging.** Failures: `[LINE] Token refresh failed: status <n>`, or `[LINE] Token refresh failed: no answer` when the request itself failed. Success: `[LINE] Token refreshed, valid for <h> h`. Integers only.
 
 **D8. Mock server.** The refresh route leaves `PRE_AUTH_ROUTES` and its own branch in `server.ts`, and takes the normal header and signature checks. A new rejection kind `need_login` (401, 10004) applies to the refresh route only; other routes keep `missing_auth_header`. The refresh route requires the seven common headers, `x-line-access` and a valid HMAC, still forbids the long-poll headers, answers a missing access token with 401 code 10004, and wraps its success in the envelope. It accepts an expired access token.
 

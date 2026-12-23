@@ -64,7 +64,7 @@ Tasks 1 and 2 change the same file and run in order. After Task 1 the smoke suit
   - the request is repeated with the renewed token and its result returned; also when the demand comes with HTTP 200
   - a second demand: rejects, one refresh, two attempts
   - parallel demands from `listChats()`: one refresh
-  - `getMessagesBetween`: refresh HTTP 400 → `session_expired`; HTTP 500 → `unavailable`; rejected fetch → `unavailable`
+  - `getMessagesBetween`: refresh HTTP 400 → `session_expired`; HTTP 500 → `unavailable`, also when the demand came with HTTP 401; rejected fetch → `unavailable`
   - a second client built from the old auth after the first finished: no second refresh, uses the renewed token
   - `listChats()` with a refused refresh rejects with `LINE session expired; log in again`
   - an abort during the demanded refresh: aborted result, no repeat

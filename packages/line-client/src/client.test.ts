@@ -1546,6 +1546,25 @@ describe('LineClient — token refresh', () => {
       expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(0);
     });
 
+    it('does not repeat the request when a login starts during the refresh', async () => {
+      let answer!: (r: Response) => void;
+      const fetchFn = makeFetch({
+        refresh: () => new Promise<Response>(resolve => { answer = resolve; }),
+        recent: () => demand(),
+        other: () => httpErr(500),
+      });
+      const client = new LineClient({ ...baseAuth, mid: 'demand-new-login' }, fetchFn);
+
+      const read = client.getMessages('g1');
+      const outcome = expect(read).rejects.toMatchObject({ lineNestedCode: 119 });
+      await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+      await expect(client.login()).rejects.toBeInstanceOf(LineHttpError);
+      answer(refreshOk());
+
+      await outcome;
+      expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(1);
+    });
+
     it('does not refresh before the login is complete', async () => {
       const fetchFn = makeFetch({ refresh: refreshOk, recent: () => demand() });
       const client = new LineClient({ ...baseAuth, mid: 'demand-in-login', wrappedNonce: '' }, fetchFn);
