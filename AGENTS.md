@@ -143,13 +143,13 @@ The tools in `.agents/harness/` are copies of a published release (settings in
 Claude Code (`.claude/settings.json`) and OpenCode (`opencode.json`) they:
 
 - run the fast level after a ticked task in `openspec/changes/*/tasks.md` and at
-  every turn end (a failure blocks up to three times; an unchanged tree or an edit
-  alone runs nothing). A pass reached by changing tests must be accepted first;
+  every turn end; a failure blocks up to three times, an unchanged tree runs nothing.
+  If a test or gate file changed after a failure, the owner or a non-editing reviewer
+  must accept it before a pass counts;
 - deliver the rules below at their moments, and deny what a rule gates.
 
 `.claude/hooks/session-context.mjs` adds up to 30 lines at session start
-(branch, status, diff vs `origin/main`, active OpenSpec changes, last CI run);
-on OpenCode through `.opencode/plugin/line-mcp-harness.ts`.
+(branch, status, diff, OpenSpec changes, CI); on OpenCode through `.opencode/plugin/line-mcp-harness.ts`.
 
 `.claude/settings.json` only allow-lists safe commands; it has no `ask` or `deny`
 rules. Personal overrides go in the untracked `.claude/settings.local.json`.
