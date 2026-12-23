@@ -21,7 +21,8 @@ an agent cannot push or propose unverified work.
 - **D4 Base of the checks.** `commit-policy` runs the checker of the checkout under test, as it did with commitlint. A
   pull request could weaken it; the code owner reviews every path.
 - **D5 `commit-types`.** A repository file of that name replaces the shipped one, whose types include `style` and `revert`.
-- **D6 Cap.** `AGENTS.md` may have 200 lines. It has 187 today and gains the pointer block while it loses prose; the cap
+- **D6 Cap.** `AGENTS.md` may have 200 lines. It had 187 and now has 200: the pointer block and the notes that import mode
+  moved out of `CLAUDE.md` came in, prose went out. The cap
   stops growth, and lowering it is separate work.
 - **D7 Protected paths.** One repository rule for product and secret paths; `.agents/harness/` by the shipped rule.
 

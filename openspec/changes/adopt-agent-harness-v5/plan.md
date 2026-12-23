@@ -9,10 +9,10 @@
 
 ---
 
-- [ ] **Task 1 (1.1, 1.2):** run each tool's `update`; replace `command`, `editFiles` with `gates`; change the pinned
+- [x] **Task 1 (1.1, 1.2):** run each tool's `update`; replace `command`, `editFiles` with `gates`; change the pinned
   tests first; delete the edit run.
-- [ ] **Task 2 (2.1 to 2.3):** point the commit tests at the new checker and add one seed per rule; install; move the
+- [x] **Task 2 (2.1 to 2.3):** point the commit tests at the new checker and add one seed per rule; install; move the
   hooks; switch CI; drop the packages with `pnpm remove`.
-- [ ] **Task 3 (3.1 to 3.3):** install the engine before its plug-in; write `commit-types`, `repo-pr-verified`,
+- [x] **Task 3 (3.1 to 3.3):** install the engine before its plug-in; write `commit-types`, `repo-pr-verified`,
   `repo-protected-paths`, `repo-no-publish` and `repo-docs-in-same-pr`; generate the pointers; trim `AGENTS.md`.
-- [ ] **Task 4 (4.1, 4.2):** docs; the live and fresh-clone proofs.
+- [x] **Task 4 (4.1, 4.2):** docs; the live and fresh-clone proofs.
