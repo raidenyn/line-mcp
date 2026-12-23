@@ -4,18 +4,26 @@
 
 **Prerequisites:** `list_chats` to get the `chatMid`.
 
-**Next steps:** If the response includes a `preset_suggestions` field with entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
+**Next steps:** If `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 
 **Key parameters:**
-- `since` / `until` (ISO 8601 date strings) — critical for reaching older messages if a bank changed its format months ago. Without `since`, only the latest messages are returned.
-- Results are sorted oldest-first and filtered to text-only messages.
+- `since` / `until` (ISO 8601 dates, read in UTC) — critical for reaching older messages if a bank changed its format months ago. `until` includes the whole day or month it names.
+- `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those that are not text are left out, so fewer can come back.
+- `cursor` — with `since` only: the `next_cursor` of the page before, with the same `chatMid`, `since` and `until`. `count` may change.
 
-**Response format:**
-- `content[0].text`: human-readable list of messages, with an appended note when preset suggestions exist.
-- `content[1].text`: JSON object `{ "preset_suggestions": [...] }` — present whenever text messages are returned. Not present on the "no text messages found" early return or on error. Each entry is `{ preset_name, matched_count, description }`. Empty array means no gaps were detected.
+**Response format:** a structured result.
+- `messages`: text messages, oldest first, each `{ time, raw_text }`. `time` is ISO 8601 in UTC. `raw_text` has at most 500 characters; a shortened text ends with `…`. Templates read the full text, so do not end a pattern at the `…`.
+- `next_cursor`: `null` when no more messages follow. Without `since` it is always `null`: pass `since` to read further back.
+- `preset_suggestions`: `[{ preset_name, matched_count, description }]`, empty when no gap was found.
 
-**Preset suggestion logic:** A preset is suggested when at least one returned message matches a preset pattern but is not matched by any existing saved template for this chat. This detects coverage gaps — messages that look like bank notifications but have no template yet.
+**Preset suggestion logic:** A preset is suggested when at least one message of this answer matches a preset pattern but no saved template of the chat. This detects coverage gaps — messages that look like bank notifications but have no template yet. Each page has its own suggestions.
+
+**Errors:** `{ error: { code, message, action?, details? } }`.
+- `invalid_argument` — `details.field` names the argument, for example a `since` that is no real date.
+- `line_session_expired` — the owner must sign in to LINE again.
+- `internal_error` with `details.reason: line_unavailable` — LINE could not be read; try later.
+- `internal_error` with `details.reason: template_check_failed` — a saved template or a preset could not be run on a message; the message names it. Correct or deactivate a saved template with `manage_templates`. Nothing is returned rather than partial suggestions.
 
 **Avoid:** Don't skip this step before writing templates — message formats vary significantly between banks and change over time. Use `since` whenever you need to capture historical format variations.
 
-**Regex safety:** Both saved-template checks and the built-in preset `detectPresets` scan run isolated in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`). A timed-out or invalid pattern fails suggestion generation entirely rather than returning partial `preset_suggestions`, so a malformed pattern never silently hides a coverage gap.
+**Regex safety:** Saved templates and presets run isolated in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`).

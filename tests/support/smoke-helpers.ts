@@ -173,12 +173,23 @@ export async function runComposedBankAssertions(client: Client): Promise<void> {
   // parameter so the production client path (cache wrapper -> LineClient
   // .getMessagesInRange -> getPreviousMessagesV2WithRequest) is exercised
   // end-to-end, not only by hand-crafted contract requests.
-  const sinceSample = await client.callTool({
-    name: 'sample_messages', arguments: { chatMid: MOCK_GROUP_MID, since: '2026-01-01' },
-  });
-  const sinceText = extractText(sinceSample);
-  expect(sinceText).toContain('Deterministic history message 0');
-  expect(sinceText).toContain('MOCK TX -125.50 THB at Mock Cafe');
+  // The history is longer than one answer, so the cursor is followed to its end.
+  const sampled: string[] = [];
+  let cursor: string | null | undefined;
+  while (cursor !== null) {
+    const page = await client.callTool({
+      name: 'sample_messages', arguments: { chatMid: MOCK_GROUP_MID, since: '2026-01-01', count: 50, cursor },
+    });
+    expect(page.isError).toBeFalsy();
+    const body = page.structuredContent as { messages: Array<{ raw_text: string }>; next_cursor: string | null };
+    expect(body.messages.length).toBeLessThanOrEqual(50);
+    sampled.push(...body.messages.map((message) => message.raw_text));
+    cursor = body.next_cursor;
+  }
+  for (const text of ['Deterministic history message 0', 'Deterministic history message 201']) {
+    expect(sampled.filter((sample) => sample === text)).toHaveLength(1);
+  }
+  expect(sampled.filter((sample) => sample.startsWith('MOCK TX -125.50 THB at Mock Cafe'))).toHaveLength(1);
 
   for (const name of ['get_transactions', 'summarize_transactions', 'manage_categories']) {
     const removed = await client.callTool({ name, arguments: {} });

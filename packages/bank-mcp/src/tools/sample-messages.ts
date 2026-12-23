@@ -1,82 +1,101 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
-import { filterSampleMessages, parseSampleUntilBound } from '../sample-messages';
+import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
+import { LedgerError, invalidArgument } from '../ledger/errors';
+import { parseLimit, parseLineSourceId } from '../ledger/validation';
+import { readFromLine } from '../line-read-failure';
 import { detectPresets } from '../preset-store';
+import { RegexExecutionError } from '../regex-executor';
+import { filterSampleMessages, pageSampleMessages, parseSampleDate, type SamplePosition } from '../sample-messages';
 import type { BankToolDeps } from './deps';
+import { runTool } from './envelope';
+import { truncateRawText } from './raw-text';
+
+const COUNT_DEFAULT = 20;
+const COUNT_MAX = 50;
+
+const DESCRIPTION =
+  'Fetch raw text messages from a LINE chat for regex template derivation. ' +
+  'Use this BEFORE writing transaction templates: it shows raw message content with UTC timestamps ' +
+  'so you can identify anchor strings, field boundaries, and when the bank changed its message format. ' +
+  'Returns only text messages (images, stickers, and other non-text content are excluded), oldest first. ' +
+  'raw_text is shortened to 500 characters and then ends with "…". ' +
+  'With since, the messages from that date come in pages of count: follow next_cursor with the same arguments until it is null. ' +
+  'preset_suggestions names built-in presets that read messages of this answer which no saved template reads: ' +
+  'apply one with manage_templates, action apply_preset.';
+
+const INPUT = {
+  chatMid: z.unknown().optional().meta({ type: 'string', description: 'Required. Chat MID from list_chats.' }),
+  count: z.unknown().optional().meta({
+    type: 'integer',
+    description: `Most messages in one answer, 1 to ${COUNT_MAX}. Default ${COUNT_DEFAULT}. ` +
+      'Without since, the newest count messages of the chat are read, and those that are not text are left out.',
+  }),
+  since: z.unknown().optional().meta({ type: 'string', description: 'ISO date: messages from this date onwards, oldest first, in pages.' }),
+  until: z.unknown().optional().meta({ type: 'string', description: 'ISO date: exclude messages after this date.' }),
+  cursor: z.unknown().optional().meta({
+    type: 'string', description: 'The next_cursor of the page before, with the same chatMid, since and until.',
+  }),
+};
+
+const isId = (entry: unknown): entry is string => typeof entry === 'string' && entry !== '';
 
 export function registerSampleMessages<P extends Principal>(
   server: McpServer,
   context: RequestContext<P>,
   deps: BankToolDeps<P>,
 ): void {
-  server.registerTool(
-    'sample_messages',
-    {
-      description:
-        'Fetch raw text messages from a LINE chat for regex template derivation. ' +
-        'Use this BEFORE writing transaction templates — it shows raw message content with UTC timestamps ' +
-        'so you can identify anchor strings, field boundaries, and when the bank changed its message format. ' +
-        'Returns only text messages (images, stickers, and other non-text content are excluded), ' +
-        'sorted oldest-first so format evolution is visible top-to-bottom.',
-      inputSchema: {
-        chatMid: z.string().describe('Chat MID from list_chats'),
-        count: z.number().int().min(1).max(50).default(20).describe('Number of recent messages to fetch (text messages returned; images/stickers excluded from output)'),
-        since: z.string().optional().describe('ISO date — fetch messages from this date onwards (enables full history pagination)'),
-        until: z.string().optional().describe('ISO date — exclude messages after this date'),
-      },
-    },
-    async ({ chatMid, count, since, until }) => {
-      try {
-        if (since) {
-          const sinceMs = new Date(since).getTime();
-          if (!Number.isFinite(sinceMs)) {
-            return { content: [{ type: 'text' as const, text: `Invalid 'since' date: "${since}". Use ISO 8601 format, e.g. "2026-05-01".` }], isError: true };
-          }
+  // Loose, so that an unknown argument is refused and not dropped.
+  server.registerTool('sample_messages', { description: DESCRIPTION, inputSchema: z.looseObject(INPUT) }, async (args) => {
+    const input = args as Record<string, unknown>;
+    const principal = context.principal;
+    return runTool(async () => {
+      for (const name of Object.keys(input)) {
+        if (!Object.hasOwn(INPUT, name)) {
+          throw invalidArgument(name, `sample_messages has no argument ${JSON.stringify(name)}`);
         }
-        let untilMs: number | undefined;
-        if (until) {
-          untilMs = parseSampleUntilBound(until);
-          if (!Number.isFinite(untilMs)) {
-            return { content: [{ type: 'text' as const, text: `Invalid 'until' date: "${until}". Use ISO 8601 format, e.g. "2026-05-31".` }], isError: true };
-          }
-        }
-        const reader = await deps.createMessageReader(context.principal);
-        const messages = since
-          ? await reader.getMessagesInRange(chatMid, new Date(since).getTime())
-          : await reader.getMessages(chatMid, count);
-        const textMessages = filterSampleMessages(messages, untilMs);
-        if (textMessages.length === 0) {
-          return { content: [{ type: 'text' as const, text: 'No text messages found.' }] };
-        }
-        const lines = textMessages.map((m) => {
-          const time = new Date(parseInt(m.createdTime, 10)).toISOString();
-          return `[${time}] ${m.text}`;
-        });
-        const { templates: savedTemplates } = deps.templates.load(chatMid);
-        const allPresets = deps.presets.loadAll();
-        const presetSuggestions = await detectPresets(deps.regex, textMessages, savedTemplates, allPresets);
-
-        let messageText = lines.join('\n');
-        if (presetSuggestions.length > 0) {
-          const hints = presetSuggestions.map(
-            (s) => `${s.matched_count} message(s) matched the '${s.preset_name}' preset but no saved template — run manage_templates with action: apply_preset, preset_name: '${s.preset_name}' to set it up.`,
-          );
-          messageText += '\n\n' + hints.join('\n');
-        }
-
-        return {
-          content: [
-            { type: 'text' as const, text: messageText },
-            { type: 'text' as const, text: JSON.stringify({ preset_suggestions: presetSuggestions }) },
-          ],
-        };
-      } catch (err) {
-        return {
-          content: [{ type: 'text' as const, text: `Failed to sample messages: ${(err as Error).message}` }],
-          isError: true,
-        };
       }
-    },
-  );
+      const chatMid = parseLineSourceId(input.chatMid, 'chatMid');
+      const count = parseLimit(input.count, 'count', COUNT_DEFAULT, COUNT_MAX);
+      const sinceMs = parseSampleDate(input.since, 'since');
+      const untilMs = parseSampleDate(input.until, 'until');
+      if (input.cursor !== undefined && sinceMs === undefined) {
+        throw invalidArgument('cursor', 'cursor continues a call with since; repeat its arguments');
+      }
+      const query = queryHash({ chatMid, sinceMs, untilMs });
+      const after = decodeCursor<SamplePosition>(input.cursor, 'messages', query, [isPosition, isId]);
+
+      // Opening the reader is inside, because missing credentials fail there.
+      const messages = await readFromLine(async () => {
+        const reader = await deps.createMessageReader(principal);
+        return sinceMs === undefined ? reader.getMessages(chatMid, count) : reader.getMessagesInRange(chatMid, sinceMs);
+      });
+      const { page, last } = pageSampleMessages(filterSampleMessages(messages, untilMs), count, after);
+
+      return {
+        messages: page.map((message) => ({
+          time: new Date(parseInt(message.createdTime, 10)).toISOString(),
+          raw_text: truncateRawText(message.text!),
+        })),
+        next_cursor: last === null ? null : encodeCursor('messages', query, last),
+        // Matched on the full texts, not on the shortened ones.
+        preset_suggestions: await suggestPresets(deps, chatMid, page),
+      };
+    });
+  });
+}
+
+/** All or nothing: a template that cannot be run fails the call and is named. */
+async function suggestPresets<P extends Principal>(
+  deps: BankToolDeps<P>, chatMid: string, page: Parameters<typeof detectPresets>[1],
+): ReturnType<typeof detectPresets> {
+  try {
+    return await detectPresets(deps.regex, page, deps.templates.load(chatMid).templates, deps.presets.loadAll());
+  } catch (error) {
+    if (!(error instanceof RegexExecutionError)) throw error;
+    throw new LedgerError('internal_error', `The preset suggestions could not be worked out. ${error.message}`, {
+      details: { reason: 'template_check_failed' },
+    });
+  }
 }
