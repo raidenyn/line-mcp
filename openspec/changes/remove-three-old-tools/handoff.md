@@ -8,9 +8,9 @@
 
 ## State
 
-- Current task: planning is complete and reviewed; next is 1.1
+- Current task: 3.2, the gate
 - Head commit: see `git log -1` on `feat/142-remove-the-three-old-tools`
-- Tasks: 0 of 6 complete
+- Tasks: 5 of 6 complete
 
 ## Verified
 
@@ -18,8 +18,8 @@
 
 ## Remaining
 
-- All tasks of `tasks.md`
+- Task 3.2, then the apply review, verify and finalize
 
 ## Risks
 
-- Between tasks 1.1 and 2.1 the smoke, Docker and e2e suites still expect the old tools; `./verify` does not run them
+- The live e2e suite was edited and is not run (needs a live account)
