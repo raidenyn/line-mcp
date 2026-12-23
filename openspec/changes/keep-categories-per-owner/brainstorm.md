@@ -105,6 +105,8 @@ Source: criteria
 - The checks of the `action` argument move from `manage_accounts` and `manage_templates` to one shared module; nothing they answer changes.
 - One sentence of the spec `docker-image-publishing` gives the number of tools of the composed image; it now refers to the composed server instead.
 - The code and tests were prototyped during planning, outside the worktree.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: 1 round, 0 critical, 0 high. Two low findings deferred: the "Categories" bullet of `docs/ARCHITECTURE.md` sits under `tools/paging.ts` instead of beside the ledger bullets; "belong to one account" in `README.md` can be read as a bank account.
 
 ## Open Questions
 
