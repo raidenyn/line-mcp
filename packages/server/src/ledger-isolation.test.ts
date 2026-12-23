@@ -38,7 +38,7 @@ async function callStatus(client: Client): Promise<CallToolResult> {
 
 /**
  * Two principals on one data root, driven over a real MCP-over-HTTP roundtrip:
- * the owner-scoped ledger (not the trusted-tenant category/template stores)
+ * the owner-scoped ledger (not the trusted-tenant template store)
  * must answer another owner's source exactly like an unknown one and keep
  * every list, revision and idempotency key inside the calling account.
  */

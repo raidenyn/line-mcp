@@ -16,7 +16,6 @@ import {
 } from '@raidenyn/line-mcp';
 import type { AuthData } from '@raidenyn/line-client';
 import {
-  CategoryStore,
   TemplateStore,
   PresetStore,
   RegexExecutor,
@@ -87,7 +86,7 @@ export interface ComposedServer {
 /**
  * Builds the fully composed LINE + bank transaction MCP server: one
  * `LineAuthProvider`, one owner-scoped message cache, one shared (trusted-
- * tenant) category/template store pair, one import service, one request-client
+ * tenant) template store, one import service, one request-client
  * factory, one sync loop — all wired through `createMcpHost` from
  * `@raidenyn/mcp-runtime`, which hands every registration a genuinely fresh
  * `McpServer` + `RequestContext` per request. Constructing this object has NO
@@ -100,12 +99,8 @@ export function createServer(options: ServerOptions): ComposedServer {
   const port = options.port ?? parseInt(process.env.PORT ?? '3000', 10);
 
   let cache: SqliteMessageCache | undefined;
-  // CategoryStore owns its own better-sqlite3 connection (separate from the
-  // line cache); retained here so stop() can close it before resolving, the
-  // same way cache.close() releases the messages DB.
-  let categoryStore: CategoryStore | undefined;
-  // The owner-scoped ledger store: one connection on the same bank.db as the
-  // category store, closed by stop() alongside it.
+  // The owner-scoped ledger store: its own better-sqlite3 connection on
+  // bank.db (separate from the line cache), closed by stop().
   let ledgerStore: LedgerStore | undefined;
   let refresher: LedgerRefresher | undefined;
   // RegexExecutor owns a small worker pool; retained here so stop() can close
@@ -131,19 +126,17 @@ export function createServer(options: ServerOptions): ComposedServer {
 
       // The composed server performs legacy migration before opening either
       // store — bootstrapPersistence() must run BEFORE SqliteMessageCache or
-      // CategoryStore ever touch a database file.
+      // LedgerStore ever touch a database file.
       const active = bootstrapPersistence({ dataRoot });
       const layout = resolveDataLayout(dataRoot);
 
-      // Two separate DB files (Task 2) — line messages and bank/category data
-      // no longer share a single SQLite file the way the pre-migration schema
-      // did. The bank category + template stores (Task 10) are shared across
-      // every principal on this data root — the explicit trusted-tenant model,
-      // unlike the owner-scoped line-message cache.
+      // Two separate DB files (Task 2) — line messages and bank data no longer
+      // share a single SQLite file the way the pre-migration schema did. The
+      // bank template store (Task 10) is shared across every principal on this
+      // data root — the explicit trusted-tenant model, unlike the owner-scoped
+      // line-message cache.
       const messageCache = new SqliteMessageCache({ dbPath: active.lineDbPath });
       cache = messageCache;
-      const categories = new CategoryStore(active.bankDbPath);
-      categoryStore = categories;
       // The ledger applies its ordered schema steps on open. Assign it at once
       // so a later failure in start() still gets it closed by stop().
       const ledger = new LedgerStore(active.bankDbPath);
@@ -219,7 +212,6 @@ export function createServer(options: ServerOptions): ComposedServer {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
         refresher,
         templates,
-        categories,
         presets,
         regex: regexExecutor,
         ledger,
@@ -276,8 +268,8 @@ export function createServer(options: ServerOptions): ComposedServer {
     async stop(): Promise<void> {
       // Running fetches end first, so nothing writes to the stores later.
       await refresher?.close();
-      // Stop the sync loop FIRST and await its in-flight run, so the cache
-      // and category store are never closed while a sync is still using them.
+      // Stop the sync loop FIRST and await its in-flight run, so the cache is
+      // never closed while a sync is still using it.
       await syncHandle?.stop();
       if (httpServer) {
         await new Promise<void>((resolve) => httpServer!.close(() => resolve()));
@@ -295,8 +287,8 @@ export function createServer(options: ServerOptions): ComposedServer {
         executorFailure = error;
         executorFailed = true;
       }
-      // Close every DB-backed store the composed server owns: the ledger, the
-      // bank/category store and the line-message cache. Each opens its own
+      // Close every DB-backed store the composed server owns: the ledger and
+      // the line-message cache. Each opens its own
       // better-sqlite3 connection, so without an explicit close() the handles
       // would outlive stop() and leak across repeated start/stop cycles (e.g.
       // tests). Each close runs even when another one fails; the first close
@@ -315,7 +307,6 @@ export function createServer(options: ServerOptions): ComposedServer {
         }
       };
       closeOrRecord(ledgerStore ? () => ledgerStore!.close() : undefined);
-      closeOrRecord(categoryStore ? () => categoryStore!.close() : undefined);
       closeOrRecord(cache ? () => cache!.close() : undefined);
       if (executorFailed) throw executorFailure;
       if (closeFailed) throw closeFailure;

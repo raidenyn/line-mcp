@@ -8,12 +8,10 @@ import type { Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './tools';
 import { registerBankResources } from './resources';
 import { TemplateStore } from './template-store';
-import { CategoryStore } from './category-store';
 import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
 import { LedgerRefresher } from './ledger/refresh';
 import { LedgerStore } from './ledger/ledger-store';
-import { buildAmountWarnings } from './tools/fetch-transactions';
 
 // ─── Minimal fakes ─────────────────────────────────────────────────────────
 // A fake server that just captures the tool/resource handlers registered
@@ -106,7 +104,6 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
     // Real stores, pointed at throwaway temp locations — deliberately ONE
     // instance each, shared by every principal (trusted-tenant model).
     templates,
-    categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir), // empty dir → no built-in presets
     regex,
     ledger,
@@ -127,132 +124,54 @@ afterEach(async () => {
   rmSync(presetsDir, { recursive: true, force: true });
 });
 
-// Strips the trailing rangeNote/warnings so the leading JSON payload parses.
-function parsePayload(text: string): unknown {
-  return JSON.parse(text.split('\n\n')[0]);
-}
-
 describe('registerBankTools', () => {
-  it('registers exactly the eight bank tools', () => {
+  it('registers exactly the five bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
-        'get_transactions', 'manage_categories', 'manage_templates', 'sample_messages',
-        'summarize_transactions', 'ledger_status', 'manage_accounts', 'list_transactions',
+        'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'list_transactions',
       ].sort(),
     );
   });
 
-  it('gives two principals isolated readers but shares one category/template store (trusted-tenant)', async () => {
+  it('gives two principals isolated readers but shares one template store (trusted-tenant)', async () => {
     const server = new FakeServer();
     const deps = makeDeps();
     registerBankTools(server as unknown as McpServer, makeContext(), deps);
 
-    // Principal A saves a template + a category into the SHARED stores.
+    // Principal A saves a template into the SHARED store.
     currentPrincipal = { subject: 'user-a', scopes: [] };
-    const upsertT = await server.tools.get('manage_templates')!({
+    const upsert = await server.tools.get('manage_templates')!({
       chatMid: 'chatX', action: 'upsert', template: SHARED_TEMPLATE,
     });
-    expect(upsertT.isError).toBeFalsy();
-    const upsertC = await server.tools.get('manage_categories')!({
-      action: 'upsert', category: { name: 'Shopping', pattern: 'Store' },
-    });
-    expect(upsertC.isError).toBeFalsy();
+    expect(upsert.isError).toBeFalsy();
 
-    // Principal B — DIFFERENT principal — reads transactions. It supplies no
-    // inline templates, so it must pick up A's SHARED saved template; its
-    // reader must be B's own (StoreB / 200), not A's; and A's SHARED category
-    // must tag it.
+    // Principal B sees A's template, and samples messages through B's OWN reader.
     currentPrincipal = { subject: 'user-b', scopes: [] };
-    const resB = await server.tools.get('get_transactions')!({ chatMid: 'chatX' });
-    expect(resB.isError).toBeFalsy();
-    const txB = parsePayload(resB.content[0].text) as Array<Record<string, unknown>>;
-    expect(txB).toHaveLength(1);
-    expect(txB[0].merchant).toBe('StoreB');        // B's OWN reader was used
-    expect(txB[0].original_amount).toBe(-200);      // debit sign applied
-    expect(txB[0].category).toBe('Shopping');       // A's SHARED category applied
+    const listB = await server.tools.get('manage_templates')!({ chatMid: 'chatX', action: 'list' });
+    expect(listB.content[0].text).toContain(SHARED_TEMPLATE.name);
+    const resB = await server.tools.get('sample_messages')!({ chatMid: 'chatX', count: 20 });
+    expect(resB.content[0].text).toContain('StoreB');
+    expect(resB.content[0].text).not.toContain('StoreA');
 
-    // Principal A reads: its reader is isolated (StoreA / 100), while the same
-    // shared template + category still apply.
+    // Principal A, the reverse.
     currentPrincipal = { subject: 'user-a', scopes: [] };
-    const resA = await server.tools.get('get_transactions')!({ chatMid: 'chatX' });
-    const txA = parsePayload(resA.content[0].text) as Array<Record<string, unknown>>;
-    expect(txA).toHaveLength(1);
-    expect(txA[0].merchant).toBe('StoreA');
-    expect(txA[0].original_amount).toBe(-100);
-    expect(txA[0].category).toBe('Shopping');
+    const resA = await server.tools.get('sample_messages')!({ chatMid: 'chatX', count: 20 });
+    expect(resA.content[0].text).toContain('StoreA');
+    expect(resA.content[0].text).not.toContain('StoreB');
 
     // A fresh reader was created per principal invocation — the per-owner seam.
-    expect(readerCreations).toContain('user-a');
-    expect(readerCreations).toContain('user-b');
-  });
-
-  it('warns both transaction tools and summarizes unlabelled amounts separately', async () => {
-    const server = new FakeServer();
-    const deps = makeDeps({
-      'user-a': [textMsg('a1', 'FX USD 50 CHARGED 1750', '1782864000000')],
-    });
-    registerBankTools(server as unknown as McpServer, makeContext(), deps);
-
-    const saved = await server.tools.get('manage_templates')!({
-      chatMid: 'chatX',
-      action: 'upsert',
-      template: {
-        name: 'unlabelled-fx',
-        pattern: 'FX (?<original_currency>USD) (?<original_amount>[\\d.]+) CHARGED (?<amount>[\\d.]+)',
-        amount_sign: 'debit',
-      },
-    });
-    expect(saved.isError).toBeFalsy();
-
-    const warning = '1 transaction(s) have an amount with unknown currency; summaries report these amounts separately under unknown_currency and unknown_by_group.';
-    const transactions = await server.tools.get('get_transactions')!({ chatMid: 'chatX' });
-    expect(transactions.isError).toBeFalsy();
-    expect(transactions.content[0].text).toContain(warning);
-
-    const summary = await server.tools.get('summarize_transactions')!({
-      chatMid: 'chatX',
-      group_by: 'month',
-    });
-    expect(summary.isError).toBeFalsy();
-    expect(summary.content[0].text).toContain(warning);
-    expect(parsePayload(summary.content[0].text)).toMatchObject({
-      total_debit: 0,
-      currency: 'none',
-      unknown_currency: {
-        total_debit: 1750,
-        transactions_count: 1,
-      },
-    });
-  });
-
-  it('does not warn when a derived amount has its balance currency', () => {
-    expect(buildAmountWarnings([
-      {
-        id: 'm1',
-        date: '2026-06-01T00:00:00.000Z',
-        original_amount: -50,
-        original_currency: 'USD',
-        amount: -1750,
-        currency: 'THB',
-        amount_estimated: true,
-        rawText: '',
-      },
-    ])).not.toContain(
-      '1 transaction(s) have an amount with unknown currency; summaries report these amounts separately under unknown_currency and unknown_by_group.',
-    );
+    expect(readerCreations).toEqual(['user-b', 'user-a']);
   });
 
   describe('manage_templates: deactivation and timezone', () => {
     let deps: BankToolDeps<Principal>;
     let manage: (args: Record<string, unknown>) => ReturnType<ToolHandler>;
-    let get: ToolHandler;
     beforeEach(() => {
       const server = new FakeServer();
       deps = makeDeps();
       registerBankTools(server as unknown as McpServer, makeContext(), deps);
-      get = server.tools.get('get_transactions')!;
       manage = (args) => server.tools.get('manage_templates')!({ chatMid: 'chatX', ...args });
     });
 
@@ -270,23 +189,6 @@ describe('registerBankTools', () => {
 
       expect((await manage({ action: 'reactivate', name: 't1' })).isError).toBeFalsy();
       expect(deps.templates.list('chatX').map((t) => t.active)).toEqual([undefined, undefined]);
-    });
-
-    it('leaves a deactivated template out of get_transactions', async () => {
-      const pattern = 'SPENT (?<original_currency>\\w+) (?<original_amount>[\\d.]+)';
-      await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, pattern } });
-      const read = async (): Promise<string> => (await get({ chatMid: 'chatX' })).content[0].text;
-      expect(await read()).toContain('original_amount');
-      await manage({ action: 'deactivate', name: 't1' });
-      expect(await read()).not.toContain('original_amount');
-    });
-
-    it('does not warn about the validity dates of a deactivated template', async () => {
-      await manage({ action: 'upsert', template: { ...SHARED_TEMPLATE, valid_until: 'someday' } });
-      const read = async (): Promise<string> => (await get({ chatMid: 'chatX' })).content[0].text;
-      expect(await read()).toContain('treating as always-valid');
-      await manage({ action: 'deactivate', name: 't1' });
-      expect(await read()).not.toContain('treating as always-valid');
     });
 
     it.each(['deactivate', 'reactivate'])('refuses %s without a name or with an unknown one', async (action) => {
@@ -315,17 +217,6 @@ describe('registerBankTools', () => {
       });
       expect(result.isError).toBe(true);
       expect(deps.templates.list('chatX')).toEqual([]);
-    });
-
-    it('rejects an invalid category before persistence', async () => {
-      const server = new FakeServer();
-      const deps = makeDeps();
-      registerBankTools(server as unknown as McpServer, makeContext(), deps);
-      const result = await server.tools.get('manage_categories')!({
-        action: 'upsert', category: { name: 'bad', pattern: '([invalid' },
-      });
-      expect(result.isError).toBe(true);
-      expect(deps.categories.list()).toEqual([]);
     });
 
     it('applies no preset writes when any preset template is invalid (all-or-nothing)', async () => {
@@ -371,124 +262,11 @@ describe('registerBankTools', () => {
           return fakeReader(messagesByPrincipal[p.subject] ?? []);
         },
         templates: new TemplateStore(templatesDir),
-        categories: new CategoryStore(':memory:'),
         presets: new PresetStore(presetsDir),
         regex: executor,
         ledger: makeLedger(),
       };
     }
-
-    it('contains an inline-template timeout in get_transactions', async () => {
-      const executor = new RegexExecutor({ timeoutMs: 10 });
-      try {
-        const server = new FakeServer();
-        const deps = makeTimeoutDeps(executor, { 'user-a': [textMsg('m1', EVIL_MSG, '1000')] });
-        registerBankTools(server as unknown as McpServer, makeContext(), deps);
-        const result = await server.tools.get('get_transactions')!({
-          chatMid: 'chatX',
-          templates: [{ pattern: '(a|aa)+$', amount_sign: 'debit' }],
-        });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('get transactions');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
-      } finally {
-        await executor.close();
-      }
-    });
-
-    it('contains a saved-template timeout in get_transactions', async () => {
-      const executor = new RegexExecutor({ timeoutMs: 10 });
-      try {
-        const server = new FakeServer();
-        const deps = makeTimeoutDeps(executor, { 'user-a': [textMsg('m1', EVIL_MSG, '1000')] });
-        registerBankTools(server as unknown as McpServer, makeContext(), deps);
-        // First save the evil template using a separate (non-timeout) server so
-        // persistence validation passes — the timeout surface is get_transactions.
-        const saveServer = new FakeServer();
-        const saveDeps = makeDeps({ 'user-a': [textMsg('m1', EVIL_MSG, '1000')] });
-        registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        const saved = await saveServer.tools.get('manage_templates')!({
-          chatMid: 'chatX', action: 'upsert',
-          template: { name: 'evil', pattern: '(a|aa)+$', amount_sign: 'debit' },
-        });
-        expect(saved.isError).toBeFalsy();
-        // Now the shared templatesDir holds the evil template; the timeout
-        // deps read from the same dir.
-        const result = await server.tools.get('get_transactions')!({ chatMid: 'chatX' });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('get transactions');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
-      } finally {
-        await executor.close();
-      }
-    });
-
-    it('contains a category timeout after one transaction is parsed', async () => {
-      const executor = new RegexExecutor({ timeoutMs: 10 });
-      try {
-        const server = new FakeServer();
-        const deps = makeTimeoutDeps(executor, { 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
-        registerBankTools(server as unknown as McpServer, makeContext(), deps);
-        // Save a valid template WITHOUT a merchant capture so categorize
-        // falls back to rawText (which ends in the trailing '!' that defeats
-        // the (a|aa)+$ anchor and forces catastrophic backtracking). Then insert
-        // an evil category directly into the timeout deps' in-memory store —
-        // CategoryStore(':memory:') is not shared across makeDeps calls, so a
-        // direct upsert is the reliable setup. The evil pattern compiles fine;
-        // the timeout fires later inside categorize's regex.test.
-        const saveServer = new FakeServer();
-        const saveDeps = makeDeps({ 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
-        registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        await saveServer.tools.get('manage_templates')!({
-          chatMid: 'chatX', action: 'upsert',
-          template: {
-            name: 'good',
-            pattern: 'SPENT (?<original_currency>THB) (?<original_amount>[\\d.,]+) at [\\w]+!',
-            amount_sign: 'debit',
-          },
-        });
-        deps.categories.upsert({ name: 'Evil', pattern: '(a|aa)+$' });
-        const result = await server.tools.get('get_transactions')!({ chatMid: 'chatX' });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('get transactions');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
-      } finally {
-        await executor.close();
-      }
-    });
-
-    it('contains a merchant-filter timeout in get_transactions', async () => {
-      const executor = new RegexExecutor({ timeoutMs: 10 });
-      try {
-        const server = new FakeServer();
-        const deps = makeTimeoutDeps(executor, { 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
-        registerBankTools(server as unknown as McpServer, makeContext(), deps);
-        // Save a valid template WITHOUT a merchant capture so filterTransactions
-        // falls back to rawText (which ends in the trailing '!' that defeats
-        // the (a|aa)+$ anchor and forces catastrophic backtracking). No
-        // categories are saved, so categorize completes instantly; the timeout
-        // fires inside filterTransactions when testing the merchants filter.
-        const saveServer = new FakeServer();
-        const saveDeps = makeDeps({ 'user-a': [textMsg('m1', `SPENT THB 100.00 at ${'a'.repeat(40)}!`, '1000')] });
-        registerBankTools(saveServer as unknown as McpServer, makeContext(), saveDeps);
-        await saveServer.tools.get('manage_templates')!({
-          chatMid: 'chatX', action: 'upsert',
-          template: {
-            name: 'good',
-            pattern: 'SPENT (?<original_currency>THB) (?<original_amount>[\\d.,]+) at [\\w]+!',
-            amount_sign: 'debit',
-          },
-        });
-        const result = await server.tools.get('get_transactions')!({
-          chatMid: 'chatX', merchants: ['(a|aa)+$'],
-        });
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('get transactions');
-        expect(() => JSON.parse(result.content[0].text)).toThrow();
-      } finally {
-        await executor.close();
-      }
-    });
 
     it('contains a saved-template timeout during sample_messages preset detection', async () => {
       const executor = new RegexExecutor({ timeoutMs: 10 });
@@ -552,10 +330,10 @@ describe('registerBankTools', () => {
 });
 
 describe('registerBankResources', () => {
-  it('registers the shared overview plus eight tool guides by default', () => {
+  it('registers the shared overview plus five tool guides by default', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(server.resources.size).toBe(9);
+    expect(server.resources.size).toBe(6);
     expect([...server.resources.keys()]).toContain('line://guide');
   });
 
@@ -563,7 +341,7 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = [...server.resources.keys()];
-    expect(uris).toHaveLength(8);
+    expect(uris).toHaveLength(5);
     expect(uris).not.toContain('line://guide');
   });
 

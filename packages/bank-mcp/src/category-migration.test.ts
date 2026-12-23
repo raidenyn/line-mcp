@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { readLegacyCategories, stageBankCategories, type LegacyCategoryRow } from './category-migration';
-import { CategoryStore } from './category-store';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bank-catmig-')); });
@@ -30,6 +29,16 @@ function buildLegacyDb(categories: LegacyCategoryRow[], withMessagesTable = true
   for (const c of categories) insert.run(c.id, c.name, c.pattern);
   db.close();
   return dbPath;
+}
+
+/** The staged rows as an earlier release reads them. */
+function stagedRows(dbPath: string): unknown[] {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return db.prepare('SELECT name, pattern FROM categories ORDER BY id ASC').all();
+  } finally {
+    db.close();
+  }
 }
 
 describe('readLegacyCategories', () => {
@@ -82,19 +91,23 @@ describe('stageBankCategories', () => {
     }
   });
 
-  it('produces a db immediately usable through the normal CategoryStore API', () => {
-    const rows: LegacyCategoryRow[] = [{ id: 5, name: 'coffee', pattern: 'Cafe' }];
+  it('produces a table that takes new rows after the highest id', () => {
     const bankDbPath = join(dir, 'bank', 'bank.db');
-    stageBankCategories(bankDbPath, rows);
-    const store = new CategoryStore(bankDbPath);
-    expect(store.list()).toEqual([{ name: 'coffee', pattern: 'Cafe' }]);
+    stageBankCategories(bankDbPath, [{ id: 5, name: 'coffee', pattern: 'Cafe' }]);
+    const db = new Database(bankDbPath);
+    try {
+      db.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('books', 'Paper');
+      expect(db.prepare('SELECT id FROM categories ORDER BY id ASC').pluck().all()).toEqual([5, 6]);
+    } finally {
+      db.close();
+    }
   });
 
   it('stages an empty category set as an empty, valid db', () => {
     const bankDbPath = join(dir, 'bank', 'bank.db');
     const result = stageBankCategories(bankDbPath, []);
     expect(result).toEqual({ sourceCategories: 0, copiedCategories: 0, integrityOk: true });
-    expect(new CategoryStore(bankDbPath).list()).toEqual([]);
+    expect(stagedRows(bankDbPath)).toEqual([]);
   });
 
   it('round-trips read-then-stage from a legacy source', () => {
@@ -107,7 +120,7 @@ describe('stageBankCategories', () => {
     const result = stageBankCategories(bankDbPath, rows);
     expect(result.sourceCategories).toBe(2);
     expect(result.copiedCategories).toBe(2);
-    expect(new CategoryStore(bankDbPath).list()).toEqual([
+    expect(stagedRows(bankDbPath)).toEqual([
       { name: 'groceries', pattern: 'Store' },
       { name: 'transport', pattern: 'Taxi' },
     ]);

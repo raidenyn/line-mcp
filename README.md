@@ -4,7 +4,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that e
 
 It ships as a **modular pnpm-workspace monorepo** that builds into two runnable servers:
 
-- **Composed server** (`@raidenyn/server`, the default) — all **thirteen** tools: five messenger tools plus eight bank/transaction/ledger tools.
+- **Composed server** (`@raidenyn/server`, the default) — all **ten** tools: five messenger tools plus five bank/ledger tools.
 - **Standalone messenger server** (`@raidenyn/line-mcp`) — the **five** messenger tools only, with no bank code, no bank data, and a smaller dependency and Docker footprint.
 
 ## Packages
@@ -17,7 +17,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `@raidenyn/line-client-sqlite` | SQLite-backed message cache + persistence-migration primitives, wrapping the client. | `line-client`, `better-sqlite3` |
 | `@raidenyn/mcp-runtime` | Generic, product-agnostic MCP-over-HTTP scaffolding: Express host, per-request server/transport, token codec, one `AuthProvider`. Imports no product package. | `express`, MCP SDK (peer) |
 | `@raidenyn/line-mcp` | Messenger product: the five messenger tools + guides, OAuth/LINE auth provider, import service, sync loop, and the **standalone** server. | `line-client`, `line-client-sqlite`, `mcp-runtime` |
-| `@raidenyn/bank-mcp` | Bank product: the eight bank/ledger tools + guides, owner-scoped ledger on `bank/bank.db`, template/category/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
+| `@raidenyn/bank-mcp` | Bank product: the five bank/ledger tools + guides, owner-scoped ledger on `bank/bank.db`, template/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
 | `@raidenyn/server` | Composition root — the **only** package importing both product packages; wires them onto `mcp-runtime` and owns the data root, secret, and legacy-persistence migration. | all of the above + MCP SDK |
 
 ## Tools
@@ -38,17 +38,16 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 |------|-------------|
 | `sample_messages` | Fetch raw text messages with timestamps; accepts `since`/`until` for historical ranges — use before writing regex templates |
 | `manage_templates` | Save, update, delete, list regex templates + currency aliases; discover/apply built-in bank presets |
-| `manage_categories` | CRUD for global spending categories (not scoped per chat) |
-| `get_transactions` | Parse bank notifications into structured transactions; paginates full history with `since`; auto-loads saved templates; filters by category, currency, merchant regex, amount range |
-| `summarize_transactions` | Aggregate transactions into totals grouped by month, merchant, or category |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `list_transactions` | List the ledger's stored transactions by period, source, account, card, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
 
+> **Removed:** `get_transactions`, `summarize_transactions` and the old `manage_categories` are gone without an alias; use the expense ledger (`list_transactions`). No tool returns totals yet. Saved categories stay in `bank/bank.db`, unread.
+
 ### Expense ledger
 
 The composed server keeps a per-account expense ledger in `bank/bank.db`. Set it up before using any
-ledger feature; the existing parser tools (`get_transactions`, `summarize_transactions`) work without it:
+ledger feature:
 
 1. `ledger_status` — before setup it answers `setup_required` with an `action`.
 2. `manage_accounts` (`action: add_source`) — pass the chat MID, an ISO 4217 `base_currency` and an
@@ -86,15 +85,14 @@ ingested all the same. Sources, accounts and cards are owner-scoped: another acc
 Some LINE channels (e.g. UOB Thai, CardX Thailand, SCB Connect) deliver bank notifications as templated messages. The bank tools extract structured data from them without any hardcoded parsers; templates are saved per-chat on the server and auto-loaded.
 
 1. `sample_messages` — inspect raw text; pass `since` to reach older messages if the bank changed format months ago.
-2. `manage_templates` (`action: upsert`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` to enable native-currency `amount` from balance diffs. Or `apply_preset` to bootstrap from a built-in bank preset.
-3. `get_transactions` — call with no `templates`; saved templates load automatically.
-4. `summarize_transactions` — totals grouped by month, merchant, or category.
+2. `manage_templates` (`action: upsert`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` for the cross-check of converted amounts. Or `apply_preset` to bootstrap from a built-in bank preset. A change of templates or aliases makes the next refresh read the recorded messages of the chat again.
+3. `manage_accounts` (`action: add_source`) — add the chat as a ledger source.
+4. `list_transactions` — the ledger fetches the chat and returns the stored transactions.
 
 Templates support `valid_from` / `valid_until` (ISO 8601 with timezone) so old messages use old templates and new ones use new templates when a bank changes format.
 
 > **Tip:** Use `\s+` instead of literal spaces — LINE bank messages frequently contain non-breaking spaces (U+00A0) that break literal-space matches.
-> **Tip:** Pass `since` (e.g. `since: "2026-05-01"`) to fetch complete history; without it only the latest 200 messages are checked.
-> **Tip:** Narrow with filters (`categories`, `original_currencies`, `merchants`, `amount_min`, `amount_max`) — AND across types, OR within a type.
+> **Tip:** Pass `since` (e.g. `since: "2026-05-01"`) to `sample_messages` to look further back; without it, it returns at most the latest 50 messages.
 
 ## How it works
 
@@ -106,21 +104,21 @@ The server runs over the [Streamable HTTP MCP transport](https://spec.modelconte
 
 **Message cache:** Every fetched message is stored in a local SQLite DB. Later calls read the cache first and fetch only messages newer than the latest cached entry, so history older than LINE's ~2-week API window stays accessible — `since` dates from months ago just work. The line-message cache is **owner-scoped**: the same chat/message IDs under two different MIDs stay isolated.
 
-**Trusted-tenant bank data:** By explicit design (issue #75, Task 10), the bank **category and template stores are shared across every principal** on a data root — unlike the owner-scoped message cache. Only trust principals that may share bank/category state on the same data root.
+**Trusted-tenant bank data:** By explicit design (issue #75, Task 10), the bank **template store is shared across every principal** on a data root — unlike the owner-scoped message cache. Only trust principals that may share bank state on the same data root.
 
-**Legacy persistence migration:** On first start against a pre-modular data root, the composed server performs a one-time migration of the old combined `cache/messages.db` into separate per-generation line and bank databases. Rows whose owning MID cannot be unambiguously determined are **quarantined** (never dropped or arbitrarily assigned) and can be recovered later. The migration is generation-based and pointer-committed: an interrupted restart (before or after the pointer is published) converges on a single authoritative generation. Category IDs and order survive migration and remain shared across principals.
+**Legacy persistence migration:** On first start against a pre-modular data root, the composed server performs a one-time migration of the old combined `cache/messages.db` into separate per-generation line and bank databases. Rows whose owning MID cannot be unambiguously determined are **quarantined** (never dropped or arbitrarily assigned) and can be recovered later. The migration is generation-based and pointer-committed: an interrupted restart (before or after the pointer is published) converges on a single authoritative generation. Saved categories keep their ids and order and stay in the bank database, unread, so that a rollback to an earlier release still finds them.
 
-**Regex execution safety:** All bank template, category, merchant-filter, and preset regexes execute in a bounded worker pool rather than on the server event loop. Each match has a 100 ms budget by default. Set `BANK_REGEX_TIMEOUT_MS` to tune the budget; values are clamped to 10-1000 ms. Workers return only the capture groups transaction parsing consumes and cap reply size, so a pattern cannot stall the server by amplifying captures. Invalid, oversized-output, or timed-out patterns fail the entire tool call so financial results are never silently partial.
+**Regex execution safety:** All bank template and preset regexes execute in a bounded worker pool rather than on the server event loop. Each match has a 100 ms budget by default. Set `BANK_REGEX_TIMEOUT_MS` to tune the budget; values are clamped to 10-1000 ms. Workers return only the capture groups transaction parsing consumes and cap reply size, so a pattern cannot stall the server by amplifying captures. `manage_templates` rejects a pattern with invalid syntax. A pattern that times out or returns too much fails a `sample_messages` call, so its results are never silently partial; the ledger instead records the message as failed and retries at most five such messages per source in each later refresh; until a retry succeeds, a new message has no transaction and a changed one keeps its old values, and `incomplete` reports neither.
 
 ### One process per data root
 
-Never run two servers against the same data root on one host. The composed server owns bank/category data the standalone server knows nothing about, and the **standalone server refuses to start** if it finds a legacy pre-migration combined database with no committed pointer (run the composed server once first to migrate, then start the standalone server). Under Docker, give each server its own data volume.
+Never run two servers against the same data root on one host. The composed server owns bank data the standalone server knows nothing about, and the **standalone server refuses to start** if it finds a legacy pre-migration combined database with no committed pointer (run the composed server once first to migrate, then start the standalone server). Under Docker, give each server its own data volume.
 
 ## Usage
 
 ### Docker (recommended)
 
-Both runtime targets are published to the **public** GitHub Container Registry as `ghcr.io/raidenyn/line-mcp-full` (composed, thirteen tools) and `ghcr.io/raidenyn/line-mcp` (standalone, five tools). Both packages are public **once the owner has completed the one-time visibility flip** described in [docs/RELEASING.md](docs/RELEASING.md#first-publication-the-one-way-visibility-flip); until then each package is created private by its first publication and an anonymous pull fails. After the flip, pulling needs no authentication and no access grant.
+Both runtime targets are published to the **public** GitHub Container Registry as `ghcr.io/raidenyn/line-mcp-full` (composed, ten tools) and `ghcr.io/raidenyn/line-mcp` (standalone, five tools). Both packages are public **once the owner has completed the one-time visibility flip** described in [docs/RELEASING.md](docs/RELEASING.md#first-publication-the-one-way-visibility-flip); until then each package is created private by its first publication and an anonymous pull fails. After the flip, pulling needs no authentication and no access grant.
 
 #### Pull the published images
 
@@ -143,7 +141,7 @@ an authorization error; wait for the flip rather than authenticating manually.
 Run each image against **its own** data root:
 
 ```bash
-# Composed server (thirteen tools) on host port 3000
+# Composed server (ten tools) on host port 3000
 docker run -d --name line-mcp-full \
   -p 3000:3000 \
   -v bank-mcp-data:/data \
@@ -157,7 +155,7 @@ docker run -d --name line-mcp \
   ghcr.io/raidenyn/line-mcp:latest
 ```
 
-**Never point both containers at the same data root** (see [One process per data root](#one-process-per-data-root)). The composed server owns bank/category data the standalone server knows nothing about, and the standalone server refuses to start against a legacy pre-migration combined database. `bank-mcp-data` belongs to the composed server only; `line-mcp-data` belongs to the standalone server only.
+**Never point both containers at the same data root** (see [One process per data root](#one-process-per-data-root)). The composed server owns bank data the standalone server knows nothing about, and the standalone server refuses to start against a legacy pre-migration combined database. `bank-mcp-data` belongs to the composed server only; `line-mcp-data` belongs to the standalone server only.
 
 **The images are public, and that cannot be undone.** Both images bundle LINE Corporation's proprietary LTSM assets. On 2026-11-16 the owner permanently accepted that redistribution risk for public container images, so they are published to `ghcr.io` only — there is no Docker Hub or other public mirror. GHCR cannot revert visibility: a public package cannot be made private again, so the change is irreversible. Public npm distribution of `@raidenyn/line-client` remains **not approved**. Provenance and notices: [`packages/line-client/THIRD_PARTY_NOTICES.md`](packages/line-client/THIRD_PARTY_NOTICES.md), [`packages/line-client/assets/ltsm/provenance.json`](packages/line-client/assets/ltsm/provenance.json).
 
@@ -182,7 +180,7 @@ docker pull ghcr.io/raidenyn/line-mcp-full@sha256:<digest>
 Two build targets share one multi-stage `Dockerfile`:
 
 ```bash
-# Composed server (thirteen tools) — the docker-compose default
+# Composed server (ten tools) — the docker-compose default
 docker compose up -d line-mcp-full
 claude mcp add --transport http --scope user line http://localhost:3000/mcp
 
@@ -302,9 +300,9 @@ pnpm exec vitest run tests/docker/docker-smoke.test.ts          # both Docker ta
 The repository ships four distinct test surfaces:
 
 - **`test:unit`** — in-process unit, contract, and migration tests plus the package import-boundary guard. No LINE session, no Docker.
-- **`test:smoke`** — strict local LINE mock plus the **compiled** composed (`packages/server/dist/cli.js`) and standalone (`packages/line-mcp/dist/cli.js`) CLIs, run as real child processes against a deterministic in-process mock gateway. Four scenarios: composed seeded credentials, standalone seeded credentials, composed full OAuth (PKCE → PIN → certificate reuse → MCP token issuance → MCP token refresh), and standalone full OAuth. The composed scenario exercises all thirteen MCP tools; the standalone scenario exercises all five messenger tools and asserts the bank surfaces are absent. Requires no `.line-auth.json`, no LINE credentials, and no Docker.
+- **`test:smoke`** — strict local LINE mock plus the **compiled** composed (`packages/server/dist/cli.js`) and standalone (`packages/line-mcp/dist/cli.js`) CLIs, run as real child processes against a deterministic in-process mock gateway. Four scenarios: composed seeded credentials, standalone seeded credentials, composed full OAuth (PKCE → PIN → certificate reuse → MCP token issuance → MCP token refresh), and standalone full OAuth. The composed scenario exercises all ten MCP tools; the standalone scenario exercises all five messenger tools and asserts the bank surfaces are absent. Requires no `.line-auth.json`, no LINE credentials, and no Docker.
 - **`test:e2e`** — manual live LINE account verification. Export a real session to `.line-auth.json`, then run; the suite launches the composed server, seeds a `TEST_TOKEN` bypass, and connects over the MCP HTTP transport. Excluded from the PR-blocking CI gate; run as a pre-release check.
-- **Docker smoke** — runtime-image startup and the exact tool surface per container (composed = thirteen tools, standalone = five) over a real MCP `tools/list`. Run via `tests/docker/docker-smoke.test.ts`.
+- **Docker smoke** — runtime-image startup and the exact tool surface per container (composed = ten tools, standalone = five) over a real MCP `tools/list`. Run via `tests/docker/docker-smoke.test.ts`.
 
 `LINE_API_BASE_URL` may be set in tests or local development to point the LINE client at a different gateway (the smoke suite sets it to the local mock). Production deployments leave it unset: the default gateway is LINE, and any configured override still receives real LINE authorization headers, so only point it at a trusted endpoint.
 

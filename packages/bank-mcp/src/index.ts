@@ -4,25 +4,8 @@
 // connections, no timers, no sockets. Stores only touch disk when constructed
 // with an explicit path by the executable that owns the data root.
 
-// ─── Domain: parsing, FX, filtering, categorization ─────────────────────────
-export {
-  parseTransaction,
-  summarize,
-  expandUntilBound,
-  applyBalanceDiffs,
-  categorize,
-  validateFilters,
-  filterTransactions,
-  TransactionTemplateSchema,
-  TransactionSchema,
-  CategorySchema,
-  TransactionFilterSchema,
-  type TransactionTemplate,
-  type Transaction,
-  type Category,
-  type TransactionFilter,
-  type SummaryOutput,
-} from './transaction-parser';
+// ─── Domain: templates, FX ──────────────────────────────────────────────────
+export { TransactionTemplateSchema, type TransactionTemplate } from './transaction-parser';
 
 export { getHistoricalRate } from './fx-rates';
 
@@ -46,7 +29,6 @@ export {
   type NamedTemplate,
 } from './template-store';
 
-export { CategoryStore } from './category-store';
 
 // ─── Ledger (owner-scoped, separate connection to bank/bank.db) ─────────────
 export { LedgerStore, type LedgerSettings, type LedgerSource } from './ledger/ledger-store';

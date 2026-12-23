@@ -4,7 +4,7 @@
 
 **Prerequisites:** `sample_messages` to inspect the actual message format before writing a pattern. If `sample_messages` returns a `preset_suggestions` field, use `apply_preset` before writing custom patterns.
 
-**Next steps:** `get_transactions` — saved templates and aliases load automatically from `data/templates/<chatMid>.json` in all future sessions.
+**Next steps:** `list_transactions`, once the chat is a ledger source (`manage_accounts`). Saved templates and aliases load from `data/templates/<chatMid>.json` in all future sessions.
 
 **Key parameters:**
 - `action`: `upsert` | `deactivate` | `reactivate` | `delete` | `list` | `upsert_alias` | `delete_alias` | `list_aliases` | `list_presets` | `apply_preset`
@@ -23,14 +23,14 @@
 **Preset workflow:**
 1. Call `list_presets` to see available built-in bank presets.
 2. Call `apply_preset` with `preset_name` and `chatMid` to copy all templates and currency aliases into the chat's template file.
-3. Call `get_transactions` — templates are now loaded automatically.
-4. Add or override individual templates with `upsert` if the preset doesn't cover all message formats in this chat.
+3. Add or override individual templates with `upsert` if the preset doesn't cover all message formats in this chat; `sample_messages` shows them.
+4. Call `ledger_status` or `list_transactions` once the chat is a ledger source (`manage_accounts`, `add_source`) — templates are loaded automatically.
 
-**Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied at parse time so `get_transactions` and `summarize_transactions` always return the canonical code. Presets include aliases — `apply_preset` loads them automatically.
+**Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied when the ledger reads a message, so it stores the canonical code. Presets include aliases — `apply_preset` loads them automatically.
 
 **Amounts in the ledger:** The ledger keeps every transaction in its own currency and also gives it a base amount in the owner's base currency. `amount` together with `currency` is used as that base amount when `currency` is the base currency, so a bank's own conversion of a foreign purchase wins over an exchange rate; without both, or in another currency, the ledger converts at the published rate. `currency` alone names the account currency. `balance` and `account` serve only the cross-check that flags a converted amount which disagrees with the change of the balance.
 
-**Dates in the ledger:** The expense ledger (`ledger_status` and `list_transactions`) reads a captured date strictly, in the template's `timezone` or else the source's (a captured offset wins); `get_transactions` and `summarize_transactions` read dates as before. With one of the three `date_format` values the date is read by it, and a time after a full date may have seconds, `AM`/`PM` and an offset. Without one, the whole capture must have one of these forms:
+**Dates in the ledger:** The expense ledger (`ledger_status` and `list_transactions`) reads a captured date strictly, in the template's `timezone` or else the source's (a captured offset wins). With one of the three `date_format` values the date is read by it, and a time after a full date may have seconds, `AM`/`PM` and an offset. Without one, the whole capture must have one of these forms:
 - day: `2026-05-31`, `2026/05/31`, `31 May [2026]`, `31-May-2026` or `May 31[, 2026]`, with a short or full English month name and an optional weekday in front; next to a month name the year may have two digits (`31 May 26`)
 - then optionally a time: `14:05[:09]`, with `AM`/`PM` if needed
 - then optionally an offset: `Z`, `UTC`, `GMT`, `+07:00`, `+0700`, `+7` or `GMT+7`
@@ -39,4 +39,4 @@ A slash date such as `05/11/2026` needs a `date_format`. A day without a year ta
 
 **Avoid:** Never use literal spaces in patterns — LINE bank messages frequently contain non-breaking spaces (U+00A0) that look identical but break literal-space matches. Always use `\\s+`. The `s` (dotAll) flag is applied automatically so `.` matches newlines in bilingual messages.
 
-**Regex safety:** Template syntax is validated before save, and every match runs in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`). `apply_preset` validates all preset templates before writing any, so a malformed preset never partially lands. In `get_transactions` and `summarize_transactions` a timed-out or invalid pattern fails the whole tool call rather than returning partial results. `ledger_status` and `list_transactions` go on instead: they record the message as failed and try at most five such messages per chat again on each later call.
+**Regex safety:** Template syntax is validated before save, and every match runs in a bounded worker pool (issue #61) with a per-match timeout (default 100 ms, clamped to 10-1000 ms via `BANK_REGEX_TIMEOUT_MS`). `apply_preset` validates all preset templates before writing any, so a malformed preset never partially lands. `ledger_status` and `list_transactions` record a message whose pattern timed out as failed and retry at most five such messages per chat on each later call.

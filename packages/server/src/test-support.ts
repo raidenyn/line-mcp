@@ -3,7 +3,7 @@
 // (server.ts/cli.ts/registrations.ts never reference this file) — it exists
 // purely so composition.test.ts and trusted-tenant.test.ts can drive the REAL
 // production registration wiring (`buildRegistrations`, the real
-// `SqliteMessageCache`, the real `CategoryStore`/`TemplateStore`, the real
+// `SqliteMessageCache`, the real `TemplateStore`, the real
 // `withMessageCache` binding) without ever making a live LINE network call.
 // Only the raw LINE HTTP surface (`LineApiClient`) is faked; everything else
 // downstream of it (caching, isolation-by-mid, sharing, tool/resource
@@ -14,7 +14,7 @@ import * as os from 'os';
 import { withMessageCache, type LineReadClient, type MessageCache } from '@raidenyn/line-client';
 import { SqliteMessageCache } from '@raidenyn/line-client-sqlite';
 import { ImportService, type LineToolDeps, type LinePrincipal } from '@raidenyn/line-mcp';
-import { CategoryStore, TemplateStore, PresetStore, RegexExecutor, LedgerStore, LedgerRefresher, createLineSourcePort, type BankToolDeps } from '@raidenyn/bank-mcp';
+import { TemplateStore, PresetStore, RegexExecutor, LedgerStore, LedgerRefresher, createLineSourcePort, type BankToolDeps } from '@raidenyn/bank-mcp';
 import type { RequestLineClient } from './request-client';
 import { buildRegistrations, type ComposedDeps } from './registrations';
 
@@ -64,7 +64,6 @@ export function fakeCreateRequestClient(cache: MessageCache) {
 export interface ComposedFixture {
   dataRoot: string;
   cache: SqliteMessageCache;
-  categories: CategoryStore;
   ledger: LedgerStore;
   templates: TemplateStore;
   deps: ComposedDeps;
@@ -73,7 +72,7 @@ export interface ComposedFixture {
 
 /**
  * Builds the exact same `ComposedDeps` shape `createServer` assembles in
- * production (real cache, real shared category/template stores, real
+ * production (real cache, real shared template store, real
  * `ImportService`), swapping in `fakeCreateRequestClient` as the ONLY
  * test-double seam. `buildRegistrations(fixture.deps)` then yields the real
  * production registration closures.
@@ -81,7 +80,6 @@ export interface ComposedFixture {
 export function buildComposedFixture(guideDir: string): ComposedFixture {
   const dataRoot = mkdtemp('server-composition-');
   const cacheInstance = new SqliteMessageCache({ dbPath: path.join(dataRoot, 'line', 'messages.db') });
-  const categories = new CategoryStore(path.join(dataRoot, 'bank', 'bank.db'));
   const ledger = new LedgerStore(path.join(dataRoot, 'bank', 'bank.db'));
   const templates = new TemplateStore(path.join(dataRoot, 'templates'));
   const presets = new PresetStore();
@@ -105,7 +103,6 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
       rates: () => Promise.resolve(null),
     }),
     templates,
-    categories,
     presets,
     regex,
     ledger,
@@ -114,7 +111,6 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
   return {
     dataRoot,
     cache: cacheInstance,
-    categories,
     ledger,
     templates,
     deps: { line, bank, guideDir },
@@ -122,7 +118,6 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
       await regex.close();
       cacheInstance.close();
       ledger.close();
-      categories.close();
       fs.rmSync(dataRoot, { recursive: true, force: true });
     },
   };

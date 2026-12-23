@@ -9,4 +9,4 @@
 **Key parameters:**
 - `count` (default 50, max 200) — for history older than 200 messages, use `sample_messages` with `since` instead.
 
-**Avoid:** Don't use for transaction parsing — use `get_transactions` which applies saved templates automatically. Don't set `count` above 200 (validation rejects it).
+**Avoid:** Don't use for transaction parsing — use `list_transactions`, which returns the transactions the ledger stored. Don't set `count` above 200 (validation rejects it).

@@ -10,7 +10,6 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { registerBankTools } from './index';
 import { RAW_TEXT_MAX } from './raw-text';
-import { CategoryStore } from '../category-store';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage } from '../ledger/source-port';
@@ -113,7 +112,6 @@ beforeEach(async () => {
       },
     }),
     templates,
-    categories: new CategoryStore(':memory:'),
     presets: new PresetStore(join(root, 'presets')),
     regex,
     ledger: store,
