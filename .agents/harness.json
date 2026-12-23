@@ -79,6 +79,9 @@
       "push-verified",
       "search-first",
       "harness-read-only"
+    ],
+    "stops": [
+      "superspec-finalize-pending"
     ]
   },
   "commits": {

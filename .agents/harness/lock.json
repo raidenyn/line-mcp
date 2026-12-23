@@ -127,6 +127,29 @@
         "tool.json": "2a9de2d736471e0a7c9f0037f280c67e2af2bf8631859e580c0e8bc340432189"
       }
     },
+    "superspec-guards": {
+      "version": "0.1.0",
+      "files": {
+        "cli.mjs": "4919e12a4291dc2e4d67556b9677a04ce36cb1446451aa1b4dbc0e31c4439e11",
+        "lib/child-tool.mjs": "4c02edac899c8f0c08b02f1207de825c0a76d4887d08a44917b261ac6a2920d4",
+        "lib/children-close.mjs": "c2114b016289a46c45f63fb4886b92c53f3c897cdbe144da51356b27f851dfec",
+        "lib/children-state.mjs": "13c3cdda36cc70cf48de1aee8ce02adb3e41f68342575bd8848b65acd8c92ecf",
+        "lib/children.mjs": "3674d8b3af60c09b6bd54dce0b6a351194a2e2a74a4d759d28bb11bb411f9dca",
+        "lib/config.mjs": "a179042bd523f37c0f94ab89f5f62b68d34d20952767748e378f0a8a6c1b9e15",
+        "lib/finalize.mjs": "b41c558fc5a573d8d5558da0f8613a5841ec28957fdc894c513b330dfce9c445",
+        "lib/git-layout.mjs": "c817298f672282c8194f8e9a326cb5b4cb025f2b3806d571c72955127772ba3e",
+        "lib/install.mjs": "fcfd643b8fdfcb35331d6356855783e2306d883a9a5ff03f68058e01c7da9cdb",
+        "lib/mask.mjs": "f3a21f542c83ac5beff11306a2d90dd927ca8b721b3e170885255cf42b2e359f",
+        "lib/plugin-cli.mjs": "a2e55b2b00846f4b612f7bf0bcda7c27db439f1c925c99cd1fa3eb41c3d75442",
+        "lib/prompt.mjs": "8bbee0217b02622c7553f62e41f0d210d685a3933cf33d16d4bb2d5968ade189",
+        "lib/session.mjs": "cdd2d64da2500c7c1bfc003378e1f5af701fbfae6fc4a78aa4cc8ae8b20f909f",
+        "lib/state.mjs": "5ae7deee1b0d7b05ab21602ff0e4b4496911d5e0e3d9c50ea9a4208c0bddae2d",
+        "lib/telemetry.mjs": "3d5d97763324a2258bc28cdfe8d6728e76d04b60817f52ab10ed188c3320b3ac",
+        "plugin.mjs": "4d2c511aa03601427621fbca7f1f3c1aec9761cd2901af792f6e569ffc79a041",
+        "rules/superspec-finalize.md": "3d501ef660d8d4df8f562b75589bf42417e63bc776822e5da53697e6cf3d6ef5",
+        "tool.json": "d42db288729ae81a42eacdd15aa1816c787f75b2215fb9554e148f6131c43474"
+      }
+    },
     "verify-gate": {
       "version": "0.9.1",
       "files": {

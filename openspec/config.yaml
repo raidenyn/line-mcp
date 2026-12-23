@@ -11,3 +11,14 @@ operations:
     guidance:
       - "Use superpowers:test-driven-development for every task (red → green per task)."
       - "Keep handoff.md in the change folder up to date before ending a session. Template: openspec/templates/handoff.md."
+lifecycle:
+  actions:
+    superspec-apply-completed:
+      title: Finish Superspec apply
+      description: Write the apply receipt and verify the change
+      instructions: |
+        After the last task, follow `openspec/schemas/superspec/entrypoints/apply-completed.md`.
+  triggers:
+    - on: change.apply.completed
+      action: superspec-apply-completed
+      mode: auto
