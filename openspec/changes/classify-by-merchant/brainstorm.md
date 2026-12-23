@@ -109,6 +109,8 @@ Source: criteria
 - A merchant write makes an unconfirmed template write show its effect again.
 - An `auto` transaction that is answered with the refunded mark alone keeps its merchant's category.
 - The code and tests were prototyped during planning, outside the worktree. The plan holds the tested diffs, which makes it longer than the plan skill advises, as in #189 and #190.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- A blank next to `*` in a pattern must be in the code, also when `*` stands for nothing; a review found it and the behaviour stayed, now stated in the spec and the guide.
 
 ## Open Questions
 
