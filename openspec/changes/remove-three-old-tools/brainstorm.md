@@ -108,6 +108,7 @@ Source: criteria
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - Planning reviews: proposal 2 rounds (the first found the spec scenario that closes the category store), design 1, specs 1, tasks 1, plan 2 (the first found a guide order that would make the ledger skip messages before all templates are saved), all clean; the low findings are fixed.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - `CategoryStore` is deleted and the category migration primitive stays.
 - The public exports of the parser shrink to the template schema and its type.
 - Files outside the task's list that named a removed tool or counted tools are updated too: the `line-mcp` guides, `AGENTS.md`, the Docker files, a CI comment, the live e2e suite and the skill `regex-from-messages`.
