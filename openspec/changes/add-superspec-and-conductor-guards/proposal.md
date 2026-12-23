@@ -22,7 +22,7 @@ None.
 ### Modified Capabilities
 
 - `agent-verify-hooks`: the list of copied harness tools gains the two guard tools.
-- `agent-rule-delivery`: four new requirements for the finalize stop, the head review gate, the conductor stop and the single writer.
+- `agent-rule-delivery`: five new requirements for the finalize stop, the head review gate, the conductor stop, the Superspec reminder and the single writer.
 
 ## Impact
 

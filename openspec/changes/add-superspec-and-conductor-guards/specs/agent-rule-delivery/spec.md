@@ -14,9 +14,10 @@ iteration and verification state, and its text MUST say how to go on.
 - **THEN** the turn end is not held
 
 ### Requirement: Unreviewed heads are not marked ready or merged
-`gh pr ready` and `gh pr merge` SHALL be denied to an agent for a pull request that changes `openspec/changes/`, unless
-the orientation section of its description has a `Head review:` line that covers the current head. `gh pr ready --undo`
-and `gh pr merge --disable-auto` MUST stay allowed.
+The head review gate SHALL deny `gh pr ready` and `gh pr merge` to an agent for a pull request that changes `openspec/changes/`, unless
+the orientation section of its description has a `Head review:` line that covers the current head. The gate MUST
+exempt `gh pr ready --undo` and `gh pr merge --disable-auto`. Another rule may still deny such a call once to deliver
+its text.
 
 #### Scenario: Ready without a head review
 - **WHEN** an agent runs `gh pr ready` for a pull request with an OpenSpec change and no `Head review:` line
@@ -24,11 +25,11 @@ and `gh pr merge --disable-auto` MUST stay allowed.
 
 #### Scenario: Pull request without an OpenSpec change
 - **WHEN** an agent runs `gh pr ready` for a pull request that changes nothing under `openspec/changes/`
-- **THEN** the call is allowed
+- **THEN** the head review gate allows the call
 
 #### Scenario: Back to draft
 - **WHEN** an agent runs `gh pr ready --undo` for a pull request without a `Head review:` line
-- **THEN** the call is allowed
+- **THEN** the head review gate allows the call
 
 ### Requirement: A conductor run hands off its phase
 A turn end SHALL be held, once per phase, in a checkout whose conductor run mark has an open phase, unless another
@@ -47,6 +48,14 @@ checkout without a run mark MUST NOT be affected.
 #### Scenario: Ordinary session
 - **WHEN** a session ends its turn in a checkout without a run mark
 - **THEN** the conductor stop does nothing
+
+### Requirement: The Superspec reminder arrives at its steps
+The rule engine SHALL deliver the Superspec reminder at the OpenSpec skills and after `openspec instructions` and
+`git push`, and SHALL deny the first `gh pr create` or `gh pr ready` of a session once to deliver it.
+
+#### Scenario: First pull request command
+- **WHEN** an agent that has not seen the reminder runs `gh pr ready` twice
+- **THEN** the first call is denied with the reminder and the second is not denied by it
 
 ### Requirement: One writer at a time
 A subagent that may write in the session's checkout SHALL be denied to the main agent while another writing subagent or
