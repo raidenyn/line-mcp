@@ -844,3 +844,124 @@ describe('refreshSources: base amount', () => {
     expect(valued()).toEqual([expect.objectContaining({ currency: 'EUR', base_amount: null })]);
   });
 });
+
+describe('refreshSources: balance cross-check', () => {
+  /** Also reads the account, its currency (`=- USD` names it without an amount) and the balance. */
+  const FULL = {
+    name: 'pay',
+    pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)(?: =(?<amount>\\S+) (?<currency>\\S+))?(?: on (?<account>\\S+))?(?: bal (?<balance>\\S+))?',
+    amount_sign: 'debit' as const,
+  };
+  const MINUTE = START - 3_600_000;
+  const thb = (id: string, balance: string, at: number): SourceMessage => message(id, `PAY 100 THB on x12 bal ${balance}`, at);
+  /** Two 100 THB steps, which prove that the balances are in THB. */
+  const history = [thb('h1', '10100.00', MINUTE - 60_000), thb('h2', '10000.00', MINUTE - 50_000)];
+  const usd = (balance: string, at = MINUTE, id = 'u1'): SourceMessage => message(id, `PAY 10 USD on x12 bal ${balance}`, at);
+  interface Checked { currency: string; base_amount: number | null; balance_mismatch: number }
+  const checked = (): Checked[] => db.prepare(
+    `SELECT currency, base_amount, balance_mismatch FROM ledger_transactions WHERE currency = 'USD' ORDER BY seq`,
+  ).all() as Checked[];
+  const flags = (): number[] => checked().map((row) => row.balance_mismatch);
+
+  beforeEach(() => {
+    templates.upsert('c-1', FULL);
+    quotes.set('2026-06-01 USD', 33.835);
+  });
+
+  it('flags a wide disagreement, also within one refresh', async () => {
+    hold(...history, usd('9000.00'));
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 33835, balance_mismatch: 1 }]);
+  });
+
+  it('does not flag a small one', async () => {
+    hold(...history, usd('9650.00'));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not check a message older than another of its account', async () => {
+    hold(...history);
+    await refresh();
+    hold(...history, usd('9000.00', MINUTE - 70_000));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not compare two sources that carry the same identifier', async () => {
+    addSource('c-2');
+    templates.upsert('c-2', FULL);
+    hold(...history);
+    stored.set('c-2', [usd('9000.00')]);
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not check without an account identifier', async () => {
+    hold(...history, message('u1', 'PAY 10 USD bal 9000.00', MINUTE));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+
+  it('does not flag an account whose balance is in another currency', async () => {
+    const own = (id: string, balance: string, at: number): SourceMessage => message(id, `PAY 10 USD on x12 bal ${balance}`, at);
+    hold(own('a', '1010.00', MINUTE - 60_000), own('b', '1000.00', MINUTE - 50_000), own('c', '990.00', MINUTE));
+    await refresh();
+    expect(checked().map((row) => [row.base_amount, row.balance_mismatch])).toEqual([[33835, 0], [33835, 0], [33835, 0]]);
+  });
+
+  const copy = (id: string, at = MINUTE + 12_000): SourceMessage => usd('9650.00', at, id);
+
+  it('does not check a possible duplicate', async () => {
+    hold(...history, copy('export-1', MINUTE));
+    await refresh();
+    hold(...history, copy('f1'), copy('f2'));
+    await refresh();
+    expect(flags()).toEqual([0, 0, 0]);
+  });
+
+  it('does not check a possible duplicate that failed to read at first', async () => {
+    hold(...history, copy('export-1', MINUTE));
+    await refresh();
+    const exec = regex.exec.bind(regex);
+    let failures = 1;
+    regex.exec = (pattern, flagsOf, subject) => subject.includes('USD') && failures-- > 0
+      ? Promise.reject(new RegexExecutionError('timeout', 'test', pattern, 'x'))
+      : exec(pattern, flagsOf, subject);
+    hold(...history, copy('f1'), copy('f2'));
+    await refresh();
+    expect(flags()).toEqual([0, 0]);
+    await refresh();
+    expect(flags()).toEqual([0, 0, 0]);
+  });
+
+  it('makes no check when the rate comes later', async () => {
+    quotes.clear();
+    hold(...history, usd('9000.00'));
+    await refresh();
+    quotes.set('2026-06-01 USD', 33.835);
+    now += 30 * 60_000;
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 33835, balance_mismatch: 0 }]);
+  });
+
+  it('keeps the flag when the message changes', async () => {
+    hold(...history, usd('9000.00'));
+    await refresh();
+    hold(...history, message('u1', 'PAY 11 USD on x12 bal 9000.00', MINUTE));
+    await refresh();
+    expect(checked()).toEqual([{ currency: 'USD', base_amount: 37219, balance_mismatch: 1 }]);
+  });
+
+  it('compares with the new balance of a changed neighbour', async () => {
+    const older = thb('h0', '10200.00', MINUTE - 70_000);
+    hold(older, ...history);
+    await refresh();
+    hold(older, history[0], thb('h2', '9338.35', MINUTE - 50_000));
+    await refresh();
+    expect(changes()).toEqual([]);
+    hold(older, history[0], thb('h2', '9338.35', MINUTE - 50_000), usd('9000.00'));
+    await refresh();
+    expect(flags()).toEqual([0]);
+  });
+});

@@ -15,7 +15,7 @@ import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceRef } from './source-port';
 import { defaultReviewFrom, normalizeTimezone } from './validation';
-import { valueOf, type Valuation } from './valuation';
+import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
 export const SETUP_ACTION =
@@ -29,6 +29,9 @@ export const MANAGE_ACCOUNTS_TOOL = 'manage_accounts';
 
 /** How long a pair that had no rate waits before it is asked for again. */
 export const RATE_RETRY_MS = 1_800_000;
+
+/** How many earlier transactions of an account the balance cross-check reads. */
+const BALANCE_HISTORY = 50;
 
 export interface LedgerSettings {
   base_currency: string;
@@ -746,7 +749,7 @@ export class LedgerStore {
     const reread = transactionId !== null;
     if (result !== 'failed') {
       if (transactionId !== null) this.applyReread(owner, transactionId, result, base, now);
-      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, base, now);
+      else if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, now);
     }
     // The schema allows no read_failed_at on a message that has a transaction.
     const failedAt = result === 'failed' ? now : null;
@@ -786,6 +789,10 @@ export class LedgerStore {
       FROM ledger_transactions WHERE id = ?
     `).get(id) as LoggedValues;
     if (before.state === 'checked') return;
+    // What the message says about the account is no fact of the transaction: it is kept without a log entry.
+    this.database
+      .prepare('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
+      .run(read.account.balance, read.account.currency, id);
     const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
     if (!changed) return;
@@ -816,23 +823,59 @@ export class LedgerStore {
 
   /** Until merchants exist, every transaction starts `unidentified` without a category. */
   private insertTransaction(
-    owner: string, sourceNumber: number, read: MessageRead, base: string, now: number,
+    owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, now: number,
   ): string {
     const id = randomUUID();
     const state = 'unidentified';
-    const values: LoggedValues = { ...read.facts, state, ...this.value(owner, read, base) };
+    const value = this.value(owner, read, base);
+    const values: LoggedValues = { ...read.facts, state, ...value };
     this.database.prepare(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
-         account_identifier, merchant_code, state, base_amount, fx_rate)
+         account_identifier, merchant_code, state, base_amount, fx_rate, balance, balance_currency, balance_mismatch)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @base_amount, @fx_rate)
-    `).run({ ...values, id, owner, source: sourceNumber, now });
+         @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+    `).run({
+      ...values, id, owner, source: sourceNumber, now,
+      balance: read.account.balance,
+      balance_currency: read.account.currency,
+      balance_mismatch: this.crossCheck(sourceNumber, read, recordId, value, base) ? 1 : 0,
+    });
     this.logChange(owner, id, 'new', now, null, values);
     return id;
+  }
+
+  /**
+   * Compares a converted amount with the step of the account's balance, before
+   * the transaction is stored. A possible duplicate is not checked: its copy
+   * states the same balance.
+   */
+  private crossCheck(
+    sourceNumber: number, { facts, account }: MessageRead, recordId: number, value: Valuation, base: string,
+  ): boolean {
+    const identifier = facts.account_identifier;
+    if (identifier === null || account.balance === null || value.fx_rate === null || !value.base_amount) return false;
+    // Read from the record: the outcome of a retried read does not carry its duplicates.
+    const record = this.database
+      .prepare('SELECT created_at_ms AS at, duplicate_group FROM ledger_messages WHERE id = ?')
+      .get(recordId) as { at: number; duplicate_group: number | null };
+    if (record.duplicate_group !== null) return false;
+    const earlier = this.database.prepare(`
+      SELECT m.created_at_ms AS at, t.date, t.amount, t.currency, t.balance, t.balance_currency
+      FROM ledger_transactions t
+      JOIN ledger_messages m ON m.transaction_id = t.id
+      WHERE t.source = ? AND t.account_identifier = ?
+      ORDER BY m.created_at_ms DESC, t.seq DESC
+      LIMIT ?
+    `).all(sourceNumber, identifier, BALANCE_HISTORY) as AccountEntry[];
+    const entry: AccountEntry = {
+      at: record.at, date: facts.date, amount: facts.amount, currency: facts.currency,
+      balance: account.balance, balance_currency: account.currency,
+    };
+    return balanceDisagrees(entry, value, earlier, base);
   }
 
   /**
