@@ -13,7 +13,6 @@ import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import { TemplateStore } from '../template-store';
-import { CategoryStore } from '../category-store';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
 import { createLineSourcePort } from '../line-source-port';
@@ -135,7 +134,6 @@ beforeEach(async () => {
       now: () => currentNow,
     }) }),
     templates,
-    categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir),
     regex,
     ledger: store,

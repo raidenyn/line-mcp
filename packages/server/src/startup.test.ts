@@ -19,7 +19,7 @@ function mkdtemp(prefix: string): string {
 // Runs createServer(...).start() in-process against an isolated temp
 // dataRoot — no spawned child, no .line-auth.json required. Spies wrap the
 // exact functions/classes server.ts's start() calls (bootstrapPersistence,
-// SqliteMessageCache, CategoryStore, startSyncLoop) and call through to the
+// SqliteMessageCache, LedgerStore, startSyncLoop) and call through to the
 // real implementation, so this observes the real construction points, not a
 // decoupled log.
 describe('composed server — startup order', () => {
@@ -39,7 +39,7 @@ describe('composed server — startup order', () => {
     fs.rmSync(tempDataRoot, { recursive: true, force: true });
   });
 
-  it('boots in the committed order: bootstrap-persistence, open-line-cache, open-bank-store, start-sync, listen', async () => {
+  it('boots in the committed order: bootstrap-persistence, open-line-cache, start-sync, listen', async () => {
     const originalBootstrap = persistenceMigrationModule.bootstrapPersistence;
     vi.spyOn(persistenceMigrationModule, 'bootstrapPersistence').mockImplementation(
       (...args: Parameters<typeof originalBootstrap>) => {
@@ -56,15 +56,6 @@ describe('composed server — startup order', () => {
       events.push('open-line-cache');
       return new OriginalMessageCache(...args);
     } as unknown as typeof OriginalMessageCache);
-
-    const OriginalCategoryStore = bankMcpModule.CategoryStore;
-    vi.spyOn(bankMcpModule, 'CategoryStore').mockImplementation(function (
-      this: unknown,
-      ...args: ConstructorParameters<typeof OriginalCategoryStore>
-    ) {
-      events.push('open-bank-store');
-      return new OriginalCategoryStore(...args);
-    } as unknown as typeof OriginalCategoryStore);
 
     const OriginalLedgerStore = bankMcpModule.LedgerStore;
     vi.spyOn(bankMcpModule, 'LedgerStore').mockImplementation(function (
@@ -102,7 +93,6 @@ describe('composed server — startup order', () => {
     expect(events).toEqual([
       'bootstrap-persistence',
       'open-line-cache',
-      'open-bank-store',
       'open-ledger-store',
       'create-regex-executor',
       'start-sync',
@@ -151,7 +141,6 @@ describe('composed server — startup order', () => {
       executor = new OriginalRegexExecutor(...args);
       return executor;
     } as unknown as typeof OriginalRegexExecutor);
-    const categoryClose = vi.spyOn(bankMcpModule.CategoryStore.prototype, 'close');
     const ledgerClose = vi.spyOn(bankMcpModule.LedgerStore.prototype, 'close');
     const cacheClose = vi.spyOn(lineClientSqliteModule.SqliteMessageCache.prototype, 'close');
 
@@ -163,7 +152,6 @@ describe('composed server — startup order', () => {
     vi.spyOn(executor!, 'close').mockRejectedValue(failure);
 
     await expect(server.stop()).rejects.toBe(failure);
-    expect(categoryClose).toHaveBeenCalledTimes(1);
     expect(ledgerClose).toHaveBeenCalledTimes(1);
     expect(cacheClose).toHaveBeenCalledTimes(1);
     server = undefined; // resources are already closed
@@ -180,14 +168,12 @@ describe('composed server — startup order', () => {
       originalLedgerClose.call(this);
       throw failure;
     });
-    const categoryClose = vi.spyOn(bankMcpModule.CategoryStore.prototype, 'close');
     const cacheClose = vi.spyOn(lineClientSqliteModule.SqliteMessageCache.prototype, 'close');
 
     server = createServer({ dataRoot: tempDataRoot, port: 0 });
     await server.start();
     await expect(server.stop()).rejects.toBe(failure);
     expect(calls).toBe(1);
-    expect(categoryClose).toHaveBeenCalledTimes(1);
     expect(cacheClose).toHaveBeenCalledTimes(1);
     server = undefined; // every store is already closed
   });
@@ -383,7 +369,7 @@ describe('composed server — hourly ledger refresh', () => {
       }, 50));
     }));
     for (const [name, store] of [
-      ['ledger', bankMcpModule.LedgerStore], ['categories', bankMcpModule.CategoryStore], ['cache', lineClientSqliteModule.SqliteMessageCache],
+      ['ledger', bankMcpModule.LedgerStore], ['cache', lineClientSqliteModule.SqliteMessageCache],
     ] as const) {
       const close = store.prototype.close;
       vi.spyOn(store.prototype, 'close').mockImplementation(function (this: never) { events.push(`${name} closed`); close.call(this); });
@@ -396,7 +382,7 @@ describe('composed server — hourly ledger refresh', () => {
 
     await vi.advanceTimersByTimeAsync(HOUR);
     await server.stop();
-    expect(events).toEqual(['fetch', 'fetch ended', 'published', 'ledger closed', 'categories closed', 'cache closed']);
+    expect(events).toEqual(['fetch', 'fetch ended', 'published', 'ledger closed', 'cache closed']);
     expect(ledger.listSources('u-owner').sources[0].last_error).toBeNull();
   });
 });

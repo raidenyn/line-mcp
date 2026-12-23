@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
-import { CategoryStore } from '../category-store';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import { LedgerError } from './errors';
 import { IDEMPOTENCY_TTL_MS, SETUP_ACTION, LedgerStore, type IngestOutcome } from './ledger-store';
@@ -50,10 +49,10 @@ describe('LedgerStore lifecycle', () => {
 
   it('leaves user_version and the legacy categories table alone', () => {
     const { dir, path } = tempDbPath();
-    const categories = new CategoryStore(path);
-    categories.upsert({ name: 'Legacy', pattern: 'Legacy' });
-    categories.close();
+    mkdirSync(join(dir, 'bank'));
     const raw = new Database(path);
+    raw.exec('CREATE TABLE categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, pattern TEXT NOT NULL)');
+    raw.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('Legacy', 'Legacy');
     raw.pragma('user_version = 1');
     raw.close();
 

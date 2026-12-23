@@ -1,7 +1,6 @@
 import type { MessageReader } from '@raidenyn/line-client';
 import type { Principal } from '@raidenyn/mcp-runtime';
 import type { TemplateStore } from '../template-store';
-import type { CategoryStore } from '../category-store';
 import type { PresetStore } from '../preset-store';
 import type { RegexExecutorPort } from '../regex-executor';
 import type { LedgerStore } from '../ledger/ledger-store';
@@ -26,7 +25,6 @@ export interface BankToolDeps<P extends Principal> {
   createMessageReader(principal: P): Promise<MessageReader>;
   refresher: LedgerRefresher;
   templates: TemplateStore;
-  categories: CategoryStore;
   presets: PresetStore;
   regex: RegexExecutorPort;
   ledger: LedgerStore;

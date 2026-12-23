@@ -8,7 +8,6 @@ import type { Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './tools';
 import { registerBankResources } from './resources';
 import { TemplateStore } from './template-store';
-import { CategoryStore } from './category-store';
 import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
 import { LedgerRefresher } from './ledger/refresh';
@@ -105,7 +104,6 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
     // Real stores, pointed at throwaway temp locations — deliberately ONE
     // instance each, shared by every principal (trusted-tenant model).
     templates,
-    categories: new CategoryStore(':memory:'),
     presets: new PresetStore(presetsDir), // empty dir → no built-in presets
     regex,
     ledger,
@@ -223,7 +221,6 @@ describe('registerBankTools', () => {
           return fakeReader(messagesByPrincipal[p.subject] ?? []);
         },
         templates: new TemplateStore(templatesDir),
-        categories: new CategoryStore(':memory:'),
         presets: new PresetStore(presetsDir),
         regex: executor,
         ledger: makeLedger(),
