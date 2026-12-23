@@ -122,6 +122,7 @@ Source: criteria
 - Apply, whole-branch review: deferred low: `ledger_status.md` says only a changed message can change the facts of an open transaction, not a template change.
 - Apply, whole-branch review: deferred low: `get_transactions` still warns about an unreadable validity date of a deactivated template.
 - Verify: two gate runs failed only in the untouched `regex-executor.test.ts` (10 ms regex limit, load about 24 on 6 cores); the run with `VITEST_MAX_WORKERS=2` passed.
+- Merge: `main` (#182) took ledger schema step 6, so this change's columns are schema step 7; its conflicts were resolved by hand in `e203a54`.
 
 ## Open Questions
 

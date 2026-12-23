@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/140-read-messages-again-when-a-template-chan`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/183`
+- **Archive**: `openspec/changes/archive/2026-12-23-reread-on-template-change/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-140-read-messages--0abb39e6324f64b0`
