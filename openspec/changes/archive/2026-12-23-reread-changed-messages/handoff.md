@@ -3,12 +3,12 @@
 ## Change
 
 - Change id: `reread-changed-messages`
-- Change folder: `openspec/changes/reread-changed-messages/`
+- Change folder: `openspec/changes/archive/2026-12-23-reread-changed-messages/`
 - Input: https://github.com/raidenyn/line-mcp/issues/136 (`expense-ledger/m1-ledger/6`)
 
 ## State
 
-- Current task: `none — all tasks done; next: apply.md, verify.md, finalize and the pull request`
+- Current task: `none — all tasks done; change archived; next: the draft pull request, its checks, head review and merge`
 - Branch: `feat/136-read-changed-messages-again-and-keep-ide`
 - Tasks: `6` of `6` complete
 - The code and tests were prototyped during planning; apply took each task's tests first, saw them fail, then applied the implementation (2.2 passes without new production code, and fails with the id-change rule disabled).
@@ -23,7 +23,7 @@
 
 ## Remaining
 
-- The apply receipt, verify, finalize and the pull request.
+- The pull request: draft, checks, head review, ready, merge.
 
 ## Risks
 
