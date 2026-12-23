@@ -5,7 +5,7 @@
 
 ## 2. List tests
 
-- [ ] 2.1 `list` in `list-transactions.test.ts` fails with the returned error, `refused` returns an expected one, and the executor uses a limit of 1000 ms.
+- [x] 2.1 `list` in `list-transactions.test.ts` fails with the returned error, `refused` returns an expected one, and the executor uses a limit of 1000 ms. (evidence: list-transactions.test.ts 85/85 and ./verify at d88896a)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/tools/list-transactions.test.ts`
 
 ## 3. Smoke harness
