@@ -43,13 +43,17 @@ Source: criteria
 - Reversible: holds — the tool's documented removal deletes a folder and its settings.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop.
 Re-check: holds
+Re-check: holds (apply)
+Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
 - Re-check: holds
+- Re-check: holds (apply)
+- Batched review: 3 rounds, clean
 - No `head-review` CI workflow: the agreed table does not have it, and `main` already drops an approval when a new commit is pushed. The gate for agents is on.
-- Review round 1: 1 high (the finalize stop needs the receipt, not the ticks) and 3 low, all fixed. Round 2: 1 high (the plan missed the round 1 fixes) and 1 low, both fixed.
+- Review round 1: 1 high (the finalize stop needs the receipt, not the ticks) and 3 low, all fixed. Round 2: 1 high (the plan missed the round 1 fixes) and 1 low, both fixed. Round 3: 1 low, fixed.
 - The shipped rule `superspec-finalize` stays off; the reminder file covers it.
 
 ## Open Questions

@@ -49,7 +49,8 @@ checkout without a run mark MUST NOT be affected.
 - **THEN** the conductor stop does nothing
 
 ### Requirement: One writer at a time
-A subagent that may write in the session's checkout SHALL be denied while another writing subagent or a Superspec review of the session still runs.
+A subagent that may write in the session's checkout SHALL be denied to the main agent while another writing subagent or
+a Superspec review of the session still runs, and to a subagent while one that it started itself still runs.
 
 #### Scenario: Second writer
 - **WHEN** an agent starts a writing subagent while another one is running
