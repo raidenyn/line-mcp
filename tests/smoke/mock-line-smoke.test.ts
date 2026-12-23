@@ -97,7 +97,7 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
 const LEDGER_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 7,
+  recent: 9,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -347,6 +347,22 @@ describe.sequential('mock-backed LINE smoke', () => {
       });
       expect(await categories({ action: 'add_category', name: 'Food' })).toMatchObject({ category: { name: 'Food', built_in: false } });
       expect(await categories({ action: 'delete_category', name: 'Food' })).toEqual({ deleted: 'Food' });
+
+      // One merchant for every stored code: all open transactions get its category, and lose it with it.
+      const merchants = async (args: Record<string, unknown>): Promise<unknown> =>
+        (await client.callTool({ name: 'manage_merchants', arguments: args })).structuredContent;
+      const codes = (await list({})).transactions.map((row) => (row as unknown as { merchant_code: string | null }).merchant_code);
+      const known = codes.filter((code) => code !== null);
+      expect(known.length).toBeGreaterThan(0);
+      expect(await merchants({ action: 'add_merchant', name: 'Shops', patterns: known, categories: ['internal transfer'] })).toMatchObject({
+        merchant: { name: 'Shops', revision: 1 }, transactions: { changed: known.length, auto: known.length, suggested: 0, unidentified: 0 },
+      });
+      expect((await list({ filter: { merchants: ['shops'] } })).transactions).toMatchObject(
+        known.map(() => ({ state: 'auto', merchant: 'Shops', category: 'internal transfer', counts_in_totals: false })),
+      );
+      expect(await merchants({ action: 'delete_merchant', name: 'Shops' })).toMatchObject({
+        deleted: 'Shops', transactions: { changed: known.length, unidentified: known.length },
+      });
 
       const answered = await client.callTool({
         name: 'classify_transactions',
