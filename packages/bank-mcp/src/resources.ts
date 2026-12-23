@@ -34,7 +34,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'get_transactions', description: 'When to use get_transactions, why since is critical, auto-loaded templates' },
   { name: 'summarize_transactions', description: 'When to use summarize_transactions, group_by options, final step in transaction workflow' },
   { name: 'ledger_status', description: 'When to use ledger_status, the setup_required answer, the owner settings and source list' },
-  { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, base currency set once, timezone inheritance, write keys' },
+  { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, base currency set once, timezone inheritance, write keys' },
   { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, paging with next_cursor, raw text' },
 ];
 

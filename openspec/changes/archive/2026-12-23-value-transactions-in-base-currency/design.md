@@ -26,7 +26,7 @@ packages/bank-mcp/src/
   ledger/facts.ts          readFacts returns { facts, account }
   ledger/rates.ts          new: RateLookup, RateKey, RateAnswer, askRates() (async, time limits)
   ledger/valuation.ts      new, pure: valueOf(), balanceDisagrees()
-  ledger/schema.ts         + step 4
+  ledger/schema.ts         + step 5
   ledger/refresh.ts        asks for the rates between reading and publishing
   ledger/ledger-store.ts   ratesToAsk, writing values, late valuation, unvalued()
   ledger/refresh.ts        + RefresherOptions.rates: RateLookup
@@ -35,7 +35,9 @@ packages/bank-mcp/src/
 packages/server/src/server.ts   rates: getHistoricalRate, on the LedgerRefresher
 ```
 
-### Schema step 4
+### Schema step 5
+
+Planned as step 4; #180 took that number first.
 
 | Where | Column | Meaning |
 |---|---|---|
@@ -162,10 +164,10 @@ The amounts have the digits of their currency. With none, `count` is 0 and `tota
 
 ## Migration Plan
 
-Step 4 runs when the ledger opens. Base-currency rows are valued at once, foreign ones by the next refresh. The previous build
+Step 5 runs when the ledger opens. Base-currency rows are valued at once, foreign ones by the next refresh. The previous build
 ignores the new columns and table; rows it stores meanwhile have no base amount and are valued by the next refresh of this
 build, for which late valuation also covers a transaction in the base currency (no rate needed). Facts the previous build revises
-meanwhile keep the old base amount; no release has step 4 before M4 ends, so this only concerns builds of `main`.
+meanwhile keep the old base amount; no release has step 5 before M4 ends, so this only concerns builds of `main`.
 
 ## Open Questions
 

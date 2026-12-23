@@ -27,6 +27,8 @@ All are optional. Without any, the answer is the first page of every transaction
 | `period` | `today`, `yesterday`, `this_week`, `previous_week`, `this_month`, `previous_month`, `this_year`, `previous_year`. Whole days in the owner timezone; a week runs Saturday to Friday. |
 | `date_from`, `date_to` | `YYYY-MM-DD`, both included, one or both. Not together with `period`. |
 | `sources` | `source_id` values. |
+| `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
+| `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
 | `needs_review` | `true`: open, dated on or after the source's `review_from`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
@@ -35,7 +37,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
 | `counts_in_totals` | `false`: rows left out of income and spending. |
-| `accounts`, `cards`, `merchants`, `tags`, named `categories` | Declared, but none can exist yet: any name is answered with `not_found`. |
+| `merchants`, `tags`, named `categories` | Declared, but none can exist yet: any name is answered with `not_found`. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -63,6 +65,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "balance_mismatch": false,
       "merchant_code": "7-11 BANGKOK",
       "account_identifier": "x1234",
+      "account": { "id": "0b9c4c52-6a53-4c0e-8a8e-3a1f4f0f7a11", "name": "Savings" },
+      "card": { "id": "a7f0de0e-52f7-4b53-93c5-5e0a3f1b2c22", "name": "Visa" },
       "state": "unidentified",
       "category": null,
       "needs_review": true,
@@ -81,6 +85,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `converted` is true exactly when a rate was applied, and `rate` is that rate from one unit of `currency`. A converted amount is an estimate at a daily rate and not what the bank charged; a purchase of today keeps the last published rate.
 - `balance_mismatch` says that the converted amount and the change of the account balance disagree by more than 15%, for example after a missed message. It does not say that the amount is wrong, and it changes nothing.
 - `unvalued` counts the transactions that the query matches and that have no base amount, on every page, with their incoming and outgoing totals per currency. Report it to the owner next to any figure. A rate is asked for again after half an hour, and a transaction that gets one is valued then.
+- `account_identifier` is what the message says about its account. `account` and `card` are the records of `manage_accounts` that hold that identifier: `card` is `null` for a transaction of the account itself, both are `null` when nothing holds it. They follow every change made there, for old rows too.
 - `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
@@ -127,6 +132,6 @@ Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `trans
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. |
-| `invalid_argument` | A wrong type or value, an unknown argument, a filter field outside `filter`, or a cursor of another list, filter or order. `details.field` names it. |
+| `invalid_argument` | A wrong type or value, an unknown argument, a card id in `accounts` or an account id in `cards`, a filter field outside `filter`, or a cursor of another list, filter or order. `details.field` names it. |
 | `not_found` | A source, transaction or name this account does not have; another account's looks the same. |
 | `internal_error` | An unexpected failure. |

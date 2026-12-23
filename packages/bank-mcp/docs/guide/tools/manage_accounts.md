@@ -1,6 +1,6 @@
 # manage_accounts
 
-**When to use:** To set up the expense ledger for the signed-in LINE account and to manage its sources (chats). A source is a chat whose bank messages will feed the ledger. The first call registers the base currency and the owner timezone; later calls add more chats or change a source's label, own timezone and review start. Also use it to read or change the owner settings.
+**When to use:** To set up the expense ledger for the signed-in LINE account and to manage its sources (chats). A source is a chat whose bank messages will feed the ledger. The first call registers the base currency and the owner timezone; later calls add more chats or change a source's label, own timezone and review start. Also use it to keep the accounts of a source with the cards under them, and to read or change the owner settings.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -18,10 +18,16 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `get_source` | `provider`, `source_id` | — | `{ source }` |
 | `list_sources` | — | `limit`, `cursor` | `{ settings, sources, next_cursor }` |
 | `update_source` | `provider`, `source_id`, and at least one of `label`, `timezone`, `review_from` | `idempotency_key`, `expected_revision` | `{ source }` |
+| `add_account` | `provider`, `source_id`, `name` | `identifier`, `idempotency_key`, `expected_revision` | `{ account }` |
+| `list_accounts` | — | `provider` and `source_id` together, `limit`, `cursor` | `{ accounts, next_cursor }` |
+| `update_account` | `account_id`, and at least one of `name`, `identifier` | `idempotency_key`, `expected_revision` | `{ account }` |
+| `add_card` | `account_id`, `name`, `identifier` | `idempotency_key`, `expected_revision` | `{ card }` |
+| `list_cards` | — | `account_id`, `limit`, `cursor` | `{ cards, next_cursor }` |
+| `update_card` | `card_id`, and at least one of `name`, `identifier`, `account_id` | `idempotency_key`, `expected_revision` | `{ card }` |
 | `get_settings` | — | — | `{ settings }` |
 | `update_settings` | at least one of `timezone`, `base_currency` | `idempotency_key`, `expected_revision` | `{ settings }` |
 
-Read actions (`get_source`, `list_sources`, `get_settings`) refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. `list_sources` returns up to `limit` sources (1 to 200, default 50); repeat it with `cursor` set to `next_cursor` until that is `null`.
+Read actions (`get_source`, `get_settings` and the `list_` actions) refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. The `list_` actions return up to `limit` rows (1 to 200, default 50), in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
 
 ## Setup flow
 
@@ -45,10 +51,25 @@ Optional `label` is free text up to 200 characters. On `update_source`, `label: 
 
 **Freshness fields.** `last_caught_up_at` is the time of the last successful catch-up in epoch milliseconds, set by `ledger_status`, `list_transactions` and the hourly refresh, and `null` before the first one. `last_error` is `null` when the latest catch-up succeeded or none has run, else `{ code, message, at }` with `line_session_expired` (the owner signs in to LINE again) or `unavailable` (try later).
 
+## Accounts and cards
+
+An account belongs to one source; a card sits under one account, one level deep. Both have a `name` for the owner and an `identifier`: the text that the bank's messages carry for them, such as `x1234`.
+
+1. Call `list_transactions` and look at `account_identifier` of the rows. The templates of the chat capture it with the `account` group; without that group no transaction can be tied to an account.
+2. Ask the owner what each identifier is: an account or a card, of which account.
+3. `add_account` with `provider`, `source_id`, `name` and the `identifier`. Leave `identifier` out when messages only ever name the cards of the account.
+4. `add_card` with the `account_id`, `name` and `identifier` of each card.
+
+**Matching.** Every transaction of the source whose `account_identifier` equals the `identifier` belongs to that account or card, whether it was stored before or after. The texts are compared exactly (`x1234` and `X1234` differ), only outer white space is removed. A transaction that matches nothing has no account. Nothing is written to the transactions, so their change log has no entry for it.
+
+**One holder per identifier.** Within a source, an identifier belongs to one account or card; giving it to a second one is `conflict`, with the holder in `details.account` or `details.card`. To hand it over, first clear it on the holder with `identifier: null`.
+
+**Changes.** `update_card` with `account_id` moves the card, and its transactions with it, to another account of the same source. Accounts and cards cannot be deleted: rename one that was added by mistake, or clear its identifier.
+
 ## Write keys
 
 - `idempotency_key` (1–200 characters) makes a write safe to retry. A repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`. Keys are per account, so two owners may use the same key. Only successful writes are remembered, so a refused write can be retried with the same key after fixing the cause.
-- `expected_revision` refuses the write with `conflict` and `details.current_revision` when it does not match the current row revision: the source's revision for `update_source`, the settings' revision for `update_settings` and `add_source`. Before any settings exist, any `expected_revision` is refused with `current_revision: null`.
+- `expected_revision` refuses the write with `conflict` and `details.current_revision` when it does not match the current row revision: the source's revision for `update_source`, the account's or card's for `update_account` and `update_card`, the settings' revision for `update_settings` and the `add_` actions. Before any settings exist, any `expected_revision` is refused with `current_revision: null`.
 - An update whose values all equal the stored ones is a no-op: the revision does not rise.
 
 ## Errors
@@ -56,9 +77,9 @@ Optional `label` is free text up to 200 characters. On `update_source`, `label: 
 | Code | Typical cause |
 |---|---|
 | `setup_required` | Any action except `add_source` before the first source exists. The `action` field says how to set up. |
-| `invalid_argument` | A wrong JSON type, a missing or unknown `action`, a bad currency (`ABC`), a fixed-offset timezone (`+07:00`), a malformed `YYYY-MM-DD`, a `source_id` containing `/`, an unknown field for the action, or a refused write key on a read action. `details.field` names the argument. |
-| `not_found` | The source does not exist for this account (another account's source looks identical). |
-| `conflict` | A duplicate source, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, or an idempotency key reused with other arguments. |
+| `invalid_argument` | A wrong JSON type, a missing or unknown `action`, a bad currency (`ABC`), a fixed-offset timezone (`+07:00`), a malformed `YYYY-MM-DD`, a `source_id` containing `/`, a card where an account is needed (a card under a card) or the reverse, a card moved to another source, an unknown field for the action, or a refused write key on a read action. `details.field` names the argument. |
+| `not_found` | The source, account or card does not exist for this LINE account (one of another LINE account looks identical). |
+| `conflict` | A duplicate source, an identifier that another account or card of the source holds, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |
 | `line_session_expired` | Never an error of this tool; it appears in a source's `last_error`. |
 

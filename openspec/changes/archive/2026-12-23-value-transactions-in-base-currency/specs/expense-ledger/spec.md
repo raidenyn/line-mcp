@@ -183,19 +183,19 @@ The `ledger_` tables in `bank/bank.db` SHALL be created and extended only by ord
 
 #### Scenario: Fresh database
 - **WHEN** the ledger is opened on a `bank.db` without ledger tables
-- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 extends `ledger_transactions` and creates `ledger_fx_rates`, `ledger_schema_steps` records all four steps, and `PRAGMA user_version` is unchanged
+- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 creates `ledger_accounts`, step 5 extends `ledger_transactions` and creates `ledger_fx_rates`, `ledger_schema_steps` records all five steps, and `PRAGMA user_version` is unchanged
 
 #### Scenario: Database at step 1
 - **WHEN** the ledger is opened on a `bank.db` that has step 1 with an owner and a source
-- **THEN** only steps 2, 3 and 4 run and the owner and the source are unchanged
+- **THEN** only steps 2 to 5 run and the owner and the source are unchanged
 
 #### Scenario: Database at step 2
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 and 2 with a recorded message
-- **THEN** only steps 3 and 4 run and the values the message had are unchanged
+- **THEN** only steps 3 to 5 run and the values the message had are unchanged
 
-#### Scenario: Database at step 3
-- **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 3 with one transaction in the owner's base currency and one in another
-- **THEN** only step 4 runs, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
+#### Scenario: Database at step 4
+- **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 4 with one transaction in the owner's base currency and one in another
+- **THEN** only step 5 runs, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
 
 #### Scenario: Reopen
 - **WHEN** the ledger is opened a second time on the same file
@@ -259,7 +259,7 @@ When a changed message gives other facts, another base amount or another rate, i
 - **THEN** the stored rows are returned and the source's `last_caught_up_at` is unchanged
 
 ### Requirement: Transaction row
-A row SHALL carry the id, the source, the date, the instant it happened (`null` when the message states only a day), the time the ledger first saw it, amount, currency, direction, the money fields, merchant code, account identifier, state, category, `needs_review`, `counts_in_totals` and `possible_duplicates`, the ids of the transactions it is flagged with, empty when there are none. The amount SHALL be exact decimal text in the currency's own digits, without a sign.
+A row SHALL carry the id, the source, the date, the instant it happened (`null` for a day only), the time first seen, amount, currency, direction, the money fields, merchant code, account identifier, `account` and `card` as `{ id, name }` or `null`, state, category, `needs_review`, `counts_in_totals` and `possible_duplicates`, the ids it is flagged with. The amount SHALL be exact decimal text in the currency's own digits, without a sign.
 
 #### Scenario: Day without a time
 - **WHEN** a bank message states only the day

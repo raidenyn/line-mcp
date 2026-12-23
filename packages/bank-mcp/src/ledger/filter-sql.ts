@@ -10,6 +10,15 @@ export const OPEN = `t.state <> 'checked'`;
 export const NEEDS_REVIEW = `(${OPEN} AND t.date >= s.review_from AND t.duplicate_of IS NULL)`;
 export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
 
+/**
+ * Ties a transaction `t` to the record `a` of its source that holds its account
+ * identifier, compared exactly. `a` is an account or a card; `p` is the account
+ * of a card. A transaction without a match has neither.
+ */
+export const ACCOUNT_JOIN = `
+  LEFT JOIN ledger_accounts a ON a.source = t.source AND a.identifier = t.account_identifier
+  LEFT JOIN ledger_accounts p ON p.id = a.parent`;
+
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
@@ -27,7 +36,8 @@ export interface SqlConditions {
 }
 
 /**
- * The conditions of a filter whose names were already resolved. A transaction
+ * The conditions of a filter whose names were already resolved, over a
+ * transaction `t`, its source `s` and `ACCOUNT_JOIN`. A transaction
  * belongs to the day of its instant in the owner's timezone; one that states
  * only a day belongs to that day.
  */
@@ -48,6 +58,15 @@ export function filterConditions(filter: TransactionFilter, period: Period, time
   if (filter.sources) {
     where.push('s.source_id IN (SELECT value FROM json_each(@sources))');
     params.sources = JSON.stringify(filter.sources);
+  }
+  // The transactions of an account include those of its cards.
+  if (filter.accounts) {
+    where.push('COALESCE(a.parent, a.id) IN (SELECT value FROM json_each(@accounts))');
+    params.accounts = JSON.stringify(filter.accounts);
+  }
+  if (filter.cards) {
+    where.push('a.parent IS NOT NULL AND a.id IN (SELECT value FROM json_each(@cards))');
+    params.cards = JSON.stringify(filter.cards);
   }
   // Named categories were refused, so what is left is the value "uncategorised".
   if (filter.categories) where.push('t.category_id IS NULL');

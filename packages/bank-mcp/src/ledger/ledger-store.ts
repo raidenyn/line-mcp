@@ -2,13 +2,16 @@ import { randomUUID } from 'crypto';
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
+import {
+  ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
+} from './accounts';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
+  ACCOUNT_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
 } from './filter-sql';
 import { minorDigits } from './money';
 import { presetPeriod, type Period } from './period';
@@ -83,6 +86,27 @@ export interface UpdateSettingsPatch {
   base_currency?: string;
 }
 
+export interface AddAccountInput {
+  source_id: string;
+  name: string;
+  identifier: string | null;
+}
+
+export interface AddCardInput {
+  account_id: string;
+  name: string;
+  identifier: string;
+}
+
+/** What an update changes; `undefined` leaves a value as it is. */
+export interface AccountPatch {
+  name?: string;
+  /** `null` takes the identifier away, so another record can have it. */
+  identifier?: string | null;
+  /** Only for a card: the account it moves to. */
+  account_id?: string;
+}
+
 /** What a refresh learned about one message, before it is written. */
 export interface IngestOutcome extends PlannedRead {
   source: LedgerSource;
@@ -143,6 +167,9 @@ export interface LedgerTransaction extends TransactionFacts {
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
   needs_review: boolean;
   counts_in_totals: boolean;
+  /** The account of the transaction, also when it was made with a card of it. */
+  account: { id: string; name: string } | null;
+  card: { id: string; name: string } | null;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** Minor units of the base currency, without a sign; `null` while unvalued. */
@@ -499,6 +526,153 @@ export class LedgerStore {
     return update();
   }
 
+  addAccount(owner: string, input: AddAccountInput, keys: WriteKeys): { account: LedgerAccount } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      const source = this.sourceNumber(owner, this.requireSource(owner, 'line', input.source_id));
+      return { account: this.insertAccount(owner, source, null, input.name, input.identifier) };
+    });
+  }
+
+  addCard(owner: string, input: AddCardInput, keys: WriteKeys): { card: LedgerCard } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      const account = this.requireAccount(owner, 'account', input.account_id, 'account_id');
+      return { card: this.insertAccount(owner, account.source, account.id, input.name, input.identifier) as LedgerCard };
+    });
+  }
+
+  updateAccount(
+    owner: string, id: string, patch: Omit<AccountPatch, 'account_id'>, keys: WriteKeys,
+  ): { account: LedgerAccount } {
+    return this.write(owner, keys, () => ({ account: this.changeAccount(owner, 'account', id, patch, keys) }));
+  }
+
+  updateCard(owner: string, id: string, patch: AccountPatch, keys: WriteKeys): { card: LedgerCard } {
+    return this.write(owner, keys, () => ({ card: this.changeAccount(owner, 'card', id, patch, keys) as LedgerCard }));
+  }
+
+  /** One page of the owner's accounts, of one source when it is named, in the order they were added. */
+  accountPage(owner: string, sourceId: string | undefined, limit: number, after = 0): {
+    accounts: LedgerAccount[];
+    last: number | null;
+  } {
+    this.requireSettings(owner);
+    if (sourceId !== undefined) this.requireSource(owner, 'line', sourceId);
+    const { rows, last } = this.accountRows('a.parent IS NULL AND (@within IS NULL OR s.source_id = @within)', {
+      owner, within: sourceId ?? null, limit, after,
+    });
+    return { accounts: rows.map(toAccount), last };
+  }
+
+  /** One page of the owner's cards, of one account when it is named, in the order they were added. */
+  cardPage(owner: string, accountId: string | undefined, limit: number, after = 0): {
+    cards: LedgerCard[];
+    last: number | null;
+  } {
+    this.requireSettings(owner);
+    if (accountId !== undefined) this.requireAccount(owner, 'account', accountId, 'account_id');
+    const { rows, last } = this.accountRows('a.parent IS NOT NULL AND (@within IS NULL OR a.parent = @within)', {
+      owner, within: accountId ?? null, limit, after,
+    });
+    return { cards: rows.map((row) => toAccount(row) as LedgerCard), last };
+  }
+
+  private accountRows(
+    condition: string, params: { owner: string; within: string | null; limit: number; after: number },
+  ): { rows: AccountRow[]; last: number | null } {
+    const found = this.database.prepare(`
+      ${ACCOUNT_ROWS}
+      WHERE a.owner = @owner AND a.seq > @after AND ${condition}
+      ORDER BY a.seq
+      LIMIT @limit
+    `).all({ ...params, limit: params.limit + 1 }) as AccountRow[];
+    const rows = found.slice(0, params.limit);
+    return { rows, last: found.length > params.limit ? rows[rows.length - 1].seq : null };
+  }
+
+  private insertAccount(
+    owner: string, source: number, parent: string | null, name: string, identifier: string | null,
+  ): LedgerAccount | LedgerCard {
+    this.requireFreeIdentifier(source, identifier);
+    const id = randomUUID();
+    const now = this.now();
+    this.database.prepare(`
+      INSERT INTO ledger_accounts (id, owner, source, parent, name, identifier, revision, created_at, updated_at)
+      VALUES (@id, @owner, @source, @parent, @name, @identifier, 1, @now, @now)
+    `).run({ id, owner, source, parent, name, identifier, now });
+    return toAccount(this.findAccount(owner, id)!);
+  }
+
+  private changeAccount(
+    owner: string, kind: AccountKind, id: string, patch: AccountPatch, keys: WriteKeys,
+  ): LedgerAccount | LedgerCard {
+    this.requireSettings(owner);
+    const current = this.requireAccount(owner, kind, id, `${kind}_id`);
+    this.checkExpectedRevision(keys.expectedRevision, current.revision);
+    const next = {
+      name: patch.name ?? current.name,
+      identifier: patch.identifier === undefined ? current.identifier : patch.identifier,
+      parent: current.parent,
+    };
+    if (patch.account_id !== undefined) {
+      const account = this.requireAccount(owner, 'account', patch.account_id, 'account_id');
+      if (account.source !== current.source) {
+        throw invalidArgument('account_id', 'account_id must name an account of the same source as the card');
+      }
+      next.parent = account.id;
+    }
+    if (next.name === current.name && next.identifier === current.identifier && next.parent === current.parent) {
+      return toAccount(current);
+    }
+    if (next.identifier !== current.identifier) this.requireFreeIdentifier(current.source, next.identifier);
+    this.database.prepare(`
+      UPDATE ledger_accounts
+         SET name = @name, identifier = @identifier, parent = @parent, revision = revision + 1, updated_at = @now
+       WHERE id = @id
+    `).run({ ...next, id: current.id, now: this.now() });
+    return toAccount(this.findAccount(owner, current.id)!);
+  }
+
+  private findAccount(owner: string, id: string): AccountRow | undefined {
+    return this.database.prepare(`${ACCOUNT_ROWS} WHERE a.owner = ? AND a.id = ?`).get(owner, id) as AccountRow | undefined;
+  }
+
+  /** The record `field` names: `not_found` when the owner has none, `invalid_argument` when it is of the other kind. */
+  private requireAccount(owner: string, kind: AccountKind, id: string, field: string): AccountRow {
+    const row = this.findAccount(owner, id);
+    if (!row) throw new LedgerError('not_found', `No such ${kind}.`, { details: { field, value: id } });
+    if (kindOf(row) !== kind) {
+      throw invalidArgument(field, kind === 'account'
+        ? `${field} names a card; a card has no cards of its own, so an account is needed`
+        : `${field} names an account, not a card`);
+    }
+    return row;
+  }
+
+  /** Two records of one source never hold the same identifier. */
+  private requireFreeIdentifier(source: number, identifier: string | null): void {
+    const taken = this.database.prepare(`${ACCOUNT_ROWS} WHERE a.source = ? AND a.identifier = ?`)
+      .get(source, identifier) as AccountRow | undefined;
+    if (taken) {
+      throw new LedgerError('conflict', `This identifier already belongs to ${kindOf(taken) === 'card' ? 'a card' : 'an account'} of the source.`, {
+        details: { [kindOf(taken)]: toAccount(taken) },
+      });
+    }
+  }
+
+  /** Runs one write in a transaction, or returns the stored answer of its idempotency key. */
+  private write<T>(owner: string, keys: WriteKeys, work: () => T): T {
+    return this.database.transaction((): T => {
+      const now = this.now();
+      const replayed = this.replay<T>(owner, keys, now);
+      if (replayed !== undefined) return replayed;
+      const result = work();
+      this.record(owner, keys, now, result);
+      return result;
+    })();
+  }
+
   /** The ledger's own number of a source: safe to log, unlike its chat id. */
   sourceNumber(owner: string, source: SourceRef): number {
     const row = this.database
@@ -551,8 +725,10 @@ export class LedgerStore {
           sources: filter.sources.map((sourceId) => this.requireSource(owner, 'line', sourceId)),
         }
       : this.listSources(owner);
+    for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
+    for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
     // The tables of these names come with later tasks, so no name can match yet.
-    for (const field of ['accounts', 'cards', 'categories', 'merchants', 'tags'] as const) {
+    for (const field of ['categories', 'merchants', 'tags'] as const) {
       const unknown = filter[field]?.find((name) => field !== 'categories' || name !== UNCATEGORISED);
       if (unknown !== undefined) {
         throw new LedgerError('not_found', `No such entry in filter.${field}.`, {
@@ -590,10 +766,13 @@ export class LedgerStore {
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate, t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
+             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
       WHERE ${conditions.join(' AND ')}
       ORDER BY ${position}
       LIMIT @limit
@@ -602,9 +781,11 @@ export class LedgerStore {
       ...Object.fromEntries((after ?? []).map((value, index) => [`after${index}`, value])),
       limit: limit + 1,
     }) as Array<Omit<
-      LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'balance_mismatch' | 'changes'
+      LedgerTransaction,
+      'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
     > & {
       seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string; balance_mismatch: number;
+      account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
@@ -612,8 +793,10 @@ export class LedgerStore {
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     return {
-      rows: page.map(({ seq: _seq, ...row }) => ({
+      rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
+        account: accountId === null ? null : { id: accountId, name: accountName },
+        card: cardId === null ? null : { id: cardId, name: ownName },
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
         balance_mismatch: row.balance_mismatch === 1,
@@ -636,6 +819,7 @@ export class LedgerStore {
              CAST(SUM(CASE t.direction WHEN 'out' THEN t.amount ELSE 0 END) AS TEXT) AS outgoing
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
       WHERE ${[...conditions, 't.base_amount IS NULL'].join(' AND ')}
       GROUP BY t.currency
       ORDER BY t.currency

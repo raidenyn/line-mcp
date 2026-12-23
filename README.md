@@ -42,8 +42,8 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `get_transactions` | Parse bank notifications into structured transactions; paginates full history with `since`; auto-loads saved templates; filters by category, currency, merchant regex, amount range |
 | `summarize_transactions` | Aggregate transactions into totals grouped by month, merchant, or category |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
-| `manage_accounts` | Add, get, list and update ledger sources (LINE chats); read and update the owner's base currency (set once) and timezone |
-| `list_transactions` | List the ledger's stored transactions by period, source, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
+| `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone |
+| `list_transactions` | List the ledger's stored transactions by period, source, account, card, state, currency, direction, amount, change date and more, in pages; change log and bank message text only on request |
 
 ### Expense ledger
 
@@ -60,6 +60,9 @@ ledger feature; the existing parser tools (`get_transactions`, `summarize_transa
    timezone, `review_from` date, last catch-up and the number of open transactions and of those that need review.
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
    possible duplicates, and `include_changes` shows how a row changed after the bank message did.
+6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
+   identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
+   takes `accounts` and `cards`.
 
 Every transaction also gets a base amount in the base currency: its own amount, the amount the bank message
 states in that currency, or a conversion at the rate of its date. Those rates come from `api.frankfurter.dev`,
@@ -72,7 +75,7 @@ A source without its own timezone follows the owner's, also after later changes.
 Every answer is structured: a result or `{ error: { code, message, action?, details? } }` with one of
 the six contract codes. The ledger refreshes itself every hour, and `list_transactions` says with
 `incomplete` when a source could not be caught up; chat exports imported while LINE is down are
-ingested all the same. Sources are owner-scoped: another account on the same data root never sees them.
+ingested all the same. Sources, accounts and cards are owner-scoped: another account on the same data root never sees them.
 
 ### Transaction workflow
 

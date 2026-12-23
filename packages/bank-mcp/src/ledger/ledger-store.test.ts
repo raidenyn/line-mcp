@@ -32,13 +32,13 @@ describe('LedgerStore lifecycle', () => {
       const tables = tableNames(path);
       expect(tables).toEqual(
         expect.arrayContaining([
-          'ledger_changes', 'ledger_idempotency', 'ledger_messages', 'ledger_owners',
+          'ledger_accounts', 'ledger_changes', 'ledger_idempotency', 'ledger_messages', 'ledger_owners',
           'ledger_schema_steps', 'ledger_sources', 'ledger_transactions',
         ]),
       );
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }]);
       } finally {
         db.close();
       }
@@ -92,7 +92,7 @@ describe('LedgerStore lifecycle', () => {
         expect(check.prepare('SELECT owner, base_currency FROM ledger_owners').all()).toEqual([
           { owner: 'u-owner', base_currency: 'THB' },
         ]);
-        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }]);
+        expect(check.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }]);
       } finally {
         check.close();
       }
@@ -127,7 +127,7 @@ describe('LedgerStore lifecycle', () => {
     try {
       const db = new Database(path, { readonly: true });
       try {
-        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }]);
+        expect(db.prepare('SELECT step FROM ledger_schema_steps').all()).toEqual([{ step: 1 }, { step: 2 }, { step: 3 }, { step: 4 }, { step: 5 }]);
       } finally {
         db.close();
       }
@@ -180,7 +180,7 @@ describe('LedgerStore lifecycle', () => {
       ];
       const before = rows();
       const applied = applySchemaSteps(db, undefined, 1500);
-      expect(applied).toEqual([2, 3, 4]);
+      expect(applied).toEqual([2, 3, 4, 5]);
       expect(rows()).toEqual(before);
       const again = applySchemaSteps(db, undefined, 2000);
       expect(again).toEqual([]);
@@ -189,6 +189,7 @@ describe('LedgerStore lifecycle', () => {
         { step: 2, applied_at: 1500 },
         { step: 3, applied_at: 1500 },
         { step: 4, applied_at: 1500 },
+        { step: 5, applied_at: 1500 },
       ]);
     } finally {
       db.close();
@@ -196,10 +197,10 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds step 4 and values what is in the base currency', () => {
+  it('adds step 5 and values what is in the base currency', () => {
     const db = new Database(':memory:');
     try {
-      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 3), 1000);
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 4), 1000);
       db.exec(`
         INSERT INTO ledger_owners VALUES ('u-owner', 'THB', 'UTC', 1, 1, 1);
         INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
@@ -210,7 +211,7 @@ describe('LedgerStore lifecycle', () => {
       `);
       const rows = (): object[] => db.prepare('SELECT * FROM ledger_transactions ORDER BY seq').all() as object[];
       const [thb, usd] = rows();
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([4]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([5]);
       const added = { fx_rate: null, balance_mismatch: 0, balance: null, balance_currency: null };
       expect(rows()).toEqual([{ ...thb, ...added, base_amount: 100 }, { ...usd, ...added, base_amount: null }]);
       expect(db.prepare('SELECT * FROM ledger_changes').all()).toEqual([]);
@@ -219,7 +220,7 @@ describe('LedgerStore lifecycle', () => {
     }
   });
 
-  it('adds step 3 to a ledger that has messages', () => {
+  it('adds steps 3 to 5 to a ledger that has messages', () => {
     const db = new Database(':memory:');
     try {
       applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 2), 1000);
@@ -231,9 +232,29 @@ describe('LedgerStore lifecycle', () => {
           VALUES ('u-owner', 1, 'm1', 5, 'hello', 0, 6);
       `);
       const [before] = db.prepare('SELECT * FROM ledger_messages').all() as object[];
-      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4]);
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([3, 4, 5]);
       expect(db.prepare('SELECT * FROM ledger_messages').all())
         .toEqual([{ ...before, reread_failed_at: null, duplicate_group: null }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adds only step 4 to a ledger at step 3 and keeps its rows', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 3), 1000);
+      db.exec(`
+        INSERT INTO ledger_owners VALUES ('u-owner', 'THB', 'UTC', 1, 1, 1);
+        INSERT INTO ledger_sources (owner, provider, native_id, source_id, review_from, revision, created_at, updated_at)
+          VALUES ('u-owner', 'line', 'c-1', 'c-1', '2026-01-01', 1, 1, 1);
+        INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier, state)
+          VALUES ('t1', 'u-owner', 1, 1, 6, 100, 'THB', 'out', '2026-01-02', 'x1', 'unidentified');
+      `);
+      const rows = (): unknown[] => ['ledger_sources', 'ledger_transactions'].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+      const before = rows();
+      expect(applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 4), 1500)).toEqual([4]);
+      expect(rows()).toEqual(before);
     } finally {
       db.close();
     }
@@ -780,5 +801,94 @@ describe('LedgerStore fetch errors and owners', () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe('LedgerStore accounts and cards', () => {
+  const fail = (work: () => unknown): LedgerError['details'] & { code: string } => {
+    const error = ledgerError(work);
+    return { code: error.code, ...error.details };
+  };
+
+  function withSources(): LedgerStore {
+    const store = makeStore();
+    for (const source of ['c-1', 'c-2']) {
+      store.addSource(ALICE, { provider: 'line', source_id: source, base_currency: 'THB', owner_timezone: 'UTC' }, {});
+    }
+    store.addSource(BOB, { provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: 'UTC' }, {});
+    return store;
+  }
+
+  it('keeps an identifier for one record of a source, account or card', () => {
+    const store = withSources();
+    const { account } = store.addAccount(ALICE, { source_id: 'c-1', name: 'Savings', identifier: 'x1' }, {});
+    expect(account).toEqual({
+      id: expect.any(String), provider: 'line', source_id: 'c-1', name: 'Savings', identifier: 'x1',
+      revision: 1, created_at: NOW, updated_at: NOW,
+    });
+    expect(fail(() => store.addCard(ALICE, { account_id: account.id, name: 'Visa', identifier: 'x1' }, {})))
+      .toEqual({ code: 'conflict', account });
+    const { card } = store.addCard(ALICE, { account_id: account.id, name: 'Visa', identifier: 'x2' }, {});
+    expect(card).toMatchObject({ account_id: account.id, source_id: 'c-1', identifier: 'x2' });
+    expect(fail(() => store.updateAccount(ALICE, account.id, { identifier: 'x2' }, {}))).toEqual({ code: 'conflict', card });
+
+    // Compared exactly, and only within one source of one owner.
+    store.addAccount(ALICE, { source_id: 'c-1', name: 'Upper case', identifier: 'X1' }, {});
+    store.addAccount(ALICE, { source_id: 'c-2', name: 'Other chat', identifier: 'x1' }, {});
+    store.addAccount(BOB, { source_id: 'c-1', name: 'Other owner', identifier: 'x1' }, {});
+    // Any number of records may have none.
+    for (const name of ['One', 'Two']) store.addAccount(ALICE, { source_id: 'c-1', name, identifier: null }, {});
+    store.close();
+  });
+
+  it('frees an identifier that is cleared', () => {
+    const store = withSources();
+    const { account } = store.addAccount(ALICE, { source_id: 'c-1', name: 'Savings', identifier: 'x1' }, {});
+    const { card } = store.addCard(ALICE, { account_id: account.id, name: 'Visa', identifier: 'x2' }, {});
+    expect(store.updateCard(ALICE, card.id, { identifier: null }, {}).card).toMatchObject({ identifier: null, revision: 2 });
+    expect(store.updateAccount(ALICE, account.id, { identifier: 'x2' }, {}).account.identifier).toBe('x2');
+    store.close();
+  });
+
+  it('moves a card only to an account of its own source', () => {
+    const store = withSources();
+    const add = (source: string, name: string): string =>
+      store.addAccount(ALICE, { source_id: source, name, identifier: null }, {}).account.id;
+    const [first, second, elsewhere] = [add('c-1', 'First'), add('c-1', 'Second'), add('c-2', 'Elsewhere')];
+    const { card } = store.addCard(ALICE, { account_id: first, name: 'Visa', identifier: 'x1' }, {});
+    expect(store.updateCard(ALICE, card.id, { account_id: second }, {}).card).toMatchObject({ account_id: second, revision: 2 });
+    for (const target of [elsewhere, card.id]) {
+      expect(fail(() => store.updateCard(ALICE, card.id, { account_id: target }, {})))
+        .toEqual({ code: 'invalid_argument', field: 'account_id' });
+    }
+    expect(store.cardPage(ALICE, second, 10).cards).toMatchObject([{ id: card.id, revision: 2 }]);
+    expect(store.cardPage(ALICE, first, 10).cards).toEqual([]);
+    store.close();
+  });
+
+  it('checks revisions, replays keys and leaves a no-op alone', () => {
+    const store = withSources();
+    const input = { source_id: 'c-1', name: 'Savings', identifier: 'x1' };
+    const keys = { idempotencyKey: 'k', requestHash: 'h' };
+    const added = store.addAccount(ALICE, input, keys);
+    expect(store.addAccount(ALICE, input, keys)).toEqual(added);
+    const { id } = added.account;
+    expect(store.updateAccount(ALICE, id, { name: 'Savings', identifier: 'x1' }, { expectedRevision: 1 }).account.revision).toBe(1);
+    expect(store.updateAccount(ALICE, id, { name: 'Main' }, { expectedRevision: 1 }).account).toMatchObject({ name: 'Main', revision: 2 });
+    const stale = { expectedRevision: 1 };
+    expect(fail(() => store.updateAccount(ALICE, id, { name: 'Old' }, stale))).toEqual({ code: 'conflict', current_revision: 2 });
+    // An added record has no revision yet, so the one of the settings is compared, as for a source.
+    expect(fail(() => store.addCard(ALICE, { account_id: id, name: 'Visa', identifier: 'x2' }, { expectedRevision: 9 })))
+      .toEqual({ code: 'conflict', current_revision: 1 });
+    expect(store.accountPage(ALICE, undefined, 10).accounts).toHaveLength(1);
+
+    const cardInput = { account_id: id, name: 'Visa', identifier: 'x2' };
+    const cardKeys = { idempotencyKey: 'k2', requestHash: 'h2' };
+    const { card } = store.addCard(ALICE, cardInput, cardKeys);
+    expect(store.addCard(ALICE, cardInput, cardKeys)).toEqual({ card });
+    expect(store.cardPage(ALICE, undefined, 10).cards).toEqual([card]);
+    store.updateCard(ALICE, card.id, { name: 'Master' }, {});
+    expect(fail(() => store.updateCard(ALICE, card.id, { name: 'Old' }, stale))).toEqual({ code: 'conflict', current_revision: 2 });
+    store.close();
   });
 });
