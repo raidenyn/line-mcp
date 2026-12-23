@@ -219,6 +219,30 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
          ORDER BY id DESC LIMIT 1);
     `,
   },
+  {
+    // Step 8: the owner's categories, which `category_id` of a transaction
+    // names. `name_key` is the name as it is compared. An id is never used
+    // again. Every owner has the built-in category; one added later gets it
+    // together with the settings.
+    step: 8,
+    sql: `
+      CREATE TABLE ledger_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,      -- list order
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        built_in INTEGER NOT NULL DEFAULT 0 CHECK (built_in IN (0, 1)),
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (owner, name_key)
+      );
+
+      INSERT INTO ledger_categories (owner, name, name_key, built_in, revision, created_at, updated_at)
+      SELECT owner, 'internal transfer', 'internal transfer', 1, 1, created_at, created_at
+      FROM ledger_owners ORDER BY owner;
+    `,
+  },
 ];
 
 /**

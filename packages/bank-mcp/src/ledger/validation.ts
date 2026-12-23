@@ -170,6 +170,15 @@ export function parseText(value: unknown, field: string): string {
   return text;
 }
 
+/**
+ * A category, tag or merchant name as it is compared: without regard to case,
+ * and alike however its accents are encoded. The stored name stays as written.
+ * Normalised last, because the lower case of a normalised text need not be one.
+ */
+export function labelKey(name: string): string {
+  return name.trim().toLowerCase().normalize('NFC');
+}
+
 /** Rows on one page of a list. */
 export function parseLimit(value: unknown, field = 'limit', fallback = PAGE_DEFAULT, max = PAGE_MAX): number {
   if (value === undefined) return fallback;

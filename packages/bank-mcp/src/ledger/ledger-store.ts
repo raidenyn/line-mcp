@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, fetchError, invalidArgument } from './errors';
@@ -18,7 +19,7 @@ import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
-import { defaultReviewFrom, normalizeTimezone } from './validation';
+import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
@@ -28,7 +29,7 @@ export const SETUP_ACTION =
 /** How long an idempotency record is remembered. */
 export const IDEMPOTENCY_TTL_MS = 86_400_000;
 
-/** The one tool whose writes carry idempotency keys in this task. */
+/** The tool of an idempotency key that names none. */
 export const MANAGE_ACCOUNTS_TOOL = 'manage_accounts';
 
 /** How long a pair that had no rate waits before it is asked for again. */
@@ -413,6 +414,7 @@ export class LedgerStore {
           `INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
            VALUES (?, ?, ?, 1, ?, ?)`,
         ).run(owner, input.base_currency, input.owner_timezone, now, now);
+        this.insertCategory(owner, INTERNAL_TRANSFER, true, now);
         settings = {
           base_currency: input.base_currency,
           timezone: input.owner_timezone,
@@ -687,6 +689,89 @@ export class LedgerStore {
     if (taken) {
       throw new LedgerError('conflict', `This identifier already belongs to ${kindOf(taken) === 'card' ? 'a card' : 'an account'} of the source.`, {
         details: { [kindOf(taken)]: toAccount(taken) },
+      });
+    }
+  }
+
+  addCategory(owner: string, name: string, keys: WriteKeys): { category: LedgerCategory } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeCategoryName(owner, name);
+      this.insertCategory(owner, name, false, this.now());
+      return { category: toCategory(this.findCategory(owner, name)!) };
+    });
+  }
+
+  renameCategory(owner: string, name: string, newName: string, keys: WriteKeys): { category: LedgerCategory } {
+    return this.write(owner, keys, () => {
+      const current = this.requireOwnCategory(owner, name, keys);
+      if (newName === current.name) return { category: toCategory(current) };
+      this.requireFreeCategoryName(owner, newName, current.id);
+      this.database.prepare(`
+        UPDATE ledger_categories SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(newName, labelKey(newName), this.now(), current.id);
+      return { category: toCategory(this.findCategory(owner, newName)!) };
+    });
+  }
+
+  /** Deletes a category that no transaction is in. Returns its name as the owner wrote it. */
+  deleteCategory(owner: string, name: string, keys: WriteKeys): { deleted: string } {
+    return this.write(owner, keys, () => {
+      const current = this.requireOwnCategory(owner, name, keys);
+      const transactions = this.database
+        .prepare('SELECT COUNT(*) FROM ledger_transactions WHERE owner = ? AND category_id = ?')
+        .pluck().get(owner, current.id) as number;
+      if (transactions > 0) {
+        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', {
+          details: { uses: { transactions } },
+        });
+      }
+      this.database.prepare('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
+      return { deleted: current.name };
+    });
+  }
+
+  /** One page of the owner's categories, the built-in one first, then in the order they were added. */
+  categoryPage(owner: string, limit: number, after = 0): { categories: LedgerCategory[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as CategoryRow[];
+    const rows = found.slice(0, limit);
+    return { categories: rows.map(toCategory), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  private insertCategory(owner: string, name: string, builtIn: boolean, now: number): void {
+    this.database.prepare(`
+      INSERT INTO ledger_categories (owner, name, name_key, built_in, revision, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?)
+    `).run(owner, name, labelKey(name), builtIn ? 1 : 0, now, now);
+  }
+
+  private findCategory(owner: string, name: string): CategoryRow | undefined {
+    return this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND name_key = ?`)
+      .get(owner, labelKey(name)) as CategoryRow | undefined;
+  }
+
+  /** The category a rename or deletion is for; the built-in one is refused. */
+  private requireOwnCategory(owner: string, name: string, keys: WriteKeys): CategoryRow {
+    this.requireSettings(owner);
+    const row = this.findCategory(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such category.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    if (row.built_in === 1) {
+      throw new LedgerError('conflict', 'A built-in category cannot be renamed or deleted.', {
+        details: { category: toCategory(row) },
+      });
+    }
+    return row;
+  }
+
+  /** `except` is the category being renamed, which may change the case of its own name. */
+  private requireFreeCategoryName(owner: string, name: string, except?: number): void {
+    const taken = this.findCategory(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A category with this name already exists.', {
+        details: { category: toCategory(taken) },
       });
     }
   }
