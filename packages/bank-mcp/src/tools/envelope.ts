@@ -1,5 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { LedgerError, type LedgerErrorCode } from '../ledger/errors';
+import type { UnvaluedTotal } from '../ledger/ledger-store';
+import { formatAmount, minorDigits } from '../ledger/money';
 
 /** The contract error codes, re-exported for tool modules. */
 export type ToolErrorCode = LedgerErrorCode;
@@ -29,6 +31,26 @@ export function errorResult(error: ToolError): CallToolResult {
     content: [{ type: 'text', text: JSON.stringify(structured) }],
     structuredContent: structured,
     isError: true,
+  };
+}
+
+/**
+ * The answer of a tool that returns or totals transactions: the base currency
+ * and what has no amount in it, before the tool's own fields.
+ */
+export function transactionsResult(
+  baseCurrency: string, unvalued: readonly UnvaluedTotal[], fields: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    base_currency: baseCurrency,
+    unvalued: {
+      count: unvalued.reduce((sum, total) => sum + total.count, 0),
+      totals: unvalued.map(({ currency, count, in: incoming, out }) => {
+        const digits = minorDigits(currency);
+        return { currency, count, in: formatAmount(incoming, digits), out: formatAmount(out, digits) };
+      }),
+    },
+    ...fields,
   };
 }
 

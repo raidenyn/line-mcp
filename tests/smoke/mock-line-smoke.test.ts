@@ -277,7 +277,9 @@ describe.sequential('mock-backed LINE smoke', () => {
       const stored = first.transactions as Array<{ id: string }>;
       expect([...firstPage.transactions, ...secondPage.transactions].map(({ id }) => id)).toEqual(stored.map(({ id }) => id));
       expect(firstPage.transactions).toMatchObject([{ amount: '100.00', direction: 'out' }, { amount: '1234.50' }]);
-      expect(secondPage).toMatchObject({ transactions: [{ amount: '7', currency: 'JPY' }], next_cursor: null });
+      expect(secondPage).toMatchObject({
+        transactions: [{ amount: '7', currency: 'JPY', base_amount: '1.51', rate: '0.215', converted: true }], next_cursor: null,
+      });
 
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);

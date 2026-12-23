@@ -9,7 +9,7 @@ import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import { refreshSources } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
-import { runTool } from './envelope';
+import { runTool, transactionsResult } from './envelope';
 import { PAGING_FIELDS } from './paging';
 import { truncateRawText } from './raw-text';
 
@@ -19,7 +19,11 @@ const DESCRIPTION =
   'List the stored transactions of the signed-in owner, one row per bank message, after fetching new messages from LINE. ' +
   '`filter` narrows the list: every field given must match. All filter fields go inside `filter`. ' +
   'Rows come in ingest order, or by transaction date with order "date"; follow next_cursor with the same arguments until it is null. ' +
-  'Amounts are exact decimals in the currency of the transaction. The answer has rows and no totals: do not add them up. ' +
+  'Amounts are exact decimals in the currency of the transaction. base_amount is the amount in base_currency, without a sign; ' +
+  'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
+  'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
+  'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
+  'The answer has rows and no totals of the valued ones: do not add amounts up. ' +
   'sources gives the last successful catch-up of every source in the query; when it is old, newer transactions may be missing. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
@@ -66,7 +70,8 @@ function toLoggedValues(values: LoggedValues | null, base: string): Record<strin
 }
 
 function toRow(
-  { amount, currency, text, changes, ...row }: LedgerTransaction, base: string, withText: boolean, withChanges: boolean,
+  { amount, currency, text, changes, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
+  base: string, withText: boolean, withChanges: boolean,
 ): Record<string, unknown> {
   return {
     id: row.id,
@@ -78,6 +83,10 @@ function toRow(
     amount: formatAmount(amount, minorDigits(currency)),
     currency,
     direction: row.direction,
+    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
+    rate: rate === null ? null : rateText(rate),
+    converted: rate !== null,
+    balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,
     state: row.state,
@@ -134,14 +143,16 @@ export function registerListTransactions<P extends Principal>(
       const { rows, last } = store.listTransactions(owner, {
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
+      // Read with no await after the page, so both show one state.
+      const unvalued = store.unvalued(owner, { resolved, ids });
       const { from, to } = resolved.period;
       const base = store.getSettings(owner).base_currency;
-      return {
+      return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
         transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
-      };
+      });
     });
   });
 }

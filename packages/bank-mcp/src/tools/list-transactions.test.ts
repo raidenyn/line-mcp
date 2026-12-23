@@ -22,6 +22,7 @@ interface Row extends Record<string, unknown> {
   merchant_code: string;
 }
 interface Body {
+  unvalued: { count: number; totals: Array<Record<string, unknown>> };
   period: { from: string | null; to: string | null; timezone: string } | null;
   transactions: Row[];
   next_cursor: string | null;
@@ -40,6 +41,7 @@ let owner: string;
 let fetches: number;
 let offline: boolean;
 let rate: number | null;
+let asked: number;
 let store: LedgerStore;
 let regex: RegexExecutor;
 let server: McpServer;
@@ -79,6 +81,7 @@ beforeEach(async () => {
   fetches = 0;
   offline = false;
   rate = null;
+  asked = 0;
   messages = {};
   store = new LedgerStore(':memory:', { now: () => now });
   regex = new RegexExecutor();
@@ -103,7 +106,10 @@ beforeEach(async () => {
     presets: new PresetStore(join(root, 'presets')),
     regex,
     ledger: store,
-    rates: async () => rate,
+    rates: async () => {
+      asked += 1;
+      return rate;
+    },
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -329,11 +335,13 @@ describe('list_transactions answer', () => {
     pay(CARD, '-1234.50 THB 2026-06-05T14:05 lunch');
     const body = await list({ filter: { sources: [CARD] } });
     expect(body).toEqual({
+      base_currency: 'THB',
+      unvalued: { count: 0, totals: [] },
       period: null,
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', merchant_code: 'lunch', account_identifier: null, state: 'unidentified', category: null,
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, state: 'unidentified', category: null,
         needs_review: true, counts_in_totals: true, possible_duplicates: [],
       }],
       next_cursor: null,
@@ -381,6 +389,76 @@ describe('list_transactions answer', () => {
     expect((await list({ cursor })).transactions).toEqual([]);
     expect((await list({ filter: { sources: [CARD] } })).error?.code).toBe('not_found');
     expect((await list({ transaction_ids: [mine.id] })).error?.code).toBe('not_found');
+  });
+});
+
+describe('list_transactions base amounts', () => {
+  const vnd = { currency: 'VND', count: 1, in: '0', out: '100' };
+  const oneUnvalued = { count: 1, totals: [vnd] };
+
+  it('shows the same base amount and rate in two lists and asks once', async () => {
+    rate = 33.835;
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    for (const body of [await list(), await list()]) {
+      expect(body.transactions[0]).toMatchObject({ base_amount: '338.35', rate: '33.835', converted: true });
+    }
+    expect(asked).toBe(1);
+  });
+
+  it('counts an unvalued row on every page and values it later', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-2.00 THB 2026-06-05 two');
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    let cursor: string | null | undefined;
+    const pages: Body[] = [];
+    do {
+      pages.push(await list({ limit: 1, cursor: cursor ?? undefined }));
+      cursor = pages[pages.length - 1].next_cursor;
+    } while (cursor !== null);
+    expect(pages.map((page) => page.unvalued)).toEqual([oneUnvalued, oneUnvalued, oneUnvalued]);
+    expect(pages[2].transactions[0]).toMatchObject({ base_amount: null, rate: null, converted: false });
+
+    rate = 0.0013;
+    now += 30 * 60_000;
+    const body = await list({ include_changes: true });
+    expect(body.unvalued).toEqual({ count: 0, totals: [] });
+    expect(body.transactions[2]).toMatchObject({ base_amount: '0.13', rate: '0.0013', converted: true });
+    expect((body.transactions[2].changes as Array<{ kind: string }>).map((entry) => entry.kind)).toEqual(['new', 'valued']);
+  });
+
+  it('counts only what the filter and transaction_ids match', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    const [lunch, snack] = (await list()).transactions;
+    expect((await list({ filter: { currency: 'THB' } })).unvalued.count).toBe(0);
+    expect((await list({ transaction_ids: [lunch.id] })).unvalued.count).toBe(0);
+    expect((await list({ transaction_ids: [snack.id] })).unvalued).toEqual(oneUnvalued);
+  });
+
+  it('follows a revised foreign amount', async () => {
+    rate = 33.835;
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    await list();
+    messages[CARD][0] = { ...messages[CARD][0], text: 'PAY -20.00 USD 2026-06-05 book' };
+    expect((await list()).transactions[0]).toMatchObject({ base_amount: '676.70', converted: true });
+  });
+
+  it('shows a mismatch', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    await list();
+    mark('lunch', 'balance_mismatch', 1);
+    expect((await list()).transactions[0].balance_mismatch).toBe(true);
+  });
+
+  it('counts only the rows of the owner', async () => {
+    pay(CARD, '-100 VND 2026-06-05 snack');
+    await list();
+    owner = 'u-bob';
+    store.addSource(owner, {
+      provider: 'line', source_id: CARD, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
+    }, {});
+    messages[CARD] = [];
+    expect((await list()).unvalued).toEqual({ count: 0, totals: [] });
   });
 });
 

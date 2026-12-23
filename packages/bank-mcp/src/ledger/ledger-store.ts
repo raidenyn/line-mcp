@@ -145,10 +145,24 @@ export interface LedgerTransaction extends TransactionFacts {
   counts_in_totals: boolean;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
+  /** Minor units of the base currency, without a sign; `null` while unvalued. */
+  base_amount: number | null;
+  /** The rate applied to the amount, `null` when none was. */
+  fx_rate: number | null;
+  /** The converted amount disagrees widely with the step of the account's balance. */
+  balance_mismatch: boolean;
   /** The bank message, when asked for. */
   text: string | null;
   /** The change log, oldest entry first, when asked for. */
   changes: TransactionChange[];
+}
+
+/** The transactions without a base amount of one currency, in its minor unit. */
+export interface UnvaluedTotal {
+  currency: string;
+  count: number;
+  in: bigint;
+  out: bigint;
 }
 
 interface SourceRow {
@@ -564,14 +578,12 @@ export class LedgerStore {
   /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
   listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
     const { resolved, ids, order, limit, after, text, changes } = query;
-    const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
+    const { conditions, params } = this.matching(owner, resolved, ids);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
-    const conditions = ['t.owner = @owner', where];
-    if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
-             t.occurred_at, t.account_identifier, t.merchant_code, t.state,
+             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate, t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
@@ -583,11 +595,11 @@ export class LedgerStore {
     `).all({
       ...params,
       ...Object.fromEntries((after ?? []).map((value, index) => [`after${index}`, value])),
-      ...(ids ? { ids: JSON.stringify(ids) } : {}),
-      owner,
       limit: limit + 1,
-    }) as Array<Omit<LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'changes'> & {
-      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string;
+    }) as Array<Omit<
+      LedgerTransaction, 'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'balance_mismatch' | 'changes'
+    > & {
+      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string; balance_mismatch: number;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
@@ -599,11 +611,44 @@ export class LedgerStore {
         ...row,
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
+        balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
         changes: log?.get(row.id) ?? [],
       })),
       last,
     };
+  }
+
+  /**
+   * The unvalued transactions among all that a query matches, whatever its
+   * page, by currency.
+   */
+  unvalued(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): UnvaluedTotal[] {
+    const { conditions, params } = this.matching(owner, resolved, ids);
+    const rows = this.database.prepare(`
+      SELECT t.currency, COUNT(*) AS count,
+             CAST(SUM(CASE t.direction WHEN 'in' THEN t.amount ELSE 0 END) AS TEXT) AS incoming,
+             CAST(SUM(CASE t.direction WHEN 'out' THEN t.amount ELSE 0 END) AS TEXT) AS outgoing
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      WHERE ${[...conditions, 't.base_amount IS NULL'].join(' AND ')}
+      GROUP BY t.currency
+      ORDER BY t.currency
+    `).all(params) as Array<{ currency: string; count: number; incoming: string; outgoing: string }>;
+    return rows.map(({ currency, count, incoming, outgoing }) => (
+      { currency, count, in: BigInt(incoming), out: BigInt(outgoing) }
+    ));
+  }
+
+  /** The conditions and parameters of the owner's transactions that a filter and ids match. */
+  private matching(owner: string, resolved: ResolvedFilter, ids: readonly string[] | undefined): {
+    conditions: string[];
+    params: Record<string, unknown>;
+  } {
+    const { where, params } = filterConditions(resolved.filter, resolved.period, resolved.timezone);
+    const conditions = ['t.owner = @owner', where];
+    if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
+    return { conditions, params: { ...params, ...(ids ? { ids: JSON.stringify(ids) } : {}), owner } };
   }
 
   private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {

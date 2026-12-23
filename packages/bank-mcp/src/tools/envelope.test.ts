@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LedgerError } from '../ledger/errors';
-import { INTERNAL_ERROR_MESSAGE, errorResult, okResult, runTool } from './envelope';
+import { INTERNAL_ERROR_MESSAGE, errorResult, okResult, runTool, transactionsResult } from './envelope';
 
 describe('envelope', () => {
   it('puts a success in structuredContent and the same JSON in text', () => {
@@ -10,6 +10,20 @@ describe('envelope', () => {
     expect(result.content).toEqual([
       { type: 'text', text: JSON.stringify(result.structuredContent) },
     ]);
+  });
+
+  it('puts the base currency and the unvalued remainder before the fields of a transaction answer', () => {
+    expect(transactionsResult('THB', [], { a: 1 })).toEqual({ base_currency: 'THB', unvalued: { count: 0, totals: [] }, a: 1 });
+    expect(transactionsResult('THB', [
+      { currency: 'KWD', count: 2, in: 5000n, out: 1000n },
+      { currency: 'VND', count: 1, in: 0n, out: 100n },
+    ], {}).unvalued).toEqual({
+      count: 3,
+      totals: [
+        { currency: 'KWD', count: 2, in: '5.000', out: '1.000' },
+        { currency: 'VND', count: 1, in: '0', out: '100' },
+      ],
+    });
   });
 
   it('puts a typed error in structuredContent and the same JSON in text', () => {
