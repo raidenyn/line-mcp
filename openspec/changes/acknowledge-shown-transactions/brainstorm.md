@@ -90,12 +90,14 @@ Source: criteria
 - Reversible: holds — no schema step and no migration; one optional argument and one optional result field are added.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
 Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Low findings of the batched review, all fixed: the rule about tags did not cover a page whose filter names tags, the commit steps left out `tasks.md`, a missing comma in `docs/ARCHITECTURE.md`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
