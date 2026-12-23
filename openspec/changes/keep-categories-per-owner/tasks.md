@@ -7,7 +7,7 @@
 
 ## 2. List
 
-- [ ] 2.1 Show the category's name on the rows of `list_transactions` and make the filter `categories` take names, in `tools/list` and the tool description too, with tests for a name, also in another case, `uncategorised`, both together, an unknown and another owner's name next to an own one, the remainder without a base amount, a rename, a next page with the names written differently, and two owners with one name (design § Rows and filter; spec Category filter, Category in use (Rename of a category in use), Transaction row, Names in a filter, and the filter in Category names and Categories are private to their owner; acceptance criteria 2 (the new name on a transaction), 3 and 4). The legacy-table test guards the words of the new SQL.
+- [x] 2.1 Show the category's name on the rows of `list_transactions` and make the filter `categories` take names, in `tools/list` and the tool description too, with tests for a name, also in another case, `uncategorised`, both together, an unknown and another owner's name next to an own one, the remainder without a base amount, a rename, a next page with the names written differently, and two owners with one name (design § Rows and filter; spec Category filter, Category in use (Rename of a category in use), Transaction row, Names in a filter, and the filter in Category names and Categories are private to their owner; acceptance criteria 2 (the new name on a transaction), 3 and 4). The legacy-table test guards the words of the new SQL. (evidence: lint and 1059 tests passed at 6199be1)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server`
 
 ## 3. Whole server, docs and gate
