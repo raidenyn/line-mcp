@@ -25,7 +25,7 @@
 
 - [x] 4.1 Update the guides `ledger_status.md`, `manage_templates.md` (date forms, failed templates) and `manage_accounts.md` (templates before the first `ledger_status`, freshness fields), both overviews, `README.md` and `docs/ARCHITECTURE.md` (design § Guides). (evidence: the Verify command at df84a30)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/register-tools.test.ts packages/server/src/composition.test.ts && grep -q 'Dates in the ledger' packages/bank-mcp/docs/guide/tools/manage_templates.md && grep -q needs_review packages/bank-mcp/docs/guide/tools/ledger_status.md && grep -q line-source-port docs/ARCHITECTURE.md`
-- [ ] 4.2 Run the pre-PR gate on the committed, clean checkout and record its result and the change size in `handoff.md`.
+- [x] 4.2 Run the pre-PR gate on the committed, clean checkout and record its result and the change size in `handoff.md`. (evidence: ./verify task-end at 9a87881)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
