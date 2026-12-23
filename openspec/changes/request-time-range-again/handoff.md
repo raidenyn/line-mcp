@@ -7,19 +7,19 @@
 
 ## State
 
-- Current task: `1.1 fetchRange of the source port`; implementation has not started
+- Current task: `3.2 pre-PR gate`
 - Head commit: the commit that adds this file, on `feat/139-request-a-time-range-again`
-- Tasks: `0` of `6` complete
+- Tasks: 1.1 to 3.1 complete
 
 ## Verified
 
 - `openspec validate request-time-range-again --strict` — valid
-- The approach in a throwaway copy of `eba5c1c`: `pnpm run build`, `eslint packages/bank-mcp` and the tests of `packages/bank-mcp`, `packages/server` and `tests/architecture` — pass. None of that code is in this branch.
+- Each task's Verify command, recorded in `tasks.md`
 
 ## Remaining
 
-- Tasks 1.1 to 3.2 by `plan.md`
+- Gate, whole-branch review, `apply.md`, `verify.md`, pull request
 
 ## Risks
 
-- Another change may take schema step 6 before this one merges: check `ledger/schema.ts` on `origin/main` before task 1.2.
+- Another change may take schema step 6 before this one merges: check `ledger/schema.ts` on `origin/main` before merging.
