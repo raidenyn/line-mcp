@@ -15,9 +15,9 @@
 
 ## 4. Proof under load
 
-- [ ] 4.1 The three files pass 20 times in a row while 18 busy loops run; the command and the result are in `handoff.md` for the pull request.
+- [x] 4.1 The three files pass 20 times in a row while 18 busy loops run; the command and the result are in `handoff.md` for the pull request. (evidence: loaded-runs.sh 20 18: 20/20 passed at 01808a3)
   Verify: `bash openspec/changes/fix-tests-on-busy-machine/tools/loaded-runs.sh 20 18`
-- [ ] 4.2 Lint, build, specs and all suites pass.
+- [x] 4.2 Lint, build, specs and all suites pass. (evidence: ./verify task-end (runs pnpm run verify) passed at 01808a3)
   Verify: `pnpm run verify`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

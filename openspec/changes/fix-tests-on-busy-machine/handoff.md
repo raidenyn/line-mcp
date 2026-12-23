@@ -7,19 +7,20 @@
 
 ## State
 
-- Current task: `4.2 full verify, then the whole-branch review and finalize`
+- Current task: `all tasks done; whole-branch review and finalize next`
 - Head commit: `8ffde26` on `fix/200-fix-the-tests-that-fail-on-a-busy-machin`
-- Tasks: `4` of `5` complete
+- Tasks: `5` of `5` complete
 
 ## Verified
 
 - `bash openspec/changes/fix-tests-on-busy-machine/tools/loaded-runs.sh 20 18` — exit 0: 20 runs in a row,
   130 of 130 tests each. Load: 18 busy `node -e 'for(;;);'` processes on 6 cores; 1-minute load average
   between 17.8 and 34.7 during the runs (10.4 before the start).
+- `./verify task-end` — passed.
 
 ## Remaining
 
-- Task 4.2, review, finalize.
+- Whole-branch review, receipt, verify, finalize.
 
 ## Risks
 
