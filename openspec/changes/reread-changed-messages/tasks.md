@@ -9,7 +9,7 @@
 
 - [x] 2.1 Add `possible_duplicates`, `include_changes` and the filter `changed_since` to `list_transactions`, with tool tests for a revised, an unreadable and a flagged row, the owner's midnight and refused arguments (design § list_transactions; spec Change log in the list, Changed since a day, Possible duplicates, Transaction row, Filter set, Cursor of another query; acceptance criterion 3). (evidence: filter, tools and register-tools tests 148/148 and ./verify at 21e1e92)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger/filter.test.ts packages/bank-mcp/src/tools packages/bank-mcp/src/register-tools.test.ts`
-- [ ] 2.2 Prove the id-change rule from an imported export to the listed rows, with the real export parser, LINE cache, source port and tool, in `packages/server/src/ledger-import.test.ts` (design § Proof; spec Imported message served by LINE, Possible duplicates; acceptance criteria 1 and 2).
+- [x] 2.2 Prove the id-change rule from an imported export to the listed rows, with the real export parser, LINE cache, source port and tool, in `packages/server/src/ledger-import.test.ts` (design § Proof; spec Imported message served by LINE, Possible duplicates; acceptance criteria 1 and 2). (evidence: ledger-import and ledger-isolation tests 7/7 at e818cd3)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/ledger-import.test.ts packages/server/src/ledger-isolation.test.ts`
 
 ## 3. Docs and gate
