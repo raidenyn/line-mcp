@@ -4,7 +4,7 @@
 
 **Prerequisites:** `initiate_import` must have run and the export file must have been uploaded to the returned `upload_url`.
 
-**Next steps:** Imported messages are now in the cache. Call `sample_messages` or `get_transactions` — they will include the imported history.
+**Next steps:** Imported messages are now in the cache. `sample_messages` includes the imported history, and `list_transactions` ingests it when the chat is a ledger source.
 
 **Key parameters:**
 - `file_ref_id`: from the curl response after uploading the export file

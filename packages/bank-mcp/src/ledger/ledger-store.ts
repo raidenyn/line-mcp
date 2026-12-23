@@ -273,7 +273,7 @@ export interface LedgerStoreOptions {
 
 /**
  * The owner-scoped ledger on `bank/bank.db`. It owns its own better-sqlite3
- * connection, separate from `CategoryStore`'s, applies the ordered schema
+ * connection, applies the ordered schema
  * steps when it opens, and scopes every row and lookup by the owner (the
  * principal's subject).
  *

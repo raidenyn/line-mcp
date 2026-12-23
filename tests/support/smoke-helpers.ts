@@ -18,8 +18,7 @@ import {
 
 const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
 const BANK_TOOLS = [
-  'get_transactions', 'manage_categories', 'manage_templates', 'sample_messages', 'summarize_transactions',
-  'ledger_status', 'manage_accounts', 'list_transactions',
+  'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'list_transactions',
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(BANK_TOOLS.map((name) => `line://guide/tools/${name}`));
@@ -48,27 +47,6 @@ function extractText(result: { content: Array<{ type: string; text?: string }> }
 }
 
 export { extractText };
-
-function extractJson<T>(text: string): T {
-  const first = text.trimStart();
-  const open = first[0];
-  const close = open === '[' ? ']' : open === '{' ? '}' : '';
-  if (!close) return JSON.parse(first) as T;
-  let depth = 0;
-  let inStr = false;
-  let escape = false;
-  for (let i = 0; i < first.length; i++) {
-    const ch = first[i];
-    if (inStr) {
-      if (escape) { escape = false; }
-      else if (ch === '\\') { escape = true; }
-      else if (ch === '"') { inStr = false; }
-    } else if (ch === '"') { inStr = true; }
-    else if (ch === open) { depth++; }
-    else if (ch === close) { depth--; if (depth === 0) return JSON.parse(first.slice(0, i + 1)) as T; }
-  }
-  return JSON.parse(first) as T;
-}
 
 function extractImage(result: { content: Array<{ type: string; data?: string; mimeType?: string }> }): { data: string; mimeType: string } {
   const item = result.content.find((c) => c.type === 'image' && typeof c.data === 'string');
@@ -133,7 +111,7 @@ export async function runMessengerAssertions(
   expect(JSON.parse(extractText(complete))).toEqual(fixtures.expected.importResult);
 }
 
-export async function runComposedBankAssertions(client: Client, fixtures: MockFixtures): Promise<void> {
+export async function runComposedBankAssertions(client: Client): Promise<void> {
   // The ledger is exercised on the generation's real bankDbPath: a fresh data
   // root starts unconfigured, the first source sets it up, and ledger_status
   // then fetches the chat's whole history from LINE and lists the source.
@@ -191,46 +169,22 @@ export async function runComposedBankAssertions(client: Client, fixtures: MockFi
 
   await written({ chatMid: MOCK_DIRECT_MID, action: 'delete', name: 'cardx-debit' });
 
-  const catUpsert = await client.callTool({
-    name: 'manage_categories',
-    arguments: { action: 'upsert', category: { name: 'Smoke Banking', pattern: 'Mock Cafe|Mock Employer' } },
-  });
-  expect(extractText(catUpsert)).toBe(`Category 'Smoke Banking' saved.`);
-
-  const getTransactions = await client.callTool({ name: 'get_transactions', arguments: { chatMid: MOCK_GROUP_MID } });
-  const parsedTransactions = extractJson<unknown[]>(extractText(getTransactions));
-  expect(parsedTransactions).toEqual(fixtures.expected.transactions);
-
   // Drive getMessagesInRange through a real MCP bank tool with a `since`
   // parameter so the production client path (cache wrapper -> LineClient
   // .getMessagesInRange -> getPreviousMessagesV2WithRequest) is exercised
-  // end-to-end, not only by hand-crafted contract requests. The `since`
-  // date predates the fixture history so getMessagesInRange is the code
-  // path selected by fetch-transactions.ts.
-  const getTransactionsSince = await client.callTool({
-    name: 'get_transactions',
-    arguments: { chatMid: MOCK_GROUP_MID, since: '2026-01-01' },
+  // end-to-end, not only by hand-crafted contract requests.
+  const sinceSample = await client.callTool({
+    name: 'sample_messages', arguments: { chatMid: MOCK_GROUP_MID, since: '2026-01-01' },
   });
-  const parsedSinceTransactions = extractJson<unknown[]>(extractText(getTransactionsSince));
-  expect(parsedSinceTransactions).toEqual(fixtures.expected.transactions);
+  const sinceText = extractText(sinceSample);
+  expect(sinceText).toContain('Deterministic history message 0');
+  expect(sinceText).toContain('MOCK TX -125.50 THB at Mock Cafe');
 
-  const getFiltered = await client.callTool({
-    name: 'get_transactions',
-    arguments: { chatMid: MOCK_GROUP_MID, merchants: ['Mock Cafe'] },
-  });
-  const parsedFiltered = extractJson<unknown[]>(extractText(getFiltered));
-  expect(parsedFiltered).toEqual(fixtures.expected.filteredDebit);
-
-  const summarizeMonth = await client.callTool({ name: 'summarize_transactions', arguments: { chatMid: MOCK_GROUP_MID, group_by: 'month' } });
-  const parsedMonth = extractJson<Record<string, unknown>>(extractText(summarizeMonth));
-  expect(parsedMonth).toEqual(fixtures.expected.summaryByMonth);
-
-  const summarizeCategory = await client.callTool({ name: 'summarize_transactions', arguments: { chatMid: MOCK_GROUP_MID, group_by: 'category' } });
-  const parsedCategory = extractJson<Record<string, unknown>>(extractText(summarizeCategory));
-  expect(parsedCategory).toEqual(fixtures.expected.summaryByCategory);
-
-  const catDelete = await client.callTool({ name: 'manage_categories', arguments: { action: 'delete', name: 'Smoke Banking' } });
-  expect(extractText(catDelete)).toBe(`Category 'Smoke Banking' deleted.`);
+  for (const name of ['get_transactions', 'summarize_transactions', 'manage_categories']) {
+    const removed = await client.callTool({ name, arguments: {} });
+    expect(removed.isError).toBe(true);
+    expect(JSON.stringify(removed.content)).toContain(`Tool ${name} not found`);
+  }
 
   await written({ chatMid: MOCK_GROUP_MID, action: 'delete', name: template.name });
 }

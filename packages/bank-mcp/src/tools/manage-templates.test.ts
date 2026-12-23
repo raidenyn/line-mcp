@@ -9,7 +9,6 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { registerBankTools } from './index';
 import { confirmWrite } from '../../../../tests/support/confirm-write';
-import { CategoryStore } from '../category-store';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage } from '../ledger/source-port';
@@ -86,7 +85,6 @@ async function setup(executorOptions?: ConstructorParameters<typeof RegexExecuto
       rates: async () => null,
     }),
     templates,
-    categories: new CategoryStore(':memory:'),
     presets: new PresetStore(join(root, 'presets')),
     regex,
     ledger: store,

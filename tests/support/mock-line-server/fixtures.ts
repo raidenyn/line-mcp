@@ -49,10 +49,6 @@ export interface MockFixtures {
     listChatsText: string;
     recentMessagesText: string;
     importResult: Record<string, unknown>;
-    transactions: readonly Record<string, unknown>[];
-    filteredDebit: readonly Record<string, unknown>[];
-    summaryByMonth: Readonly<Record<string, unknown>>;
-    summaryByCategory: Readonly<Record<string, unknown>>;
   };
 }
 
@@ -203,69 +199,6 @@ export function buildMockFixtures(input: { origin: string; epochSeconds: number 
     date_range: { from: '2026-07-17T09:00:00.000Z', to: '2026-07-17T09:00:00.000Z' },
   };
 
-  const transactions = [
-    {
-      id: 'group-debit',
-      date: '2026-07-17T02:00:00.000Z',
-      original_amount: -125.5,
-      original_currency: 'THB',
-      rawText: 'MOCK TX -125.50 THB at Mock Cafe | 2026-07-17T02:00:00.000Z | acct 1234 | bal 1000.00',
-      merchant: 'Mock Cafe',
-      account: '1234',
-      balance: 1000,
-      amount: -125.5,
-      currency: 'THB',
-      category: 'Smoke Banking',
-    },
-    {
-      id: 'group-credit',
-      date: '2026-07-17T03:00:00.000Z',
-      original_amount: 500,
-      original_currency: 'THB',
-      rawText: 'MOCK TX +500.00 THB at Mock Employer | 2026-07-17T03:00:00.000Z | acct 1234 | bal 1500.00',
-      merchant: 'Mock Employer',
-      account: '1234',
-      balance: 1500,
-      amount: 500,
-      currency: 'THB',
-      category: 'Smoke Banking',
-    },
-  ];
-
-  const filteredDebit = [transactions[0]];
-
-  const summaryByMonth = {
-    total_debit: 125.5,
-    total_credit: 500,
-    net: 374.5,
-    by_group: { '2026-07': { debit: 125.5, credit: 500, count: 2 } },
-    currency: 'THB',
-    transactions_count: 2,
-    unknown_currency: {
-      total_debit: 0,
-      total_credit: 0,
-      net: 0,
-      transactions_count: 0,
-    },
-    unknown_by_group: {},
-  };
-
-  const summaryByCategory = {
-    total_debit: 125.5,
-    total_credit: 500,
-    net: 374.5,
-    by_group: { 'Smoke Banking': { debit: 125.5, credit: 500, count: 2 } },
-    currency: 'THB',
-    transactions_count: 2,
-    unknown_currency: {
-      total_debit: 0,
-      total_credit: 0,
-      net: 0,
-      transactions_count: 0,
-    },
-    unknown_by_group: {},
-  };
-
   return {
     seededAuth,
     tokenFixtures,
@@ -275,10 +208,6 @@ export function buildMockFixtures(input: { origin: string; epochSeconds: number 
       listChatsText,
       recentMessagesText,
       importResult,
-      transactions,
-      filteredDebit,
-      summaryByMonth,
-      summaryByCategory,
     },
   };
 }

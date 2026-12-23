@@ -5,7 +5,7 @@ import { join } from 'path';
 import * as previous from '../../../tests/support/template-store-v0.2.0';
 import { RegexExecutor } from './regex-executor';
 import { TemplateStore, templateRevision } from './template-store';
-import { parseTransaction } from './transaction-parser';
+import { matchTemplate } from './transaction-parser';
 
 const CHAT = 'c-1';
 const AT = Date.parse('2026-06-01T03:00:00Z');
@@ -40,9 +40,9 @@ describe('template files after a rollback to v0.2.0', () => {
     expect(templates.map(({ name }) => name)).toEqual(['old-pay', 'pay']);
     const active = previous.filterByTime(templates, AT);
     expect(active).toEqual([PAY]);
-    const message = { id: 'm1', createdTime: String(AT), contentType: 0, text: 'PAY 12.50 บาท on 31/05/2026' };
-    expect(await parseTransaction(regex, message, active, currency_aliases)).toMatchObject({
-      original_amount: -12.5, original_currency: 'THB', date: '2026-05-31T00:00:00.000Z',
+    expect(currency_aliases).toEqual({ 'บาท': 'THB' });
+    expect(await matchTemplate(regex, 'PAY 12.50 บาท on 31/05/2026', active)).toMatchObject({
+      template: { name: 'pay' }, captures: { original_amount: '12.50', original_currency: 'บาท', date: '31/05/2026' },
     });
   });
 

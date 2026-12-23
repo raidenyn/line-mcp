@@ -1,7 +1,7 @@
-# Default service is the COMPOSED server (thirteen tools: five messenger + eight
+# Default service is the COMPOSED server (ten tools: five messenger + five
 # bank/ledger). The standalone messenger-only server is defined under the "min"
 # profile and MUST use its own data volume — the two servers never share a data
-# root on the same host (the composed server owns bank/category data the
+# root on the same host (the composed server owns bank data the
 # standalone server knows nothing about, and the standalone server refuses to
 # start against a legacy pre-migration combined database). Start the standalone
 # variant explicitly with:  docker compose --profile min up line-mcp

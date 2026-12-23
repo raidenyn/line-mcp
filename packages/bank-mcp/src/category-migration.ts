@@ -7,7 +7,7 @@ import * as path from 'path';
  * legacy combined `cache/messages.db` into an explicit, standalone bank DB.
  * Extracted from the server's persistence-migration orchestration (issue #75,
  * Task 10) so the `categories` schema and its staging logic live in the
- * package that owns the category store, rather than being duplicated inline in
+ * package that owns the bank database, rather than being duplicated inline in
  * the server.
  *
  * Everything here is a pure, direct-SQLite building block: no ownership
@@ -82,9 +82,8 @@ export function readLegacyCategories(legacyDbPath: string): LegacyCategoryRow[] 
  * preserving each row's explicit `id`, its insertion order, its `name`, and
  * its `pattern`. Inserting explicit ids into the AUTOINCREMENT column drives
  * `sqlite_sequence` to the source's max id, so the staged DB's auto-increment
- * state matches the source. Mirrors the schema `CategoryStore` itself creates
- * (see category-store.ts) so the staged file is immediately readable through
- * the normal store API. Runs `PRAGMA integrity_check` and throws (refusing to
+ * state matches the source. Mirrors the schema earlier releases create, so
+ * that a rollback reads the staged file. Runs `PRAGMA integrity_check` and throws (refusing to
  * leave a bad staged DB behind) if it does not report `ok`.
  */
 export function stageBankCategories(bankDbPath: string, rows: LegacyCategoryRow[]): BankCategoryStagingResult {

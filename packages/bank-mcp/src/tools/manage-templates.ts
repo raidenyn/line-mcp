@@ -62,13 +62,13 @@ const PATTERN_RULES =
   'Required for action: upsert. Pattern rules: ' +
   'Use named capture groups — (?<original_amount>...) and (?<original_currency>...) are REQUIRED; ' +
   '(?<amount>...), (?<currency>...), (?<merchant>...), (?<date>...), (?<balance>...), (?<account>...) are optional. ' +
-  '(?<amount>) captures native-currency amount directly; if absent, it is computed from consecutive balance diffs. ' +
+  '(?<amount>) captures the amount in the account currency when the message states one. ' +
   '(?<currency>) captures the account default currency (e.g. "THB"); (?<original_currency>) captures the transaction currency (e.g. "USD" for foreign spends). ' +
   'In the expense ledger, amount with currency is the base amount when that currency is the base currency; balance and account serve a cross-check. ' +
   'Pattern is compiled with the "s" flag (dotAll) — . matches newlines, enabling one pattern for bilingual messages. ' +
   'Backslashes must be doubled in JSON strings: \\\\d, \\\\s, \\\\. — but / does NOT need escaping. ' +
   'Bank messages often use non-breaking spaces (U+00A0) — use \\\\s+ instead of a literal space at word boundaries. ' +
-  'amount_sign: "debit" stores amount as negative; "credit" as positive. ' +
+  'amount_sign: "debit" is money out, "credit" money in, unless the captured amount has a sign. ' +
   'date_format hint: "DD/MM", "DD/MM/YYYY", or "DD/MM/YYYY HH:mm" — omit if date is already ISO-parseable. ' +
   'valid_from / valid_until: ISO 8601 with timezone offset, e.g. "2025-03-01T00:00:00+07:00". ' +
   'Messages outside this window skip this template — use when the bank changed its message format. ' +
@@ -77,10 +77,10 @@ const PATTERN_RULES =
 
 const DESCRIPTION =
   'Create, update, deactivate, delete, or list saved transaction regex templates and currency aliases of a LINE chat. ' +
-  'Templates are persisted in data/templates/<chatMid>.json and auto-loaded by get_transactions. ' +
+  'Templates are persisted in data/templates/<chatMid>.json and used by the expense ledger. ' +
   `\`action\` is required and is one of ${ACTIONS.join(', ')}. ` +
   'Recommended workflow: call sample_messages first to inspect raw message text, ' +
-  'then upsert templates here, then call get_transactions with no templates argument. ' +
+  'then save the templates here, then add the chat as a source (manage_accounts) and call ledger_status or list_transactions. ' +
   'Every write is two calls. The first saves nothing and returns status "not_saved", the effect of the write on the messages your ' +
   'expense ledger has recorded for the chat, and a confirm_token. The effect shows overlaps with other active templates, newly read ' +
   'messages and the transactions that would change. Repeat the call with that confirm_token, and without cursor, to save. ' +

@@ -100,14 +100,16 @@ not inside `new RegExp(pattern)`. So `[0-9]{2}/[0-9]{2}` is fine as-is.
 
 **`\/` in JSON is just `\/`** — a forward slash. No double backslash needed.
 
-## Step 6 — Named capture groups for `get_transactions`
+## Step 6 — Named capture groups for `manage_templates`
 
-When building patterns for the LINE MCP `get_transactions` tool, the group names matter:
+When building patterns for the LINE MCP `manage_templates` tool, the group names matter:
 
 | Group name   | Required? | Notes |
 |--------------|-----------|-------|
-| `currency`   | Yes       | Must be an explicit group — no fallback |
-| `amount`     | Yes       | Can contain commas: `[\d,.]+` |
+| `original_currency` | Yes | The transaction currency; an explicit group, no fallback |
+| `original_amount`   | Yes | Can contain commas: `[\d,.]+` |
+| `currency`   | No        | The account currency, when the message states it |
+| `amount`     | No        | The amount in the account currency, when the message states it |
 | `merchant`   | No        | Trim whitespace from result |
 | `date`       | No        | Use `date_format` hint alongside |
 | `balance`    | No        | Same numeric format as amount |
@@ -116,7 +118,7 @@ When building patterns for the LINE MCP `get_transactions` tool, the group names
 The pattern is compiled as `new RegExp(pattern, 's')` — dotAll is always on, so `.`
 matches `\n` and you can write one pattern for bilingual messages.
 
-The `amount_sign` field controls sign: `"debit"` → negative, `"credit"` → positive.
+The `amount_sign` field controls direction: `"debit"` is money out, `"credit"` money in.
 
 ## Step 7 — Validate and present the final pattern
 

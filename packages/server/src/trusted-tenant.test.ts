@@ -22,14 +22,14 @@ function extractText(result: { content: Array<{ type: string; text?: string }> }
 }
 
 /**
- * Two principals (owner-scoped isolation) sharing the SAME cache/category/
+ * Two principals (owner-scoped isolation) sharing the SAME cache and
  * template stores that a real deployment on one data root would use — proves
  * both halves of the trusted-tenant design in one real MCP-over-HTTP
  * roundtrip per principal:
  *   - the owner-scoped LINE message cache isolates two principals even when
  *     they reference the identical chat_mid/message_id;
- *   - the shared (NOT owner-scoped) category/template stores are visible to
- *     every principal on the data root by design.
+ *   - the shared (NOT owner-scoped) template store is visible to every
+ *     principal on the data root by design.
  */
 describe('composed server — account isolation vs. trusted-tenant sharing', () => {
   let fixture: ComposedFixture;
@@ -114,23 +114,6 @@ describe('composed server — account isolation vs. trusted-tenant sharing', () 
 
     expect(bobText).toContain('BOB_ONLY_SECRET_TEXT');
     expect(bobText).not.toContain('ALICE_ONLY_SECRET_TEXT');
-  });
-
-  it('shares categories across principals by design (trusted-tenant, not owner-scoped)', async () => {
-    const upsert = await aliceClient.callTool({
-      name: 'manage_categories',
-      arguments: { action: 'upsert', category: { name: 'Trusted-Tenant-Category', pattern: 'ANY_PATTERN_XYZ' } },
-    });
-    expect(upsert.isError).toBeFalsy();
-
-    // Bob — a DIFFERENT principal, same data root — sees the category Alice created.
-    const bobList = await bobClient.callTool({ name: 'manage_categories', arguments: { action: 'list' } });
-    const categories = JSON.parse(extractText(bobList as never)) as Array<{ name: string }>;
-    expect(categories.some((c) => c.name === 'Trusted-Tenant-Category')).toBe(true);
-
-    // Cleanup as bob — proves deletion is equally cross-principal-visible.
-    const del = await bobClient.callTool({ name: 'manage_categories', arguments: { action: 'delete', name: 'Trusted-Tenant-Category' } });
-    expect(del.isError).toBeFalsy();
   });
 
   it('shares per-chat templates across principals by design (trusted-tenant, not owner-scoped)', async () => {
