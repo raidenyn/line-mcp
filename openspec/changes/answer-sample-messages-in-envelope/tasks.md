@@ -1,14 +1,14 @@
 ## 1. Typed read and pages
 
-- [ ] 1.1 Export `classifyLineReadError`, `LineHttpError` and `LineNotAuthenticatedError` from `line-client`, and throw the last one with the present text when an account has no credentials, with a test (design § Errors; spec Failed read of a message sample).
-  Verify: `pnpm run build && pnpm exec vitest run packages/line-client packages/line-mcp`
-- [ ] 1.2 Add the date check, the order by time and id, the page function and `parseLimit`'s optional bounds, with unit tests; the tool does not use them yet (design § Arguments, Read and page; spec Pages of a message sample, Cursor of a message sample, Arguments of a message sample).
-  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/sample-messages.test.ts packages/bank-mcp/src/ledger/validation.test.ts`
+- [x] 1.1 Export `classifyLineReadError`, `LineHttpError` and `LineNotAuthenticatedError` from `line-client`, and throw the last one with the present text when an account has no credentials, with a test (design § Errors; spec Failed read of a message sample).
+  Verify: `pnpm run build && pnpm exec vitest run packages/line-client packages/line-mcp` (evidence: line-client and line-mcp tests at 59b2a07)
+- [x] 1.2 Add the date check, the order by time and id, the page function and `parseLimit`'s optional bounds, with unit tests; the tool does not use them yet (design § Arguments, Read and page; spec Pages of a message sample, Cursor of a message sample, Arguments of a message sample).
+  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/sample-messages.test.ts packages/bank-mcp/src/ledger/validation.test.ts` (evidence: sample-messages and validation tests at 74bce52)
 
 ## 2. The tool
 
-- [ ] 2.1 Answer `sample_messages` in the envelope with pages, shortened text, suggestions as a field and typed errors, with tool tests; adapt the two timeout tests and the smoke scenario with its LINE route count; rewrite the guide of the tool (design; every requirement of the spec delta; acceptance criteria 1 to 3).
-  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server/src/legacy-categories.test.ts tests/architecture && pnpm exec vitest run tests/smoke/mock-line-smoke.test.ts`
+- [x] 2.1 Answer `sample_messages` in the envelope with pages, shortened text, suggestions as a field and typed errors, with tool tests; adapt the two timeout tests and the smoke scenario with its LINE route count; rewrite the guide of the tool (design; every requirement of the spec delta; acceptance criteria 1 to 3).
+  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server/src/legacy-categories.test.ts tests/architecture && pnpm exec vitest run tests/smoke/mock-line-smoke.test.ts` (evidence: bank-mcp, architecture and mock smoke tests at afc92d7)
 
 ## 3. Docs and gate
 
