@@ -8,17 +8,18 @@
 ## State
 
 - Current task: none — all tasks done; review and verification next
-- Head commit: `a674f18` on `feat/135-report-a-failed-catch-up-and-refresh-hou`
+- Head commit: `6b876a5` on `feat/135-report-a-failed-catch-up-and-refresh-hou`, the last code change
 - Tasks: 7 of 7 complete
 
 ## Verified
 
+- Whole-branch apply review — 2 rounds, no open high; 4 low findings deferred (see the pull request)
 - `./verify task-end` — passed at `a674f18`
 - `git diff --shortstat origin/main...HEAD` — 37 files changed, 2201 insertions(+), 120 deletions(-); without `openspec/`: 29 files changed, 917 insertions(+), 120 deletions(-)
 
 ## Remaining
 
-- Whole-branch review, receipt, verify, finalize
+- Receipt, verify, finalize
 
 ## Risks
 
