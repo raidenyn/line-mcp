@@ -202,6 +202,7 @@ describe('contract: Tool envelope', () => {
     ledger_status: {},
     list_transactions: {},
     manage_accounts: { action: 'get_settings' },
+    manage_categories: { action: 'list_categories' },
     manage_templates: { chatMid: BANK, action: 'list' },
     sample_messages: { chatMid: BANK },
   };
@@ -236,12 +237,17 @@ describe('contract: Tool envelope', () => {
     expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
   });
 
-  /** Every action of the two tools that have them, by what the contract asks of it. */
+  /** Every action of the three tools that have them, by what the contract asks of it. */
   const ACTIONS = {
     manage_accounts: {
       reads: ['get_source', 'get_settings', 'request_range'],
       lists: ['list_sources', 'list_accounts', 'list_cards'],
       writes: ['add_source', 'update_source', 'update_settings', 'add_account', 'update_account', 'add_card', 'update_card'],
+    },
+    manage_categories: {
+      reads: [],
+      lists: ['list_categories'],
+      writes: ['add_category', 'rename_category', 'delete_category'],
     },
     manage_templates: {
       reads: [],
@@ -267,6 +273,7 @@ describe('contract: Tool envelope', () => {
     }
     for (const alias of ['baht', 'dollar']) await saveTemplates({ chatMid: BANK, action: 'upsert_alias', alias, canonical: 'THB' });
     await saveTemplates({ chatMid: BANK, action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } });
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
@@ -276,6 +283,7 @@ describe('contract: Tool envelope', () => {
       ['manage_accounts', { action: 'list_sources' }, (body) => body, 'sources'],
       ['manage_accounts', { action: 'list_accounts' }, (body) => body, 'accounts'],
       ['manage_accounts', { action: 'list_cards' }, (body) => body, 'cards'],
+      ['manage_categories', { action: 'list_categories' }, (body) => body, 'categories'],
       ['manage_templates', { action: 'list', chatMid: BANK }, (body) => body, 'templates'],
       ['manage_templates', { action: 'list_aliases', chatMid: BANK }, (body) => body, 'aliases'],
       ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
@@ -324,6 +332,11 @@ describe('contract: Tool envelope', () => {
       { action: 'add_card', account_id: account.id, name: 'Master', identifier: 'x2' },
       { action: 'update_card', card_id: card.id, name: 'Visa Gold' },
     ];
+    const categoryWrites: Args[] = [
+      { action: 'add_category', name: 'Food' },
+      { action: 'rename_category', name: 'Food', new_name: 'Meals' },
+      { action: 'delete_category', name: 'Meals' },
+    ];
     const templateWrites: Args[] = [
       { action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } },
       { action: 'deactivate', name: 'spare' },
@@ -334,6 +347,7 @@ describe('contract: Tool envelope', () => {
       { action: 'apply_preset', preset_name: 'first' },
     ].map((args) => ({ ...args, chatMid: BANK }));
     expect(accountWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_accounts.writes);
+    expect(categoryWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_categories.writes);
     expect(templateWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_templates.writes);
 
     const check = async (name: string, args: Args, stale: unknown): Promise<void> => {
@@ -345,6 +359,7 @@ describe('contract: Tool envelope', () => {
       expect(await ok(name, keyed), label).toEqual(answer);
     };
     for (const args of accountWrites) await check('manage_accounts', args, 999);
+    for (const args of categoryWrites) await check('manage_categories', args, 999);
     for (const args of templateWrites) {
       const { confirm_token } = await ok('manage_templates', args);
       await check('manage_templates', { ...args, confirm_token }, 'another');
@@ -412,13 +427,14 @@ describe('contract: Filter set', () => {
 });
 
 describe('contract: Ledger data model', () => {
-  /** The tables Appendix D assigns to M1, under their names in `bank/bank.db`, with the columns that hold what it lists. */
+  /** The tables Appendix D assigns to M1 and those M2 adds, under their names in `bank/bank.db`, with the columns that hold what it lists. */
   const TABLES: Record<string, string[]> = {
     ledger_sources: [
       'provider', 'native_id', 'source_id', 'timezone', 'last_caught_up_at', 'last_error', 'template_revision', 'review_from',
     ],
     ledger_messages: ['source', 'message_id', 'created_at_ms', 'text', 'imported', 'transaction_id'],
     ledger_accounts: ['source', 'parent', 'name', 'identifier'],
+    ledger_categories: ['name', 'built_in', 'revision'],
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'category_id', 'reversal', 'refunded', 'duplicate_of',
@@ -427,7 +443,7 @@ describe('contract: Ledger data model', () => {
     ledger_fx_rates: ['date', 'from_currency', 'to_currency', 'rate'],
   };
 
-  it('has the M1 tables, every row with its owner', async () => {
+  it('has the tables, every row with its owner', async () => {
     await setUp();
     await ok('ledger_status');
     const db = new Database(join(root, 'bank.db'), { readonly: true });

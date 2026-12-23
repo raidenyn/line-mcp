@@ -75,6 +75,12 @@ function mark(shop: string, column: string, value: unknown): void {
     .prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE merchant_code = ?`).run(value, shop);
 }
 
+/** What `category_id` holds for a category of the owner. */
+function categoryId(name: string): number {
+  return (store as unknown as { db: Database }).db
+    .prepare('SELECT id FROM ledger_categories WHERE owner = ? AND name = ?').pluck().get(owner, name) as number;
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'list-transactions-'));
   now = NOW;
@@ -286,6 +292,17 @@ describe('list_transactions filters', () => {
   it('leaves out a categorised row under "uncategorised"', async () => {
     mark('lunch', 'category_id', 1);
     expect(await shops({ categories: ['uncategorised'] })).not.toContain('lunch');
+  });
+
+  it('keeps a category that transactions are in, and deletes it once they are not', async () => {
+    const manage = async (args: Record<string, unknown>): Promise<unknown> => (await call('manage_categories', args)).structuredContent;
+    await manage({ action: 'add_category', name: 'Food' });
+    for (const shop of ['lunch', 'rent']) mark(shop, 'category_id', categoryId('Food'));
+    expect(await manage({ action: 'delete_category', name: 'food' })).toMatchObject({
+      error: { code: 'conflict', details: { uses: { transactions: 2 } } },
+    });
+    for (const shop of ['lunch', 'rent']) mark(shop, 'category_id', null);
+    expect(await manage({ action: 'delete_category', name: 'food' })).toEqual({ deleted: 'Food' });
   });
 
   it.each(['reversal', 'refunded', 'duplicate_of'])('does not count a row with %s in the totals', async (column) => {

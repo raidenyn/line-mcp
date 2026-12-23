@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import type { Database } from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -10,8 +10,10 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { LineReadResult, Message, MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
+import { registerManageCategories } from './manage-categories';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
+import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
 import { TemplateStore } from '../template-store';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
@@ -30,6 +32,8 @@ interface ToolBody {
   accounts?: Array<Record<string, unknown>>;
   card?: Record<string, unknown>;
   cards?: Array<Record<string, unknown>>;
+  category?: Record<string, unknown>;
+  categories?: Array<Record<string, unknown>>;
   error?: { code: string; message: string; action?: string; details?: Record<string, unknown> };
 }
 
@@ -549,6 +553,160 @@ describe('accounts and cards', () => {
     for (const other of [{ action: 'list_accounts' }, { action: 'list_cards' }, { action: 'list_sources' }]) {
       expect(body(await call({ ...other, cursor: first.next_cursor })).error)
         .toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+    }
+  });
+});
+
+describe('manage_categories', () => {
+  const manage = async (args: Record<string, unknown>): Promise<ToolBody> => body(await call(args, 'manage_categories'));
+  const add = async (name: string): Promise<Record<string, unknown>> => {
+    const { category, error } = await manage({ action: 'add_category', name });
+    expect(error).toBeUndefined();
+    return category!;
+  };
+  const list = async (): Promise<unknown[]> =>
+    ((await manage({ action: 'list_categories' })).categories ?? []).map(({ name, built_in: builtIn, revision }) => [name, builtIn, revision]);
+  const BUILT_IN = ['internal transfer', true, 1];
+
+  it('gives a new owner the built-in category and refuses to rename or delete it', async () => {
+    await setupLedger('u-alice');
+    expect(await manage({ action: 'list_categories' })).toEqual({
+      categories: [{ name: 'internal transfer', built_in: true, revision: 1, created_at: currentNow, updated_at: currentNow }],
+      next_cursor: null,
+    });
+    for (const args of [
+      { action: 'rename_category', name: 'Internal Transfer', new_name: 'Moves' },
+      { action: 'delete_category', name: 'internal transfer' },
+    ]) {
+      expect((await manage(args)).error, args.action).toMatchObject({
+        code: 'conflict', details: { category: { name: 'internal transfer', built_in: true } },
+      });
+    }
+    expect(await list()).toEqual([BUILT_IN]);
+  });
+
+  it('shows the built-in category to an owner whose ledger was set up in M1', async () => {
+    const path = join(templatesDir, 'm1.db');
+    const db = new Database(path);
+    applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 7), 1);
+    db.exec("INSERT INTO ledger_owners VALUES ('u-alice', 'THB', 'UTC', 1, 1, 1)");
+    db.close();
+    const m1 = new LedgerStore(path);
+    const m1Server = new McpServer({ name: 'm1', version: '0.0.0' });
+    registerManageCategories(m1Server, makeContext(), { ledger: m1 } as unknown as BankToolDeps<Principal>);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const m1Client = new Client({ name: 'm1', version: '0.0.0' });
+    try {
+      await m1Server.connect(serverSide);
+      await m1Client.connect(clientSide);
+      const ask = async (args: Record<string, unknown>): Promise<ToolBody> =>
+        body(await m1Client.callTool({ name: 'manage_categories', arguments: args }) as CallToolResult);
+      expect((await ask({ action: 'list_categories' })).categories).toMatchObject([{ name: 'internal transfer', built_in: true }]);
+      expect((await ask({ action: 'delete_category', name: 'internal transfer' })).error?.code).toBe('conflict');
+      expect((await ask({ action: 'rename_category', name: 'internal transfer', new_name: 'x' })).error?.code).toBe('conflict');
+    } finally {
+      await m1Client.close();
+      await m1Server.close();
+      m1.close();
+    }
+  });
+
+  it('adds, renames and deletes, and refuses a taken or reserved name', async () => {
+    await setupLedger('u-alice');
+    expect(await add(' Groceries ')).toMatchObject({ name: 'Groceries', built_in: false, revision: 1 });
+    expect((await manage({ action: 'add_category', name: ' groceries ' })).error)
+      .toMatchObject({ code: 'conflict', details: { category: { name: 'Groceries' } } });
+    await add('Taxi');
+    for (const name of ['uncategorised', ' Uncategorised']) {
+      expect((await manage({ action: 'add_category', name })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'name' } });
+      expect((await manage({ action: 'rename_category', name: 'Taxi', new_name: name })).error)
+        .toMatchObject({ code: 'invalid_argument', details: { field: 'new_name' } });
+    }
+    expect((await manage({ action: 'rename_category', name: 'taxi', new_name: 'GROCERIES' })).error?.code).toBe('conflict');
+    expect((await manage({ action: 'rename_category', name: 'taxi', new_name: 'Rides' })).category).toMatchObject({ name: 'Rides', revision: 2 });
+    expect(await list()).toEqual([BUILT_IN, ['Groceries', false, 1], ['Rides', false, 2]]);
+    expect(await manage({ action: 'delete_category', name: 'GROCERIES' })).toEqual({ deleted: 'Groceries' });
+    expect((await manage({ action: 'delete_category', name: 'Groceries' })).error)
+      .toMatchObject({ code: 'not_found', details: { field: 'name', value: 'Groceries' } });
+    expect(await list()).toEqual([BUILT_IN, ['Rides', false, 2]]);
+  });
+
+  it('applies a repeated write once and refuses a stale expected_revision', async () => {
+    await setupLedger('u-alice');
+    const writes = [
+      { action: 'add_category', name: 'Food', idempotency_key: 'a', expected_revision: 1 },
+      { action: 'rename_category', name: 'Food', new_name: 'Meals', idempotency_key: 'b', expected_revision: 1 },
+      { action: 'delete_category', name: 'Meals', idempotency_key: 'c', expected_revision: 2 },
+    ];
+    for (const args of writes) {
+      expect((await manage({ ...args, idempotency_key: undefined, expected_revision: 9 })).error, args.action)
+        .toMatchObject({ code: 'conflict', details: { current_revision: args.expected_revision } });
+      const answer = await manage(args);
+      expect(answer.error, args.action).toBeUndefined();
+      expect(await manage(args), args.action).toEqual(answer);
+    }
+    expect(await list()).toEqual([BUILT_IN]);
+    expect((await manage({ action: 'add_category', name: 'Other', idempotency_key: 'a' })).error)
+      .toMatchObject({ code: 'conflict', details: { reason: 'idempotency_key_reused' } });
+    // The same key of another tool is another write.
+    expect((await call({ action: 'update_settings', timezone: 'UTC', idempotency_key: 'a' })).isError).toBeFalsy();
+  });
+
+  it('keeps the categories of two owners apart', async () => {
+    await setupLedger('u-alice');
+    await add('Food');
+    await setupLedger('u-bob');
+    expect(await list()).toEqual([BUILT_IN]);
+    for (const args of [{ action: 'rename_category', new_name: 'Mine' }, { action: 'delete_category' }]) {
+      const theirs = (await manage({ ...args, name: 'Food' })).error;
+      const nobodys = (await manage({ ...args, name: 'None' })).error;
+      expect(theirs?.code).toBe('not_found');
+      expect({ ...theirs, details: null }).toEqual({ ...nobodys, details: null });
+    }
+    await add('Food');
+    asOwner('u-alice');
+    expect(await list()).toEqual([BUILT_IN, ['Food', false, 1]]);
+  });
+
+  it('pages without repeats, also with one added and one deleted in between', async () => {
+    await setupLedger('u-alice');
+    const added = Array.from({ length: 51 }, (_, index) => `n${index}`);
+    for (const name of added) await add(name);
+    const first = await manage({ action: 'list_categories' });
+    await add('late');
+    await manage({ action: 'delete_category', name: 'n3' });
+    const second = await manage({ action: 'list_categories', cursor: first.next_cursor });
+    expect([...first.categories!, ...second.categories!].map(({ name }) => name)).toEqual(['internal transfer', ...added, 'late']);
+    expect(first.categories).toHaveLength(50);
+    expect(second.next_cursor).toBeNull();
+    expect(body(await call({ action: 'list_accounts', cursor: first.next_cursor })).error)
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+  });
+
+  it('checks every argument first, then asks for the setup', async () => {
+    asOwner('u-fresh');
+    for (const args of [
+      {}, { action: 'add' }, { action: 'add_category' }, { action: 'add_category', name: 5 }, { action: 'add_category', name: '  ' },
+      { action: 'add_category', name: 'x'.repeat(201) },
+      { action: 'rename_category', name: 'a' }, { action: 'rename_category', new_name: 'b' }, { action: 'delete_category' },
+      { action: 'list_categories', idempotency_key: 'k' },
+      { action: 'list_categories', expected_revision: 1 }, { action: 'list_categories', limit: 0 },
+      { action: 'delete_category', name: 'a', limit: 5 }, { action: 'add_category', name: 'a', expected_revision: 0 },
+    ]) {
+      expect((await manage(args)).error?.code, JSON.stringify(args)).toBe('invalid_argument');
+    }
+    for (const [field, args] of [
+      ['new_name', { action: 'add_category', name: 'a', new_name: 'b' }],
+      ['name', { action: 'list_categories', name: 'a' }],
+      ['pattern', { action: 'add_category', name: 'a', pattern: 'x' }],
+    ] as const) {
+      expect((await manage(args)).error, field).toMatchObject({ code: 'invalid_argument', details: { field } });
+    }
+    for (const args of [
+      { action: 'add_category', name: 'a' }, { action: 'list_categories' },
+      { action: 'rename_category', name: 'a', new_name: 'b' }, { action: 'delete_category', name: 'a' },
+    ]) {
+      expect((await manage(args)).error, args.action).toMatchObject({ code: 'setup_required', action: expect.stringContaining('add_source') as string });
     }
   });
 });

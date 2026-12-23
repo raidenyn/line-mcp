@@ -33,9 +33,9 @@ export function planSourcePage(input: Record<string, unknown>): (store: LedgerSt
  * Checks the paging arguments of the list `list`, narrowed to `within`, then
  * returns the read of one page of it.
  */
-export function planAccountPage<T extends object>(
+export function planListPage<T extends object>(
   input: Record<string, unknown>,
-  list: 'accounts' | 'cards',
+  list: 'accounts' | 'cards' | 'categories',
   within: string | undefined,
   read: (limit: number, after: number | undefined) => T & { last: number | null },
 ): () => Record<string, unknown> {
