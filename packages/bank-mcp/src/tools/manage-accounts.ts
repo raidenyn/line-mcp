@@ -140,150 +140,180 @@ export function registerManageAccounts<P extends Principal>(
 
 type Perform = (keys: WriteKeys) => Record<string, unknown> | Promise<Record<string, unknown>>;
 
+type LedgerDeps = Pick<BankToolDeps<Principal>, 'ledger' | 'refresher'>;
+
+function planAddSource(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const provider = requireProvider(input.provider);
+  const sourceId = parseLineSourceId(input.source_id);
+  const baseCurrency = input.base_currency === undefined
+    ? undefined
+    : normalizeCurrency(input.base_currency, 'base_currency');
+  const ownerTimezone = input.owner_timezone === undefined
+    ? undefined
+    : normalizeTimezone(input.owner_timezone, 'owner_timezone');
+  const timezone = input.timezone === undefined
+    ? undefined
+    : normalizeTimezone(input.timezone, 'timezone');
+  const label = optionalString(input.label, 'label', LABEL_MAX);
+  const reviewFrom = input.review_from === undefined
+    ? undefined
+    : parseDay(input.review_from, 'review_from');
+  return (keys) => ledger.addSource(owner, {
+    provider,
+    source_id: sourceId,
+    label,
+    timezone,
+    review_from: reviewFrom,
+    base_currency: baseCurrency,
+    owner_timezone: ownerTimezone,
+  }, keys);
+}
+
+function planGetSource(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const provider = requireProvider(input.provider);
+  const sourceId = parseLineSourceId(input.source_id);
+  return () => ledger.getSource(owner, provider, sourceId);
+}
+
+function planUpdateSource(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const provider = requireProvider(input.provider);
+  const sourceId = parseLineSourceId(input.source_id);
+  const label = optionalNullableString(input.label, 'label', LABEL_MAX);
+  const rawTimezone = optionalNullableString(input.timezone, 'timezone', 100);
+  const timezone = rawTimezone === undefined || rawTimezone === null
+    ? rawTimezone
+    : normalizeTimezone(rawTimezone, 'timezone');
+  const reviewFrom = input.review_from === undefined
+    ? undefined
+    : parseDay(input.review_from, 'review_from');
+  if (label === undefined && timezone === undefined && reviewFrom === undefined) {
+    throw invalidArgument('action', 'update_source needs a label, a timezone or a review_from');
+  }
+  return (keys) => ledger.updateSource(owner, provider, sourceId, {
+    label,
+    timezone,
+    review_from: reviewFrom,
+  }, keys);
+}
+
+function planUpdateSettings(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const timezone = input.timezone === undefined
+    ? undefined
+    : normalizeTimezone(input.timezone, 'timezone');
+  const baseCurrency = input.base_currency === undefined
+    ? undefined
+    : normalizeCurrency(input.base_currency, 'base_currency');
+  if (timezone === undefined && baseCurrency === undefined) {
+    throw invalidArgument('action', 'update_settings needs a timezone or a base_currency');
+  }
+  return (keys) => ledger.updateSettings(owner, {
+    timezone,
+    base_currency: baseCurrency,
+  }, keys);
+}
+
+function planAddAccount(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  requireProvider(input.provider);
+  const account = {
+    source_id: parseLineSourceId(input.source_id),
+    name: parseText(input.name, 'name'),
+    identifier: input.identifier === undefined ? null : parseText(input.identifier, 'identifier'),
+  };
+  return (keys) => ledger.addAccount(owner, account, keys);
+}
+
+function planListAccounts(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  let sourceId: string | undefined;
+  if (input.provider !== undefined || input.source_id !== undefined) {
+    requireProvider(input.provider);
+    sourceId = parseLineSourceId(input.source_id);
+  }
+  return planListPage(input, 'accounts', sourceId, (limit, after) => ledger.accountPage(owner, sourceId, limit, after));
+}
+
+function planUpdateAccount(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const accountId = parseText(input.account_id, 'account_id');
+  const patch = parseAccountPatch(input);
+  if (patch.name === undefined && patch.identifier === undefined) {
+    throw invalidArgument('action', 'update_account needs a name or an identifier');
+  }
+  return (keys) => ledger.updateAccount(owner, accountId, patch, keys);
+}
+
+function planAddCard(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const card = {
+    account_id: parseText(input.account_id, 'account_id'),
+    name: parseText(input.name, 'name'),
+    identifier: parseText(input.identifier, 'identifier'),
+  };
+  return (keys) => ledger.addCard(owner, card, keys);
+}
+
+function planListCards(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const accountId = input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id');
+  return planListPage(input, 'cards', accountId, (limit, after) => ledger.cardPage(owner, accountId, limit, after));
+}
+
+function planUpdateCard(input: Record<string, unknown>, { ledger }: LedgerDeps, owner: string): Perform {
+  const cardId = parseText(input.card_id, 'card_id');
+  const patch = {
+    ...parseAccountPatch(input),
+    account_id: input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id'),
+  };
+  if (patch.name === undefined && patch.identifier === undefined && patch.account_id === undefined) {
+    throw invalidArgument('action', 'update_card needs a name, an identifier or an account_id');
+  }
+  return (keys) => ledger.updateCard(owner, cardId, patch, keys);
+}
+
+function planRequestRange(input: Record<string, unknown>, { ledger, refresher }: LedgerDeps, owner: string): Perform {
+  const provider = requireProvider(input.provider);
+  const sourceId = parseLineSourceId(input.source_id);
+  const from = parseDay(input.date_from, 'date_from');
+  const to = parseDay(input.date_to, 'date_to');
+  if (from > to) throw invalidArgument('date_to', 'date_to must not be before date_from');
+  return async () => {
+    const { timezone } = ledger.getSettings(owner);
+    const { source } = ledger.getSource(owner, provider, sourceId);
+    // A day before 1970 starts at 0, which is before 0 in some timezones.
+    const sinceMs = Math.max(0, startOfDay(timezone, dayMs(from)));
+    const untilMs = Math.max(sinceMs, startOfDay(timezone, dayMs(to) + DAY_MS) - 1);
+    const result = await refresher.requestRange(owner, source, { sinceMs, untilMs });
+    return { range: { provider, source_id: sourceId, date_from: from, date_to: to, timezone, ...toRangeStatus(result) } };
+  };
+}
+
 /** Validates one action's fields and returns the store call that performs it. */
-function planAction<P extends Principal>(
-  action: Action,
-  input: Record<string, unknown>,
-  deps: BankToolDeps<P>,
-  owner: string,
-): Perform {
+function planAction(action: Action, input: Record<string, unknown>, deps: LedgerDeps, owner: string): Perform {
   switch (action) {
-    case 'add_source': {
-      const provider = requireProvider(input.provider);
-      const sourceId = parseLineSourceId(input.source_id);
-      const baseCurrency = input.base_currency === undefined
-        ? undefined
-        : normalizeCurrency(input.base_currency, 'base_currency');
-      const ownerTimezone = input.owner_timezone === undefined
-        ? undefined
-        : normalizeTimezone(input.owner_timezone, 'owner_timezone');
-      const timezone = input.timezone === undefined
-        ? undefined
-        : normalizeTimezone(input.timezone, 'timezone');
-      const label = optionalString(input.label, 'label', LABEL_MAX);
-      const reviewFrom = input.review_from === undefined
-        ? undefined
-        : parseDay(input.review_from, 'review_from');
-      return (keys) => deps.ledger.addSource(owner, {
-        provider,
-        source_id: sourceId,
-        label,
-        timezone,
-        review_from: reviewFrom,
-        base_currency: baseCurrency,
-        owner_timezone: ownerTimezone,
-      }, keys);
-    }
-    case 'get_source': {
-      const provider = requireProvider(input.provider);
-      const sourceId = parseLineSourceId(input.source_id);
-      return () => deps.ledger.getSource(owner, provider, sourceId);
-    }
+    case 'add_source':
+      return planAddSource(input, deps, owner);
+    case 'get_source':
+      return planGetSource(input, deps, owner);
     case 'list_sources': {
       const readPage = planSourcePage(input);
       return () => readPage(deps.ledger, owner);
     }
-    case 'update_source': {
-      const provider = requireProvider(input.provider);
-      const sourceId = parseLineSourceId(input.source_id);
-      const label = optionalNullableString(input.label, 'label', LABEL_MAX);
-      const rawTimezone = optionalNullableString(input.timezone, 'timezone', 100);
-      const timezone = rawTimezone === undefined || rawTimezone === null
-        ? rawTimezone
-        : normalizeTimezone(rawTimezone, 'timezone');
-      const reviewFrom = input.review_from === undefined
-        ? undefined
-        : parseDay(input.review_from, 'review_from');
-      if (label === undefined && timezone === undefined && reviewFrom === undefined) {
-        throw invalidArgument('action', 'update_source needs a label, a timezone or a review_from');
-      }
-      return (keys) => deps.ledger.updateSource(owner, provider, sourceId, {
-        label,
-        timezone,
-        review_from: reviewFrom,
-      }, keys);
-    }
+    case 'update_source':
+      return planUpdateSource(input, deps, owner);
     case 'get_settings':
       return () => ({ settings: deps.ledger.getSettings(owner) });
-    case 'update_settings': {
-      const timezone = input.timezone === undefined
-        ? undefined
-        : normalizeTimezone(input.timezone, 'timezone');
-      const baseCurrency = input.base_currency === undefined
-        ? undefined
-        : normalizeCurrency(input.base_currency, 'base_currency');
-      if (timezone === undefined && baseCurrency === undefined) {
-        throw invalidArgument('action', 'update_settings needs a timezone or a base_currency');
-      }
-      return (keys) => deps.ledger.updateSettings(owner, {
-        timezone,
-        base_currency: baseCurrency,
-      }, keys);
-    }
-    case 'add_account': {
-      requireProvider(input.provider);
-      const account = {
-        source_id: parseLineSourceId(input.source_id),
-        name: parseText(input.name, 'name'),
-        identifier: input.identifier === undefined ? null : parseText(input.identifier, 'identifier'),
-      };
-      return (keys) => deps.ledger.addAccount(owner, account, keys);
-    }
-    case 'list_accounts': {
-      let sourceId: string | undefined;
-      if (input.provider !== undefined || input.source_id !== undefined) {
-        requireProvider(input.provider);
-        sourceId = parseLineSourceId(input.source_id);
-      }
-      return planListPage(input, 'accounts', sourceId, (limit, after) => deps.ledger.accountPage(owner, sourceId, limit, after));
-    }
-    case 'update_account': {
-      const accountId = parseText(input.account_id, 'account_id');
-      const patch = parseAccountPatch(input);
-      if (patch.name === undefined && patch.identifier === undefined) {
-        throw invalidArgument('action', 'update_account needs a name or an identifier');
-      }
-      return (keys) => deps.ledger.updateAccount(owner, accountId, patch, keys);
-    }
-    case 'add_card': {
-      const card = {
-        account_id: parseText(input.account_id, 'account_id'),
-        name: parseText(input.name, 'name'),
-        identifier: parseText(input.identifier, 'identifier'),
-      };
-      return (keys) => deps.ledger.addCard(owner, card, keys);
-    }
-    case 'list_cards': {
-      const accountId = input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id');
-      return planListPage(input, 'cards', accountId, (limit, after) => deps.ledger.cardPage(owner, accountId, limit, after));
-    }
-    case 'update_card': {
-      const cardId = parseText(input.card_id, 'card_id');
-      const patch = {
-        ...parseAccountPatch(input),
-        account_id: input.account_id === undefined ? undefined : parseText(input.account_id, 'account_id'),
-      };
-      if (patch.name === undefined && patch.identifier === undefined && patch.account_id === undefined) {
-        throw invalidArgument('action', 'update_card needs a name, an identifier or an account_id');
-      }
-      return (keys) => deps.ledger.updateCard(owner, cardId, patch, keys);
-    }
-    case 'request_range': {
-      const provider = requireProvider(input.provider);
-      const sourceId = parseLineSourceId(input.source_id);
-      const from = parseDay(input.date_from, 'date_from');
-      const to = parseDay(input.date_to, 'date_to');
-      if (from > to) throw invalidArgument('date_to', 'date_to must not be before date_from');
-      return async () => {
-        const { timezone } = deps.ledger.getSettings(owner);
-        const { source } = deps.ledger.getSource(owner, provider, sourceId);
-        // A day before 1970 starts at 0, which is before 0 in some timezones.
-        const sinceMs = Math.max(0, startOfDay(timezone, dayMs(from)));
-        const untilMs = Math.max(sinceMs, startOfDay(timezone, dayMs(to) + DAY_MS) - 1);
-        const result = await deps.refresher.requestRange(owner, source, { sinceMs, untilMs });
-        return { range: { provider, source_id: sourceId, date_from: from, date_to: to, timezone, ...toRangeStatus(result) } };
-      };
-    }
+    case 'update_settings':
+      return planUpdateSettings(input, deps, owner);
+    case 'add_account':
+      return planAddAccount(input, deps, owner);
+    case 'list_accounts':
+      return planListAccounts(input, deps, owner);
+    case 'update_account':
+      return planUpdateAccount(input, deps, owner);
+    case 'add_card':
+      return planAddCard(input, deps, owner);
+    case 'list_cards':
+      return planListCards(input, deps, owner);
+    case 'update_card':
+      return planUpdateCard(input, deps, owner);
+    case 'request_range':
+      return planRequestRange(input, deps, owner);
   }
 }
 
