@@ -81,6 +81,7 @@ Source: criteria
 - No staged review required: holds — no row of the policy asks or stops for the planned work, and no owner instruction asks for a staged review.
 - Re-check: holds
 - Batched review: 2 rounds, clean
+- Re-check: holds (apply)
 
 ## Decided without you
 
@@ -92,6 +93,8 @@ Source: criteria
 - The text, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
 - Round 1 of the Batched review found 3 high findings, all in the text of the skill (a categorised row that the owner leaves undecided, facts missing in the line of a row, days that LINE does not have any more) and 4 low ones. Round 2 found 4 low ones, also in the text. All are fixed.
 - Batched review: 2 rounds, clean
+- Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
