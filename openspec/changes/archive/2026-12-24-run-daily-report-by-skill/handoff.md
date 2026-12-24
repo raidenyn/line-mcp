@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `run-daily-report-by-skill`
-- Change folder: `openspec/changes/run-daily-report-by-skill/`
+- Change folder: `openspec/changes/archive/2026-12-24-run-daily-report-by-skill/`
 
 ## State
 

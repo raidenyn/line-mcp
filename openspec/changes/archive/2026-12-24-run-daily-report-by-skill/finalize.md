@@ -24,4 +24,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-- Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+- Continue the ship flow after the draft pull request (step 8 on); on a later entry, at the first step not done.
