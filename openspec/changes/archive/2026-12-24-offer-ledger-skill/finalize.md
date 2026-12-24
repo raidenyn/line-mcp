@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/232-offer-to-install-the-small-skill-that-fi`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/239`
+- **Archive**: `openspec/changes/archive/2026-12-24-offer-ledger-skill/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-232-offer-to-insta-9363a6c9b5d36705`
