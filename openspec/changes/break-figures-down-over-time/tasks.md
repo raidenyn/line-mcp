@@ -12,7 +12,7 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Describe time buckets and two breakdowns in the guide of the tool, with both examples of the RFC and the rule that the bucket before is the comparison, and in both overviews, `README.md` and `docs/ARCHITECTURE.md`.
+- [x] 3.1 Describe time buckets and two breakdowns in the guide of the tool, with both examples of the RFC and the rule that the bucket before is the comparison, and in both overviews, `README.md` and `docs/ARCHITECTURE.md`. (evidence: register, composition and release tests 291, text checks at ace243c)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/register-tools.test.ts packages/server/src/composition.test.ts tests/release && grep -q '"categories": \["Car&Bike"\]' packages/bank-mcp/docs/guide/tools/analyze_transactions.md && grep -q 'The bucket before is the comparison' packages/bank-mcp/docs/guide/tools/analyze_transactions.md && grep -q 'dayFinder' docs/ARCHITECTURE.md && ! grep -rn 'one breakdown' README.md docs/ARCHITECTURE.md packages/*/docs`
 - [ ] 3.2 Commit, run the pre-PR gate on the clean checkout, and record the results, the change size and the changed existing assertions in `handoff.md` (template: `openspec/templates/handoff.md`); commit that and run the gate again before the push. When one of the tests named in the task fails, run its file alone first and do not weaken it.
   Verify: `./verify task-end`
