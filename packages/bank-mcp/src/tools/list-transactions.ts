@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { encodeAckToken, fingerprint, isReviewList } from '../ledger/acknowledge';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
 import { summarise, type CategorySummary, type Figures } from '../ledger/figures';
@@ -40,6 +41,8 @@ const DESCRIPTION =
   'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal and a refunded transaction: they are no income or spending. ' +
   'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
+  'ack_token comes with each page of a list with needs_review: true or state: "open" in ingest order: once the owner saw the page and accepts its auto rows, ' +
+  'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
@@ -181,7 +184,7 @@ export function registerListTransactions<P extends Principal>(
       if (ids) store.requireTransactions(owner, ids);
       const refreshed = await deps.refresher.refresh(owner, resolved.sources);
 
-      const { rows, last } = store.listTransactions(owner, {
+      const { rows, last, range } = store.listTransactions(owner, {
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
       // Read with no await after the page, so all show one state.
@@ -191,12 +194,16 @@ export function registerListTransactions<P extends Principal>(
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
       const base = store.getSettings(owner).base_currency;
+      const ackToken = range && !ids && order === 'ingest' && isReviewList(filter)
+        ? encodeAckToken(owner, { filter, period: resolved.period, ...range, fingerprint: fingerprint(rows) })
+        : null;
       return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
         ...(summary ? { summary: toSummary(summary, base) } : {}),
         transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
         classification_revision: classificationRevision,
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
+        ...(ackToken === null ? {} : { ack_token: ackToken }),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
         ...(incomplete.length > 0 ? { incomplete } : {}),
       });

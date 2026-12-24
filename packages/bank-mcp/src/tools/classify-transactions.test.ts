@@ -240,7 +240,7 @@ describe('classify_transactions refusals', () => {
     for (const subject of [ALICE, 'u-fresh']) {
       owner = subject;
       for (const answers of [undefined, [], {}, null]) await refused(answers, { code: 'invalid_argument', details: { field: 'answers' } });
-      for (const name of ['acknowledge', 'corrections', 'duplicates', 'filter']) {
+      for (const name of ['corrections', 'duplicates', 'filter']) {
         await refused(good, { code: 'invalid_argument', details: { field: name } }, { [name]: [] });
       }
       await refused(good, { code: 'invalid_argument', details: { field: 'expected_revision' } }, { expected_revision: '1' });

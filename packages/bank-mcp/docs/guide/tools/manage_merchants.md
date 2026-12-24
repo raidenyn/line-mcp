@@ -47,7 +47,7 @@ A merchant is `{ name, patterns, categories, revision, created_at, updated_at }`
 
 - A transaction without a merchant code is always `unidentified`.
 - A merchant whose only category is `internal transfer` keeps its transactions out of income and spending (`counts_in_totals: false`), for example the code of the monthly card bill payment.
-- `auto`, `suggested` and `unidentified` transactions are all open: they need review until the owner answers with `classify_transactions`.
+- `auto`, `suggested` and `unidentified` transactions are all open: they need review until the owner answers, or acknowledges an `auto` one, with `classify_transactions`.
 
 ## Applying a write
 
@@ -58,6 +58,8 @@ Every write is applied at once to all open transactions, whatever their date, an
 ```
 
 After `add_merchant` or a new pattern, a number above 0 under `unidentified` means that codes now match two merchants: make one of the patterns narrower. A rename changes no classification and shows on every row at once.
+
+In a daily report write merchants first, then read the list again, then answer and acknowledge: a write that changes a row the owner was shown makes the `ack_token` of its page stale.
 
 A merchant that a checked transaction has cannot be deleted. The answer is `conflict`, with the number of those transactions in `details.uses.transactions`. Otherwise the open transactions of a deleted merchant are classified again without it.
 

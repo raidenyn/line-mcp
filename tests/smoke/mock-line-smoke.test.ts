@@ -325,7 +325,9 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(await counts()).toEqual({ open: 3, needs_review: 3 });
       expect(readLedger()).toEqual(first);
 
-      const list = async (args: Record<string, unknown>): Promise<{ transactions: Array<{ id: string }>; next_cursor: string | null }> =>
+      const list = async (args: Record<string, unknown>): Promise<{
+        transactions: Array<{ id: string }>; next_cursor: string | null; ack_token?: string;
+      }> =>
         (await client.callTool({ name: 'list_transactions', arguments: args })).structuredContent as Awaited<ReturnType<typeof list>>;
       const firstPage = await list({ limit: 2 });
       const secondPage = await list({ limit: 2, cursor: firstPage.next_cursor });
@@ -357,11 +359,18 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(await merchants({ action: 'add_merchant', name: 'Shops', patterns: known, categories: ['internal transfer'] })).toMatchObject({
         merchant: { name: 'Shops', revision: 1 }, transactions: { changed: known.length, auto: known.length, suggested: 0, unidentified: 0 },
       });
-      expect((await list({ filter: { merchants: ['shops'] } })).transactions).toMatchObject(
+      const shown = await list({ filter: { merchants: ['shops'], needs_review: true } });
+      expect(shown.transactions).toMatchObject(
         known.map(() => ({ state: 'auto', merchant: 'Shops', category: 'internal transfer', counts_in_totals: false })),
       );
       expect(await merchants({ action: 'delete_merchant', name: 'Shops' })).toMatchObject({
         deleted: 'Shops', transactions: { changed: known.length, unidentified: known.length },
+      });
+
+      // The page was read while the merchant existed, so its token accepts nothing now.
+      const stale = await client.callTool({ name: 'classify_transactions', arguments: { acknowledge: [shown.ack_token] } });
+      expect(stale.structuredContent).toMatchObject({
+        error: { code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[0]', ack_token: shown.ack_token }] } },
       });
 
       const answered = await client.callTool({

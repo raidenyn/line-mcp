@@ -199,6 +199,10 @@ A `manage_accounts`, `manage_categories` or `manage_merchants` write, a `classif
 - **WHEN** `add_tag`, `rename_tag` or `delete_tag`, or a `classify_transactions` call with `tags`, is sent twice with the same `idempotency_key` and arguments, and the tags of the transactions were changed by another call in between
 - **THEN** both answers are identical, and tags and transactions are unchanged by the second call
 
+#### Scenario: Retried acknowledgement
+- **WHEN** a call with `acknowledge` is sent twice with the same `idempotency_key` and arguments, and then without the key
+- **THEN** the first two answers are identical and the pages were checked once, and the third call is `conflict`
+
 ### Requirement: Optimistic revisions
 A write that carries `expected_revision` SHALL be refused with `conflict` and `details.current_revision`, writing nothing, when the value differs from the current revision: the revision of the record that an update, a rename or a deletion is for, of the settings for `update_settings` and every action that adds a record, or the classification revision for `classify_transactions`. An update whose given values all equal the current ones SHALL leave the revision unchanged.
 
@@ -578,7 +582,7 @@ A failed fetch, a re-request's included, failed template reads and templates tha
 `list_transactions` SHALL refresh the sources its query covers and then return one page of the owner's stored transactions, the resolved period, the unvalued remainder, the owner's classification revision and, per source in the query, the last successful catch-up. It SHALL carry no other totals than the summary by category, on request. Its description SHALL tell the agent not to add amounts up.
 
 #### Scenario: No totals
-- **WHEN** a list is returned without `include_summary`
+- **WHEN** a list without a filter is returned without `include_summary`
 - **THEN** the answer has only `base_currency`, `unvalued`, `period`, `transactions`, `classification_revision`, `next_cursor` and `sources`, and `incomplete` when a catch-up failed
 
 #### Scenario: One transaction
@@ -1950,7 +1954,7 @@ The time limit of a template match SHALL start when the worker that runs it can 
 - **THEN** the match is stopped and reported as a timeout, and the next match runs
 
 ### Requirement: Answers of the owner
-`classify_transactions` SHALL take `answers`, `tags` or both. `answers` is a list of at least one entry with a `transaction_id` and a `category`, `refunded` or both, or for a reversal the `transaction_id` alone. The whole call SHALL be stored in one database transaction, or nothing of it. It SHALL set no limit of its own on the number of entries, accept any category of the owner, fetch nothing, change no fact of a transaction and write nothing to the change log.
+`classify_transactions` SHALL take at least one of `answers`, `acknowledge` and `tags`. `answers` is a list of at least one entry with a `transaction_id` and a `category`, `refunded` or both, or for a reversal the `transaction_id` alone. The whole call SHALL be stored in one database transaction, or nothing of it. It SHALL set no limit of its own on the number of entries, accept any category of the owner, fetch nothing, change no fact of a transaction and write nothing to the change log.
 
 #### Scenario: Three answers in one call
 - **WHEN** one call gives an open transaction the category "Food", one the category "internal transfer" and one `refunded: true`
@@ -2010,11 +2014,11 @@ A call with an entry that cannot be stored SHALL be refused whole, and no transa
 - **THEN** the answer is `not_found` with `details.field: "answers[1].category"` and the name in `details.value`, and the first transaction is still open
 
 ### Requirement: Invalid answers
-These SHALL be `invalid_argument` with the place in `details.field`: a call with neither `answers` nor `tags`, an empty list, a transaction named twice, an entry without a category and `refunded` for a transaction that is no reversal, an entry that leaves an open transaction without an answer, the category `uncategorised`, and a field or an argument that the tool does not have.
+These SHALL be `invalid_argument` with the place in `details.field`: a call with none of `answers`, `acknowledge` and `tags`, an empty list, a transaction named twice, an entry without a category and `refunded` for a transaction that is no reversal, an entry that leaves an open transaction without an answer, the category `uncategorised`, and a field or an argument that the tool does not have.
 
 #### Scenario: Empty list and reserved category
-- **WHEN** a call has `answers: []`, or its first entry the category `uncategorised`
-- **THEN** the answer is `invalid_argument` with `details.field` `answers` or `answers[0].category`
+- **WHEN** a call has `answers: []`, or its first entry the category `uncategorised`, or `acknowledge: []`
+- **THEN** the answer is `invalid_argument` with `details.field` `answers`, `answers[0].category` or `acknowledge`
 
 #### Scenario: Transaction twice
 - **WHEN** two entries name the same transaction
@@ -2025,7 +2029,7 @@ These SHALL be `invalid_argument` with the place in `details.field`: a call with
 - **THEN** the answer is `invalid_argument` with `details.field: "answers[0].category"`
 
 #### Scenario: Argument of a later version
-- **WHEN** a call has `acknowledge`, `corrections` or `duplicates` beside valid answers, also before the setup
+- **WHEN** a call has `corrections` or `duplicates` beside valid answers, also before the setup
 - **THEN** the answer is `invalid_argument` and names the argument
 
 #### Scenario: Id alone
@@ -2033,7 +2037,7 @@ These SHALL be `invalid_argument` with the place in `details.field`: a call with
 - **THEN** the answer is `invalid_argument` with `details.field: "answers[1]"`, and the first transaction is unchanged
 
 #### Scenario: Nothing to store
-- **WHEN** a call has neither `answers` nor `tags`
+- **WHEN** a call has none of `answers`, `acknowledge` and `tags`
 - **THEN** the answer is `invalid_argument` with `details.field: "answers"`
 
 ### Requirement: Changed answers
@@ -2094,7 +2098,7 @@ Each owner SHALL have one classification revision, an integer that starts at 1 a
 - **THEN** the classification revision rose by 1 in total
 
 ### Requirement: Classification trace
-Each time the classification of a transaction is set or changed, one entry SHALL be stored in the same database transaction: the transaction, what set it (`auto` for the merchants and the reversal hint, also when a transaction is stored, or `owner` for an answer), the time, and the resulting state, merchant, category and marks, with the names as they are at that moment. What changes no state, merchant, category or mark SHALL store none. No tool SHALL decide anything by the trace.
+Each time the classification of a transaction is set or changed, one entry SHALL be stored in the same database transaction: the transaction, what set it (`auto` for the merchants and the reversal hint, also when a transaction is stored, or `owner` for the owner's call), the time, and the resulting state, merchant, category and marks, with the names as they are at that moment. What changes no state, merchant, category or mark SHALL store none. No tool SHALL decide anything by the trace.
 
 #### Scenario: Answered and changed
 - **WHEN** a transaction is answered with "Food" and later with "Travel"
@@ -2409,7 +2413,7 @@ The `tags` of a row SHALL be names in the order in which the owner added the tag
 - **THEN** its row has `tags: ["Trip", "AI"]`
 
 ### Requirement: Result of tagging
-With `tags` in the call, the answer of `classify_transactions` SHALL give `tags`, one object per entry in their order: `matched`, the number of transactions the entry named or its filter matched, and `changed`, the number of those that got or lost a tag by it. Without `tags` in the call it SHALL have no `tags`. `checked` and `changed` of the call SHALL count answers only.
+With `tags` in the call, the answer of `classify_transactions` SHALL give `tags`, one object per entry in their order: `matched`, the number of transactions the entry named or its filter matched, and `changed`, the number of those that got or lost a tag by it. Without `tags` in the call it SHALL have no `tags`. `checked` and `changed` of the call SHALL NOT count tagged transactions.
 
 #### Scenario: Tags without answers
 - **WHEN** a call has one entry of `tags` that names three transactions, of which one carries the tag already
@@ -2560,3 +2564,101 @@ The summary SHALL name at most 20 categories, those with the largest sum of `inc
 #### Scenario: Exactly the limit
 - **WHEN** the query matches transactions of 20 categories
 - **THEN** all are in `groups` and `other` is `null`
+
+### Requirement: Token of a page
+Each page of `list_transactions` that has rows SHALL carry `ack_token` when its filter has `needs_review: true` or `state: "open"`, with any other fields, and its order is ingest order. Every other answer SHALL have no `ack_token`: another list, date order, a list with `transaction_ids`, and a page without rows. The server SHALL store nothing about a token.
+
+#### Scenario: Review and open lists
+- **WHEN** the pages of a list with `needs_review: true`, of one with `state: "open"`, and of one that also names a period, a currency or the state `auto` are read
+- **THEN** each page has an `ack_token`, and no two pages of a list have the same
+
+#### Scenario: Other lists
+- **WHEN** a list has no filter, only the state `auto`, `needs_review: false`, `order: "date"` or `transaction_ids`, or no row
+- **THEN** its answer has no `ack_token`
+
+### Requirement: Acknowledged pages
+`classify_transactions` SHALL take `acknowledge`, a list of at least one `ack_token`. Each `auto` transaction of these pages SHALL become `checked` with its merchant, category and marks unchanged, and get one trace entry set by `owner`. Every other transaction SHALL stay as it is, also one without a category on these pages and one stored after the page was read. A transaction on two of the pages SHALL count once.
+
+#### Scenario: Several pages and answers
+- **WHEN** a review list of three pages has `auto`, `suggested` and `unidentified` rows, and one call sends the tokens of all pages and an answer for the `suggested` row
+- **THEN** every shown `auto` row and the answered one are `checked`, the categories of the `auto` rows are unchanged, and the `unidentified` rows are still open
+
+#### Scenario: Arrived later
+- **WHEN** a message is stored as an `auto` transaction after the pages were read, and their tokens are sent
+- **THEN** the call succeeds and the new transaction is still open and needs review
+
+#### Scenario: Preset after midnight
+- **WHEN** a page of `period: "today"` is read before midnight and its token is sent after it
+- **THEN** the `auto` rows of the day before are `checked`
+
+#### Scenario: Page without an automatic row
+- **WHEN** a token of a page without an `auto` row is sent alone and nothing changed
+- **THEN** the call succeeds with `checked: 0` and the same `classification_revision`
+
+#### Scenario: Reversal
+- **WHEN** an acknowledged page has two transactions with the reversal mark, one `auto` and one without a merchant
+- **THEN** the first is `checked` in the category of its merchant, and the second stays open
+
+### Requirement: Result of an acknowledgement
+With `acknowledge` in the call, the answer SHALL also give `open_on_pages`, the number of transactions on the acknowledged pages that are still open, without marked duplicates. Without it the answer SHALL have no `open_on_pages`. `checked` SHALL count the acknowledged transactions together with the answered ones.
+
+#### Scenario: Numbers of an acknowledgement
+- **WHEN** an owner with seven open transactions acknowledges one page of three rows, of which one is `auto`
+- **THEN** the result has `checked: 1`, `open: 6` and `open_on_pages: 2`
+
+#### Scenario: Call without tokens
+- **WHEN** a call has only `answers` or `tags`
+- **THEN** the result has no `open_on_pages`
+
+### Requirement: Changed pages
+A call SHALL be refused with `conflict`, storing nothing of it, when the `auto` transactions of an acknowledged page are not the ones shown, or differ in amount, currency, direction, date, instant, account identifier, merchant code, base amount, rate, merchant, category or a mark. `details.stale_tokens` SHALL name every such token and no other, as `{ field, ack_token }`. A filter name that is gone SHALL make a page stale too.
+
+#### Scenario: One page changed
+- **WHEN** two pages are acknowledged beside an answer, and since they were read one row of the second page got another category by a merchant write, another amount or another stated base amount by a new read, or its missing rate
+- **THEN** the answer is `conflict` with only the second token in `details.stale_tokens`, and no transaction of either page, no answered one, no trace entry and no revision changed
+
+#### Scenario: New automatic row
+- **WHEN** a merchant added after the page was read makes a shown `unidentified` row `auto`
+- **THEN** the token of that page is refused with `conflict`
+
+#### Scenario: Page read again
+- **WHEN** the changed page is read again and the call is repeated with its new token
+- **THEN** the call succeeds and the `auto` rows have the categories and amounts shown last
+
+#### Scenario: Several stale pages
+- **WHEN** a call has a token whose filter names a tag that was renamed since, a valid one, and one whose row was checked since
+- **THEN** `details.stale_tokens` has the first and the third, with the fields `acknowledge[0]` and `acknowledge[2]`
+
+#### Scenario: Row without a category changed
+- **WHEN** the amount of an `unidentified` row changed after the page was read and the row is still `unidentified`
+- **THEN** the token is accepted
+
+#### Scenario: Tags changed
+- **WHEN** the tags of an `auto` row changed after two pages with it were read, one of a filter without `tags` and one of a filter by the tag that the row lost
+- **THEN** the token of the first page is accepted, and that of the second is refused with `conflict`
+
+### Requirement: Refused tokens
+A damaged token, a text that is no token, a token that another owner got and a token that the call already has SHALL be `invalid_argument` with `details.field: "acknowledge[<index>]"`, and nothing of the call SHALL be stored. The first three SHALL be answered alike.
+
+#### Scenario: Damaged or of another owner
+- **WHEN** the second of two tokens was shortened or changed, or belongs to another owner, beside a valid answer
+- **THEN** the answer is `invalid_argument` with `details.field: "acknowledge[1]"`, and no transaction of either owner changed
+
+#### Scenario: Same token twice
+- **WHEN** the third token of a call equals the first
+- **THEN** the answer is `invalid_argument` with `details.field: "acknowledge[2]"`
+
+### Requirement: Answers beside an acknowledgement
+Tokens SHALL be compared, and filters of `tags` matched, on the state before the call. An answer for a transaction of an acknowledged page SHALL win over the acknowledgement. A refused answer, token or entry of `tags` SHALL refuse the whole call.
+
+#### Scenario: Another category for an automatic row
+- **WHEN** a call acknowledges a page and answers one of its `auto` rows with another category
+- **THEN** that row is `checked` with the category of the answer and has one trace entry set by `owner`, and the other `auto` rows are `checked` with theirs
+
+#### Scenario: Tags in the same call
+- **WHEN** a call acknowledges a page of the filter `tags: ["Trip"]`, takes "Trip" off its rows, and adds a tag by the filter `state: "auto"`
+- **THEN** the call succeeds, and the second entry matched the rows that were `auto` before the call
+
+#### Scenario: Refused tag
+- **WHEN** a call has a valid token and an entry of `tags` with an unknown tag
+- **THEN** the answer is `not_found` and no transaction is `checked`

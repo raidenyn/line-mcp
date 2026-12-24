@@ -1,3 +1,4 @@
+import type { Acknowledged } from './acknowledge';
 import { invalidArgument } from './errors';
 import { UNCATEGORISED } from './filter';
 import type { TagEntry, TagResult } from './tags';
@@ -15,6 +16,8 @@ export interface Answer {
 export interface ClassifyRequest {
   answers?: readonly Answer[];
   tags?: readonly TagEntry[];
+  /** Pages the owner was shown, whose automatic categories they accept. */
+  acknowledge?: readonly Acknowledged[];
 }
 
 export interface ClassifyResult {
@@ -24,6 +27,8 @@ export interface ClassifyResult {
   changed: number;
   /** The owner's transactions that are still open, over all sources, without marked duplicates. */
   open: number;
+  /** Those of them on the acknowledged pages, only when the call has `acknowledge`. */
+  open_on_pages?: number;
   /** One result per entry of `tags`, only when the call has them. */
   tags?: TagResult[];
   classification_revision: number;
