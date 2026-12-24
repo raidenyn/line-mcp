@@ -4,7 +4,6 @@ import * as crypto from 'crypto';
 import { expect } from 'vitest';
 import type { Client } from '@modelcontextprotocol/sdk/client';
 import { createTokenCodec } from '@raidenyn/mcp-runtime';
-import { persistAuthData } from '@raidenyn/line-mcp';
 import { confirmWrite } from './confirm-write';
 import {
   MOCK_ACCOUNT_MID,
@@ -15,6 +14,8 @@ import {
   EXPORT_FILE_TEXT,
   type MockFixtures,
 } from './mock-line-server/fixtures';
+
+export { prepareSeededDataRoot } from './seeded-data-root';
 
 const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
 const BANK_TOOLS = [
@@ -29,22 +30,6 @@ const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
 );
 
 export type AppTarget = 'composed' | 'standalone';
-
-export function prepareSeededDataRoot(input: {
-  dataRoot: string;
-  appPort: number;
-  fixtures: MockFixtures;
-}): string {
-  const secret = 'mock-mcp-signing-secret';
-  fs.mkdirSync(input.dataRoot, { recursive: true });
-  fs.writeFileSync(path.join(input.dataRoot, 'secret'), secret, 'utf8');
-  persistAuthData(input.fixtures.seededAuth, 'Mock LINE Account', path.join(input.dataRoot, 'auth'));
-  return createTokenCodec({
-    secret,
-    issuer: `http://localhost:${input.appPort}`,
-    audience: `http://localhost:${input.appPort}/mcp`,
-  }).issueAccessToken({ subject: MOCK_ACCOUNT_MID, scopes: ['line'], ttlSeconds: 3600 });
-}
 
 function extractText(result: { content: Array<{ type: string; text?: string }> }): string {
   const item = result.content.find((c) => c.type === 'text' && typeof c.text === 'string');

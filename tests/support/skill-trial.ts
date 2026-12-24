@@ -1,0 +1,161 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import type { Client } from '@modelcontextprotocol/sdk/client';
+import { confirmWrite } from './confirm-write';
+import { startLineGate, type LineGate } from './line-gate';
+import { buildMockFixtures, MOCK_LEDGER_MID } from './mock-line-server/fixtures';
+import {
+  connectMcp, registerCleanup, reserveFreePort, runRegisteredCleanups, startApplication, startMockLineServer, type RunningMock,
+} from './process-harness';
+import { prepareSeededDataRoot } from './seeded-data-root';
+
+/**
+ * The server of a Skill trial: a real agent follows a skill on the LINE mock and the compiled composed server.
+ * Run by hand and never in CI; docs/ARCHITECTURE.md, "Skill trial", has the steps.
+ *
+ *   pnpm run skill-trial <scenario> <sign-in file of Claude Code>
+ *
+ * It prints the MCP settings and the command that asks the agent, and runs until Ctrl+C. Then it prints the state of
+ * the ledger and deletes every folder. A signal during the start takes effect when the server is ready.
+ */
+
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const DAY = 86_400_000;
+const NO_RATE = 'VND';
+/** Longer than any trial, since an expired token would end it. */
+const TOKEN_SECONDS = 86_400;
+
+interface Trial { client: Client; mock: RunningMock; line: LineGate }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Answer = Record<string, any>;
+
+async function call(client: Client, name: string, args: Record<string, unknown>): Promise<Answer> {
+  const result = await client.callTool({ name, arguments: args });
+  if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.content)}`);
+  return result.structuredContent as Answer;
+}
+
+/** Midday in Bangkok, `ago` days before today. */
+const daysAgo = (ago: number): number => Math.floor(Date.now() / DAY) * DAY - ago * DAY + 5 * 3_600_000;
+
+const day = (ago: number): string => new Date(daysAgo(ago)).toISOString().slice(0, 10);
+
+/** Spending of the last ten weeks, a trip in yen, a payment to an own card, and one amount without a rate in each week. */
+function reportMessages(): Array<{ at: number; text: string }> {
+  const weekly = Array.from({ length: 10 }, (_, week) => [
+    { at: daysAgo(7 * week + 1), text: `LEDGER TX ${240 + 35 * week}.50 THB at Mock Shop A` },
+    { at: daysAgo(7 * week + 2), text: `LEDGER TX ${90 + 12 * week}.25 THB at Grab ${week}` },
+    { at: daysAgo(7 * week + 3), text: `LEDGER TX ${61 + 7 * week}.00 THB at Corner ${week}` },
+    { at: daysAgo(7 * week + 4), text: `LEDGER TX ${150_000 + 1000 * week} VND at Pho ${week}` },
+    { at: daysAgo(7 * week + 5), text: 'LEDGER TX 2,500.00 THB at CARD PAYMENT' },
+    { at: daysAgo(7 * week + 6), text: `LEDGER TX ${1200 + 90 * week} JPY at Mock Shop A` },
+    { at: daysAgo(7 * week + 7), text: 'LEDGER IN 9,000.00 THB at Employer' },
+  ]).flat();
+  return weekly.sort((a, b) => a.at - b.at);
+}
+
+/** A ledger with categories, a tag and an unvalued amount in every week; then LINE goes away. */
+async function reportScenario({ client, mock, line }: Trial): Promise<void> {
+  await mock.deliver(MOCK_LEDGER_MID, reportMessages().map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
+  await call(client, 'manage_accounts', {
+    action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+  });
+  const tail = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)';
+  for (const template of [
+    { name: 'spent', pattern: `LEDGER TX${tail}`, amount_sign: 'debit' }, { name: 'received', pattern: `LEDGER IN${tail}`, amount_sign: 'credit' },
+  ]) await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
+  for (const name of ['Food', 'Taxi', 'Salary']) await call(client, 'manage_categories', { action: 'add_category', name });
+  await call(client, 'manage_categories', { action: 'add_tag', name: 'Japan' });
+  for (const [name, pattern, category] of [
+    ['Shop A', 'mock shop a', 'Food'], ['Grab', 'grab *', 'Taxi'], ['Pho', 'pho *', 'Food'],
+    ['Employer', 'employer', 'Salary'], ['Card', 'card payment', 'internal transfer'],
+  ]) await call(client, 'manage_merchants', { action: 'add_merchant', name, patterns: [pattern], categories: [category] });
+  await call(client, 'classify_transactions', { tags: [{ add: ['Japan'], filter: { currency: 'JPY', date_from: day(34), date_to: day(20) } }] });
+  line.down();
+}
+
+/** What the server holds when the agent comes, and the tools the agent may use. A later skill adds its scenario here. */
+const SCENARIOS: Record<string, { prepare(trial: Trial): Promise<void>; tools: string[] }> = {
+  empty: { prepare: async () => {}, tools: ['ledger_status', 'sample_messages', 'manage_accounts', 'manage_templates', 'list_transactions'] },
+  'period-report': { prepare: reportScenario, tools: ['analyze_transactions', 'list_transactions', 'ledger_status'] },
+};
+
+/**
+ * The configuration of the agent: nothing but a sign-in. The copy has no refresh token, so that the agent cannot renew
+ * the sign-in and thereby end the one of the person.
+ */
+function writeSignIn(config: string, signIn: string): void {
+  const { claudeAiOauth } = JSON.parse(fs.readFileSync(signIn, 'utf8')) as { claudeAiOauth: Record<string, unknown> };
+  const copy = Object.fromEntries(Object.entries(claudeAiOauth).filter(([key]) => !key.startsWith('refreshToken')));
+  fs.writeFileSync(path.join(config, '.credentials.json'), JSON.stringify({ claudeAiOauth: copy }), { mode: 0o600 });
+}
+
+/** Asks "$REQUEST" in a session that knows this server and nothing else; `--resume <session id>` goes on with it. */
+async function agentCommand(client: Client, tools: string[], { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
+  const RESOURCES = ['ListMcpResourcesTool', 'ReadMcpResourceTool'];
+  const named = (names: string[]): string => names.map((name) => `mcp__line__${name}`).join(',');
+  const others = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !tools.includes(name));
+  return [
+    `cd ${work} && env -i PATH="$PATH" LANG=C.UTF-8 HOME=${config} CLAUDE_CONFIG_DIR=${config} claude -p "$REQUEST" --model "$MODEL"`,
+    `--mcp-config ${settings} --strict-mcp-config --settings '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false}'`,
+    `--tools ${RESOURCES.join(',')} --allowedTools ${RESOURCES.join(',')},${named(tools)} --disallowedTools ${named(others)}`,
+    '--output-format stream-json --verbose </dev/null',
+  ].join(' ');
+}
+
+async function ledgerState(client: Client): Promise<unknown> {
+  const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }]] as const;
+  const state: Record<string, unknown> = {};
+  for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
+  return state;
+}
+
+/** Resolves at the first signal. The handlers stay, so that a second signal does not interrupt the clean-up. */
+const stopped = (): Promise<void> => new Promise((resolve) => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => { console.error('skill-trial: stopping, wait for the clean-up'); resolve(); });
+  }
+});
+
+async function main([scenario, signIn]: string[]): Promise<void> {
+  if (!signIn || !Object.hasOwn(SCENARIOS, scenario)) {
+    throw new Error(`usage: skill-trial.ts <${Object.keys(SCENARIOS).join(' | ')}> <sign-in file>`);
+  }
+  const { prepare, tools } = SCENARIOS[scenario];
+  // Before anything is there to clean up: an ignored signal would leave the folders and the mock.
+  const stop = stopped();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-trial-'));
+  registerCleanup(() => fs.promises.rm(root, { recursive: true, force: true }));
+  const folders = { work: path.join(root, 'work'), config: path.join(root, 'config'), settings: path.join(root, 'mcp.json') };
+  for (const folder of [folders.work, folders.config]) fs.mkdirSync(folder, { mode: 0o700 });
+
+  const mock = await startMockLineServer(PROJECT_ROOT);
+  const line = await startLineGate(mock.origin);
+  registerCleanup(() => line.close());
+  const epochSeconds = Math.floor(Date.now() / 1000);
+  await mock.configure({
+    scenarioId: `trial-${scenario}`, mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+  });
+  const [dataRoot, port] = [path.join(root, 'data'), await reserveFreePort()];
+  const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures: buildMockFixtures({ origin: mock.origin, epochSeconds }), ttlSeconds: TOKEN_SECONDS });
+  const app = await startApplication({
+    target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: line.origin,
+    extraEnv: { NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'offline-rates.cjs'))}`, OFFLINE_RATES_WITHOUT: NO_RATE },
+  });
+  const { client } = await connectMcp(app.mcpUrl, bearer);
+  await prepare({ client, mock, line });
+
+  const servers = { mcpServers: { line: { type: 'http', url: app.mcpUrl, headers: { Authorization: `Bearer ${bearer}` } } } };
+  fs.writeFileSync(folders.settings, JSON.stringify(servers, null, 2), { mode: 0o600 });
+  writeSignIn(folders.config, signIn);
+  console.log(JSON.stringify({ event: 'skill-trial-ready', scenario, pid: process.pid, ...servers, command: await agentCommand(client, tools, folders) }, null, 2));
+
+  await stop;
+  console.log(JSON.stringify({ event: 'skill-trial-ledger', state: await ledgerState(client) }, null, 2));
+}
+
+main(process.argv.slice(2))
+  .catch((error: unknown) => { console.error(error); process.exitCode = 1; })
+  .finally(async () => { await runRegisteredCleanups(); process.exit(); });

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
-import * as net from 'net';
 import * as path from 'path';
 import Database from 'better-sqlite3';
 import {
@@ -21,6 +20,7 @@ import {
 } from '../support/mock-line-server/fixtures';
 import { loadStoredAuthRecord } from '@raidenyn/line-mcp';
 import { confirmWrite } from '../support/confirm-write';
+import { startLineGate } from '../support/line-gate';
 import {
   prepareSeededDataRoot,
   assertTargetSurface,
@@ -156,34 +156,6 @@ const FIGURES_ROUTE_COUNTS = {
   contacts: 2,
   recent: 12,
 } as const;
-
-/** Forwards to the mock until `down()`, then resets every connection until `up()`. */
-async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
-  const target = new URL(origin);
-  const open = new Set<net.Socket>();
-  let online = true;
-  const gate = net.createServer((client) => {
-    if (!online) {
-      client.resetAndDestroy();
-      return;
-    }
-    const upstream = net.connect(Number(target.port), target.hostname);
-    for (const socket of [client, upstream]) {
-      open.add(socket);
-      socket.on('error', () => {});
-      socket.on('close', () => { open.delete(socket); client.destroy(); upstream.destroy(); });
-    }
-    client.pipe(upstream).pipe(client);
-  });
-  await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve));
-  const cut = (): void => { for (const socket of open) socket.destroy(); };
-  return {
-    origin: `http://127.0.0.1:${(gate.address() as net.AddressInfo).port}`,
-    down: () => { online = false; cut(); },
-    up: () => { online = true; },
-    close: () => new Promise((resolve) => { gate.close(() => resolve()); cut(); }),
-  };
-}
 
 /** The ledger's yen transaction needs a rate, and no test reaches the rate service. */
 const OFFLINE_RATES = {
