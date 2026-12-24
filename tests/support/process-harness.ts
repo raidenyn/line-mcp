@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import { spawn, type ChildProcess } from 'child_process';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { MockScenarioConfig, MockReport } from './mock-line-server/state';
+import type { DeliveredMessage, MockScenarioConfig, MockReport } from './mock-line-server/state';
 
 const SAFE_ENV_KEYS = new Set([
   'PORT', 'DATA_DIR', 'BASE_PATH', 'PUBLIC_URL', 'LINE_API_BASE_URL',
@@ -395,6 +395,8 @@ export interface RunningMock {
   readonly controlToken: string;
   reset(): Promise<void>;
   configure(config: MockScenarioConfig): Promise<void>;
+  /** Bank messages that LINE serves from now on, until the next configure. */
+  deliver(chatMid: string, messages: readonly DeliveredMessage[]): Promise<void>;
   report(): Promise<MockReport>;
   shutdown(options?: { verify?: boolean }): Promise<MockReport>;
 }
@@ -468,6 +470,14 @@ export async function startMockLineServer(projectRoot: string): Promise<RunningM
     });
     if (!res.ok) throw new Error(`mock configure failed: ${res.status} ${await res.text()}`);
   }
+  async function deliver(chatMid: string, messages: readonly DeliveredMessage[]): Promise<void> {
+    const res = await fetch(`${origin}/__mock/deliver`, {
+      method: 'POST',
+      headers: { ...controlHeaders(), 'content-type': 'application/json' },
+      body: JSON.stringify({ chatMid, messages }),
+    });
+    if (!res.ok) throw new Error(`mock deliver failed: ${res.status} ${await res.text()}`);
+  }
   async function report(): Promise<MockReport> {
     const res = await fetch(`${origin}/__mock/report`, { headers: controlHeaders() });
     if (!res.ok) throw new Error(`mock report failed: ${res.status}`);
@@ -519,6 +529,7 @@ export async function startMockLineServer(projectRoot: string): Promise<RunningM
     controlToken,
     reset,
     configure,
+    deliver,
     report,
     shutdown,
   };

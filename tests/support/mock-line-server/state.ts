@@ -2,6 +2,8 @@ import type { AuthData } from '@raidenyn/line-client';
 import {
   buildMockFixtures,
   makeMockLineJwt,
+  rawMessage,
+  MOCK_BANK_SENDER_MID,
   MOCK_CERTIFICATE,
   MOCK_ACCOUNT_MID,
   type MockFixtures,
@@ -31,6 +33,12 @@ export interface MockScenarioConfig {
    * here but not observed are flagged as missing.
    */
   expectedRouteCounts?: Readonly<Record<string, number>>;
+}
+
+export interface DeliveredMessage {
+  id: string;
+  createdAtMs: number;
+  text: string;
 }
 
 export interface MockReport {
@@ -111,6 +119,18 @@ export class MockLineState {
     this.config = config;
     this.fixtures = buildMockFixtures({ origin: this.input.origin, epochSeconds: config.epochSeconds });
     this.registerScenarioTokens();
+  }
+
+  /** Adds bank messages to a chat, which LINE serves from now on until the next configure. */
+  deliver(chatMid: string, messages: readonly DeliveredMessage[]): void {
+    const history = this.fixtures.messagesByChat[chatMid];
+    if (!history) throw new Error(`unknown chat ${chatMid}`);
+    for (const { id, createdAtMs, text } of messages) {
+      if (history.some((held) => held.id === id)) throw new Error(`message ${id} exists`);
+      // The routes serve a history by position, so it must stay in time order.
+      if (createdAtMs < Number(history.at(-1)?.createdTime ?? 0)) throw new Error(`message ${id} is older than the last one`);
+      history.push(rawMessage({ id, from: MOCK_BANK_SENDER_MID, to: chatMid, createdTime: String(createdAtMs), text }));
+    }
   }
 
   setOrigin(newOrigin: string): void {

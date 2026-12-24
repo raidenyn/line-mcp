@@ -52,7 +52,7 @@ export interface MockFixtures {
   };
 }
 
-function rawMessage(input: {
+export function rawMessage(input: {
   id: string;
   from: string;
   to: string;
