@@ -98,23 +98,20 @@ turn-end block.
 - **WHEN** a turn ends while `verify-changed.mjs` fails
 - **THEN** the turn is blocked with the failure, and the agent continues
 
-### Requirement: CI runs the full level
-The CI workflow SHALL have a job `verify-task-end` that runs `./verify task-end` on every pull request to `main` and on
-every push to `main`, with the history of `origin/main` in the checkout and the packages built before the gate starts. The job MUST fail when the gate fails, and MUST
-NOT be skipped by a condition. `AGENTS.md` SHALL name this check as the CI form of `./verify task-end`.
+### Requirement: CI covers the full level
+The required CI jobs `check` and `smoke` SHALL run, on every pull request to `main` and on every push to `main`, a
+counterpart of each command of the gate levels in `.agents/harness.json`. A release test MUST fail when a gate command
+or a test suite of the gate has no counterpart in those jobs, or when a condition could skip one. `AGENTS.md` SHALL
+name these jobs as the CI form of the gate.
 
-#### Scenario: Passing pull request
-- **WHEN** a pull request to `main` is opened or updated and every step of the gate passes
-- **THEN** the check `verify-task-end` passes
+#### Scenario: A command is added to the gate
+- **WHEN** a command is added to or changed in a gate level and CI is not updated
+- **THEN** the release test fails, in the local gate and in the check `check`
 
-#### Scenario: Only a package test changed
-- **WHEN** a pull request changes only a test file of a package, and the change is right
-- **THEN** the check `verify-task-end` passes in the fresh checkout
+#### Scenario: A suite is added to the gate
+- **WHEN** `verify:tests` runs a test folder that neither `test:unit` nor `test:smoke` runs
+- **THEN** the release test fails
 
-#### Scenario: Broken step
-- **WHEN** a change breaks a step of the `task-end` level, such as the lint, a spec or a smoke test
-- **THEN** the check `verify-task-end` fails and its log names the failed step
-
-#### Scenario: Push to main
-- **WHEN** a commit is pushed to `main`, so that nothing differs from `origin/main`
-- **THEN** the job still runs the lint, the build, the OpenSpec validation, the rule checks and all suites
+#### Scenario: A counterpart is removed from CI
+- **WHEN** a step is removed from `check` or `smoke`, or given a condition
+- **THEN** the release test fails

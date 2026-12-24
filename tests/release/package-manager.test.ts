@@ -165,7 +165,6 @@ describe('package manager', () => {
       '.github/workflows/ci.yml': {
         'commit-policy': 'pnpm install --frozen-lockfile',
         check: 'pnpm install --frozen-lockfile',
-        'verify-task-end': 'pnpm install --frozen-lockfile',
         'pack-line-client': 'pnpm install --frozen-lockfile',
         docker: 'pnpm install --frozen-lockfile',
         smoke: 'pnpm install --frozen-lockfile',

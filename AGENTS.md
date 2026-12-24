@@ -111,8 +111,8 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 `verify:changed` only covers tests inside the changed package: workspace
 packages import each other from compiled `dist`, so a change to exported package
 code needs `verify` to reach dependent packages' tests. Measured on a 4-core
-Linux container with a warm `node_modules`. The CI check `verify-task-end` is
-the CI form of `./verify task-end`; the other CI jobs stay verbose.
+Linux container with a warm `node_modules`. CI's verbose jobs `check` and `smoke`
+run the gate's commands; a release test fails when they miss a new one.
 
 **Code review**
 

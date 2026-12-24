@@ -15,6 +15,36 @@ type Workflow = {
   jobs: Record<string, { steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }> }>;
 };
 
+type GateConfig = {
+  'verify-gate': { gates: Record<string, { commands: Array<{ id: string; command: string[] }> }> };
+};
+
+// What CI runs for each command of the pre-PR gate. `check` and `smoke` are required checks of
+// `main`; they run in parallel, so CI does not call the gate itself.
+const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[]> }> = {
+  changed: {
+    gate: 'node scripts/verify-changed.mjs',
+    ci: { check: ['pnpm run lint', 'pnpm run build', 'pnpm run test:unit'] },
+  },
+  lint: { gate: 'pnpm run lint', ci: { check: ['pnpm run lint'] } },
+  openspec: {
+    gate: 'pnpm exec openspec validate --all --strict',
+    ci: { check: ['pnpm exec openspec validate --all --strict'] },
+  },
+  instructions: {
+    gate: 'node .agents/harness/instruction-files/cli.mjs lint',
+    ci: { check: ['node .agents/harness/instruction-files/cli.mjs lint'] },
+  },
+  rules: {
+    gate: 'node .agents/harness/rule-engine/cli.mjs pointers --check',
+    ci: { check: ['node .agents/harness/rule-engine/cli.mjs pointers --check'] },
+  },
+  tests: {
+    gate: 'pnpm run verify:tests',
+    ci: { check: ['pnpm run build', 'pnpm run test:unit'], smoke: ['pnpm run test:smoke'] },
+  },
+};
+
 const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as PackageJson;
 const scripts = packageJson.scripts;
 
@@ -76,30 +106,44 @@ describe('verification entrypoints', () => {
     }
   });
 
-  it('runs the full gate as its own CI check that cannot be skipped', () => {
+  it('has a CI counterpart for every command of the gate', () => {
+    const harness = JSON.parse(readFileSync('.agents/harness.json', 'utf8')) as GateConfig;
+    const commands = Object.values(harness['verify-gate'].gates).flatMap((gate) => gate.commands);
+    // A new or changed gate command fails here until CI runs it too.
+    expect(Object.fromEntries(commands.map(({ id, command }) => [id, command.join(' ')]))).toEqual(
+      Object.fromEntries(Object.entries(CI_COUNTERPARTS).map(([id, { gate }]) => [id, gate])),
+    );
+  });
+
+  it('runs those counterparts in CI jobs that cannot be skipped', () => {
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
     expect(ci.on).toEqual({ pull_request: { branches: ['main'] }, push: { branches: ['main'] } });
 
-    const job = ci.jobs['verify-task-end'];
-    expect(job).toBeDefined();
-    // The ruleset of `main` knows the check by the job id; a skipped job would count as passed.
-    // An allow-list: `name` or a matrix would rename the check, `if`, `needs` or `continue-on-error` defeat it.
-    expect(Object.keys(job).sort()).toEqual(['runs-on', 'steps']);
-    const steps = job.steps ?? [];
-    for (const step of steps) {
-      expect(step).not.toHaveProperty('if');
-      expect(step).not.toHaveProperty('continue-on-error');
+    for (const { ci: jobs } of Object.values(CI_COUNTERPARTS)) {
+      for (const [id, commands] of Object.entries(jobs)) {
+        // The ruleset of `main` knows the check by the job id; `name` or a matrix would rename
+        // it, and a skipped job would count as passed.
+        expect(Object.keys(ci.jobs[id]).sort(), id).toEqual(['runs-on', 'steps']);
+        const lines = (ci.jobs[id].steps ?? [])
+          .filter((step) => !('if' in step) && !('continue-on-error' in step))
+          .flatMap((step) => (step.run ?? '').split('\n'))
+          .map((line) => line.trim());
+        expect(lines, id).toEqual(expect.arrayContaining(commands));
+      }
     }
-    // The gate compares with origin/main.
-    expect(steps[0].uses).toBe('actions/checkout@v7');
-    expect(steps[0].with).toEqual({ 'fetch-depth': 0 });
-    expect(steps.at(-1)).toEqual({ name: 'Pre-PR gate', run: './verify task-end' });
-    // `changed` loads packages from dist before the gate builds them.
-    expect(steps.slice(-3).map((step) => step.run)).toEqual([
-      'pnpm install --frozen-lockfile',
-      'pnpm run build',
-      './verify task-end',
-    ]);
+  });
+
+  it('splits the suites of the gate between the two CI test scripts', () => {
+    const paths = (script: string, prefix: string) => {
+      expect(script.startsWith(prefix), script).toBe(true);
+      return script.slice(prefix.length).split(' ');
+    };
+    expect(
+      [
+        ...paths(scripts['test:unit'], 'vitest run '),
+        ...paths(scripts['test:smoke'], 'pnpm run build && vitest run '),
+      ].sort(),
+    ).toEqual(paths(scripts['verify:tests'], 'pnpm run build && vitest run --reporter=dot ').sort());
   });
 
   it('documents the verification ladder and its measured rungs', () => {
@@ -110,7 +154,7 @@ describe('verification entrypoints', () => {
       expect(guide).toContain(command);
     }
     expect(guide).toContain('Measured');
-    expect(guide.replace(/\s+/g, ' ')).toContain('The CI check `verify-task-end` is the CI form of `./verify task-end`');
+    expect(guide.replace(/\s+/g, ' ')).toContain("CI's verbose jobs `check` and `smoke` run the gate's commands");
   });
 });
 
