@@ -7,7 +7,7 @@
 
 ## 2. The tool
 
-- [ ] 2.1 Take time buckets and two breakdowns in `analyze_transactions` (`ledger/buckets.ts`, `ledger/filter-sql.ts`, `ledger/ledger-store.ts`, `tools/analyze-transactions.ts`): tool tests with sums made by hand for each time bucket, open and cut periods, a clock change, nothing that counts, five pairs of breakdowns with the rows behind each inner group, the limit at both levels, the size of an answer and refused arguments (design § Request to Size of an answer; spec, all requirements).
+- [x] 2.1 Take time buckets and two breakdowns in `analyze_transactions` (`ledger/buckets.ts`, `ledger/filter-sql.ts`, `ledger/ledger-store.ts`, `tools/analyze-transactions.ts`): tool tests with sums made by hand for each time bucket, open and cut periods, a clock change, nothing that counts, five pairs of breakdowns with the rows behind each inner group, the limit at both levels, the size of an answer and refused arguments (design § Request to Size of an answer; spec, all requirements). (evidence: lint, build, bank-mcp 1296 and server 108 tests at f04d991)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server && grep -q 'analyze_transactions over time' packages/bank-mcp/src/tools/analyze-transactions.test.ts && grep -q 'analyze_transactions by two breakdowns' packages/bank-mcp/src/tools/analyze-transactions.test.ts`
 
 ## 3. Documents and gate
