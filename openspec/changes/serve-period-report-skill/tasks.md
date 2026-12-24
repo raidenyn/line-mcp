@@ -4,7 +4,7 @@
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts && test "$(grep -l 'line://skills' packages/*/docs/guide/overview.md | wc -l)" = 2`
 - [x] 1.2 Add the Skill check, `packages/server/src/skills.test.ts`: it passes with the texts as delivered and fails, naming the skill and the word, for one broken text per kind (spec Skills in sync with the tools; acceptance criterion 2). (evidence: skills.test.ts 24 passed, three broken texts fail, eslint clean at 31812cf)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/skills.test.ts && pnpm exec eslint packages/server/src/skills.test.ts`
-- [ ] 1.3 Prove both resources on the compiled composed server and in its image, and their absence on the standalone server, in the smoke test and the Docker smoke (spec Skills only in the composed server; acceptance criterion 1).
+- [x] 1.3 Prove both resources on the compiled composed server and in its image, and their absence on the standalone server, in the smoke test and the Docker smoke (spec Skills only in the composed server; acceptance criterion 1). (evidence: test:smoke 97 passed, docker-smoke 8 passed on images built from this checkout at 35bf309)
   Verify: `grep -q 'line://skills' tests/docker/docker-smoke.test.ts && pnpm run test:smoke && docker build -q --target server -t line-mcp-server:test . && docker build -q --target line-mcp -t line-mcp-standalone:test . && pnpm exec vitest run tests/docker/docker-smoke.test.ts`
 
 ## 2. Skill trial
