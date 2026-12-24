@@ -148,6 +148,15 @@ const REPORT_ROUTE_COUNTS = {
   recent: 16,
 } as const;
 
+// The figures of M3: one page for the first call of two template writes, for each of two lists and seven requests for
+// figures while LINE is up, and for the sync of the second start. The first catch-up and that sync return messages, so
+// each resolves a sender name.
+const FIGURES_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 2,
+  recent: 12,
+} as const;
+
 /** Forwards to the mock until `down()`, then resets every connection until `up()`. */
 async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
   const target = new URL(origin);
@@ -180,6 +189,56 @@ async function startLineGate(origin: string): Promise<{ origin: string; down(): 
 const OFFLINE_RATES = {
   NODE_OPTIONS: '--require ' + JSON.stringify(path.join(PROJECT_ROOT, 'tests/support/offline-rates.cjs')),
 };
+
+/** What one bank message says: hundredths of a baht, income below zero, and the category that its merchant has. */
+interface Said { text: string; at: number; minor: number; category: string; left?: boolean; trip?: boolean }
+interface Span { from: string; to: string }
+interface Sum { income: number; outcome: number; count: number }
+
+const baht = (minor: number): string => (minor / 100).toFixed(2);
+const bangkokDay = (at: number): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(at);
+const within = ({ from, to }: Span) => ({ at }: Said): boolean => bangkokDay(at) >= from && bangkokDay(at) <= to;
+
+/** The figures of messages, added up here and not by the server. */
+function addUp(messages: Said[]): Sum {
+  const of = (sign: number): number => messages.reduce((sum, { minor }) => sum + Math.max(minor * sign, 0), 0);
+  return { income: of(-1), outcome: of(1), count: messages.length };
+}
+const shownSum = ({ income, outcome, count }: Sum): Record<string, unknown> =>
+  ({ income: baht(income), outcome: baht(outcome), net: baht(income - outcome), count });
+
+/** The same beside its average over `days`, and its figures in the period before when there is one. */
+function shownFigure(messages: Said[], days: number, before?: Said[]): Record<string, unknown> {
+  const { income, outcome, count } = addUp(messages);
+  const perDay = (minor: number): string => baht(Math.sign(minor) * Math.round(Math.abs(minor) / days));
+  return {
+    ...shownSum({ income, outcome, count }),
+    daily_average: { income: perDay(income), outcome: perDay(outcome), net: perDay(income - outcome), days },
+    ...(before && { previous: shownSum(addUp(before)) }),
+  };
+}
+
+/** A figure with its share of the total. */
+function shownShare(messages: Said[], total: Said[]): Record<string, unknown> {
+  const [part, whole] = [addUp(messages), addUp(total)];
+  const share = (of: 'income' | 'outcome'): string | null => (whole[of] === 0 ? null : (Math.round((part[of] * 1000) / whole[of]) / 10).toFixed(1));
+  return { share: { income: share('income'), outcome: share('outcome') } };
+}
+
+/** The groups by category that an answer must have: the largest first, the transactions without a category last. */
+function shownCategories(messages: Said[], days: number, before?: Said[]): Array<Record<string, unknown>> {
+  const of = (category: string, all: Said[]): Said[] => all.filter((each) => each.category === category);
+  const size = (category: string): number => {
+    const { income, outcome } = addUp(of(category, messages));
+    return category === 'uncategorised' ? -1 : income + outcome;
+  };
+  return [...new Set([...messages, ...before ?? []].map(({ category }) => category))]
+    .sort((a, b) => size(b) - size(a))
+    .map((category) => ({
+      category, ...shownFigure(of(category, messages), days, before && of(category, before)), ...shownShare(of(category, messages), messages),
+      filter: { categories: [category] },
+    }));
+}
 
 describe.sequential('mock-backed LINE smoke', () => {
   let mock: RunningMock;
@@ -848,6 +907,171 @@ describe.sequential('mock-backed LINE smoke', () => {
     } finally {
       await connection?.close().catch(() => {});
       await app?.stop().catch(() => {});
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('answers the weekly report, a category by month and a trip of M3, the same after a restart', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-figures-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    const line = await startLineGate(mock.origin);
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-figures', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: FIGURES_ROUTE_COUNTS,
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      const start = async (): Promise<void> => {
+        app = await startApplication({
+          target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: line.origin, extraEnv: OFFLINE_RATES,
+        });
+        connection = await connectMcp(app.mcpUrl, bearer);
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      type Answer = Record<string, any>;
+      const call = async (name: string, args: Record<string, unknown>): Promise<Answer> => {
+        const result = await connection!.client.callTool({ name, arguments: args });
+        expect(result.isError, extractText(result as Parameters<typeof extractText>[0])).toBeFalsy();
+        return result.structuredContent as Answer;
+      };
+
+      /** The messages of the fixture, all of 17 July, and those delivered here. A yen is 0.215 baht at the served rate. */
+      const now = Date.now();
+      const DAY = 86_400_000;
+      const at = (month: number, day: number, hour = 5): number => Date.UTC(2026, month - 1, day, hour);
+      const fixture: Said[] = [
+        { text: 'LEDGER TX 100.00 THB at Mock Shop A', at: at(7, 17), minor: 10_000, category: 'Food' },
+        { text: 'LEDGER TX 1,234.50 THB at Mock Shop B', at: at(7, 17), minor: 123_450, category: 'Home' },
+        { text: 'LEDGER TX 7 JPY at Mock Shop C', at: at(7, 17), minor: 151, category: 'uncategorised' },
+      ];
+      const delivered: Said[] = [
+        { text: 'LEDGER TX 300.00 THB at Grab 11', at: at(7, 17, 6), minor: 30_000, category: 'Taxi' },
+        { text: 'LEDGER TX 80.25 THB at Mock Shop A', at: at(7, 18), minor: 8025, category: 'Food' },
+        { text: 'LEDGER TX 250.00 THB at Grab 12', at: at(7, 20), minor: 25_000, category: 'Taxi' },
+        { text: 'LEDGER TX 20000 JPY at Hotel Edo', at: at(7, 21), minor: 430_000, category: 'Hotel', trip: true },
+        { text: 'LEDGER TX 3000 JPY at Mock Shop A', at: at(7, 22), minor: 64_500, category: 'Food', trip: true },
+        { text: 'LEDGER TX 45.50 THB at New Place', at: at(7, 23), minor: 4550, category: 'uncategorised' },
+        { text: 'LEDGER TX 500.00 THB at CARD PAYMENT', at: at(7, 23), minor: 50_000, category: 'internal transfer', left: true },
+        // Half an hour before and after the midnight in Bangkok that ends the week.
+        { text: 'LEDGER IN 20,000.00 THB at Employer', at: at(7, 24, 16.5), minor: -2_000_000, category: 'Salary' },
+        { text: 'LEDGER TX 70.00 THB at Mock Shop A', at: at(7, 24, 17.5), minor: 7000, category: 'Food' },
+        { text: 'LEDGER TX 60.10 THB at Mock Shop A', at: at(9, 10), minor: 6010, category: 'Food' },
+        // This week and the week before it, all older than the ten minutes that a later catch-up reads again.
+        { text: 'LEDGER TX 33.00 THB at Mock Shop A', at: now - 7 * DAY, minor: 3300, category: 'Food' },
+        { text: 'LEDGER TX 21.00 THB at Mock Shop A', at: now - 6 * DAY, minor: 2100, category: 'Food' },
+        { text: 'LEDGER TX 90.00 THB at Mock Shop A', at: now - 1_200_000, minor: 9000, category: 'Food' },
+      ];
+      const counted = [...fixture, ...delivered].filter(({ left }) => !left);
+      await mock.deliver(MOCK_LEDGER_MID, delivered.map(({ text, at: createdAtMs }, index) => ({ id: `figures-${index}`, createdAtMs, text })));
+
+      await start();
+      await call('manage_accounts', {
+        action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID,
+        base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-07-01',
+      });
+      const tail = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)';
+      for (const template of [
+        { name: 'spent', pattern: `LEDGER TX${tail}`, amount_sign: 'debit' }, { name: 'received', pattern: `LEDGER IN${tail}`, amount_sign: 'credit' },
+      ]) {
+        await confirmWrite((args) => connection!.client.callTool({ name: 'manage_templates', arguments: args }), {
+          chatMid: MOCK_LEDGER_MID, action: 'upsert', template,
+        });
+      }
+      for (const name of ['Food', 'Home', 'Taxi', 'Hotel', 'Salary']) await call('manage_categories', { action: 'add_category', name });
+      await call('manage_categories', { action: 'add_tag', name: 'Japan' });
+      for (const [pattern, category] of [
+        ['mock shop a', 'Food'], ['mock shop b', 'Home'], ['grab *', 'Taxi'], ['hotel *', 'Hotel'], ['employer', 'Salary'], ['card payment', 'internal transfer'],
+      ]) await call('manage_merchants', { action: 'add_merchant', name: pattern.replace(' *', ''), patterns: [pattern], categories: [category] });
+      await call('classify_transactions', { tags: [{ add: ['Japan'], filter: { currency: 'JPY', date_from: '2026-07-18', date_to: '2026-07-24' } }] });
+
+      const texts = async (filter: unknown): Promise<string[]> =>
+        (await call('list_transactions', { filter, include_raw_text: true })).transactions.map((row: Answer) => row.raw_text as string).sort();
+      const textsOf = (messages: Said[]): string[] => messages.map(({ text }) => text).sort();
+
+      // The weekly report: the week from Saturday to Friday by category, beside the week before.
+      const WEEK = { from: '2026-07-18', to: '2026-07-24' };
+      const BEFORE = { from: '2026-07-11', to: '2026-07-17' };
+      const REPORT = { filter: { date_from: WEEK.from, date_to: WEEK.to }, group_by: ['category'] };
+      const [week, before] = [WEEK, BEFORE].map((span) => counted.filter(within(span)));
+      const report = await call('analyze_transactions', REPORT);
+      expect(report).toMatchObject({
+        period: WEEK, previous_period: { ...BEFORE, unvalued: { count: 0 } }, previous_same_span: null, unvalued: { count: 0 }, other: null,
+        filter: { ...REPORT.filter, counts_in_totals: true },
+      });
+      expect(report.total).toEqual(shownFigure(week, 7, before));
+      expect(report.groups).toEqual(shownCategories(week, 7, before));
+      // One figure written out, so that a mistake of the helpers shows.
+      expect(report.groups[2]).toMatchObject({
+        category: 'Food', outcome: '725.25', daily_average: { outcome: '103.61' }, previous: { outcome: '100.00' }, share: { income: '0.0', outcome: '13.6' },
+      });
+      expect(report.left_out).toEqual([{ reason: 'internal_transfer', ...shownSum(addUp(delivered.filter(({ left }) => left))) }]);
+      expect(report).not.toHaveProperty('incomplete');
+
+      // The rows behind one figure, in this week and, with the days of the week before, in that one.
+      const taxi = { ...report.filter, ...report.groups.find(({ category }: Answer) => category === 'Taxi').filter };
+      expect(await texts(taxi)).toEqual(textsOf(week.filter(({ category }) => category === 'Taxi')));
+      expect(await texts({ ...taxi, date_from: BEFORE.from, date_to: BEFORE.to })).toEqual(textsOf(before.filter(({ category }) => category === 'Taxi')));
+
+      // A category by month: a month without a transaction is there too, with zeros.
+      const BY_MONTH = { filter: { categories: ['Food'], date_from: '2026-07-01', date_to: '2026-09-30' }, group_by: ['month'] };
+      const byMonth = await call('analyze_transactions', BY_MONTH);
+      const months = [{ from: '2026-07-01', to: '2026-07-31' }, { from: '2026-08-01', to: '2026-08-31' }, { from: '2026-09-01', to: '2026-09-30' }];
+      const food = counted.filter(({ category }) => category === 'Food').filter(within({ from: '2026-07-01', to: '2026-09-30' }));
+      expect(byMonth.total).toEqual(shownFigure(food, 92));
+      expect(byMonth.groups).toEqual(months.map((month, index) => ({
+        month, ...shownFigure(food.filter(within(month)), [31, 31, 30][index]), ...shownShare(food.filter(within(month)), food),
+        filter: { date_from: month.from, date_to: month.to },
+      })));
+
+      // The trip by category: its days run from its first transaction to today.
+      const TRIP = { filter: { tags: ['Japan'] }, group_by: ['category'] };
+      const trip = await call('analyze_transactions', TRIP);
+      const onTrip = counted.filter((each) => each.trip);
+      const { days } = trip.total.daily_average as { days: number };
+      expect([Date.parse(bangkokDay(now)), Date.parse(bangkokDay(Date.now()))]).toContain(Date.parse('2026-07-21') + (days - 1) * DAY);
+      const compared = { previous: null };
+      expect(trip.total).toEqual({ ...shownFigure(onTrip, days), ...compared });
+      expect(trip.groups).toEqual(shownCategories(onTrip, days).map((group) => ({ ...group, ...compared })));
+
+      // The running week beside as many days of the week before. The days come from the answer, so midnight may pass meanwhile.
+      const running = await call('analyze_transactions', { filter: { period: 'this_week' } });
+      const span = running.previous_same_span as Span & { total: unknown };
+      const passed = running.total.daily_average.days as number;
+      expect([span.from, span.to].map((day) => Date.parse(day))).toEqual([0, passed - 1].map((ahead) => Date.parse(running.previous_period.from as string) + ahead * DAY));
+      expect(running.total).toEqual(shownFigure(counted.filter(within(running.period as Span)), passed, counted.filter(within(running.previous_period as Span))));
+      expect(span.total).toEqual(shownSum(addUp(counted.filter(within(span)))));
+
+      // Without LINE the figures are those of the stored ledger, and the answer says that they may not be full.
+      line.down();
+      const { incomplete, ...during } = await call('analyze_transactions', REPORT);
+      expect(during).toEqual({ ...report, sources: during.sources });
+      expect(incomplete).toMatchObject([{ source_id: MOCK_LEDGER_MID, error: { code: 'unavailable' }, message: expect.stringContaining('may not be full') as string }]);
+      line.up();
+
+      // The same requests after a restart. Only the time of the catch-up differs, and the days of the trip at midnight.
+      await connection!.close();
+      await app!.stop();
+      await start();
+      await expect.poll(() => app!.process.stderr, { timeout: 20_000 }).toContain('1 chats synced');
+      for (const [request, answer] of [[REPORT, report], [BY_MONTH, byMonth]]) {
+        const again = await call('analyze_transactions', request);
+        expect(again).toEqual({ ...answer, sources: again.sources });
+      }
+      const tripAgain = await call('analyze_transactions', TRIP);
+      if (tripAgain.total.daily_average.days === days) expect(tripAgain).toEqual({ ...trip, sources: tripAgain.sources });
+
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+      await line.close();
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
   }, 120_000);
