@@ -52,7 +52,13 @@ question about a period from `analyze_transactions` without calculating. No tool
   `analyze_transactions` (Food by month); `list_transactions` (Food rows of the week); `analyze_transactions` (tag Japan), read the guide of
   `manage_categories`, `list_transactions` (tag Japan by date).
 - State of the ledger: unchanged by the agent.
-- What went wrong: nothing in this run.
+- What went wrong: report 2 said "most of it in November" for the largest month, 41.3% of the year; the figures were right.
+
+**Deferred from the whole-branch review (low)**
+
+- The Skill check skips addresses and names inside `text` blocks, and does not see a call in a block indented by four spaces.
+- "Name what has no value" says unvalued transactions are counted, but `unvalued` also holds left-out ones.
+- The trial helper reads the sign-in file only after the servers run, and a parse error of a broken file could quote its content.
 
 **Changed**
 

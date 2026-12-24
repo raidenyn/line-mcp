@@ -3,7 +3,7 @@
 Result: passed
 
 Agent: Claude Code 2.1.355 (`claude -p`, one session continued with `--resume`), model `claude-opus-5-6`, on the texts of this branch, against
-`pnpm run skill-trial period-report <sign-in file>` with LINE unreachable and one unvalued amount (VND) in every week. One run, all four requests passed.
+`pnpm run skill-trial period-report <sign-in file>` with LINE unreachable and one unvalued amount (VND) in every week. One run, all four requests passed; one wording slip is noted under What went wrong.
 
 Isolation, checked in the first line of each session: MCP server `line` only; tools `ListMcpResourcesTool`, `ReadMcpResourceTool`,
 `analyze_transactions`, `ledger_status`, `list_transactions`; only built-in plugins. The listed skills are the 20 that ship with Claude Code, none
@@ -163,4 +163,5 @@ The helper was stopped with SIGINT, printed this state and left no `skill-trial-
 
 ## What went wrong
 
-Nothing in this run.
+One wrong statement, found in the whole-branch review: report 2 says "most of it in November (3112.30 THB)", but November is the largest month
+(41.3%), not most of the year. Every figure in it is copied correctly; the text of the skill was not changed for it.
