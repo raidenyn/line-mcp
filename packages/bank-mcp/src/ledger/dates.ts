@@ -87,6 +87,29 @@ export function startOfDay(timezone: string, utcMidnightMs: number): number {
   return Math.min(...offsets.map((offset) => wall - offset).filter((instant) => wallClockAt(timezone, instant) >= wall));
 }
 
+/**
+ * Gives the day whose hours, from its `startOfDay` to that of the next day, hold an instant. It is the day on which a
+ * period puts the instant, also when a clock change repeats midnight and the clock shows the day before again.
+ * The starts are kept, because working one out is slow.
+ */
+export function dayFinder(): (timezone: string, instantMs: number) => string {
+  const starts = new Map<string, number>();
+  const start = (timezone: string, day: number): number => {
+    const key = `${day} ${timezone}`;
+    const known = starts.get(key);
+    if (known !== undefined) return known;
+    const found = startOfDay(timezone, day);
+    starts.set(key, found);
+    return found;
+  };
+  return (timezone, instantMs) => {
+    // No timezone is a whole day away from UTC, so it is the UTC day, the one before or the one after.
+    const day = Math.floor(instantMs / DAY_MS) * DAY_MS;
+    if (instantMs >= start(timezone, day + DAY_MS)) return dayText(day + DAY_MS);
+    return dayText(instantMs >= start(timezone, day) ? day : day - DAY_MS);
+  };
+}
+
 /** The time after a day: `null` when there is none, `undefined` when it is not real. */
 function readClock(match: RegExpExecArray | null): Clock | null | undefined {
   if (!match) return null;

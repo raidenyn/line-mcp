@@ -188,7 +188,7 @@ function readAnswer(
     resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
   });
   const unvalued = store.unvalued(owner, { resolved, ids });
-  const summary = withSummary ? summarise(store.figures(owner, { resolved, ids }, 'category'), GROUPS_DEFAULT) : undefined;
+  const summary = withSummary ? summarise(store.figures(owner, { resolved, ids }, ['category']), GROUPS_DEFAULT) : undefined;
   const classificationRevision = store.classificationRevision(owner);
   const { from, to } = resolved.period;
   const base = store.getSettings(owner).base_currency;

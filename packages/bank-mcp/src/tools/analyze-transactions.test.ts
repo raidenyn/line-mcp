@@ -23,14 +23,16 @@ interface Figures {
   count: number;
 }
 type Shared = Figures & { share: { income: string | null; outcome: string | null } };
+type Other = (Shared & { group_count: number }) | null;
+type Group = Shared & { filter: Args | null; groups?: Group[]; other?: Other } & Record<string, unknown>;
 interface Answer {
   base_currency: string;
   unvalued: { count: number; totals: unknown[] };
   period: { from: string | null; to: string | null; timezone: string } | null;
   filter: Args | null;
   total: Figures;
-  groups?: Array<Shared & { filter: Args } & Record<string, unknown>>;
-  other?: (Shared & { group_count: number }) | null;
+  groups?: Group[];
+  other?: Other;
   left_out: Array<Figures & { reason: string }>;
   sources: unknown[];
   incomplete?: unknown[];
@@ -376,6 +378,265 @@ describe('analyze_transactions limit', () => {
   });
 });
 
+/** The first and last day, the outcome and the count of each time bucket. */
+const buckets = (unit: string, groups: Group[]): unknown[] => groups.map((group) => {
+  const { from, to } = group[unit] as { from: string; to: string };
+  expect(group.filter, unit).toMatchObject({ date_from: from, date_to: to });
+  return [from, to, group.outcome, group.count];
+});
+
+describe('analyze_transactions over time', () => {
+  /** Each amount is a power of two, so a sum tells which transactions are in it. Midnight in Bangkok is 17:00Z. */
+  const EDGES: Array<[string, string]> = [
+    ['1', '2025-12-31'], ['2', '2025-12-31T16:59:59Z'], ['4', '2025-12-31T17:00:00Z'], ['8', '2026-01-02'],
+    ['16', '2026-01-02T17:00:00Z'], ['32', '2026-03-31'], ['64', '2026-03-31T17:00:00Z'], ['256', '2026-06-05T17:00:00Z'],
+  ];
+  const EDGE_FILTER = { date_from: '2025-12-30', date_to: '2026-06-06' };
+
+  const fillEdges = (): void => {
+    store.addSource(owner, { provider: 'line', source_id: 'c-tokyo', timezone: 'Asia/Tokyo' }, {});
+    templates.upsert('c-tokyo', { name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)' });
+    for (const [amount, date] of EDGES) pay(CARD, `-${amount}.00 THB ${date} e${amount}`);
+    // Saturday 01:30 in Tokyo, still Friday in Bangkok.
+    pay('c-tokyo', '-128.00 THB 2026-06-05T16:30:00Z e128');
+  };
+
+  /** The buckets with transactions, and the number of all buckets. */
+  const EXPECTED: Record<string, [number, unknown[]]> = {
+    day: [159, [
+      ['2025-12-31', '2025-12-31', '3.00', 2], ['2026-01-01', '2026-01-01', '4.00', 1], ['2026-01-02', '2026-01-02', '8.00', 1],
+      ['2026-01-03', '2026-01-03', '16.00', 1], ['2026-03-31', '2026-03-31', '32.00', 1], ['2026-04-01', '2026-04-01', '64.00', 1],
+      ['2026-06-05', '2026-06-05', '128.00', 1], ['2026-06-06', '2026-06-06', '256.00', 1],
+    ]],
+    week: [24, [
+      ['2025-12-30', '2026-01-02', '15.00', 4], ['2026-01-03', '2026-01-09', '16.00', 1], ['2026-03-28', '2026-04-03', '96.00', 2],
+      ['2026-05-30', '2026-06-05', '128.00', 1], ['2026-06-06', '2026-06-06', '256.00', 1],
+    ]],
+    month: [7, [
+      ['2025-12-30', '2025-12-31', '3.00', 2], ['2026-01-01', '2026-01-31', '28.00', 3], ['2026-03-01', '2026-03-31', '32.00', 1],
+      ['2026-04-01', '2026-04-30', '64.00', 1], ['2026-06-01', '2026-06-06', '384.00', 2],
+    ]],
+    quarter: [3, [
+      ['2025-12-30', '2025-12-31', '3.00', 2], ['2026-01-01', '2026-03-31', '60.00', 4], ['2026-04-01', '2026-06-06', '448.00', 3],
+    ]],
+    year: [2, [['2025-12-30', '2025-12-31', '3.00', 2], ['2026-01-01', '2026-06-06', '508.00', 7]]],
+  };
+
+  it.each(Object.keys(EXPECTED))('puts each transaction into the %s of its day in the timezone of the owner', async (unit) => {
+    fillEdges();
+    const answer = await analyze({ filter: EDGE_FILTER, group_by: [unit], limit: 1 });
+    const groups = answer.groups!;
+    const [number, filled] = EXPECTED[unit];
+    expect(answer).toMatchObject({ total: figures('0.00', '511.00', '-511.00', 9), other: null });
+    expect(groups).toHaveLength(number);
+    expect(buckets(unit, groups).filter((bucket) => (bucket as unknown[])[3] !== 0)).toEqual(filled);
+    // Without a gap or an overlap, from the first day to the last.
+    const days = groups.map((group) => group[unit] as { from: string; to: string });
+    expect([days[0].from, days.at(-1)!.to]).toEqual(['2025-12-30', '2026-06-06']);
+    for (const [index, { from }] of days.slice(1).entries()) {
+      expect(Date.parse(from) - Date.parse(days[index].to)).toBe(86_400_000);
+    }
+    expect(groups.find(({ count }) => count === 0) ?? NOTHING).toMatchObject(NOTHING);
+    for (const group of groups.filter(({ count }) => count > 0)) {
+      const sum = (await codes({ ...answer.filter, ...group.filter })).reduce((all, code) => all + Number(code.slice(1)), 0);
+      expect(`${sum}.00`).toBe(group.outcome);
+    }
+  });
+
+  it('starts a day at the clock change that skips its midnight', async () => {
+    owner = 'u-havana';
+    store.addSource(owner, { provider: 'line', source_id: CARD, base_currency: 'THB', owner_timezone: 'America/Havana' }, {});
+    // The clock goes from 24:00 on 7 March to 01:00 on 8 March, at 05:00Z.
+    for (const [amount, date] of [['1', '2026-03-08T04:59:59Z'], ['2', '2026-03-08T05:00:00Z'], ['4', '2026-03-09T03:59:59Z'], ['8', '2026-03-09T04:00:00Z']]) {
+      pay(CARD, `-${amount}.00 THB ${date} shop`);
+    }
+    const { groups } = await analyze({ filter: { date_from: '2026-03-07', date_to: '2026-03-09' }, group_by: ['day'] });
+    expect(buckets('day', groups!)).toEqual([
+      ['2026-03-07', '2026-03-07', '1.00', 1], ['2026-03-08', '2026-03-08', '6.00', 2], ['2026-03-09', '2026-03-09', '8.00', 1],
+    ]);
+  });
+
+  it('follows a changed timezone of the owner', async () => {
+    pay(CARD, '-1.00 THB 2026-06-04T16:00:00Z shop');
+    const days = async (): Promise<unknown[]> => (await analyze({ group_by: ['day'], filter: { date_to: '2026-06-05' } })).groups!.map(({ day, count }) => [day, count]);
+    expect((await days())[0]).toEqual([{ from: '2026-06-04', to: '2026-06-04' }, 1]);
+    store.updateSettings(owner, { timezone: 'Asia/Tokyo' }, {});
+    expect(await days()).toEqual([[{ from: '2026-06-05', to: '2026-06-05' }, 1]]);
+  });
+
+  it('has the whole period of a preset, also the days to come', async () => {
+    const { groups } = await analyze({ filter: { period: 'this_month' }, group_by: ['week'] });
+    expect(buckets('week', groups!)).toEqual([
+      ['2026-06-01', '2026-06-05', '0.00', 0], ['2026-06-06', '2026-06-12', '0.00', 0], ['2026-06-13', '2026-06-19', '0.00', 0],
+      ['2026-06-20', '2026-06-26', '0.00', 0], ['2026-06-27', '2026-06-30', '0.00', 0],
+    ]);
+  });
+
+  it('ends an open period today or with the last transaction, and starts it with the first', async () => {
+    const months = async (filter: Args): Promise<unknown[]> => buckets('month', (await analyze({ filter, group_by: ['month'] })).groups!);
+    expect(await months({})).toEqual([]);
+    expect(await months({ date_to: '2026-06-30' })).toEqual([]);
+    expect(await months({ date_from: '2026-05-10' })).toEqual([['2026-05-10', '2026-05-31', '0.00', 0], ['2026-06-01', '2026-06-05', '0.00', 0]]);
+    expect(await months({ date_from: '2026-06-06' })).toEqual([]);
+    pay(CARD, '-1.00 THB 2026-04-20 first');
+    expect(await months({})).toEqual([
+      ['2026-04-20', '2026-04-30', '1.00', 1], ['2026-05-01', '2026-05-31', '0.00', 0], ['2026-06-01', '2026-06-05', '0.00', 0],
+    ]);
+    pay(CARD, '-2.00 THB 2026-07-02 later');
+    expect(await months({ date_from: '2026-06-06' })).toEqual([['2026-06-06', '2026-06-30', '0.00', 0], ['2026-07-01', '2026-07-02', '2.00', 1]]);
+    expect(await months({ date_to: '2026-05-01' })).toEqual([['2026-04-20', '2026-04-30', '1.00', 1], ['2026-05-01', '2026-05-01', '0.00', 0]]);
+    // What does not count opens no period.
+    const { transactions: [first] } = await ok<Listed>('list_transactions');
+    await ok('classify_transactions', { answers: [{ transaction_id: first.id, refunded: true }] });
+    expect(await months({})).toEqual([['2026-07-02', '2026-07-02', '2.00', 1]]);
+  });
+
+  it('has the buckets of the period with zeros and no filter when nothing counts', async () => {
+    await fill();
+    const filter = { ...WEEK, counts_in_totals: false };
+    const zeros = (unit: string, from: string, to: string): Args => ({ [unit]: { from, to }, ...shared(NOTHING, null, null), filter: null });
+    const weeks = await analyze({ filter, group_by: ['week'] });
+    expect(weeks).toMatchObject({ filter: null, total: NOTHING, left_out: LEFT_OUT, other: null });
+    expect(weeks.groups).toEqual([zeros('week', '2026-05-30', '2026-06-05')]);
+    expect((await analyze({ filter, group_by: ['month', 'tag'] })).groups).toEqual([
+      { ...zeros('month', '2026-05-30', '2026-05-31'), groups: [], other: null },
+      { ...zeros('month', '2026-06-01', '2026-06-05'), groups: [], other: null },
+    ]);
+    expect(await analyze({ filter, group_by: ['tag', 'month'] })).toMatchObject({ groups: [], other: null });
+    expect((await analyze({ filter: { counts_in_totals: false }, group_by: ['week'] })).groups).toEqual([]);
+  });
+});
+
+describe('analyze_transactions by two breakdowns', () => {
+  beforeEach(fill);
+
+  const SPAN = { date_from: '2026-05-01', date_to: '2026-06-30' };
+  const MAY = { from: '2026-05-01', to: '2026-05-31' };
+  const JUNE = { from: '2026-06-01', to: '2026-06-30' };
+  /** Per outer group its value and the inner groups: the value, income, outcome and the transactions behind it. */
+  type Inner = [unknown, string, string, string[]];
+  const EXPECTED: Array<[string, string, Args, () => Array<[unknown, Inner[]]>]> = [
+    // One category by month, and a tag by quarter, as the owner asks for them.
+    ['category', 'month', { categories: ['food'] }, () => [
+      ['Food', [[MAY, '0.00', '0.00', []], [JUNE, '30.00', '150.00', ['cashback', 'dinner', 'lunch']]]],
+    ]],
+    ['tag', 'quarter', { tags: ['ai'], date_from: '2026-03-31' }, () => [
+      ['AI', [
+        [{ from: '2026-03-31', to: '2026-03-31' }, '0.00', '0.00', []],
+        [{ from: '2026-04-01', to: '2026-06-30' }, '0.00', '100.00', ['book', 'lunch']],
+      ]],
+    ]],
+    // The same names in each month, by their size over both.
+    ['month', 'category', {}, () => [
+      [MAY, [['Work', '0.00', '0.00', []], ['Food', '0.00', '0.00', []], ['uncategorised', '0.00', '7.00', ['old']]]],
+      [JUNE, [
+        ['Work', '1000.00', '0.00', ['salary']], ['Food', '30.00', '150.00', ['cashback', 'dinner', 'lunch']],
+        ['uncategorised', '0.00', '20.00', ['book', 'fee']],
+      ]],
+    ]],
+    // Two breakdowns that are not time: only what each outer group has.
+    ['account', 'category', {}, () => [
+      [{ id: daily, name: 'Daily' }, [['Work', '1000.00', '0.00', ['salary']]]],
+      [{ id: savings, name: 'Savings' }, [
+        ['Food', '30.00', '150.00', ['cashback', 'dinner', 'lunch']], ['uncategorised', '0.00', '27.00', ['fee', 'old']],
+      ]],
+      [null, [['uncategorised', '0.00', '0.00', ['book']]]],
+    ]],
+    // lunch carries both tags.
+    ['tag', 'card', {}, () => [
+      ['Trip', [[{ id: visa, name: 'Visa' }, '0.00', '150.00', ['dinner', 'lunch']]]],
+      ['AI', [[{ id: visa, name: 'Visa' }, '0.00', '100.00', ['lunch']], [null, '0.00', '0.00', ['book']]]],
+      [null, [[{ id: visa, name: 'Visa' }, '30.00', '7.00', ['cashback', 'old']], [null, '1000.00', '20.00', ['fee', 'salary']]]],
+    ]],
+  ];
+
+  it.each(EXPECTED)('gives %s by %s, and the rows behind each inner group by the filters together', async (outer, inner, filter, expected) => {
+    const answer = await analyze({ filter: { ...SPAN, ...filter }, group_by: [outer, inner] });
+    const found = await Promise.all(answer.groups!.map(async (group) => {
+      expect([group.other, answer.other]).toEqual([null, null]);
+      const rows = await Promise.all(group.groups!.map(async (own): Promise<Inner> => {
+        const behind = await codes({ ...answer.filter, ...own.filter });
+        expect(behind).toHaveLength(own.count);
+        // The filter of an inner group holds the one around it.
+        expect(own.filter).toMatchObject(group.filter!);
+        return [own[inner], own.income, own.outcome, behind.sort()];
+      }));
+      return [group[outer], rows];
+    }));
+    expect(found).toEqual(expected());
+  });
+
+  it('gives the outer groups the figures of the breakdown alone, and every share of the whole total', async () => {
+    const alone = await analyze({ filter: SPAN, group_by: ['month'] });
+    const both = await analyze({ filter: SPAN, group_by: ['month', 'category'] });
+    expect(both.groups!.map(({ groups: _groups, other: _other, ...group }) => group)).toEqual(alone.groups);
+    // 150 of 177, though it is 88.2 % of June.
+    expect(both.groups![1].groups![1]).toMatchObject({ category: 'Food', share: { income: '2.9', outcome: '84.7' } });
+  });
+
+  it('gives each outer group its own other, the same names in each bucket, and never sums buckets', async () => {
+    const months = await analyze({ filter: SPAN, group_by: ['month', 'category'], limit: 1 });
+    expect(months.other).toBeNull();
+    expect(months.groups!.map(({ groups }) => groups!.map(({ category }) => category))).toEqual([['Work', 'uncategorised'], ['Work', 'uncategorised']]);
+    expect(months.groups!.map(({ other }) => other)).toEqual([
+      { group_count: 1, ...shared(NOTHING, '0.0', '0.0') },
+      { group_count: 1, ...shared(figures('30.00', '150.00', '-120.00', 3), '2.9', '84.7') },
+    ]);
+    const categories = await analyze({ filter: SPAN, group_by: ['category', 'month'], limit: 1 });
+    expect(categories.other).toMatchObject({ group_count: 1, count: 3 });
+    expect(categories.groups!.map(({ category, groups, other }) => [category, groups!.map(({ month }) => month), other])).toEqual([
+      ['Work', [MAY, JUNE], null], ['uncategorised', [MAY, JUNE], null],
+    ]);
+    // Not time: each outer group chooses its own largest.
+    const accounts = await analyze({ filter: { ...SPAN, currency: 'THB' }, group_by: ['card', 'tag'], limit: 1 });
+    expect(accounts.groups!.map(({ groups, other }) => [groups!.map(({ tag }) => tag), other && other.group_count])).toEqual([
+      [['Trip', null], 1], [[null], null],
+    ]);
+  });
+});
+
+describe('analyze_transactions size of an answer', () => {
+  const TOO_MANY = 'This would give more than 1000 groups. What helps: ';
+
+  it('gives 1000 groups and refuses more, saying what helps', async () => {
+    const filter = { date_from: '2023-01-01', date_to: '2025-09-26' };
+    expect((await analyze({ filter, group_by: ['day'] })).groups).toHaveLength(1000);
+    expect(await refused({ filter: { ...filter, date_to: '2025-09-27' }, group_by: ['day'] })).toEqual({
+      code: 'invalid_argument', message: `${TOO_MANY}a longer time bucket, a shorter period.`, details: { field: 'group_by' },
+    });
+    // From the first day a filter can name to the last one: refused, not computed.
+    expect(await refused({ filter: { date_from: '0001-01-01', date_to: '9999-12-31' }, group_by: ['day'] })).toMatchObject({ code: 'invalid_argument' });
+  });
+
+  it('counts the groups of both levels', async () => {
+    for (const currency of ['THB', 'USD', 'EUR']) pay(CARD, `-1.00 ${currency} 2026-06-05 shop`);
+    // 250 days with 3 currencies each are 1000 groups.
+    const filter = { date_from: '2025-10-01', date_to: '2026-06-07' };
+    expect((await analyze({ filter, group_by: ['day', 'currency'] })).groups).toHaveLength(250);
+    const longer = { ...filter, date_to: '2026-06-08' };
+    // The other way round they are 3 and 753.
+    expect((await analyze({ filter: longer, group_by: ['currency', 'day'] })).groups).toHaveLength(3);
+    expect((await refused({ filter: longer, group_by: ['day', 'currency'] }))!.message)
+      .toBe(`${TOO_MANY}a longer time bucket, a shorter period, a lower limit.`);
+  });
+
+  it('names no longer bucket for two breakdowns that are not time', async () => {
+    const currencies = 'THB USD EUR GBP JPY CHF AUD CAD NZD SEK NOK DKK PLN CZK HUF SGD HKD KRW INR IDR MYR'.split(' ');
+    // A transaction can carry 20 tags, so three of each currency carry 17 tags each.
+    const days = ['2026-06-01', '2026-06-02', '2026-06-03'];
+    for (const day of days) for (const currency of currencies) pay(CARD, `-1.00 ${currency} ${day} shop`);
+    await analyze();
+    for (const day of days) {
+      const add = Array.from({ length: 17 }, (_, index) => `${day} ${index}`);
+      for (const name of add) await ok('manage_categories', { action: 'add_tag', name });
+      await ok('classify_transactions', { tags: [{ add, filter: { date_from: day, date_to: day } }] });
+    }
+    // 21 currencies with 51 tags each are 1092 groups.
+    expect((await refused({ group_by: ['currency', 'tag'], limit: 100 }))!.message).toBe(`${TOO_MANY}a shorter period, a lower limit.`);
+    expect((await analyze({ group_by: ['currency', 'tag'], limit: 21 })).groups).toHaveLength(21);
+  });
+});
+
 describe('analyze_transactions answers', () => {
   it('answers from the stored ledger when LINE cannot be read, and says so like the list', async () => {
     pay(CARD, '-1.00 THB 2026-06-05 lunch');
@@ -418,8 +679,12 @@ describe('analyze_transactions answers', () => {
 
   it.each([
     ['group_by', { group_by: 'category' }],
-    ['group_by', { group_by: ['category', 'tag'] }],
-    ['group_by', { group_by: ['month'] }],
+    ['group_by', { group_by: ['shop'] }],
+    ['group_by', { group_by: ['month', 'day'] }],
+    ['group_by', { group_by: ['tag', 'tag'] }],
+    ['group_by', { group_by: ['week', 'week'] }],
+    ['group_by', { group_by: ['category', 'tag', 'month'] }],
+    ['group_by', { group_by: ['category', null] }],
     ['group_by', { group_by: [null] }],
     ['group_by', { group_by: null }],
     ['limit', { limit: 0 }],
@@ -444,6 +709,7 @@ describe('analyze_transactions answers', () => {
     const { tools } = await client.listTools();
     const description = (name: string): string => tools.find((tool) => tool.name === name)!.description!;
     expect(description('analyze_transactions')).toContain('list_transactions shows the rows');
+    expect(description('analyze_transactions')).toContain('The bucket before is the comparison');
     expect(description('list_transactions')).toContain('analyze_transactions answers every question about how much');
     for (const name of ['analyze_transactions', 'list_transactions']) expect(description(name)).toContain('Never add amounts up');
   });

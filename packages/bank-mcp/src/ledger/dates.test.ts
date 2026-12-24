@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { dayMs, readDate, startOfDay } from './dates';
+import { dayFinder, dayMs, dayText, readDate, startOfDay } from './dates';
 
 const BANGKOK = 'Asia/Bangkok';
 const MESSAGE = Date.parse('2026-06-01T03:00:00Z');
@@ -118,6 +118,27 @@ describe('startOfDay', () => {
     ['UTC', '0001-01-01', '1970-01-01T00:00:00Z'],
   ])('%s %s', (timezone, day, instant) => {
     expect(new Date(startOfDay(timezone, dayMs(day))).toISOString()).toBe(instant.replace('Z', '.000Z'));
+  });
+});
+
+describe('dayFinder', () => {
+  it.each([
+    ['Asia/Bangkok', '2026-05-31'], ['America/New_York', '2026-03-08'], ['America/New_York', '2026-11-01'],
+    // midnight is skipped, or comes twice, or a whole day is skipped
+    ['America/Sao_Paulo', '2018-11-04'], ['America/Havana', '2026-11-01'], ['Pacific/Apia', '2011-12-30'],
+    // at 00:01 the clock goes back to 23:01 of the day before
+    ['America/St_Johns', '2010-11-07'],
+    // the furthest from UTC on either side
+    ['Pacific/Kiritimati', '2026-05-31'], ['Etc/GMT+12', '2026-05-31'],
+  ])('puts an instant on the day whose start is the last one before it: %s %s', (timezone, day) => {
+    const dayOf = dayFinder();
+    const middle = dayMs(day);
+    const days = [-3, -2, -1, 0, 1, 2, 3].map((away) => middle + away * 86_400_000);
+    const starts = days.map((start) => startOfDay(timezone, start));
+    for (let instant = days[1]; instant < days[5]; instant += 15 * 60_000) {
+      const expected = days[starts.filter((start) => start <= instant).length - 1];
+      expect(dayOf(timezone, instant), new Date(instant).toISOString()).toBe(dayText(expected));
+    }
   });
 });
 
