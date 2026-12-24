@@ -7,7 +7,7 @@
 
 - [x] 2.1 Give the helper the scenario `identify-merchant`, whose agent may search the web, and let the printed state list the rows of the ledger (specs Trial of a skill, Web search in a trial). (evidence: lint, process-harness 14 passed, a period-report trial printed 73 rows, at 7053cbf)
   Verify: `pnpm run lint && pnpm exec vitest run tests/smoke/process-harness.test.ts && grep -q "prepare: merchantScenario, search: true" tests/support/skill-trial.ts`
-- [ ] 2.2 Run the Skill trial on the texts of this branch and record every run in `trial.md` of this folder: one row with the code of a real merchant and two categories, then a code that no search explains and a row without a code, then a code that two merchants match; with the agent and model, the requests, the tool calls in order, every search, the state of the ledger and what went wrong (acceptance criteria 2 and 3).
+- [x] 2.2 Run the Skill trial on the texts of this branch and record every run in `trial.md` of this folder: one row with the code of a real merchant and two categories, then a code that no search explains and a row without a code, then a code that two merchants match; with the agent and model, the requests, the tool calls in order, every search, the state of the ledger and what went wrong (acceptance criteria 2 and 3). (evidence: trial.md Result: passed, skills.test.ts 29 passed, at 320befd)
   Verify: `for h in 'Real merchant' 'Unknown code and no code' 'Two merchants' 'Searches' 'State of the ledger' 'What went wrong'; do grep -q "^## $h" openspec/changes/identify-unknown-merchant/trial.md || exit 1; done; grep -q '^Result: passed' openspec/changes/identify-unknown-merchant/trial.md && pnpm exec vitest run packages/server/src/skills.test.ts`
 
 ## 3. Documents and gate
