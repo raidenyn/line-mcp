@@ -3,7 +3,8 @@
 ## Change
 
 - Change id: `break-figures-down-over-time`
-- Change folder: `openspec/changes/break-figures-down-over-time/`
+- Change folder: `openspec/changes/archive/2026-12-24-break-figures-down-over-time/`
+- Pull request: https://github.com/raidenyn/line-mcp/pull/228
 - Issue: https://github.com/raidenyn/line-mcp/issues/224
 
 ## State
@@ -26,7 +27,7 @@
 
 ## Remaining
 
-- Receipt, verify, archive, pull request
+- Head review, ready and merge of the pull request
 
 ## Risks
 
