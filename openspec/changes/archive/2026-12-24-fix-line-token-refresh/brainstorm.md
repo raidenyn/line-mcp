@@ -61,6 +61,9 @@ Source: criteria
 - Whole-branch review: 4 rounds, clean. All low findings were fixed, the last two (the error reported when a new login races a refresh that gets no answer, and its tests) in `bbc082f`.
 - `main` was merged into the branch before the receipt, because the branch rules require an up-to-date head.
 - `ledger_status stores each bank message once` failed once in a gate run on an overloaded machine, before `main` was merged. It passed alone five times and in every later run; the cause is not established.
+- Head review: 1 round, clean, with two low findings, listed and not fixed:
+  - A token that lives 24 hours or less is always inside the fixed 24-hour lead, so every call would refresh it. The first `valid for <h> h` log line shows whether this applies; the fix would be a lead relative to the lifetime.
+  - A client that still holds an older session of the same account can save its refreshed tokens over those of a newer login. The window is short, and LINE probably refuses the older session's refresh token.
 
 ## Open Questions
 
