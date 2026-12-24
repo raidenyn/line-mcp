@@ -87,6 +87,9 @@ Source: criteria
 - Round 1 of that review found 2 low findings in the steps of the trials (one output file for two trials; no next session after the install). Both are fixed.
 - Texts, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
 - Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: low findings left as they are (direct executor): the comment on `writeSignIn` in `tests/support/skill-trial.ts`
+  and the sentence of `docs/ARCHITECTURE.md` still say the configuration holds only the sign-in; the smoke check for `line://skills` is also
+  met by the address of the skill (`composition.test.ts` checks the index address).
 
 ## Open Questions
 

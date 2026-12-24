@@ -40,8 +40,8 @@ and the skill is served as `line://skills/expense-ledger`. No new tool or depend
    `host.test.ts` and the smoke test.
 2. A valid `SKILL.md`, at most ten lines of body, no tool name: met. `packages/server/src/skills.test.ts`.
 3. Offer, write only after a yes, no second offer after a no: met, two Skill trials on Claude Code.
-4. With the skill, the weekly report follows `period-report`: met on Claude Code. OpenCode loads the skill and reads the resources; with a
-   free model it did not use the skill in two report runs, and once offered the install anyway.
+4. With the skill, the weekly report follows `period-report`: met on Claude Code. OpenCode lists the skill and reads the resources; its
+   free model did not load it in two report runs here (it did in the planning prototype), and once offered the install anyway.
 5. `./verify task-end`: met, passed at `acaf37a`.
 
 **Skill trials** (`trial.md` in the change folder): Claude Code 2.1.355 with `claude-opus-5-6`, OpenCode 2.6.6 with

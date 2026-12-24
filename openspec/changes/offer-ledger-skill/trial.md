@@ -42,7 +42,8 @@ Scenario `period-report` (the helper installed the skill from the server), a new
 OpenCode 2.6.6, free model `opencode/deepseek-v4.1-flash-free`, a temporary home with only the trial server and the skill, and its file and
 shell tools denied (`prototype/opencode.sh`).
 
-- **Loads the skill: yes.** Asked for its skills, it listed `expense-ledger`, `opencode`, `report`.
+- **Finds the skill: yes.** Asked "Which skills do you have available? List their names only.", it listed `expense-ledger`, `opencode`,
+  `report`. On this branch it did not load it in a report run (below); in the planning prototype it did.
 - **Reads the resources: yes**, with `read_mcp_resource`: `line://skills`, `line://skills/period-report`, the guide of `analyze_transactions`,
   then `analyze_transactions` (`previous_week` by category), and a date conversion.
 - Two runs of "Give me the weekly report." on this branch: the report was right, but the model did not load the skill in either, and in the
