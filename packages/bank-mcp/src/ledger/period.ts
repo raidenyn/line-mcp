@@ -14,13 +14,18 @@ export interface Period {
 
 const DAY_MS = 86_400_000;
 
+/** The Saturday that starts the week of a day; both are UTC midnights. */
+export function weekStart(day: number): number {
+  return day - ((new Date(day).getUTCDay() + 1) % 7) * DAY_MS;
+}
+
 /** The whole days of a preset, seen from `nowMs` in `timezone`. */
 export function presetPeriod(preset: PeriodPreset, timezone: string, nowMs: number): Period {
   const today = dayMs(dayAt(timezone, nowMs));
   const date = new Date(today);
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth();
-  const saturday = today - ((date.getUTCDay() + 1) % 7) * DAY_MS;
+  const saturday = weekStart(today);
   const days = (from: number, to: number): Period => ({ from: dayText(from), to: dayText(to) });
   switch (preset) {
     case 'today': return days(today, today);
