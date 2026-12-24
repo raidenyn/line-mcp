@@ -93,7 +93,7 @@ export function buildMockFixtures(input: { origin: string; epochSeconds: number 
   const seededAccessId = 'seeded-access';
   const seededRefreshId = 'seeded-refresh';
   const seededAuth: AuthData = {
-    accessToken: makeMockLineJwt(seededAccessId, epochSeconds - 60, epochSeconds + 3600),
+    accessToken: makeMockLineJwt(seededAccessId, epochSeconds - 6 * 86400, epochSeconds + 3600),
     refreshToken: makeMockLineJwt(seededRefreshId, epochSeconds - 60, epochSeconds + 31_536_000),
     certificate: MOCK_CERTIFICATE,
     mid: MOCK_ACCOUNT_MID,

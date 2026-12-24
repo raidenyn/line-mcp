@@ -132,6 +132,7 @@ const TALK_SERVICE_PREFIX = '/api/talk/thrift/Talk/';
 const AUTH_RETRY_REQUIRED = 10202;
 // Talk code: LINE wants the access token renewed, whatever its expiry says.
 const MUST_REFRESH_V3_TOKEN = 119;
+const MAX_REFRESH_LEAD_SECONDS = 86400;
 
 const SESSION_EXPIRED_MESSAGE = 'LINE session expired; log in again';
 
@@ -148,15 +149,22 @@ function lineReadError(kind: LineReadErrorKind, message: string, cause?: unknown
   return result;
 }
 
-// The expiry of a JWT in epoch seconds, or 0 when it cannot be read.
-function jwtExp(token: string): number {
+// The issue and expiry times of a JWT in epoch seconds, each 0 when it cannot be read.
+function jwtTimes(token: string): { iat: number; exp: number } {
   try {
     const payload = Buffer.from(token.split('.')[1], 'base64').toString('utf8');
-    const { exp } = JSON.parse(payload) as { exp?: unknown };
-    return typeof exp === 'number' ? exp : 0;
+    const { iat, exp } = JSON.parse(payload) as { iat?: unknown; exp?: unknown };
+    return { iat: typeof iat === 'number' ? iat : 0, exp: typeof exp === 'number' ? exp : 0 };
   } catch {
-    return 0;
+    return { iat: 0, exp: 0 };
   }
+}
+
+// Seconds before expiry at which a token is refreshed: half its lifetime, at
+// most 24 h. A fixed 24 h would refresh a token that lives 24 h or less on every
+// request; less than half could let one expire between two daily syncs.
+function refreshLead(iat: number, exp: number): number {
+  return iat > 0 && exp > iat ? Math.min(MAX_REFRESH_LEAD_SECONDS, (exp - iat) / 2) : MAX_REFRESH_LEAD_SECONDS;
 }
 
 function isRefreshDemand(err: unknown): boolean {
@@ -427,14 +435,14 @@ export class LineClient {
     await this.refreshOutcome();
   }
 
-  // Refreshes the access token when the JWT expires within 24 h. Best-effort: a
+  // Refreshes the access token when it is close to expiry (refreshLead). Best-effort: a
   // non-2xx answer is reported as `failedStatus`, never thrown; a rejected fetch
   // still propagates. The outcome is returned to the caller only — never stored
   // on the instance — so each caller classifies its own read.
   private async refreshOutcome(): Promise<{ failedStatus: number | null }> {
     if (!this.auth) return { failedStatus: null };
-    const exp = jwtExp(this.auth.accessToken);
-    if (exp <= 0 || exp - Date.now() / 1000 >= 86400) return { failedStatus: null };
+    const { iat, exp } = jwtTimes(this.auth.accessToken);
+    if (exp <= 0 || exp - Date.now() / 1000 >= refreshLead(iat, exp)) return { failedStatus: null };
 
     return this.renewAccessToken(this.auth);
   }
@@ -488,7 +496,7 @@ export class LineClient {
     if (accessToken !== replaced) {
       LineClient.lastRenewals.set(auth.mid, { replaced, accessToken, refreshToken: auth.refreshToken });
     }
-    const hours = Math.floor((jwtExp(accessToken) - Date.now() / 1000) / 3600);
+    const hours = Math.floor((jwtTimes(accessToken).exp - Date.now() / 1000) / 3600);
     process.stderr.write(`[LINE] Token refreshed${hours > 0 ? `, valid for ${hours} h` : ''}\n`);
     // Pass an immutable snapshot rather than relying on the caller having
     // kept a reference to the (now-mutated) internal `auth` object.
