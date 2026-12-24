@@ -13,13 +13,7 @@ const SCRIPT = resolve('scripts/complexity.mjs');
 
 type RuleSetting = { level: string; options: { maxAllowedComplexity: number } };
 type Override = { includes: string[]; linter: { rules: { complexity: Record<string, RuleSetting> } } };
-type Config = {
-  files: { includes: string[] };
-  formatter: { enabled: boolean };
-  assist: { enabled: boolean };
-  linter: { rules: Record<string, unknown> };
-  overrides?: Override[];
-};
+type Config = Record<string, unknown> & { overrides?: Override[] };
 
 const rootConfig = () => JSON.parse(readFileSync('biome.json', 'utf8')) as Config;
 const manifest = () =>
@@ -66,7 +60,14 @@ function run(root: string, args: string[], env: Record<string, string> = {}) {
 const check = (root: string, env?: Record<string, string>) => run(root, ['--check'], env);
 
 describe('complexity check', () => {
-  it.each(['packages/x/src/a.ts', 'packages/x/src/a.test.ts', 'scripts/a.mjs', 'tests/a.test.ts'])(
+  it.each([
+    'packages/x/src/a.ts',
+    'packages/x/src/a.test.ts',
+    'packages/x/src/a.tsx',
+    'scripts/a.mjs',
+    'scripts/a.jsx',
+    'tests/a.test.ts',
+  ])(
     'passes at 15 and fails at 16: %s',
     (file) => {
       expect(check(repo({ [file]: source(15) }))).toMatchObject({ status: 0 });
@@ -85,6 +86,28 @@ describe('complexity check', () => {
       'scripts/a.mjs': source(1),
     });
     expect(check(root)).toMatchObject({ status: 0 });
+  });
+
+  it.each(['.claude/worktrees/w', '.worktrees/w'])('leaves a checkout inside %s alone', (folder) => {
+    const root = repo({
+      'scripts/a.mjs': source(1),
+      [`${folder}/biome.json`]: JSON.stringify(rootConfig()),
+      [`${folder}/scripts/b.mjs`]: source(16),
+    });
+    spawnSync('git', ['init', '-q'], { cwd: join(root, folder) });
+    expect(check(root)).toMatchObject({ status: 0 });
+  });
+
+  it('finds a suppression in a file that git takes for binary', () => {
+    const result = check(repo({ 'scripts/a.mjs': `// ${IGNORE} lint: x\n${source(16)}// \0\n` }));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('scripts/a.mjs:1');
+  });
+
+  it('rejects an option it does not know', () => {
+    const result = run(repo({ 'scripts/a.mjs': source(1) }), ['--chek']);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('--chek');
   });
 
   it('holds a listed file at its limit', () => {
@@ -132,6 +155,14 @@ describe('score listing', () => {
     const { status, output } = run(root, ['scripts']);
     expect(status).toBe(0);
     expect(output).toMatch(/20 +15 +scripts\/b\.mjs:1 +f\n[\s\S]* 4 +15 +scripts\/a\.mjs:1 +f\n/);
+    expect(output).not.toContain('c.ts');
+  });
+
+  it('ignores the `--` that pnpm passes on', () => {
+    const root = repo({ 'scripts/a.mjs': source(4), 'tests/c.ts': source(3) });
+    const { status, output } = run(root, ['--', 'scripts']);
+    expect(status).toBe(0);
+    expect(output).toContain('scripts/a.mjs');
     expect(output).not.toContain('c.ts');
   });
 
@@ -183,22 +214,32 @@ describe('the limits of this repository', () => {
   });
 
   it('runs one rule, with the limit of 15', () => {
-    const config = rootConfig();
+    const { overrides, ...config } = rootConfig();
     expect(manifest().devDependencies['@biomejs/biome']).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(config.linter.rules).toEqual({
-      preset: 'none',
-      complexity: { [RULE]: { level: 'error', options: { maxAllowedComplexity: 15 } } },
+    // The whole file, so that no other key can exempt a file quietly.
+    expect(config).toEqual({
+      root: true,
+      files: {
+        includes: [
+          'packages/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}',
+          'scripts/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}',
+          'tests/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}',
+          '!!**/dist',
+          '!!packages/line-client/assets',
+          '!!**/.claude/worktrees',
+          '!!**/.worktrees',
+        ],
+      },
+      formatter: { enabled: false },
+      assist: { enabled: false },
+      linter: {
+        rules: {
+          preset: 'none',
+          complexity: { [RULE]: { level: 'error', options: { maxAllowedComplexity: 15 } } },
+        },
+      },
     });
-    expect(config.formatter.enabled).toBe(false);
-    expect(config.assist.enabled).toBe(false);
-    expect(config.files.includes).toEqual([
-      'packages/**/*.{js,cjs,mjs,ts,cts,mts}',
-      'scripts/**/*.{js,cjs,mjs,ts,cts,mts}',
-      'tests/**/*.{js,cjs,mjs,ts,cts,mts}',
-      '!!**/dist',
-      '!!packages/line-client/assets',
-    ]);
-    for (const entry of config.overrides ?? []) {
+    for (const entry of overrides ?? []) {
       expect(entry.includes).toHaveLength(1);
       expect(entry.includes[0]).not.toMatch(/[*?{}!]/);
       const limit = entry.linter.rules.complexity[RULE].options.maxAllowedComplexity;

@@ -12,7 +12,7 @@ The decisions, the evidence and the constraints are in `brainstorm.md`. This fil
 
 **1. `biome.json`** at the root, and the only Biome config:
 
-- `files.includes`: `packages/**/*.{js,cjs,mjs,ts,cts,mts}` and the same for `scripts` and `tests`, then `!!**/dist` and `!!packages/line-client/assets`. Without the extensions Biome would also read JSON and Markdown. `.agents/harness/` is outside these folders.
+- `files.includes`: `packages/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}` and the same for `scripts` and `tests`, then `!!**/dist`, `!!packages/line-client/assets`, `!!**/.claude/worktrees` and `!!**/.worktrees` (a checkout inside the checkout has its own `biome.json`, which Biome would reject as a second root). Without the extensions Biome would also read JSON and Markdown. `.agents/harness/` is outside these folders.
 - `linter.rules`: `preset: "none"` and the rule at level `error` with `maxAllowedComplexity: 15`. `formatter` and `assist` are off.
 - `overrides`: one entry per listed file, `includes` holding exactly that path, sorted by path, with `maxAllowedComplexity` equal to the file's highest score.
 

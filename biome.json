@@ -2,11 +2,13 @@
   "root": true,
   "files": {
     "includes": [
-      "packages/**/*.{js,cjs,mjs,ts,cts,mts}",
-      "scripts/**/*.{js,cjs,mjs,ts,cts,mts}",
-      "tests/**/*.{js,cjs,mjs,ts,cts,mts}",
+      "packages/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+      "scripts/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+      "tests/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
       "!!**/dist",
-      "!!packages/line-client/assets"
+      "!!packages/line-client/assets",
+      "!!**/.claude/worktrees",
+      "!!**/.worktrees"
     ]
   },
   "formatter": { "enabled": false },

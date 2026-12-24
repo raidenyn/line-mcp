@@ -18,7 +18,7 @@ pnpm start           # composed server: node packages/server/dist/cli.js (HTTP M
 node packages/line-mcp/dist/cli.js                            # standalone messenger server
 pnpm run lint        # eslint ., then the cognitive complexity check
 pnpm run complexity [path]  # cognitive complexity per function; limit 15, see Code style
-./verify             # after each logical step: the fast level, verify:changed
+./verify             # after each logical step: the fast level, verify:changed and the complexity check
 ./verify task-end    # pre-PR gate, on a clean checkout: the fast level, then everything in `verify`
 pnpm run verify      # the same checks without the gate: lint, one tsc -b, strict OpenSpec validation, then unit/architecture/release/smoke
 pnpm run verify:changed  # inner loop: changed/untracked .ts lint + affected tests
@@ -151,8 +151,8 @@ rules. Personal overrides go in the untracked `.claude/settings.local.json`.
 
 Before starting an agent in a clone you do not trust, read
 `.claude/settings.json`, `opencode.json`, `.agents/harness.json`,
-`.agents/harness/`, `.agents/hooked-rules/` and `scripts/verify-changed.mjs`: they
-run on every tool call and turn end.
+`.agents/harness/`, `.agents/hooked-rules/`, `scripts/verify-changed.mjs`, `scripts/complexity.mjs` and
+`biome.json`: they run on every tool call and turn end.
 
 ## Hard rules
 

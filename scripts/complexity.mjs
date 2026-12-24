@@ -108,7 +108,7 @@ function git(args) {
 }
 
 function suppressions() {
-  const found = git(['grep', '--untracked', '-n', '-I', '-F', '-e', SUPPRESSION, '--', ...FOLDERS]);
+  const found = git(['grep', '--untracked', '-n', '-a', '-F', '-e', SUPPRESSION, '--', ...FOLDERS]);
   if (found.status === 1) return [];
   if (found.status !== 0) return [`git grep failed: ${found.err}`];
   return found.out.trim().split('\n').map((line) => `suppression comment: ${line}`);
@@ -133,7 +133,7 @@ function check() {
   for (const problem of problems) console.error(problem);
   const passes = lintPasses();
   if (passes && problems.length === 0) return 0;
-  console.error('complexity: split the function; do not raise a limit or suppress the rule.');
+  console.error('complexity: split a function that is above its limit; do not raise a limit or suppress the rule.');
   return 1;
 }
 
@@ -169,8 +169,12 @@ function list(paths) {
   return 0;
 }
 
-function main(args) {
+function main(argv) {
+  // pnpm passes a `--` on to the script.
+  const args = argv.filter((arg) => arg !== '--');
   try {
+    const unknown = args.find((arg) => arg.startsWith('-') && arg !== '--check');
+    if (unknown) throw new Error(`unknown option ${unknown}`);
     return args.includes('--check') ? check() : list(args);
   } catch (error) {
     console.error(`complexity: ${error.message}`);
