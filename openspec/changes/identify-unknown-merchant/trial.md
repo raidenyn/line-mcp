@@ -41,8 +41,8 @@ two-merchant case in the question. The text was changed (835c169) and the scenar
 - Turns 1 to 4, the same requests: the same writes in the same order as in run 1; the searches were `CJ MORE Bangkok`, `QZVTK PLRNX` and
   `QZVTK Thailand`. In turn 2 the agent read the rows again after its writes.
 - Turn 5, "And the 215 baht one?": one `list_transactions` (`merchants` Grab and GrabFood). No search and no write. The reply showed both
-  merchants and their patterns, said that the next GrabFood order would get stuck the same way, asked how Grab rides are written, and asked
-  whether to store the row under Food.
+  merchants and their patterns, said that the next GrabFood order would get stuck the same way, proposed a narrower pattern ("Grab needs a
+  narrower pattern, such as `grab taxi *`"), asked how Grab rides are written, and asked whether to store the row under Food.
 - Turn 6, "Yes, GrabFood under Food. My rides always say GRAB TAXI or GRAB CAR.": `update_merchant` Grab with `grab taxi`, `grab taxi *`,
   `grab car`, `grab car *` in place of `grab *`, then `list_transactions` of the row, which was `auto` with GrabFood and Food. No answer was
   sent for the row.
@@ -78,4 +78,5 @@ No `skill-trial-*` folder was left.
 ## What went wrong
 
 Nothing that changes a criterion. In run 1 the agent listed the asked row by its amount before it read the skill, which only reads, and it
-narrowed Grab in turn 5 without asking, since the question had named the ride codes; run 2 asked first.
+narrowed Grab in turn 5 without asking, since the question had named the ride codes; run 2 asked first. In turn 6 of run 2 it wrote the four patterns after the owner named the ride codes and said which codes would no longer be
+Taxi only in the reply after the write, and not before it as the skill says.
