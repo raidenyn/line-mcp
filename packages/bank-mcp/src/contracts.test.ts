@@ -1,6 +1,7 @@
-// The four contracts of the expense ledger RFC in their complete M1 shape
-// (openspec/archived/design/expense-ledger/rfc-expense-ledger.md, Contracts).
-// M2 to M4 build on them: a later milestone adds to these lists and changes or removes nothing.
+// The four contracts of the expense ledger RFC in their complete M2 shape
+// (openspec/archived/design/expense-ledger/rfc-expense-ledger.md, Contracts), and
+// the one call of classify_transactions that the M2 tasks share (Classify request).
+// M3 and M4 build on them: a later milestone adds to these lists and changes or removes nothing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -401,13 +402,119 @@ describe('contract: Tool envelope', () => {
   });
 });
 
+describe('contract: Classify request', () => {
+  const TABLES = `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ledger\\_%' ESCAPE '\\' ORDER BY name`;
+  /** Every row of every ledger table. */
+  const dump = (): Record<string, unknown[]> => {
+    const db = new Database(join(root, 'bank.db'), { readonly: true });
+    try {
+      const names = db.prepare(TABLES).pluck().all() as string[];
+      return Object.fromEntries(names.map((name) => [name, db.prepare(`SELECT * FROM ${name}`).all()]));
+    } finally {
+      db.close();
+    }
+  };
+  let ids: Record<string, string>;
+  /** One call with every argument, all of them good. */
+  let whole: Args & { answers: Args[]; tags: Args[]; acknowledge: string[]; corrections: Args[]; duplicates: Args[] };
+
+  const rows = async (args: Args = {}): Promise<Record<string, Body>> => Object.fromEntries(
+    ((await ok('list_transactions', args)).transactions as Body[]).map((row) => [row.merchant_code, row]),
+  );
+
+  beforeEach(async () => {
+    await setUp();
+    for (const text of [
+      '-30.00 THB 2026-06-03 cafe1', '-31.00 THB 2026-06-03 cafe2', '-40.00 THB 2026-06-03 gift', '-40.00 THB 2026-06-03 copy',
+      '-50.00 THB 2026-06-04 first', '-60.00 THB 2026-06-04 second',
+    ]) pay(BANK, text);
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
+    await ok('manage_merchants', { action: 'add_merchant', name: 'Cafe', patterns: ['cafe*'], categories: ['Food'] });
+    ids = Object.fromEntries(Object.entries(await rows()).map(([code, row]) => [code, row.id]));
+    await ok('classify_transactions', { answers: ['first', 'second'].map((code) => ({ transaction_id: ids[code], category: 'Food' })) });
+    // The bank's messages of two checked transactions change, so both get a proposed correction.
+    for (const held of cached) held.text = held.text!.replace(/-([56])0\.00/, '-$15.00');
+
+    const review = { filter: { needs_review: true }, limit: 5 };
+    const page = await ok('list_transactions', review);
+    const next = await ok('list_transactions', { ...review, cursor: page.next_cursor });
+    expect(next.next_cursor).toBeNull();
+    const { first, second } = await rows();
+    whole = {
+      answers: [{ transaction_id: ids.lunch, category: 'food' }, { transaction_id: ids.book, refunded: true }],
+      tags: [{ add: ['trip'], transaction_ids: [ids.lunch] }, { add: ['AI'], filter: { merchants: ['cafe'], state: 'auto' } }],
+      acknowledge: [page.ack_token, next.ack_token],
+      corrections: [{ correction_id: first.correction.id, decision: 'accept' }, { correction_id: second.correction.id, decision: 'reject' }],
+      duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.gift }],
+      idempotency_key: 'whole',
+      expected_revision: next.classification_revision,
+    };
+  });
+
+  it('declares every argument', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'classify_transactions')!;
+    expect(Object.keys(tool.inputSchema.properties!).sort()).toEqual(Object.keys(whole).sort());
+  });
+
+  it('applies every argument of one call together, and once', async () => {
+    const answer = await ok('classify_transactions', whole);
+    expect(answer).toEqual({
+      // lunch and book by their answers, both cafes by the tokens
+      checked: 4, changed: 0, open: 1, open_on_pages: 1,
+      corrections: { accepted: 1, rejected: 1 }, duplicates: { marked: 1, unmarked: 0 },
+      tags: [{ matched: 1, changed: 1 }, { matched: 2, changed: 2 }],
+      classification_revision: (whole.expected_revision as number) + 1,
+    });
+    const after = await rows({ transaction_ids: Object.values(ids) });
+    expect(after).toMatchObject({
+      lunch: { state: 'checked', category: 'Food', tags: ['Trip'] },
+      book: { state: 'checked', category: null, refunded: true, counts_in_totals: false },
+      cafe1: { state: 'checked', category: 'Food', merchant: 'Cafe', tags: ['AI'] },
+      cafe2: { state: 'checked', category: 'Food', merchant: 'Cafe', tags: ['AI'] },
+      gift: { state: 'unidentified', needs_review: true, duplicate_of: null },
+      copy: { state: 'unidentified', needs_review: false, duplicate_of: ids.gift, counts_in_totals: false },
+      first: { state: 'checked', amount: '55.00', correction: null },
+      second: { state: 'checked', amount: '60.00', correction: null },
+    });
+    const written = dump();
+    expect(await ok('classify_transactions', whole)).toEqual(answer);
+    expect(dump()).toEqual(written);
+  });
+
+  const BAD: Array<[string, () => Args, string]> = [
+    ['answers', () => ({ answers: [...whole.answers, { transaction_id: ids.gift, category: 'Nothing' }] }), 'not_found'],
+    ['tags', () => ({ tags: [...whole.tags, { add: ['Nothing'], filter: {} }] }), 'not_found'],
+    ['corrections', () => ({ corrections: [...whole.corrections, { correction_id: 'c-none', decision: 'accept' }] }), 'not_found'],
+    ['duplicates', () => ({ duplicates: [...whole.duplicates, { transaction_id: ids.gift, duplicate_of: ids.copy }] }), 'conflict'],
+    ['expected_revision', () => ({ expected_revision: 999 }), 'conflict'],
+    ['idempotency_key', () => ({ idempotency_key: '' }), 'invalid_argument'],
+  ];
+  it.each(BAD)('writes nothing when a part of %s is bad', async (_part, change, code) => {
+    const before = dump();
+    expect((await call('classify_transactions', { ...whole, ...change() })).structuredContent).toMatchObject({ error: { code } });
+    expect(dump()).toEqual(before);
+    // The same call without the bad part is accepted, so nothing else refused it.
+    await ok('classify_transactions', whole);
+  });
+
+  it('writes nothing when one of the pages changed', async () => {
+    await ok('manage_merchants', { action: 'update_merchant', name: 'Cafe', categories: ['Food', 'internal transfer'] });
+    const before = dump();
+    expect((await call('classify_transactions', { ...whole, expected_revision: undefined })).structuredContent).toMatchObject({
+      error: { code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[0]' }] } },
+    });
+    expect(dump()).toEqual(before);
+  });
+});
+
 describe('contract: Filter set', () => {
   it('declares every field', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
     const { filter } = tool.inputSchema.properties as Record<string, { properties: Record<string, { enum?: string[] }> }>;
     expect(Object.keys(filter.properties)).toEqual(expect.arrayContaining([
       'period', 'date_from', 'date_to', 'sources', 'accounts', 'cards', 'categories', 'state', 'needs_review', 'changed_since',
-      'merchants', 'tags', 'currency', 'direction', 'amount_min', 'amount_max', 'counts_in_totals',
+      'merchants', 'tags', 'currency', 'direction', 'amount_min', 'amount_max', 'counts_in_totals', 'marked_duplicate',
     ]));
     expect(filter.properties.state.enum).toEqual(expect.arrayContaining(['open', 'auto', 'suggested', 'unidentified', 'checked']));
   });
@@ -448,7 +555,66 @@ describe('contract: Filter set', () => {
     expect(await shops(all)).toEqual([]);
   });
 
-  it.each(['merchants', 'tags'])('knows %s, of which M1 has none', async (field) => {
+  it('combines every field with real names, alike for the list, the summary and tagging', async () => {
+    await setUp();
+    const add = async (name: string, identifier: string): Promise<{ account: string; card: string }> => {
+      const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name });
+      const { card } = await accounts({ action: 'add_card', account_id: account.id, name, identifier });
+      return { account: account.id, card: card.id };
+    };
+    const own = await add('Savings', 'x1');
+    const other = await add('Daily', 'x9');
+    for (const name of ['Food', 'Books']) {
+      await ok('manage_categories', { action: 'add_category', name });
+      await ok('manage_categories', { action: 'add_tag', name: `${name} tag` });
+      await ok('manage_merchants', {
+        action: 'add_merchant', name: `${name} shop`, patterns: [name === 'Food' ? 'lunch' : 'book'], categories: [name],
+      });
+    }
+    await ok('manage_categories', { action: 'add_tag', name: 'Seen' });
+    const [lunch] = (await ok('list_transactions')).transactions as Body[];
+    await ok('classify_transactions', { tags: [{ add: ['Food tag'], transaction_ids: [lunch.id] }] });
+
+    /** What the list, the summary and tagging find for one filter; they must agree. */
+    const found = async (filter: Args): Promise<string[]> => {
+      const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
+      const { tags } = await ok('classify_transactions', { tags: [{ add: ['Seen'], filter }] });
+      const leftOut = summary.left_out.reduce((sum: number, { count }: Body) => sum + count, 0);
+      expect([summary.total.count + leftOut, tags[0].matched], JSON.stringify(filter)).toEqual([transactions.length, transactions.length]);
+      return transactions.map((row: Body) => row.merchant_code);
+    };
+
+    const dated = {
+      sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['food'], state: 'auto', needs_review: true,
+      changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
+      amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
+    };
+    const all = { ...dated, period: 'this_week' };
+    expect(await found(all)).toEqual(['lunch']);
+    expect(await found({ ...dated, date_from: '2026-06-01', date_to: '2026-06-01' })).toEqual(['lunch']);
+    expect((await ok('list_transactions', { filter: all, include_summary: true })).summary).toEqual({
+      total: { income: '0.00', outcome: '100.00', net: '-100.00', count: 1 },
+      groups: [{ category: 'Food', income: '0.00', outcome: '100.00', net: '-100.00', count: 1 }],
+      other: null, left_out: [],
+    });
+
+    const others: Args = {
+      period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
+      needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
+      amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
+    };
+    for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
+    expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
+    expect(await found({ ...dated, date_from: '2026-06-02' })).toEqual([]);
+    expect(await found({ ...dated, date_to: '2026-05-31' })).toEqual([]);
+
+    // A field added later must join this test.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
+    const { filter } = tool.inputSchema.properties as Record<string, { properties: Args }>;
+    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to'].sort());
+  });
+
+  it.each(['merchants', 'tags'])('refuses a name in %s that the owner does not have', async (field) => {
     await setUp();
     const result = await call('list_transactions', { filter: { [field]: ['any'] } });
     expect(result.structuredContent).toMatchObject({ error: { code: 'not_found', details: { field: `filter.${field}` } } });
@@ -456,6 +622,18 @@ describe('contract: Filter set', () => {
 });
 
 describe('contract: Ledger data model', () => {
+  it('gives a row with every field of M1 and M2', async () => {
+    await setUp();
+    const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true })).transactions;
+    expect(Object.keys(row as Body)).toEqual(expect.arrayContaining([
+      'id', 'provider', 'source_id', 'date', 'occurred_at', 'first_seen_at', 'amount', 'currency', 'direction', 'base_amount', 'rate',
+      'converted', 'balance_mismatch', 'merchant_code', 'account_identifier', 'account', 'card', 'state', 'needs_review',
+      'counts_in_totals', 'possible_duplicates', 'changes', 'raw_text',
+      // M2
+      'merchant', 'category', 'suggested_categories', 'reversal', 'refunded', 'tags', 'duplicate_of', 'correction',
+    ]));
+  });
+
   /** The tables Appendix D assigns to M1 and those M2 adds, under their names in `bank/bank.db`, with the columns that hold what it lists. */
   const TABLES: Record<string, string[]> = {
     ledger_sources: [

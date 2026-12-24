@@ -1,0 +1,93 @@
+// Measures the question rate of the expense ledger on a data root outside the repository.
+// It is no part of the product. Copy it outside the repository as question-rate.mjs, and run it from the root of a built checkout:
+//   node question-rate.mjs serve <dataRoot> <port>            the composed server, which can reach nothing but this machine
+//   node question-rate.mjs call <port> <tool> '<arguments>'   one tool call, prints its answer
+//   node question-rate.mjs import <port> <file> <timezone> <chat_mid>
+//   node question-rate.mjs unread <dataRoot>                  the texts that no template reads; they stay in the terminal
+//   node question-rate.mjs rate <dataRoot>                    counts per month, and nothing else of the data
+import { createRequire } from 'node:module';
+import { readFileSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
+const require = createRequire(join(process.cwd(), 'package.json'));
+const TOKEN = 'question-rate';
+const OWNER = `u${'0'.repeat(32)}`;
+const [command, ...args] = process.argv.slice(2);
+
+async function connect(port) {
+  const { Client } = require('@modelcontextprotocol/sdk/client');
+  const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const client = new Client({ name: 'question-rate', version: '0.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+  }));
+  return client;
+}
+async function call(client, name, input) {
+  const result = await client.callTool({ name, arguments: input }, undefined, { timeout: 600_000 });
+  const text = result.content.map((part) => part.text).join('\n');
+  if (result.isError) throw new Error(text);
+  return text;
+}
+
+/**
+ * Per month of the transaction date: the transactions, and those that needed the owner. A checked one
+ * counts by the state of its last trace entry before it was checked, an open one by its state now. One
+ * without an entry was stored before M2 and is unidentified.
+ */
+export const RATE_SQL = `
+  WITH seen AS (
+    SELECT substr(t.date, 1, 7) AS month,
+           CASE WHEN t.state <> 'checked' THEN t.state ELSE COALESCE((
+             SELECT c.state FROM ledger_classification_trace c
+             WHERE c.transaction_id = t.id AND c.state <> 'checked' ORDER BY c.id DESC LIMIT 1), 'unidentified') END AS state,
+           t.state <> 'checked' AS open
+    FROM ledger_transactions t)
+  SELECT month, count(*) AS transactions, sum(state = 'suggested') AS suggested, sum(state = 'unidentified') AS unidentified,
+         sum(state = 'auto') AS auto, sum(open) AS still_open
+  FROM seen GROUP BY month ORDER BY month`;
+
+if (command === 'serve') {
+  const [dataRoot, port] = args;
+  // No exchange rate is asked for and LINE is a closed port, so nothing leaves this machine.
+  const original = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const { hostname } = new URL(String(input instanceof Request ? input.url : input));
+    return ['127.0.0.1', 'localhost'].includes(hostname) ? original(input, init) : Promise.reject(new Error('offline'));
+  };
+  const { createServer } = require('@raidenyn/server');
+  const authData = {
+    accessToken: 'none', refreshToken: 'none', certificate: 'none', wrappedNonce: 'none', kdfParameter1: 'none', kdfParameter2: 'none', mid: OWNER,
+  };
+  const server = createServer({ dataRoot, port: Number(port), lineApiBaseUrl: 'http://127.0.0.1:9', testAuth: [{ token: TOKEN, authData }] });
+  await server.start();
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => void server.stop().then(() => process.exit(0)));
+} else if (command === 'call') {
+  const [port, name, input = '{}'] = args;
+  const client = await connect(port);
+  console.log(await call(client, name, JSON.parse(input)));
+  await client.close();
+} else if (command === 'import') {
+  const [port, file, timezone, chatMid] = args;
+  const client = await connect(port);
+  const { upload_url: uploadUrl } = JSON.parse(await call(client, 'initiate_import', {}));
+  const target = new URL(uploadUrl);
+  const upload = await fetch(`http://127.0.0.1:${port}${target.pathname}${target.search}`, {
+    method: 'POST', headers: { 'content-type': 'text/plain' }, body: readFileSync(file),
+  });
+  if (!upload.ok) throw new Error(`upload of ${basename(file)}: ${upload.status} ${await upload.text()}`);
+  const { file_ref_id: fileRef } = await upload.json();
+  console.log(await call(client, 'complete_import', { file_ref_id: fileRef, timezone, chat_mid: chatMid }));
+  await client.close();
+} else if (command === 'rate' || command === 'unread') {
+  const Database = require('better-sqlite3');
+  const generations = join(args[0], 'persistence-generations');
+  const roots = readdirSync(generations);
+  if (roots.length !== 1) throw new Error(`expected one generation, found ${roots.length}`);
+  const db = new Database(join(generations, roots[0], 'bank', 'bank.db'), { readonly: true });
+  if (command === 'rate') console.table(db.prepare(RATE_SQL).all());
+  else for (const text of db.prepare('SELECT text FROM ledger_messages WHERE transaction_id IS NULL ORDER BY id').pluck().iterate()) console.log(text);
+  db.close();
+} else {
+  throw new Error('serve, call, import, unread or rate');
+}

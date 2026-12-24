@@ -105,8 +105,8 @@ ingested all the same. Sources, accounts and cards are owner-scoped: another acc
 Some LINE channels (e.g. UOB Thai, CardX Thailand, SCB Connect) deliver bank notifications as templated messages. The bank tools extract structured data from them without any hardcoded parsers; templates are saved per-chat on the server and auto-loaded.
 
 1. `sample_messages` — inspect raw text; pass `since` to reach older messages if the bank changed format months ago.
-2. `manage_templates` (`action: upsert`, then repeat with the `confirm_token`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` for the cross-check of converted amounts. Or `apply_preset` to bootstrap from a built-in bank preset. A change of templates or aliases makes the next refresh read the recorded messages of the chat again.
-3. `manage_accounts` (`action: add_source`) — add the chat as a ledger source.
+2. `manage_accounts` (`action: add_source`) — add the chat as a ledger source, so that the effect of a template write shows what the template reads.
+3. `manage_templates` (`action: upsert`, then repeat with the `confirm_token`) — save a named regex; required capture groups are `(?<original_amount>...)` and `(?<original_currency>...)`; add `(?<balance>...)` for the cross-check of converted amounts. Or `apply_preset` to bootstrap from a built-in bank preset. A change of templates or aliases makes the next refresh read the recorded messages of the chat again.
 4. `list_transactions` — the ledger fetches the chat and returns the stored transactions.
 
 Templates support `valid_from` / `valid_until` (ISO 8601 with timezone) so old messages use old templates and new ones use new templates when a bank changes format. A template with `reversal: true` reads the messages that report a cancelled charge: their transactions stay out of the totals, and the owner marks the cancelled charge itself as refunded.

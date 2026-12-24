@@ -1,0 +1,72 @@
+import { expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import { startMockLineServer, reserveFreePort, createTemporaryDataRoot, startApplication, connectMcp } from '../support/process-harness';
+import { buildMockFixtures, MOCK_LEDGER_MID } from '../support/mock-line-server/fixtures';
+import { confirmWrite } from '../support/confirm-write';
+import { prepareSeededDataRoot, extractText } from '../support/smoke-helpers';
+
+// One-off proof with the real release, no part of the suite. Copy it to tests/smoke/old-release.test.ts for the run and delete it after.
+// V020 names a built checkout of the tag v0.2.0.
+const NEW = path.resolve(__dirname, '..', '..');
+const OLD = process.env.V020!;
+type Args = Record<string, unknown>;
+
+it('runs release v0.2.0 on a data root of this build, and this build again', async () => {
+  const mock = await startMockLineServer(NEW);
+  const dataRoot = createTemporaryDataRoot('old-release-');
+  const port = await reserveFreePort();
+  const epochSeconds = Math.floor(Date.now() / 1000);
+  await mock.reset();
+  await mock.configure({ scenarioId: 'old', mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {} });
+  const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures: buildMockFixtures({ origin: mock.origin, epochSeconds }) });
+  const use = async (projectRoot: string, work: (call: (name: string, args?: Args) => Promise<{ text: string; body: Args }>) => Promise<void>): Promise<void> => {
+    const app = await startApplication({
+      target: 'composed', projectRoot, dataRoot, port, lineApiBaseUrl: mock.origin,
+      extraEnv: { NODE_OPTIONS: '--require ' + JSON.stringify(path.join(NEW, 'tests/support/offline-rates.cjs')) },
+    });
+    const { client, close } = await connectMcp(app.mcpUrl, bearer);
+    try {
+      await work(async (name, args = {}) => {
+        const result = await client.callTool({ name, arguments: args });
+        const text = extractText(result as Parameters<typeof extractText>[0]);
+        expect(result.isError, text).toBeFalsy();
+        return { text, body: result.structuredContent as Args };
+      });
+    } finally {
+      await close();
+      await app.stop();
+    }
+  };
+  const tail = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)';
+  let before: Args;
+  try {
+    await use(NEW, async (call) => {
+      for (const template of [
+        { name: 'spent', pattern: `LEDGER TX${tail}`, amount_sign: 'debit' },
+        { name: 'cancelled', pattern: `LEDGER CANCELLED${tail}`, amount_sign: 'credit', reversal: true },
+      ]) await confirmWrite(async (args) => ({ structuredContent: (await call('manage_templates', args)).body }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
+      await call('manage_accounts', { action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-01-01' });
+      await call('manage_categories', { action: 'add_category', name: 'Food' });
+      const { transactions } = (await call('list_transactions')).body as { transactions: Array<{ id: string }> };
+      await call('classify_transactions', { answers: [{ transaction_id: transactions[0].id, category: 'Food' }], duplicates: [{ transaction_id: transactions[1].id, duplicate_of: transactions[0].id }] });
+      before = (await call('list_transactions', { include_summary: true })).body;
+    });
+    await use(OLD, async (call) => {
+      const show = async (name: string, args: Args): Promise<string> => { const { text } = await call(name, args); console.log(`OLD ${name} ${JSON.stringify(args)}\n${text.slice(0, 700)}`); return text; };
+      await show('manage_categories', { action: 'upsert', category: { name: 'Shops', pattern: 'Mock Shop' } });
+      expect(await show('manage_templates', { chatMid: MOCK_LEDGER_MID, action: 'list' })).toContain('cancelled');
+      expect(await show('get_transactions', { chatMid: MOCK_LEDGER_MID, since: '2026-07-01' })).toContain('Mock Shop B');
+      await show('summarize_transactions', { chatMid: MOCK_LEDGER_MID, since: '2026-07-01', group_by: 'category' });
+      await show('manage_templates', { chatMid: MOCK_LEDGER_MID, action: 'upsert', template: { name: 'other', pattern: `OTHER${tail}` } });
+    });
+    await use(NEW, async (call) => {
+      const after = (await call('list_transactions', { include_summary: true })).body;
+      expect([after.transactions, after.summary]).toEqual([before.transactions, before.summary]);
+      expect((await call('manage_categories', { action: 'list_categories' })).text).not.toContain('Shops');
+    });
+  } finally {
+    await mock.shutdown();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
+}, 120_000);

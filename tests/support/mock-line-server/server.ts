@@ -2,6 +2,7 @@ import * as http from 'http';
 import { URL } from 'url';
 import {
   MockLineState,
+  type DeliveredMessage,
   type MockScenarioConfig,
   type MockReport,
 } from './state';
@@ -56,6 +57,7 @@ const CONTROL_ROUTES = new Set<string>([
   '/__mock/health',
   '/__mock/reset',
   '/__mock/configure',
+  '/__mock/deliver',
   '/__mock/report',
   '/__mock/shutdown',
 ]);
@@ -152,6 +154,21 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
       try {
         const cfg = parsed.value as MockScenarioConfig;
         state.configure(cfg);
+        json(res, 200, { status: 'ok' });
+      } catch (err) {
+        json(res, 400, lineApiError(10002, 'REQUEST_INVALID_BODY', { error: (err as Error).message }));
+      }
+      return;
+    }
+    if (pathname === '/__mock/deliver') {
+      const parsed = parseJsonBody(await readRawBody(req));
+      if (!parsed.ok) {
+        json(res, 400, lineApiError(10002, 'REQUEST_INVALID_BODY'));
+        return;
+      }
+      try {
+        const { chatMid, messages } = parsed.value as { chatMid: string; messages: DeliveredMessage[] };
+        state.deliver(chatMid, messages);
         json(res, 200, { status: 'ok' });
       } catch (err) {
         json(res, 400, lineApiError(10002, 'REQUEST_INVALID_BODY', { error: (err as Error).message }));

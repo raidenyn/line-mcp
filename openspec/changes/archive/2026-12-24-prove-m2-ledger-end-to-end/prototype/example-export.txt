@@ -1,0 +1,12 @@
+Chat history with Test Bank
+
+Mon, 6/1/2026
+09:00	Bank	PAY 10.00 THB at KNOWN
+09:01	Bank	PAY 11.00 THB at GRAB
+09:02	Bank	PAY 12.00 THB at ODD
+09:03	Bank	monthly statement
+
+Wed, 7/1/2026
+09:00	Bank	PAY 13.00 THB at KNOWN
+09:01	Bank	PAY 14.00 USD at GRAB
+09:02	Bank	PAY 15.00 THB at OTHER

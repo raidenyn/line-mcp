@@ -1,0 +1,118 @@
+diff --git a/packages/server/src/ledger-rollback.test.ts b/packages/server/src/ledger-rollback.test.ts
+index 2b01d12..f3202c9 100644
+--- a/packages/server/src/ledger-rollback.test.ts
++++ b/packages/server/src/ledger-rollback.test.ts
+@@ -56,7 +56,7 @@ const schemaOf = (file: string): unknown => read(file, (db) => ({
+     AND name NOT LIKE 'ledger\\_%' ESCAPE '\\' ORDER BY name`).pluck().all() as string[]).map((sql) => sql.replace(/\s+/g, ' ')),
+ }));
+ 
+-describe('a data root after the M1 server, for a rollback to v0.2.0', () => {
++describe('a data root after this server, for a rollback to v0.2.0', () => {
+   let dataRoot: string;
+   let server: ComposedServer | undefined;
+   let client: Client | undefined;
+@@ -132,4 +132,104 @@ describe('a data root after the M1 server, for a rollback to v0.2.0', () => {
+     }
+     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
+   });
++
++  it('keeps every M2 decision while v0.2.0 uses the root in between', async () => {
++    type Args = Record<string, unknown>;
++    let call: (name: string, args?: Args) => Promise<Args>;
++    let paths: { lineDbPath: string; bankDbPath: string };
++    const start = async (): Promise<void> => {
++      server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }] });
++      const { port, active } = await server.start();
++      paths = active;
++      const opened = client = new Client({ name: 'ledger-rollback-test', version: '0.0.0' });
++      await opened.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
++        requestInit: { headers: { Authorization: 'Bearer t' } },
++      }));
++      call = async (name, args = {}) => {
++        const result = await opened.callTool({ name, arguments: args });
++        expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
++        return result.structuredContent as Args;
++      };
++    };
++    const stop = async (): Promise<void> => {
++      await client!.close();
++      await server!.stop();
++      client = server = undefined;
++    };
++    const save = (template: Args): Promise<unknown> => confirmWrite(
++      async (args) => ({ structuredContent: await call('manage_templates', args) }), { chatMid: CHAT, action: 'upsert', template },
++    );
++    /** Everything the owner decided, as the tools show it. */
++    const decisions = async (): Promise<unknown> => {
++      const { transactions, summary } = await call('list_transactions', { include_summary: true, include_changes: true });
++      return {
++        transactions, summary,
++        marked: (await call('list_transactions', { filter: { marked_duplicate: true } })).transactions,
++        categories: (await call('manage_categories', { action: 'list_categories' })).categories,
++        tags: (await call('manage_categories', { action: 'list_tags' })).tags,
++        merchants: (await call('manage_merchants', { action: 'list_merchants' })).merchants,
++        corrections: read(paths.bankDbPath, (db) => db.prepare('SELECT * FROM ledger_corrections ORDER BY id').all()),
++        trace: read(paths.bankDbPath, (db) => db.prepare('SELECT * FROM ledger_classification_trace ORDER BY id').all()),
++      };
++    };
++
++    await start();
++    const cache = new SqliteMessageCache({ dbPath: paths!.lineDbPath });
++    const day = ['SPENT 911.00 THB at Cafe', 'SPENT 911.00 THB at Kiosk', 'SPENT 30.00 THB at Shop', 'CANCELLED 30.00 THB at Shop', 'SPENT 9.00 THB at Later'];
++    cache.importMessages(OWNER, CHAT, parseExportFile(
++      ['Chat history with Bank', '', 'Mon, 6/1/2026', ...day.map((text, index) => `09:3${index}\tBank\t${text}`)].join('\n'), CHAT, 'Asia/Bangkok',
++    ));
++    cache.close();
++    await save(TEMPLATE);
++    const hinted = { ...TEMPLATE, name: 'cancelled', pattern: TEMPLATE.pattern.replace('SPENT', 'CANCELLED'), amount_sign: 'credit', reversal: true };
++    await save(hinted);
++    await call!('manage_accounts', {
++      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-01-01',
++    });
++    await call!('manage_categories', { action: 'add_category', name: 'Food' });
++    await call!('manage_categories', { action: 'add_tag', name: 'Trip' });
++    await call!('manage_merchants', { action: 'add_merchant', name: 'Cafe', patterns: ['cafe'], categories: ['Food'] });
++    const page = await call!('list_transactions', { filter: { needs_review: true } });
++    const [cafe, kiosk, shop, cancelled] = (page.transactions as Array<{ id: string }>).map(({ id }) => id);
++    await call!('classify_transactions', {
++      acknowledge: [page.ack_token],
++      answers: [{ transaction_id: shop, refunded: true }, { transaction_id: cancelled }],
++      duplicates: [{ transaction_id: kiosk, duplicate_of: cafe }],
++      tags: [{ add: ['Trip'], transaction_ids: [cafe] }],
++    });
++    // An edited template reads other amounts from both checked purchases; the owner accepts one and rejects the other.
++    const edited = { ...TEMPLATE, pattern: TEMPLATE.pattern.replace('SPENT ', 'SPENT \\d') };
++    await save(edited);
++    const proposed = (await call!('list_transactions', { filter: { needs_review: true } })).transactions as Array<{ id: string; correction: { id: string } | null }>;
++    const proposal = (id: string): string => proposed.find((row) => row.id === id)!.correction!.id;
++    await call!('classify_transactions', {
++      corrections: [{ correction_id: proposal(cafe), decision: 'accept' }, { correction_id: proposal(shop), decision: 'reject' }],
++    });
++    const before = await decisions();
++    expect(before).toMatchObject({
++      transactions: [
++        { id: cafe, state: 'checked', amount: '11.00', correction: null, category: 'Food', merchant: 'Cafe', tags: ['Trip'] }, { id: shop, state: 'checked', amount: '30.00', correction: null, refunded: true },
++        { id: cancelled, state: 'checked', reversal: true }, { merchant_code: 'Later', state: 'unidentified' },
++      ],
++      marked: [{ id: kiosk, duplicate_of: cafe }],
++    });
++    await stop();
++
++    // What v0.2.0 finds, and what it writes: a category and a template.
++    expect(schemaOf(paths!.lineDbPath)).toEqual(V0_2_0.cache);
++    expect(schemaOf(paths!.bankDbPath)).toEqual(V0_2_0.bank);
++    const directory = path.join(dataRoot, 'templates');
++    expect(previous.filterByTime(previous.loadTemplates(CHAT, directory).templates, Date.now())).toEqual([edited, hinted]);
++    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, directory);
++    const old = new Database(paths!.bankDbPath);
++    old.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('Rent', 'Landlord');
++    old.close();
++
++    await start();
++    expect(await decisions()).toEqual(before);
++    expect((await call!('manage_templates', { chatMid: CHAT, action: 'list' })).templates).toMatchObject([
++      { name: 'spent' }, { name: 'cancelled', reversal: true }, { name: 'other' },
++    ]);
++    expect(read(paths!.bankDbPath, (db) => db.prepare('SELECT name FROM categories').pluck().all())).toEqual(['Rent']);
++  });
+ });

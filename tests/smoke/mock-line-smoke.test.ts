@@ -139,6 +139,15 @@ const FLOW_ROUTE_COUNTS = {
   recent: 9,
 } as const;
 
+// The daily report: one page for each of nine lists and for the first call of four template writes, and
+// one for the messenger sync that a start runs over a chat with cached messages. The first catch-up, the
+// sync of the new process and the catch-up of the next day return messages, so each resolves a sender name.
+const REPORT_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 3,
+  recent: 14,
+} as const;
+
 /** Forwards to the mock until `down()`, then resets every connection until `up()`. */
 async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
   const target = new URL(origin);
@@ -631,6 +640,206 @@ describe.sequential('mock-backed LINE smoke', () => {
       await connection?.close().catch(() => {});
       await app?.stop().catch(() => {});
       await line.close();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('walks the daily report of M2, from on-boarding to the next day', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-report-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-report', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: REPORT_ROUTE_COUNTS,
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      const start = async (): Promise<void> => {
+        app = await startApplication({
+          target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: OFFLINE_RATES,
+        });
+        connection = await connectMcp(app.mcpUrl, bearer);
+      };
+      const call = async <T = Record<string, unknown>>(name: string, args: Record<string, unknown>): Promise<T> => {
+        const result = await connection!.client.callTool({ name, arguments: args });
+        expect(result.isError, extractText(result as Parameters<typeof extractText>[0])).toBeFalsy();
+        return result.structuredContent as T;
+      };
+      interface Row { id: string; state: string; correction: { id: string } | null; raw_text?: string }
+      interface Figure { income: string; outcome: string; net: string; count: number }
+      interface Listed {
+        transactions: Row[]; next_cursor: string | null; ack_token?: string; classification_revision: number;
+        summary: { total: Figure; groups: Array<Figure & { category: string }>; other: unknown; left_out: Array<Figure & { reason: string }> };
+      }
+      const list = (filter: Record<string, unknown> = {}, args: Record<string, unknown> = {}): Promise<Listed> =>
+        call<Listed>('list_transactions', { filter, include_summary: true, ...args });
+      const REVIEW = { needs_review: true };
+      const saveTemplate = (template: Record<string, unknown>): Promise<unknown> => confirmWrite(
+        (args) => connection!.client.callTool({ name: 'manage_templates', arguments: args }),
+        { chatMid: MOCK_LEDGER_MID, action: 'upsert', template },
+      ).then((result) => expect(result.structuredContent).toMatchObject({ status: 'saved' }));
+
+      /**
+       * What the bank's messages say, in hundredths of a baht: the three spendings of the fixture (7 JPY are
+       * 1.505 THB at the served rate) and those delivered here. `group` is the category, or the reason to
+       * leave it out, that the owner's answers below lead to.
+       */
+      const said: Record<string, { text: string; minor: number; group: string }> = {
+        shopA: { text: 'LEDGER TX 100.00 THB at Mock Shop A', minor: 10_000, group: 'Food' },
+        shopB: { text: 'LEDGER TX 1,234.50 THB at Mock Shop B', minor: 123_450, group: 'Food' },
+        shopC: { text: 'LEDGER TX 7 JPY at Mock Shop C', minor: 151, group: 'uncategorised' },
+        ride: { text: 'LEDGER TX 250.00 THB at Grab 1234', minor: 25_000, group: 'Taxi' },
+        meal: { text: 'LEDGER TX 80.25 THB at Grab 5678', minor: 8025, group: 'Food' },
+        cancelled: { text: 'LEDGER TX 40.00 THB at Mock Shop A', minor: 4000, group: 'refunded' },
+        cancellation: { text: 'LEDGER CANCELLED 40.00 THB at Mock Shop A', minor: -4000, group: 'reversal' },
+        card: { text: 'LEDGER TX 500.00 THB at CARD PAYMENT', minor: 50_000, group: 'internal_transfer' },
+        salary: { text: 'LEDGER IN 20,000.00 THB at Employer', minor: -2_000_000, group: 'Salary' },
+        copy: { text: 'LEDGER TX 100.00 THB at MOCK SHOP A', minor: 10_000, group: 'duplicate' },
+      };
+      const names = Object.keys(said);
+      await mock.deliver(MOCK_LEDGER_MID, names.slice(3).map((name, index) => (
+        { id: `report-${name}`, createdAtMs: Date.UTC(2026, 6, 18, 5, index), text: said[name].text }
+      )));
+      /** The figures of the given messages by group, summed here and not by the server. */
+      const sums = (counted: string[], messages = said): Record<string, Figure> => {
+        const baht = (minor: number): string => (minor / 100).toFixed(2);
+        const totals = new Map<string, { income: number; outcome: number; count: number }>();
+        for (const name of counted) {
+          const { minor, group } = messages[name];
+          const total = totals.get(group) ?? { income: 0, outcome: 0, count: 0 };
+          if (minor < 0) total.income -= minor; else total.outcome += minor;
+          total.count += 1;
+          totals.set(group, total);
+        }
+        return Object.fromEntries([...totals].map(([group, { income, outcome, count }]) => (
+          [group, { income: baht(income), outcome: baht(outcome), net: baht(income - outcome), count }]
+        )));
+      };
+      const shownSums = ({ summary }: Listed): Record<string, Figure> => Object.fromEntries([
+        ...summary.groups.map(({ category, ...figure }) => [category, figure] as const),
+        ...summary.left_out.map(({ reason, ...figure }) => [reason, figure] as const),
+      ]);
+
+      // On-board: the source, a template for each kind of message, and the first list, where nothing is known.
+      // The template of a purchase stops at the first comma, which is repaired below.
+      await start();
+      await call('manage_accounts', {
+        action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID,
+        base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-07-01',
+      });
+      const tail = ' (?<original_currency>[A-Z]+) at (?<merchant>.+)';
+      const spent = { name: 'spent', pattern: `LEDGER TX (?<original_amount>\\d+(?:\\.\\d+)?)[\\d,.]*${tail}`, amount_sign: 'debit' };
+      await saveTemplate(spent);
+      await saveTemplate({ name: 'received', pattern: `LEDGER IN (?<original_amount>[\\d,.]+)${tail}`, amount_sign: 'credit' });
+      await saveTemplate({
+        name: 'cancelled', pattern: `LEDGER CANCELLED (?<original_amount>[\\d,.]+)${tail}`, amount_sign: 'credit', reversal: true,
+      });
+      const unknown = await list(REVIEW, { include_raw_text: true });
+      expect(unknown.transactions.map(({ state }) => state)).toEqual(Array(10).fill('unidentified'));
+      expect(unknown.summary.groups).toMatchObject([{ category: 'uncategorised', count: 9 }]);
+      const ids = Object.fromEntries(names.map((name) => (
+        [name, unknown.transactions.find(({ raw_text: text }) => text === said[name].text)!.id]
+      )));
+
+      // Merchants and categories, which put most rows into a category.
+      for (const name of ['Food', 'Taxi', 'Salary']) await call('manage_categories', { action: 'add_category', name });
+      await call('manage_categories', { action: 'add_tag', name: 'Japan' });
+      for (const [name, pattern, categories] of [
+        ['Shop A', 'mock shop a', ['Food']], ['Grab', 'grab *', ['Taxi', 'Food']],
+        ['Card bill', 'card payment', ['internal transfer']], ['Employer', 'employer', ['Salary']],
+      ] as const) await call('manage_merchants', { action: 'add_merchant', name, patterns: [pattern], categories });
+
+      // Step 1: every page of what needs review, with the summary.
+      const pages = [await list(REVIEW, { limit: 6 })];
+      pages.push(await list(REVIEW, { limit: 6, cursor: pages[0].next_cursor }));
+      expect(pages[1].next_cursor).toBeNull();
+      expect(pages[1].summary).toEqual(pages[0].summary);
+      const states = (rows: Row[]): Record<string, string> => Object.fromEntries(
+        rows.map(({ id, state }) => [names.find((name) => ids[name] === id)!, state]),
+      );
+      expect(states(pages.flatMap(({ transactions }) => transactions))).toEqual({
+        shopA: 'auto', shopB: 'unidentified', shopC: 'unidentified', ride: 'suggested', meal: 'suggested',
+        cancelled: 'auto', cancellation: 'auto', card: 'auto', salary: 'auto', copy: 'auto',
+      });
+      // Before the owner's answers only the merchants decide, and shop B still has the amount up to its comma.
+      const byMerchant = { ...said, shopB: { ...said.shopB, minor: 100, group: 'uncategorised' } };
+      for (const name of ['ride', 'meal']) byMerchant[name] = { ...said[name], group: 'uncategorised' };
+      for (const name of ['cancelled', 'copy']) byMerchant[name] = { ...said[name], group: 'Food' };
+      expect(shownSums(pages[0])).toEqual(sums(names, byMerchant));
+
+      // Steps 2 and 3: the owner answers all but one, and everything is written in one call.
+      const write = {
+        answers: [
+          { transaction_id: ids.shopB, category: 'Food' }, { transaction_id: ids.ride, category: 'Taxi' },
+          { transaction_id: ids.meal, category: 'Food' }, { transaction_id: ids.cancelled, refunded: true },
+          { transaction_id: ids.cancellation },
+        ],
+        duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.shopA }],
+        tags: [{ add: ['Japan'], filter: { currency: 'JPY' } }],
+        acknowledge: pages.map(({ ack_token }) => ack_token),
+        idempotency_key: 'day-1', expected_revision: pages[1].classification_revision,
+      };
+      const answered = await call('classify_transactions', write);
+      expect(answered).toMatchObject({
+        // Five answers, and shop A, the card bill and the salary by the tokens.
+        checked: 8, open: 1, open_on_pages: 1, duplicates: { marked: 1 }, tags: [{ matched: 1, changed: 1 }],
+      });
+      expect(await call('classify_transactions', write)).toEqual(answered);
+
+      // The repaired template proposes the amount of a checked transaction, and the owner accepts it.
+      await saveTemplate({ ...spent, pattern: spent.pattern.replace('\\d+(?:\\.\\d+)?)[\\d,.]*', '[\\d,.]+)') });
+      const left = await list(REVIEW);
+      expect(left.transactions).toMatchObject([
+        { id: ids.shopB, state: 'checked', amount: '1.00', correction: { new_values: { amount: '1234.50' } } },
+        { id: ids.shopC, state: 'unidentified', tags: ['Japan'] },
+      ]);
+      expect(await call('classify_transactions', {
+        corrections: [{ correction_id: left.transactions[0].correction!.id, decision: 'accept' }],
+      })).toMatchObject({ corrections: { accepted: 1, rejected: 0 } });
+
+      // Step 4: the same days regardless of state. A marked duplicate is shown only when asked for.
+      const span = { date_from: '2026-07-01', date_to: '2026-07-31' };
+      const kept = names.filter((name) => name !== 'copy');
+      const last = await list(span);
+      expect(states(last.transactions)).toEqual({ ...Object.fromEntries(kept.map((name) => [name, 'checked'])), shopC: 'unidentified' });
+      expect(shownSums(last)).toEqual(sums(kept));
+      expect(last.summary.total).toEqual({ income: '20000.00', outcome: '1666.26', net: '18333.74', count: 6 });
+      const copies = await list({ ...span, marked_duplicate: true });
+      expect(copies.transactions).toMatchObject([{ id: ids.copy, duplicate_of: ids.shopA, counts_in_totals: false }]);
+      expect(shownSums(copies)).toEqual(sums(['copy']));
+
+      // A restart changes nothing.
+      await connection!.close();
+      await app!.stop();
+      await start();
+      // The sync of the start asks LINE too: let it end before the next day begins.
+      await expect.poll(() => app!.process.stderr, { timeout: 20_000 }).toContain('1 chats synced');
+      const restarted = await list(span);
+      expect([restarted.transactions, restarted.summary]).toEqual([last.transactions, last.summary]);
+      expect((await list(REVIEW)).transactions.map(({ id }) => id)).toEqual([ids.shopC]);
+      await call('classify_transactions', { answers: [{ transaction_id: ids.shopC, category: 'Food' }] });
+
+      // The next day only what is new needs review, and a known merchant is categorised at once.
+      const now = Date.now();
+      await mock.deliver(MOCK_LEDGER_MID, ['LEDGER TX 60.00 THB at Mock Shop A', 'LEDGER TX 90.00 THB at New Place']
+        .map((text, index) => ({ id: `next-${index}`, createdAtMs: now + index, text })));
+      const next = await list(REVIEW);
+      expect(next.transactions).toMatchObject([
+        { merchant_code: 'Mock Shop A', amount: '60.00', state: 'auto', category: 'Food' },
+        { merchant_code: 'New Place', amount: '90.00', state: 'unidentified', category: null },
+      ]);
+      expect(next.summary.total).toEqual({ income: '0.00', outcome: '150.00', net: '-150.00', count: 2 });
+
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
   }, 120_000);
