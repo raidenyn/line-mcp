@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/225-compare-a-period-with-the-previous-one-a`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/229`
+- **Archive**: `openspec/changes/archive/2026-12-24-compare-with-previous-period/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-225-compare-a-peri-69704b4b91cbd1a2`
