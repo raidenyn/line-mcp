@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/235-on-board-an-owner-by-a-skill`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/242`
+- **Archive**: `openspec/changes/archive/2026-12-24-on-board-owner-by-skill/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-235-on-board-an-ow-06a1a58a434337e2`
