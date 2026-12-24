@@ -99,6 +99,7 @@ Source: criteria
 - Batched review: 3 rounds, clean
 - The text, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
 - Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
