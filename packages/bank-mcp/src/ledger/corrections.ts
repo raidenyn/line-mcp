@@ -1,4 +1,6 @@
+import { invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
+import { parseText } from './validation';
 import type { Valuation } from './valuation';
 
 /** What the message of a checked transaction says, as a read of it is compared and proposed. */
@@ -56,4 +58,56 @@ export function correctionStep(
   const wanted = read && ![stored, ...rejected].some((facts) => sameFacts(facts, read)) ? read : null;
   if (wanted && pending && sameFacts(wanted, pending)) return { ended: null, proposed: null };
   return { ended: pending && (wanted ? 'replaced' : 'withdrawn'), proposed: wanted };
+}
+
+/** What the owner decided about one proposed correction. */
+export interface CorrectionDecision {
+  correction_id: string;
+  decision: 'accept' | 'reject';
+}
+
+/** How many proposals a call decided. */
+export interface DecisionResult {
+  accepted: number;
+  rejected: number;
+}
+
+/** The JSON Schema of the `corrections` argument, for `tools/list`. The checks are in `parseDecisions`. */
+export const CORRECTIONS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['correction_id', 'decision'],
+    properties: {
+      correction_id: { type: 'string', description: 'The id in the correction of a row of list_transactions, not the id of the row.' },
+      decision: { type: 'string', enum: ['accept', 'reject'], description: 'accept stores new_values, reject keeps old_values.' },
+    },
+  },
+};
+
+/** Checks the `corrections` argument: at least one decision, and no proposal twice. */
+export function parseDecisions(value: unknown): CorrectionDecision[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw invalidArgument('corrections', 'corrections must be a list of at least one decision');
+  }
+  const seen = new Set<string>();
+  return value.map((entry: unknown, index) => {
+    const field = `corrections[${index}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) throw invalidArgument(field, `${field} must be an object`);
+    const input = entry as Record<string, unknown>;
+    for (const name of Object.keys(input)) {
+      if (!Object.hasOwn(CORRECTIONS_SCHEMA.items.properties, name)) {
+        throw invalidArgument(`${field}.${name}`, `a decision has no field ${JSON.stringify(name)}`);
+      }
+    }
+    const id = parseText(input.correction_id, `${field}.correction_id`);
+    if (seen.has(id)) throw invalidArgument(`${field}.correction_id`, `${field} names a correction that an entry before it names`);
+    seen.add(id);
+    const { decision } = input;
+    if (decision !== 'accept' && decision !== 'reject') {
+      throw invalidArgument(`${field}.decision`, `${field}.decision must be "accept" or "reject"`);
+    }
+    return { correction_id: id, decision };
+  });
 }

@@ -240,7 +240,7 @@ describe('classify_transactions refusals', () => {
     for (const subject of [ALICE, 'u-fresh']) {
       owner = subject;
       for (const answers of [undefined, [], {}, null]) await refused(answers, { code: 'invalid_argument', details: { field: 'answers' } });
-      for (const name of ['corrections', 'duplicates', 'filter']) {
+      for (const name of ['duplicates', 'filter']) {
         await refused(good, { code: 'invalid_argument', details: { field: name } }, { [name]: [] });
       }
       await refused(good, { code: 'invalid_argument', details: { field: 'expected_revision' } }, { expected_revision: '1' });
@@ -255,6 +255,10 @@ describe('classify_transactions refusals', () => {
       answers: {
         type: 'array',
         items: { properties: { transaction_id: { type: 'string' }, category: { type: 'string' }, refunded: { type: 'boolean' } } },
+      },
+      corrections: {
+        type: 'array',
+        items: { properties: { correction_id: { type: 'string' }, decision: { type: 'string', enum: ['accept', 'reject'] } } },
       },
       idempotency_key: { type: 'string' },
       expected_revision: { type: 'integer' },

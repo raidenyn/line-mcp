@@ -1,4 +1,5 @@
 import type { Acknowledged } from './acknowledge';
+import type { CorrectionDecision, DecisionResult } from './corrections';
 import { invalidArgument } from './errors';
 import { UNCATEGORISED } from './filter';
 import type { TagEntry, TagResult } from './tags';
@@ -18,6 +19,8 @@ export interface ClassifyRequest {
   tags?: readonly TagEntry[];
   /** Pages the owner was shown, whose automatic categories they accept. */
   acknowledge?: readonly Acknowledged[];
+  /** Decisions on proposed corrections. */
+  corrections?: readonly CorrectionDecision[];
 }
 
 export interface ClassifyResult {
@@ -31,6 +34,8 @@ export interface ClassifyResult {
   open_on_pages?: number;
   /** One result per entry of `tags`, only when the call has them. */
   tags?: TagResult[];
+  /** Only when the call has `corrections`. */
+  corrections?: DecisionResult;
   classification_revision: number;
 }
 

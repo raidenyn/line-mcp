@@ -1493,11 +1493,9 @@ describe('refresh: proposed corrections', () => {
     hold(message('m1', text));
     await refresh();
   };
-  /** What the owner decides; the tool for it comes with a later task. */
-  const decide = (decision: 'accepted' | 'rejected'): void => {
-    const [{ id, amount }] = proposals().slice(-1);
-    db.prepare('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(decision, now, id);
-    if (decision === 'accepted') db.prepare('UPDATE ledger_transactions SET amount = ?, base_amount = ?').run(amount, amount);
+  /** What the owner decides about the last proposal. */
+  const decide = (decision: 'accept' | 'reject'): void => {
+    store.classify(OWNER, { corrections: [{ correction_id: proposals().slice(-1)[0].id, decision }] }, {});
   };
 
   beforeEach(async () => {
@@ -1566,7 +1564,7 @@ describe('refresh: proposed corrections', () => {
 
   it('does not propose rejected facts again, and withdraws another proposal for them', async () => {
     await change('PAY 2 THB');
-    decide('rejected');
+    decide('reject');
     await change('Again: PAY 2 THB');
     expect(decisions()).toEqual([[200, 'rejected']]);
     await change('PAY 3 THB');
@@ -1575,11 +1573,23 @@ describe('refresh: proposed corrections', () => {
     expect(decisions()).toEqual([[200, 'rejected'], [300, 'withdrawn']]);
   });
 
+  it('does not propose rejected facts again when a template change reads the message anew', async () => {
+    await change('PAY 2 THB');
+    decide('reject');
+    templates.upsert('c-1', { ...TEMPLATE, type: 'transfer' });
+    await refresh();
+    expect(decisions()).toEqual([[200, 'rejected']]);
+    templates.upsert('c-1', { ...TEMPLATE, amount_sign: TEMPLATE.amount_sign === 'debit' ? 'credit' : 'debit' });
+    await refresh();
+    expect(decisions()).toEqual([[200, 'rejected'], [200, 'pending']]);
+    expect(kinds()).toEqual(['correction_proposed', 'correction_rejected', 'correction_proposed']);
+  });
+
   it('forgets every rejection once another correction is accepted', async () => {
     await change('PAY 2 THB');
-    decide('rejected');
+    decide('reject');
     await change('PAY 3 THB');
-    decide('accepted');
+    decide('accept');
     await change('PAY 2 THB');
     expect(decisions()).toEqual([[200, 'rejected'], [300, 'accepted'], [200, 'pending']]);
   });
