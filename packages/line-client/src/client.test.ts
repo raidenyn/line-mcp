@@ -1363,6 +1363,25 @@ describe('LineClient — token refresh', () => {
       });
     });
 
+    // [case, seconds since issue, seconds left, refreshes]
+    it.each<[string, number, number, boolean]>([
+      ['a new 24 h token', 0, 24, false],
+      ['a 24 h token with 9 h left', 15, 9, false],
+      ['a 24 h token with 7 h left', 17, 7, true],
+      ['a 7 day token with 25 h left', 143, 25, false],
+      ['a 7 day token with 23 h left', 145, 23, true],
+      ['a token issued after it expires', -48, 23, true],
+    ])('waits for the last third of the lifetime, at most 24 h: %s', async (label, age, left, refreshes) => {
+      const now = Math.floor(Date.now() / 1000);
+      const payload = Buffer.from(JSON.stringify({ iat: now - age * 3600, exp: now + left * 3600 })).toString('base64url');
+      const auth = { ...baseAuth, mid: `refresh-lead-${label}`, accessToken: `header.${payload}.sig` };
+      const fetchFn = makeFetch({ refresh: () => apiOk({ accessToken: 'new-access' }) });
+
+      await new LineClient(auth, fetchFn).getMessages('g1');
+
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(refreshes ? 1 : 0);
+    });
+
     it('keeps the refresh token when LINE returns none', async () => {
       const auth = soonAuth('refresh-keep');
       const onTokenRefreshed = vi.fn();

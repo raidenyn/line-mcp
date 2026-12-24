@@ -7,15 +7,19 @@ Defines how the LINE client renews its access token, before expiry or when LINE 
 ## Requirements
 
 ### Requirement: Refresh request is authorized and signed
-The LINE client SHALL send a token refresh with the current access token in `x-line-access` and with an `x-hmac` signature computed over that same token, the path and the body, also when that access token has expired.
+The LINE client SHALL send a token refresh with the current access token in `x-line-access` and with an `x-hmac` signature computed over that same token, the path and the body, also when that access token has expired. A token is close to expiry in the last third of its lifetime, at most 24 hours before it expires; when its issue time is unknown, 24 hours before it expires.
 
 #### Scenario: Token close to expiry
-- **WHEN** a request is made while the access token has less than 24 hours left
+- **WHEN** a request is made while the access token is close to expiry
 - **THEN** the client first sends a refresh carrying `x-line-access` with the current access token and a valid `x-hmac`, and sends the request with the renewed token
 
 #### Scenario: Token already expired
 - **WHEN** a request is made after the access token has expired
 - **THEN** the client sends the same authorized and signed refresh before the request
+
+#### Scenario: Short-lived token
+- **WHEN** a request is made with a new access token that lives 24 hours
+- **THEN** no refresh is sent until 8 hours before it expires
 
 ### Requirement: Credentials change only after a valid refresh
 The client SHALL read the new tokens from the `data` member of LINE's response envelope and SHALL change its credentials, and report them for storage, only when the new access token is a non-empty string and a returned refresh token is one too. When LINE returns no refresh token, the current one SHALL be kept.
