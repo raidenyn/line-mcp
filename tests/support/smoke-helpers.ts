@@ -22,7 +22,11 @@ const BANK_TOOLS = [
   'manage_merchants', 'analyze_transactions', 'classify_transactions',
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
-const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(BANK_TOOLS.map((name) => `line://guide/tools/${name}`));
+/** Every skill that the composed server serves; the standalone server has none. */
+const SKILLS = ['period-report'];
+const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
+  BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
+);
 
 export type AppTarget = 'composed' | 'standalone';
 
