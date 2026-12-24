@@ -7,13 +7,14 @@
 
 ## State
 
-- Current task: `3.2 full gate, then review, verify and the pull request`
+- Current task: `whole-branch review, then verify and the pull request`
 - Head commit: `e8fbb56` on `fix/218-enforce-verify-task-end-on-main-so-that` (code; later commits are records)
-- Tasks: `3` of `4` complete
+- Tasks: `4` of `4` complete
 
 ## Verified
 
 - `pnpm exec vitest run tests/release` — 229/229 passed
+- `./verify task-end` at `463cfdc` — passed in 87 s
 - `bash openspec/changes/enforce-task-end-in-ci/tools/gate-breaks.sh` at `e8fbb56` — exit 0, output below
 
 ```text
@@ -52,7 +53,7 @@ case pass: exit 0 in 88 s
 
 ## Remaining
 
-- Full gate, whole-branch review, apply receipt, verify, finalize and the pull request.
+- Whole-branch review, apply receipt, verify, finalize and the pull request.
 
 ## Risks
 
