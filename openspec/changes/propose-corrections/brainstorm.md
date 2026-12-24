@@ -101,6 +101,9 @@ Source: criteria
 - Low findings of the tasks and plan reviews, all fixed: a code span with backticks, no check of the "nothing accepts it yet" sentence and of `handoff.md` in the Verify commands, the description of `classify_transactions`, and no test for a changed alias and the state filter `suggested`.
 - The specs were shortened after their review, because strict validation allows 500 characters per requirement; the plan review checked them again.
 - An existing test of `manage-templates.test.ts` ("shows what a deleted first match changes") failed once in the prototype on a busy machine and passed in every other run; the cause is not established (see `plan.md`).
+- Reviewer: claude-opus-5-6 at medium for apply reviews and the head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Whole-branch review: 1 round, 0 critical, 0 high; 1 low deferred: the daily-report steps of the `classify_transactions` guide do not mention rows with a `correction`.
+- Task 1.1 was ticked with the commit of the documents, since its evidence names the code commit.
 
 ## Open Questions
 
