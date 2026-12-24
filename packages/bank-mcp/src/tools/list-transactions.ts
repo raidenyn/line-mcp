@@ -12,7 +12,7 @@ import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool, transactionsResult } from './envelope';
-import { toLoggedValues } from './logged-values';
+import { toFactValues, toLoggedValues } from './logged-values';
 import { PAGING_FIELDS } from './paging';
 import { truncateRawText } from './raw-text';
 
@@ -44,6 +44,8 @@ const DESCRIPTION =
   'ack_token comes with each page of a list with needs_review: true or state: "open" in ingest order: once the owner saw the page and accepts its auto rows, ' +
   'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
+  'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
+  'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
@@ -80,7 +82,7 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
 }
 
 function toRow(
-  { amount, currency, text, changes, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
+  { amount, currency, text, changes, correction, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
   base: string, withText: boolean, withChanges: boolean,
 ): Record<string, unknown> {
   return {
@@ -111,6 +113,12 @@ function toRow(
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
     possible_duplicates: row.possible_duplicates,
+    correction: correction && {
+      id: correction.id,
+      at: correction.at,
+      old_values: toFactValues(correction.old_values, base),
+      new_values: toFactValues(correction.new_values, base),
+    },
     ...(withChanges ? {
       changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
         kind, at, old_values: toLoggedValues(before, base), new_values: toLoggedValues(after, base),

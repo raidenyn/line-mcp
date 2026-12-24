@@ -173,20 +173,30 @@ describe('template check: changed transactions', () => {
     const write = { before: set(PAY), after: hinted, written: ['pay'] };
     const taken = snapshot(write);
     const { changed } = await refresher.templateEffect(OWNER, taken);
-    expect(changed).toEqual([{ seq: 1, id: expect.any(String), before: expect.objectContaining({ reversal: false }), after: { ...changed[0].before, reversal: true } }]);
+    expect(changed).toEqual([{ seq: 1, id: expect.any(String), kind: 'revised', before: expect.objectContaining({ reversal: false }), after: { ...changed[0].before, reversal: true } }]);
     db.prepare('UPDATE ledger_transactions SET reversal = 1 WHERE seq = 1').run();
     expect(snapshot(write).token).not.toBe(taken.token);
     expect((await refresher.templateEffect(OWNER, snapshot(write))).changed).toEqual([]);
   });
 
-  it('leaves out a checked transaction', async () => {
+  it('gives other facts of a checked transaction as a proposal, unless they are pending or rejected', async () => {
     messages('PAY 1 of 10 THB');
     await ingest(set(OF));
     db.prepare("UPDATE ledger_transactions SET state = 'checked'").run();
-    for (const after of [set(SECOND), set()]) {
-      const effect = await refresher.templateEffect(OWNER, snapshot({ before: set(OF), after, written: [] }));
-      expect([effect.changed, effect.noLongerRead]).toEqual([[], 0]);
+    const effect = (after: TemplateSet): Promise<TemplateEffect> =>
+      refresher.templateEffect(OWNER, snapshot({ before: set(OF), after, written: [] }));
+    const { changed } = await effect(set(SECOND));
+    expect(changed).toMatchObject([{ seq: 1, kind: 'correction_proposed', before: { amount: 100 }, after: { amount: 1000, state: 'checked' } }]);
+    expect(await effect(set())).toMatchObject({ changed: [], noLongerRead: 0 });
+
+    const tokens = new Set([snapshot({ before: set(OF), after: set(SECOND) }).token]);
+    await ingest(set(SECOND));
+    for (const decision of [null, 'rejected']) {
+      if (decision) db.prepare('UPDATE ledger_corrections SET decision = ?, decided_at = 1').run(decision);
+      expect((await effect(set(SECOND))).changed).toEqual([]);
+      tokens.add(snapshot({ before: set(OF), after: set(SECOND) }).token);
     }
+    expect(tokens.size).toBe(3);
   });
 });
 

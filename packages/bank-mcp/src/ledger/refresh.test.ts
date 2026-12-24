@@ -168,7 +168,7 @@ describe('refresh: ingest', () => {
     expect(rows.map((row) => [row.owner, row.seq])).toEqual([['u-other', 1], [OWNER, 1]]);
     expect(rows[0].id).not.toBe(rows[1].id);
     const [source] = store.listSources(OWNER).sources;
-    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1 });
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1, proposed_corrections: 0 });
   });
 
   it('keeps stored dates when the timezone changes later', async () => {
@@ -424,7 +424,7 @@ describe('refresh: changed messages', () => {
     hold(message('m1', 'PAY 2 THB'));
     await refresh();
     expect(facts()).toEqual(before);
-    expect(changes()).toEqual([]);
+    expect(changes().map((entry) => entry.kind)).toEqual(['correction_proposed']);
   });
 
   it('tries a failed re-read again later and keeps the facts until then', async () => {
@@ -1099,7 +1099,7 @@ describe('refresh: changed templates', () => {
     templates.upsert('c-1', CREDIT);
     await refresh();
     expect(transactions()).toEqual(before);
-    expect(changes()).toEqual([]);
+    expect(kinds()).toEqual(['correction_proposed']);
   });
 
   it('goes on where five failures in a row stopped it, after new messages', async () => {
@@ -1481,6 +1481,144 @@ describe('refresh: reversals', () => {
   });
 });
 
+describe('refresh: proposed corrections', () => {
+  interface Proposal { id: string; proposed_at: number; amount: number; decision: string; decided_at: number | null }
+  const proposals = (): Proposal[] =>
+    db.prepare('SELECT id, proposed_at, amount, decision, decided_at FROM ledger_corrections ORDER BY seq').all() as Proposal[];
+  const decisions = (): unknown[] => proposals().map(({ amount, decision }) => [amount, decision]);
+  const kinds = (): string[] => changes().map((entry) => entry.kind);
+  /** Refreshes with another text of the one message, a second later. */
+  const change = async (text: string): Promise<void> => {
+    now += 1000;
+    hold(message('m1', text));
+    await refresh();
+  };
+  /** What the owner decides; the tool for it comes with a later task. */
+  const decide = (decision: 'accepted' | 'rejected'): void => {
+    const [{ id, amount }] = proposals().slice(-1);
+    db.prepare('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(decision, now, id);
+    if (decision === 'accepted') db.prepare('UPDATE ledger_transactions SET amount = ?, base_amount = ?').run(amount, amount);
+  };
+
+  beforeEach(async () => {
+    store.addCategory(OWNER, 'Food', {});
+    hold(message('m1', 'PAY 1 THB'));
+    await refresh();
+    store.classify(OWNER, { answers: [{ transaction_id: transactions()[0].id, category: 'Food' }] }, {});
+  });
+
+  it('proposes other facts once, with a log entry of both sets, and touches nothing else', async () => {
+    const before = transactions();
+    await change('PAY 2 THB at SHOP');
+    const [{ id, ...proposal }] = proposals();
+    expect(proposal).toEqual({ proposed_at: now, amount: 200, decision: 'pending', decided_at: null });
+    await refresh();
+    await change('Dear customer: PAY 2 THB at SHOP');
+    expect(proposals()).toEqual([{ id, ...proposal }]);
+    expect(transactions()).toEqual(before);
+    const [entry, ...others] = changes();
+    expect(others).toEqual([]);
+    expect(entry).toMatchObject({ transaction_id: before[0].id, kind: 'correction_proposed', at: proposal.proposed_at });
+    expect(JSON.parse(entry.old_values!)).toMatchObject({ amount: 100, merchant_code: null, state: 'checked', base_amount: 100 });
+    expect(JSON.parse(entry.new_values!)).toMatchObject({ amount: 200, merchant_code: 'SHOP', state: 'checked', base_amount: 200 });
+  });
+
+  it('replaces it under a new id when a later read gives other facts', async () => {
+    await change('PAY 2 THB');
+    await change('PAY 3 THB');
+    const [first, second] = proposals();
+    expect(first).toMatchObject({ amount: 200, decision: 'replaced', decided_at: now });
+    expect(second).toMatchObject({ amount: 300, decision: 'pending', proposed_at: now, decided_at: null });
+    expect(second.id).not.toBe(first.id);
+    expect(kinds()).toEqual(['correction_proposed', 'correction_proposed']);
+  });
+
+  it('withdraws it when a later read gives the stored facts, and proposes the same facts anew after that', async () => {
+    await change('PAY 2 THB');
+    await change('PAY 1.00 THB');
+    expect(proposals()).toMatchObject([{ decision: 'withdrawn', decided_at: now }]);
+    expect(kinds()).toEqual(['correction_proposed']);
+    await change('PAY 2 THB');
+    expect(decisions()).toEqual([[200, 'withdrawn'], [200, 'pending']]);
+  });
+
+  it('withdraws it when no template reads the message any more, after a new text or a template write', async () => {
+    await change('PAY 2 THB');
+    await change('gone wrong');
+    expect(decisions()).toEqual([[200, 'withdrawn']]);
+    await change('PAY 2 THB');
+    templates.setActive('c-1', 'pay', false);
+    await refresh();
+    expect(decisions()).toEqual([[200, 'withdrawn'], [200, 'withdrawn']]);
+    expect(kinds()).toEqual(['correction_proposed', 'unreadable', 'correction_proposed', 'unreadable']);
+  });
+
+  it('keeps it while the template fails to run, and follows the read that succeeds later', async () => {
+    await change('PAY 2 THB');
+    const before = proposals();
+    regex.failing.set('PAY 3 THB', 'timeout');
+    await change('PAY 3 THB');
+    expect(proposals()).toEqual(before);
+    regex.failing.clear();
+    await refresh();
+    expect(decisions()).toEqual([[200, 'replaced'], [300, 'pending']]);
+  });
+
+  it('does not propose rejected facts again, and withdraws another proposal for them', async () => {
+    await change('PAY 2 THB');
+    decide('rejected');
+    await change('Again: PAY 2 THB');
+    expect(decisions()).toEqual([[200, 'rejected']]);
+    await change('PAY 3 THB');
+    expect(decisions()).toEqual([[200, 'rejected'], [300, 'pending']]);
+    await change('PAY 2 THB');
+    expect(decisions()).toEqual([[200, 'rejected'], [300, 'withdrawn']]);
+  });
+
+  it('forgets every rejection once another correction is accepted', async () => {
+    await change('PAY 2 THB');
+    decide('rejected');
+    await change('PAY 3 THB');
+    decide('accepted');
+    await change('PAY 2 THB');
+    expect(decisions()).toEqual([[200, 'rejected'], [300, 'accepted'], [200, 'pending']]);
+  });
+
+  it('proposes no reversal mark alone, and no stated account amount of a transaction in the base currency', async () => {
+    const captured = 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)(?: =(?<amount>\\S+) (?<currency>\\S+))?';
+    templates.upsert('c-1', { ...TEMPLATE, pattern: captured, reversal: true });
+    await refresh();
+    await change('PAY 1 THB =5 THB');
+    expect(proposals()).toEqual([]);
+    expect(kinds()).toEqual([]);
+    // Nor is the mark part of the values logged for another amount.
+    await change('PAY 2 THB =5 THB');
+    const [entry] = changes();
+    for (const values of [entry.old_values, entry.new_values]) expect(JSON.parse(values!)).toMatchObject({ state: 'checked', reversal: false });
+  });
+
+  it('proposes nothing when only the missing rate of a transaction arrived', async () => {
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 10 USD'));
+    await refresh();
+    const [, { id }] = transactions();
+    store.classify(OWNER, { answers: [{ transaction_id: id, category: 'Food' }] }, {});
+    quotes.set('2026-06-01 USD', 33);
+    now += 30 * 60_000;
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 10.00 USD'));
+    await refresh();
+    expect(kinds()).toEqual(['valued']);
+    expect(proposals()).toEqual([]);
+  });
+
+  it('leaves the proposal as it was when the write fails', async () => {
+    await change('PAY 2 THB');
+    const before = proposals();
+    db.exec(`CREATE TRIGGER fail BEFORE INSERT ON ledger_changes BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    await expect(change('PAY 3 THB')).rejects.toThrow('injected');
+    expect(proposals()).toEqual(before);
+  });
+});
+
 describe('requestRange: marks', () => {
   it('values what it adds at the rate of its date', async () => {
     const old = START - 200 * 86_400_000;
@@ -1503,7 +1641,7 @@ describe('requestRange: marks', () => {
     expect(messages()).toEqual([]);
     writeFileSync(file, saved);
     await refresh();
-    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1 });
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 1, proposed_corrections: 0 });
   });
 
   it.each([false, true])('leaves an imported transaction that LINE now serves as it was, templates broken meanwhile: %s', async (broken) => {
@@ -1522,7 +1660,7 @@ describe('requestRange: marks', () => {
     expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ messagesFound: 1, transactionsAdded: 0 });
     expect(messages()).toMatchObject([{ message_id: 'm1', transaction_id: before[0].id }]);
     expect(transactions()).toEqual(before);
-    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 0 });
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 1, needs_review: 0, proposed_corrections: 0 });
   });
 });
 
@@ -1539,7 +1677,7 @@ describe('requestRange: a template change', () => {
     const [source] = store.listSources(OWNER).sources;
     expect(await refresher.requestRange(OWNER, source, { sinceMs: old, untilMs: old })).toMatchObject({ transactionsAdded: 1 });
     expect(transactions()).toHaveLength(2);
-    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 2, needs_review: 1 });
+    expect(store.transactionCounts(OWNER, source)).toEqual({ open: 2, needs_review: 1, proposed_corrections: 0 });
     regex.calls.length = 0;
     await refresh();
     expect(regex.calls).toEqual([]);

@@ -18,7 +18,7 @@ const DESCRIPTION =
   'A call has at least one of `answers`, `acknowledge` and `tags`. ' +
   '`answers` has one entry per transaction, with its category of manage_categories, refunded: true for a purchase that was refunded in full or whose charge the bank cancelled, or both; ' +
   'what an entry leaves out stays as it is. A row with reversal: true needs neither: its id alone checks it. Any number of transactions fits in one call, and either the whole call is stored or nothing of it. ' +
-  'Send only what the owner decided: an answered transaction becomes checked, no longer needs review, and never becomes open again. ' +
+  'Send only what the owner decided: an answered transaction becomes checked, no longer needs review unless it has a proposed correction, which no argument decides, and never becomes open again. ' +
   'The category "internal transfer" and the refunded mark leave a transaction out of income and spending; its amount stays. ' +
   'A later answer replaces an earlier one, for one checked transaction per call. ' +
   'The mark can be taken off with refunded: false; a transaction without a category that is no reversal then needs one in the same entry. ' +

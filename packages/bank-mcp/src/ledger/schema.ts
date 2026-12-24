@@ -331,6 +331,36 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_transaction_tags_tag ON ledger_transaction_tags (tag_id);
     `,
   },
+  {
+    // Step 12: proposed corrections of checked transactions. `seq` gives their
+    // order; one transaction has one pending proposal at most, so a decision is
+    // never older than that of a lower `seq`. `stated_base_amount` is what the
+    // message states in the base currency, NULL when the currency is that one.
+    step: 12,
+    sql: `
+      CREATE TABLE ledger_corrections (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,                   -- random UUID
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        proposed_at INTEGER NOT NULL,
+        amount INTEGER NOT NULL CHECK (amount >= 0),
+        currency TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+        date TEXT NOT NULL,
+        occurred_at INTEGER NULL,
+        account_identifier TEXT NULL,
+        merchant_code TEXT NULL,
+        stated_base_amount INTEGER NULL,
+        decision TEXT NOT NULL DEFAULT 'pending'
+          CHECK (decision IN ('pending', 'accepted', 'rejected', 'replaced', 'withdrawn')),
+        decided_at INTEGER NULL,
+        CHECK ((decision = 'pending') = (decided_at IS NULL))
+      );
+      CREATE INDEX ledger_corrections_transaction ON ledger_corrections (transaction_id);
+      CREATE UNIQUE INDEX ledger_corrections_pending ON ledger_corrections (transaction_id) WHERE decision = 'pending';
+    `,
+  },
 ];
 
 /**

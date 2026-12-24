@@ -840,7 +840,7 @@ describe('request_range', () => {
     expect((await list()).transactions.map((row) => row.id)).toContain(march);
     const review = (await list({ filter: { needs_review: true }, order: 'date' })).transactions;
     expect(review.map((row) => row.date)).toEqual(['2026-01-05', '2026-01-06', '2026-03-10']);
-    expect(body(await call({}, 'ledger_status')).sources?.[0].transactions).toEqual({ open: 4, needs_review: 3 });
+    expect(body(await call({}, 'ledger_status')).sources?.[0].transactions).toEqual({ open: 4, needs_review: 3, proposed_corrections: 0 });
   });
 
   it('reports a failure only in its own answer', async () => {
