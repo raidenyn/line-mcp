@@ -1,6 +1,6 @@
 ## 1. Skills of the server
 
-- [ ] 1.1 Serve `line://skills` and `line://skills/period-report` from `packages/bank-mcp/docs/skills/`, name the index in both overviews, and bring the lists of resources in `composition.test.ts` and `register-tools.test.ts` to the new rule (specs Index of the skills, Text of a skill, Period questions, Rows behind a reported figure, Report wording; Removed bank tools).
+- [x] 1.1 Serve `line://skills` and `line://skills/period-report` from `packages/bank-mcp/docs/skills/`, name the index in both overviews, and bring the lists of resources in `composition.test.ts` and `register-tools.test.ts` to the new rule (specs Index of the skills, Text of a skill, Period questions, Rows behind a reported figure, Report wording; Removed bank tools). (evidence: composition.test.ts and register-tools.test.ts, 23 passed at f4024e0)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts && test "$(grep -l 'line://skills' packages/*/docs/guide/overview.md | wc -l)" = 2`
 - [ ] 1.2 Add the Skill check, `packages/server/src/skills.test.ts`: it passes with the texts as delivered and fails, naming the skill and the word, for one broken text per kind (spec Skills in sync with the tools; acceptance criterion 2).
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/skills.test.ts && pnpm exec eslint packages/server/src/skills.test.ts`
