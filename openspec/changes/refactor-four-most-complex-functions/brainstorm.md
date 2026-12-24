@@ -68,6 +68,11 @@ Batched review: 2 rounds, clean
 - Review cap: 5 for planning reviews (owner instruction: "Review rounds: 5")
 - No delta spec (`skip_specs: true`): no requirement changes.
 - The issue has no Start section; its goal, scope and criteria are the design input.
+- Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
+- Apply, whole-branch review: clean in 1 round, no finding.
+- Executor: tasks were implemented from `plan.md` with `superpowers:executing-plans`; the progress ledger holds the review line only, the task ticks are in `tasks.md`.
+- One `./verify` failed while the machine load was about 19 and passed on the same tree at the next run.
 
 ## Questions to the owner
 
