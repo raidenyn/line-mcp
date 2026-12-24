@@ -17,7 +17,7 @@
 
 ## 4. Proof
 
-- [ ] 4.1 Prove in a scratch clone that the gate blocks and flags, and record the measured time. Outcome: `handoff.md` holds the outputs for a function above the limit, a grown listed function, a limit raised after a failure, and the time of the command, for the pull request text.
+- [x] 4.1 Prove in a scratch clone that the gate blocks and flags, and record the measured time. Outcome: `handoff.md` holds the outputs for a function above the limit, a grown listed function, a limit raised after a failure, and the time of the command, for the pull request text. (evidence: handoff.md proof runs and ./verify at c1bf830)
   Verify: `./verify`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
