@@ -21,7 +21,7 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import type { DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
-import type { Breakdown, FigureRow } from './figures';
+import type { Breakdown, FigureRow, GroupValue } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
@@ -311,9 +311,9 @@ interface PlannedDecision {
   proposed: LoggedValues;
 }
 
-/** The SQL of a transaction's values in a breakdown, `null` being none. */
-function breakdownValues(breakdown: Breakdown | null, { tags }: ResolvedFilter): string {
-  if (breakdown === null) return `'[]'`;
+/** The SQL of a transaction's values in a breakdown, `undefined` being none. */
+function breakdownValues(breakdown: Breakdown | undefined, { tags }: ResolvedFilter): string {
+  if (breakdown === undefined) return `'[]'`;
   return breakdown === 'tag' ? tagValues(tags !== null) : BREAKDOWN_VALUES[breakdown];
 }
 
@@ -1695,19 +1695,24 @@ export class LedgerStore {
   /**
    * The one calculation of figures: income, outcome and count of all that a
    * query matches, whatever its page. Transactions that count in totals come per
-   * set of values of the breakdown (one value, several tags, or none), so each is
+   * set of values of each breakdown (one value, several tags, or none), so each is
    * in one row; the others come per reason. A breakdown by tag of a query that
    * names tags knows only these.
    */
-  figures(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>, breakdown: Breakdown | null): FigureRow[] {
+  figures(
+    owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>, [outer, inner]: readonly Breakdown[],
+  ): FigureRow[] {
     const { conditions, params } = this.matching(owner, resolved, ids);
     const rows = this.database.prepare(`
-      SELECT found.left_out, CASE WHEN found.left_out IS NULL THEN found.group_values ELSE '[]' END AS group_values, COUNT(*) AS count,
+      SELECT found.left_out,
+             CASE WHEN found.left_out IS NULL THEN found.outer_values ELSE '[]' END AS outer_values,
+             CASE WHEN found.left_out IS NULL THEN found.inner_values ELSE '[]' END AS inner_values,
+             COUNT(*) AS count,
              CAST(SUM(CASE found.direction WHEN 'in' THEN found.base_amount ELSE 0 END) AS TEXT) AS income,
              CAST(SUM(CASE found.direction WHEN 'out' THEN found.base_amount ELSE 0 END) AS TEXT) AS outcome
       FROM (
-        SELECT ${LEFT_OUT_REASON} AS left_out, ${breakdownValues(breakdown, resolved)} AS group_values,
-               t.direction, COALESCE(t.base_amount, 0) AS base_amount
+        SELECT ${LEFT_OUT_REASON} AS left_out, ${breakdownValues(outer, resolved)} AS outer_values,
+               ${breakdownValues(inner, resolved)} AS inner_values, t.direction, COALESCE(t.base_amount, 0) AS base_amount
         FROM ledger_transactions t
         JOIN ledger_sources s ON s.id = t.source
         ${ACCOUNT_JOIN}
@@ -1715,11 +1720,15 @@ export class LedgerStore {
         ${MERCHANT_JOIN}
         WHERE ${conditions.join(' AND ')}
       ) found
-      GROUP BY 1, 2
-    `).all(params) as Array<Pick<FigureRow, 'left_out' | 'count'> & { group_values: string; income: string; outcome: string }>;
-    return rows.map(({ group_values: values, left_out, count, income, outcome }) => ({
+      GROUP BY 1, 2, 3
+    `).all(params) as Array<
+      Pick<FigureRow, 'left_out' | 'count'> & { outer_values: string; inner_values: string; income: string; outcome: string }
+    >;
+    const values = (text: string): GroupValue[] => (JSON.parse(text) as Array<[string, string | null]>).map(([id, name]) => ({ id, name }));
+    return rows.map(({ outer_values: outerValues, inner_values: innerValues, left_out, count, income, outcome }) => ({
       left_out,
-      values: (JSON.parse(values) as Array<[string, string | null]>).map(([id, name]) => ({ id, name })),
+      values: values(outerValues),
+      within: values(innerValues),
       count,
       income: BigInt(income),
       outcome: BigInt(outcome),

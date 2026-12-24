@@ -117,7 +117,7 @@ function readAnswer(
   store: LedgerStore, owner: string, { breakdown, limit }: AnalyzeRequest, resolved: ResolvedFilter, refreshed: readonly SourceRefresh[],
 ): Record<string, unknown> {
   const unvalued = store.unvalued(owner, { resolved });
-  const summary = summarise(store.figures(owner, { resolved }, breakdown), limit);
+  const summary = summarise(store.figures(owner, { resolved }, breakdown === null ? [] : [breakdown]), limit);
   const base = store.getSettings(owner).base_currency;
   return transactionsResult(base, unvalued, {
     period: toPeriod(resolved),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shareTenths, summarise, type FigureRow } from './figures';
+import { shareTenths, summarise, type FigureRow, type Level } from './figures';
 
 const row = (names: string[], outcome: bigint, ids = names): FigureRow => (
   { values: names.map((name, index) => ({ id: ids[index], name })), left_out: null, income: 0n, outcome, count: 1 }
@@ -27,6 +27,42 @@ describe('summarise', () => {
     ]);
     expect(other).toEqual({ groups: 2, income: 0n, outcome: 5n, count: 2 });
     expect(total).toEqual({ income: 0n, outcome: 17n, count: 4 });
+  });
+});
+
+describe('summarise by two breakdowns', () => {
+  const both = (values: string[], within: string[], outcome: bigint): FigureRow => (
+    { ...row(values, outcome), within: within.map((name) => ({ id: name, name })) }
+  );
+  const ROWS = [
+    both(['A'], ['x'], 5n), both(['A'], ['y'], 3n), both(['A'], [], 1n),
+    both(['B'], ['y'], 4n), both(['B'], ['z'], 2n),
+  ];
+  const fixed = (...names: string[]): Level => names.map((name) => ({ id: name, name }));
+  /** Per outer group its name, its inner groups, and the number and the outcome of its `other`. */
+  const nested = (levels: Level[], limit: number): unknown[] => summarise(ROWS, limit, levels).groups.map(({ value, inner }) => [
+    value && value.name,
+    inner!.groups.map((group) => [group.value && group.value.name, group.outcome]),
+    inner!.other && [inner!.other.groups, inner!.other.outcome],
+  ]);
+
+  it('lets each outer group name its own largest inner groups', () => {
+    expect(nested([null, null], 1)).toEqual([['A', [['x', 5n], [null, 1n]], [1, 3n]]]);
+    expect(summarise(ROWS, 1, [null, null]).other).toEqual({ groups: 1, income: 0n, outcome: 6n, count: 2 });
+    expect(nested([null, null], 2)).toEqual([['A', [['x', 5n], ['y', 3n], [null, 1n]], null], ['B', [['y', 4n], ['z', 2n]], null]]);
+  });
+
+  it('names the same inner groups in every fixed outer one, by their size over all, also where they have nothing', () => {
+    // y has 7 over all, although x is the largest of A.
+    expect(nested([fixed('B', 'C', 'A'), null], 1)).toEqual([
+      ['B', [['y', 4n], [null, 0n]], [2, 2n]], ['C', [['y', 0n], [null, 0n]], [2, 0n]], ['A', [['y', 3n], [null, 1n]], [2, 5n]],
+    ]);
+  });
+
+  it('gives fixed inner groups in their order, whatever the limit', () => {
+    const { groups, other } = summarise(ROWS.filter(({ within }) => within!.length > 0), 1, [null, fixed('z', 'y', 'x')]);
+    expect(groups.map(({ inner }) => inner!.groups.map(({ outcome }) => outcome))).toEqual([[0n, 3n, 5n]]);
+    expect([groups[0].inner!.other, other!.groups]).toEqual([null, 1]);
   });
 });
 
