@@ -17,7 +17,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `@raidenyn/line-client-sqlite` | SQLite-backed message cache + persistence-migration primitives, wrapping the client. | `line-client`, `better-sqlite3` |
 | `@raidenyn/mcp-runtime` | Generic, product-agnostic MCP-over-HTTP scaffolding: Express host, per-request server/transport, token codec, one `AuthProvider`. Imports no product package. | `express`, MCP SDK (peer) |
 | `@raidenyn/line-mcp` | Messenger product: the five messenger tools + guides, OAuth/LINE auth provider, import service, sync loop, and the **standalone** server. | `line-client`, `line-client-sqlite`, `mcp-runtime` |
-| `@raidenyn/bank-mcp` | Bank product: the nine bank/ledger tools + guides, owner-scoped ledger on `bank/bank.db`, template/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
+| `@raidenyn/bank-mcp` | Bank product: the nine bank/ledger tools + guides, the agent skills under `line://skills`, owner-scoped ledger on `bank/bank.db`, template/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
 | `@raidenyn/server` | Composition root — the **only** package importing both product packages; wires them onto `mcp-runtime` and owns the data root, secret, and legacy-persistence migration. | all of the above + MCP SDK |
 
 ## Tools
