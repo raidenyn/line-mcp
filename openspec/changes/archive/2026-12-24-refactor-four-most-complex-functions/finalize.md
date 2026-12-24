@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `refactor/217-refactor-the-four-most-complex-functions`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/222`
+- **Archive**: `openspec/changes/archive/2026-12-24-refactor-four-most-complex-functions/` (no specs synced)
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/refactor-217-refactor-t-d2013994f82955bc`
@@ -20,4 +20,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+Monitor the draft pull request, then the head review and the ready gate.
