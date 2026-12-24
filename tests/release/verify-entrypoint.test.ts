@@ -20,7 +20,8 @@ type GateConfig = {
 };
 
 // What CI runs for each command of the pre-PR gate. `check` and `smoke` are required checks of
-// `main`; they run in parallel, so CI does not call the gate itself.
+// `main`; they run in parallel, so CI does not call the gate itself. AGENTS.md calls them the
+// gate, and the ship flow arms auto-merge on that, so nothing may be missing here.
 const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[]> }> = {
   changed: {
     gate: 'node scripts/verify-changed.mjs',
@@ -43,6 +44,15 @@ const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[
     gate: 'pnpm run verify:tests',
     ci: { check: ['pnpm run build', 'pnpm run test:unit'], smoke: ['pnpm run test:smoke'] },
   },
+};
+// The part of `verify:all` beyond the gate, by required check.
+const VERIFY_ALL_CI: Record<string, string[]> = {
+  docker: [
+    'docker build --target server -t line-mcp-server:test .',
+    'docker build --target line-mcp -t line-mcp-standalone:test .',
+    'pnpm exec vitest run tests/docker/docker-smoke.test.ts',
+  ],
+  'pack-line-client': ['pnpm exec vitest run tests/artifacts/line-client-pack.test.ts'],
 };
 
 const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as PackageJson;
@@ -113,13 +123,17 @@ describe('verification entrypoints', () => {
     expect(Object.fromEntries(commands.map(({ id, command }) => [id, command.join(' ')]))).toEqual(
       Object.fromEntries(Object.entries(CI_COUNTERPARTS).map(([id, { gate }]) => [id, gate])),
     );
+    expect(scripts['verify:all'].replaceAll('--reporter=dot ', '').split(' && ')).toEqual([
+      'pnpm run verify',
+      ...Object.values(VERIFY_ALL_CI).flat(),
+    ]);
   });
 
   it('runs those counterparts in CI jobs that cannot be skipped', () => {
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
     expect(ci.on).toEqual({ pull_request: { branches: ['main'] }, push: { branches: ['main'] } });
 
-    for (const { ci: jobs } of Object.values(CI_COUNTERPARTS)) {
+    for (const jobs of [...Object.values(CI_COUNTERPARTS).map(({ ci: gateJobs }) => gateJobs), VERIFY_ALL_CI]) {
       for (const [id, commands] of Object.entries(jobs)) {
         // The ruleset of `main` knows the check by the job id; `name` or a matrix would rename
         // it, and a skipped job would count as passed.
@@ -154,7 +168,11 @@ describe('verification entrypoints', () => {
       expect(guide).toContain(command);
     }
     expect(guide).toContain('Measured');
-    expect(guide.replace(/\s+/g, ' ')).toContain("CI's verbose jobs `check` and `smoke` run the gate's commands");
+    // The ship flow arms auto-merge only when `main` enforces every documented check, by name.
+    expect(guide.replace(/\s+/g, ' ')).toContain(
+      '`main` enforces both gates. Its required checks `check` + `smoke` are `./verify task-end`; ' +
+        'with `docker` + `pack-line-client` they are `verify:all`.',
+    );
   });
 });
 

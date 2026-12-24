@@ -2,6 +2,8 @@ Planning: detailed
 
 # Enforce `./verify task-end` in CI: Implementation Plan
 
+> Describes the first version of this change, a CI job `verify-task-end`, which the owner replaced in the review of #219. The current design is in `brainstorm.md` and `design.md`.
+
 > **For agentic workers:** implement task by task in this session (Execution: direct in `brainstorm.md`). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A CI check `verify-task-end` runs the pre-PR gate itself, so that `main` can require it.

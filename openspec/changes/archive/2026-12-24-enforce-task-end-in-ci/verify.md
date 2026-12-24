@@ -1,5 +1,7 @@
 # Verification Report
 
+> Describes the first version of this change, a CI job `verify-task-end`, which the owner replaced in the review of #219. The current design is in `brainstorm.md` and `design.md`.
+
 **Change**: `enforce-task-end-in-ci`
 **Checked head**: `4af92954851ec62b39050033968c7f030beb8279`
 **Checked tree**: `37a1a0bec351d1738c347b3064572e617eca5a6a`

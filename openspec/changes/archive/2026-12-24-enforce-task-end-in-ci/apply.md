@@ -1,5 +1,7 @@
 # Apply Receipt
 
+> Describes the first version of this change, a CI job `verify-task-end`, which the owner replaced in the review of #219. The current design is in `brainstorm.md` and `design.md`.
+
 **Change**: `enforce-task-end-in-ci`
 **Iteration**: `1`
 **Executor**: `executing-plans`

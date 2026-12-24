@@ -99,13 +99,12 @@ turn-end block.
 - **THEN** the turn is blocked with the failure, and the agent continues
 
 ### Requirement: CI covers the full level
-The required CI jobs `check` and `smoke` SHALL run, on every pull request to `main` and on every push to `main`, a
-counterpart of each command of the gate levels in `.agents/harness.json`. A release test MUST fail when a gate command
-or a test suite of the gate has no counterpart in those jobs, or when a condition could skip one. `AGENTS.md` SHALL
-name these jobs as the CI form of the gate.
+On every pull request to `main` and every push to `main`, the CI jobs `check` and `smoke` SHALL run a counterpart of each
+command of the gate levels, and `docker` and `pack-line-client` SHALL run what `verify:all` adds. A release test MUST fail
+when a command or a test suite has no counterpart there, or when a condition could skip one.
 
 #### Scenario: A command is added to the gate
-- **WHEN** a command is added to or changed in a gate level and CI is not updated
+- **WHEN** a command is added to or changed in a gate level or `verify:all`, and CI is not updated
 - **THEN** the release test fails, in the local gate and in the check `check`
 
 #### Scenario: A suite is added to the gate
@@ -113,5 +112,13 @@ name these jobs as the CI form of the gate.
 - **THEN** the release test fails
 
 #### Scenario: A counterpart is removed from CI
-- **WHEN** a step is removed from `check` or `smoke`, or given a condition
+- **WHEN** such a step is removed from its CI job, or given a condition
 - **THEN** the release test fails
+
+### Requirement: The guide names the enforced form of the gates
+`AGENTS.md` SHALL state that the required checks of `main` are the enforced form of `./verify task-end` and `verify:all`,
+and name them, so that the ship flow can arm auto-merge.
+
+#### Scenario: Ship flow settles auto-merge
+- **WHEN** a pull request passes the ready gate and `main` requires `check`, `smoke`, `docker` and `pack-line-client`
+- **THEN** neither `./verify task-end` nor `verify:all` counts as a documented check that `main` does not enforce

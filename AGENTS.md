@@ -94,9 +94,10 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
   that the remote branch holds it and the PR targets `main`. Run it again before
   you update a PR. Agents cannot push without a current fast pass, nor run
   `gh pr create` without a full one.
-- Touched `Dockerfile` or `docker-compose.yml`, or line-client packaging,
-  vendoring, or `assets` → also run `pnpm run verify:all`: it adds the Docker
-  smoke and the packed-artifact checks.
+- Touched `Dockerfile`, `docker-compose.yml`, or line-client packaging, vendoring
+  or `assets` → also run `pnpm run verify:all` (Docker smoke, packed artifact).
+- Auto-merge: `main` enforces both gates. Its required checks `check` + `smoke` are
+  `./verify task-end`; with `docker` + `pack-line-client` they are `verify:all`.
 - The live e2e suite is manual-only; never required for a PR.
 
 **Verification ladder** — run the cheapest rung that covers the change.
@@ -111,8 +112,7 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 `verify:changed` only covers tests inside the changed package: workspace
 packages import each other from compiled `dist`, so a change to exported package
 code needs `verify` to reach dependent packages' tests. Measured on a 4-core
-Linux container with a warm `node_modules`. CI's verbose jobs `check` and `smoke`
-run the gate's commands; a release test fails when they miss a new one.
+Linux container with a warm `node_modules`.
 
 **Code review**
 

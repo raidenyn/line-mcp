@@ -1,12 +1,14 @@
 ## Design Summary
 
-Issue #218: `main` cannot enforce the documented pre-PR gate `./verify task-end`, because no CI job runs it. So the ship flow never arms auto-merge. A new job `verify-task-end` in `.github/workflows/ci.yml` installs, builds and runs `./verify task-end` on pull requests to `main` and on pushes to `main`. `AGENTS.md` names the check as the CI form of the gate. After the merge, the owner adds it to the ruleset of `main`.
+Issue #218: agents leave auto-merge off, because the ship flow arms it only when `main` enforces every check the repository documents as required, and nothing says which required check is `./verify task-end` (seen on #215, where every check was green). The required checks `check`, `smoke`, `docker` and `pack-line-client` already run all of the gate and of `verify:all`. `AGENTS.md` now says so, and a release test fails when a command or suite of either has no counterpart in those jobs.
+
+The first version of this change added a CI job `verify-task-end` that ran the gate itself. The owner replaced it during the review of pull request #219 (Key Decisions).
 
 ## Outcome
 
 Outcome: ready
 Authority: issue #218, the task file of this run, settles the scope and the acceptance criteria. It leaves the job name open; `openspec/decision-policy.md` lets the agent decide names.
-Assumptions (checked 2026-12-24 on `5d5eafd`, 6 cores, Node 26.15.1):
+Assumptions of the first version (checked 2026-12-24 on `5d5eafd`, 6 cores, Node 26.15.1):
 - The task matches `main`: the ruleset requires `docker`, `check`, `smoke`, `pack-line-client` and `commit-policy`, and none runs the gate. `gh api repos/raidenyn/line-mcp/rules/branches/main`.
 - The gate works in a fresh checkout with a detached HEAD and only `refs/remotes/origin/main`, as `actions/checkout` leaves it. Probe: new clone of `origin/main`, frozen install, `./verify task-end`: exit 0 in 102 s. There `changed` finds no changed files, as on a push to `main`, and all other steps still run.
 - The gate needs a build before it in a fresh checkout. Its first step, `changed`, runs tests that load packages from `dist`, but builds only when package sources changed. Probe: the merged commit `61328a1` (#214), which changes only a package test, against its parent in a new clone: without a build `changed` fails with `Failed to resolve entry for package`; after `pnpm run build` the whole gate passes. The first probe missed this because nothing had changed.
@@ -21,19 +23,17 @@ Constraints:
 
 ## Approach and alternatives
 
-A separate job that runs the gate's own command. Rejected:
+Name the existing required checks as the enforced form of the gate, and test that they stay complete. Rejected:
 
-- **A step in `check`.** That check also covers other things, and an agent could not match its name to the gate.
-- **Declaring `check` and `smoke` together equal to the gate.** Nothing would keep them equal when `.agents/harness.json` changes.
+- **A job that runs `./verify task-end`** (the first version). It repeats `check` and `smoke`, runs their work one after another in one job, and needs the owner to change the ruleset after the merge.
+- **Naming the checks without a test.** Nothing would keep them equal to the gate when `.agents/harness.json` changes, and auto-merge would then rest on a false statement.
 
 ## Key Decisions
 
-- The job id, and so the check name, is `verify-task-end`. The job has no `name:`, like the others.
-- The checkout uses `fetch-depth: 0` and the default ref. For a pull request that is the merge with `main`; the ruleset requires branches to be up to date, so at merge time its tree is the head's tree.
-- The job runs `pnpm run build` before the gate. Rejected: building in `verify-changed.mjs` when `dist` is missing, because that changes the local fast level.
-- The 300 s limit stays. If the job of the pull request needs more than 200 s for the gate step, the limit in `.agents/harness.json` is raised to 600 s in the same pull request. No `timeout-minutes`: the gate ends itself.
-- The job repeats steps of `check` and `smoke`. Removing them there is proposed in the pull request as its own task.
-- Proof that a break fails the job: a script takes the commands from the job in `ci.yml`, runs them in scratch clones with a break, and expects a failure of the broken steps. It also expects a pass for a change to a package test only. A contract test makes sure that nothing in the job hides that exit code. No broken commit is pushed, because `AGENTS.md` asks for a passing gate before each update of a pull request.
+- Owner, 2026-12-24, in the thread of pull request #219: "go with C: keep the split jobs and add the drift test". This replaces the job that issue #218 asked for. The purpose, in the owner's words: agents do not merge pull requests because the gate does not run on `main`; "we need to find a way how to avoid the issue in the future".
+- `AGENTS.md` states the equivalence in the section on the pre-PR gate, with the word auto-merge, because an agent reads that section when it settles the checks. `verify:all` is included: for a Docker or packaging change it is a documented check too.
+- The test holds a table from each gate command to its CI commands, because the names differ. It compares the table with `.agents/harness.json`, `package.json` and `ci.yml`.
+- `ci.yml` and the ruleset do not change. The test cannot see the ruleset; removing one of these checks there would make the statement in `AGENTS.md` false.
 
 ## Work decisions
 
@@ -61,10 +61,11 @@ Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
-- The check is named `verify-task-end`.
 - The branch is the conductor's `fix/218-…`, not a fresh `ci/<topic>` branch.
 - Apply, whole-branch review: clean in 2 rounds (0 critical, 0 high; round 1 had 3 low). Fixed: the contract test now allows only the job's two keys. Deferred: `gate-breaks.sh` reads `ci.yml` from the working tree but clones `HEAD`; the timing of this pull request understates a dependency bump.
-- Head review, round 1: 0 critical, 0 high, 1 low (`handoff.md` was out of date), fixed.
+- `AGENTS.md` also covers `verify:all`, which the owner did not ask for.
+- The archived files of this change were rewritten in place for the owner's decision, not put in a second change. `plan.md`, `apply.md`, `verify.md` and `retrospective.md` keep the first version, with a note.
+- Head review of the first version, round 1: 0 critical, 0 high, 1 low (`handoff.md` was out of date), fixed.
 
 ## Open Questions
 

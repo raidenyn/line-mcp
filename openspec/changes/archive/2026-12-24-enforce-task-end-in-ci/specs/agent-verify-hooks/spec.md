@@ -1,22 +1,26 @@
 ## ADDED Requirements
 
-### Requirement: CI runs the full level
-The CI workflow SHALL have a job `verify-task-end` that runs `./verify task-end` on every pull request to `main` and on
-every push to `main`, with the history of `origin/main` in the checkout and the packages built before the gate starts. The job MUST fail when the gate fails, and MUST
-NOT be skipped by a condition. `AGENTS.md` SHALL name this check as the CI form of `./verify task-end`.
+### Requirement: CI covers the full level
+On every pull request to `main` and every push to `main`, the CI jobs `check` and `smoke` SHALL run a counterpart of each
+command of the gate levels, and `docker` and `pack-line-client` SHALL run what `verify:all` adds. A release test MUST fail
+when a command or a test suite has no counterpart there, or when a condition could skip one.
 
-#### Scenario: Passing pull request
-- **WHEN** a pull request to `main` is opened or updated and every step of the gate passes
-- **THEN** the check `verify-task-end` passes
+#### Scenario: A command is added to the gate
+- **WHEN** a command is added to or changed in a gate level or `verify:all`, and CI is not updated
+- **THEN** the release test fails, in the local gate and in the check `check`
 
-#### Scenario: Only a package test changed
-- **WHEN** a pull request changes only a test file of a package, and the change is right
-- **THEN** the check `verify-task-end` passes in the fresh checkout
+#### Scenario: A suite is added to the gate
+- **WHEN** `verify:tests` runs a test folder that neither `test:unit` nor `test:smoke` runs
+- **THEN** the release test fails
 
-#### Scenario: Broken step
-- **WHEN** a change breaks a step of the `task-end` level, such as the lint, a spec or a smoke test
-- **THEN** the check `verify-task-end` fails and its log names the failed step
+#### Scenario: A counterpart is removed from CI
+- **WHEN** such a step is removed from its CI job, or given a condition
+- **THEN** the release test fails
 
-#### Scenario: Push to main
-- **WHEN** a commit is pushed to `main`, so that nothing differs from `origin/main`
-- **THEN** the job still runs the lint, the build, the OpenSpec validation, the rule checks and all suites
+### Requirement: The guide names the enforced form of the gates
+`AGENTS.md` SHALL state that the required checks of `main` are the enforced form of `./verify task-end` and `verify:all`,
+and name them, so that the ship flow can arm auto-merge.
+
+#### Scenario: Ship flow settles auto-merge
+- **WHEN** a pull request passes the ready gate and `main` requires `check`, `smoke`, `docker` and `pack-line-client`
+- **THEN** neither `./verify task-end` nor `verify:all` counts as a documented check that `main` does not enforce

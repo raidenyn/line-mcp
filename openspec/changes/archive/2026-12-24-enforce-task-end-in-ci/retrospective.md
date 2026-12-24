@@ -1,5 +1,7 @@
 # Retrospective
 
+> Describes the first version of this change, a CI job `verify-task-end`, which the owner replaced in the review of #219. The current design is in `brainstorm.md` and `design.md`.
+
 ## Wins
 - Probing the gate in fresh clones before and after planning gave evidence for the job's design.
 - The contract test failed first and the proof script ran the job's own commands from `ci.yml`.
