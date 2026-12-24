@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/234-run-the-daily-report-and-review-by-a-ski`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/241`
+- **Archive**: `openspec/changes/archive/2026-12-24-run-daily-report-by-skill/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-234-run-the-daily--d304dfab044e71b6`
