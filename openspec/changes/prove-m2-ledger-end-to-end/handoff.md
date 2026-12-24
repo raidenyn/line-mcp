@@ -26,7 +26,7 @@ Acceptance criteria:
 3. Rollback — "keeps every M2 decision while v0.2.0 uses the root in between" in `packages/server/src/ledger-rollback.test.ts`. The real v0.2.0, built from its tag, was also run once by hand during planning, on a data root with a category, an answer, a duplicate mark and a template with the reversal hint; the suite test covers the other decisions.
 4. Question rate — 1,387 transactions of one bank chat in 19 months: 214 `suggested` and 433 `unidentified` just before the owner's answer, or still, 47 % together. The counts per month are in the RFC's Amendments.
 5. Messenger tools, OAuth and cache as before — `pnpm run verify:all`.
-6. Standard checks — both commands above. None of the tests named as unstable failed.
+6. Standard checks — both commands above. None of the tests named as unstable failed. Another existing one failed once: "reports an outage, ingests an export during it, and recovers" listed no transaction at its start in one run of `./verify task-end`, on a machine loaded by other builds. It passed in `verify:all` right after and twice alone; the cause is not established, and the test is unchanged.
 
 Differences from the task:
 
