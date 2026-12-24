@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { BankToolDeps } from './deps';
 import { runTool } from './envelope';
+import { SKILL_OFFER } from '../skill-offer';
 import { PAGING_FIELDS, planSourcePage } from './paging';
 
 const DESCRIPTION =
@@ -12,7 +13,8 @@ const DESCRIPTION =
   'says why: line_session_expired (the owner signs in to LINE again) or unavailable (try later; a long first catch-up goes on). ' +
   'Before any source exists the answer is the structured error setup_required with an action that names manage_accounts add_source, ' +
   'a base_currency and an owner_timezone. ' +
-  'Sources come in pages: follow next_cursor until it is null.';
+  'Sources come in pages: follow next_cursor until it is null. ' +
+  SKILL_OFFER;
 
 export function registerLedgerStatus<P extends Principal>(
   server: McpServer,

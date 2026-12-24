@@ -24,6 +24,7 @@ import {
   normalizeRefreshIntervalMs,
   createLineSourcePort,
   getHistoricalRate,
+  LEDGER_INSTRUCTIONS,
   type BankToolDeps,
 } from '@raidenyn/bank-mcp';
 import { resolveDataLayout } from './data-layout';
@@ -220,6 +221,7 @@ export function createServer(options: ServerOptions): ComposedServer {
       const host: McpHost = createMcpHost<LinePrincipal>({
         name: 'line-mcp',
         version: SERVER_VERSION,
+        instructions: LEDGER_INSTRUCTIONS,
         basePath,
         authProvider,
         trustProxy: oauth.trustProxy,

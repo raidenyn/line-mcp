@@ -231,12 +231,32 @@ describe('skills', () => {
     await fixture.cleanup();
   });
 
-  it('lists every skill once in the index, with when to use it and its address', async () => {
-    const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/'));
+  /** What an agent installs. It only leads to the index, so it is not in it. */
+  const INSTALLED = 'line://skills/expense-ledger';
+
+  it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
+    const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
     expect(skills).toContain('line://skills/period-report');
     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
+  });
+
+  it('serves a SKILL.md to install that is short and names nothing that can go out of date', async () => {
+    const [, name, description, body] = /^---\nname: (.+)\ndescription: (.+)\n---\n\n([\s\S]+)\n$/.exec(await read(INSTALLED)) ?? [];
+    expect(name).toBe('expense-ledger');
+    expect(description).toMatch(/^Use when /);
+    expect(description.length).toBeLessThanOrEqual(1024);
+    // Either would end a plain YAML value, and the skill would not load.
+    expect(description).not.toMatch(/: | #/);
+    expect(body.split('\n').length).toBeLessThanOrEqual(10);
+    expect(body).toContain('`line://skills`');
+    expect(body).toMatch(/not connected.* tell the user/);
+    const { tools } = await client.listTools();
+    expect(tools.filter((tool) => `${description}\n${body}`.includes(tool.name))).toEqual([]);
+    // No argument, field or call either: all it shows as code is an address.
+    expect(spansOf(body).filter((span) => !/^line:\/\/[\w/-]+$/.test(span))).toEqual([]);
+    expect(body).not.toContain('```');
   });
 
   it('serves no skill that contradicts the tools', async () => {

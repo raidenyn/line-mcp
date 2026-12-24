@@ -39,9 +39,13 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'classify_transactions', description: 'When to use classify_transactions, the daily report, the owner answers, category and refunded mark, acknowledging shown pages, changing an answer, tags by id or by filter, write keys' },
 ];
 
-/** Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md. */
+/**
+ * Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md, but `expense-ledger`: that is the file
+ * an agent installs (skill-offer.ts), which only leads to the index and so is not in it.
+ */
 const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
+  { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
 ];
 
 /** Registers the bank overview (optional), the nine bank tool guides, and the skills with their index. */

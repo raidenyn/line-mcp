@@ -24,7 +24,7 @@ const BANK_TOOLS = [
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 /** Every skill that the composed server serves; the standalone server has none. */
-const SKILLS = ['period-report'];
+const SKILLS = ['period-report', 'expense-ledger'];
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
   BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
 );
@@ -48,6 +48,11 @@ export async function assertTargetSurface(client: Client, target: AppTarget): Pr
   const toolNames = toolsResult.tools.map((t) => t.name).sort();
   const expectedTools = (target === 'composed' ? MESSENGER_TOOLS.concat(BANK_TOOLS) : MESSENGER_TOOLS).slice().sort();
   expect(toolNames).toEqual(expectedTools);
+
+  const offer = ['line://skills', 'line://skills/expense-ledger', 'offer the owner to install it'];
+  const instructions = client.getInstructions();
+  if (target === 'composed') for (const part of offer) expect(instructions).toContain(part);
+  else expect(instructions).toBeUndefined();
 
   const resourcesResult = await client.listResources();
   const uris = resourcesResult.resources.map((r) => r.uri).sort();

@@ -4,7 +4,9 @@ import * as path from 'path';
 import * as os from 'os';
 import { execFileSync, spawn } from 'child_process';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { RequestContext } from '@raidenyn/mcp-runtime';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createTokenCodec, type RequestContext } from '@raidenyn/mcp-runtime';
 import { registerLineTools, type LineToolDeps } from './tools';
 import { registerLineResources } from './resources';
 import { ImportService } from './import-service';
@@ -172,6 +174,28 @@ describe('createStandaloneServer — in-process start/stop', () => {
       process.chdir(originalCwd);
       fs.rmSync(tmpDataDir, { recursive: true, force: true });
       fs.rmSync(decoyCwd, { recursive: true, force: true });
+    }
+  });
+
+  it('sends no instructions and names no skill, since it has no ledger', async () => {
+    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'line-mcp-instructions-'));
+    const server = createStandaloneServer({ dataRoot: tmpDataDir, port: 0 });
+    const client = new Client({ name: 'standalone-test', version: '0.0.0' });
+    try {
+      const { port } = await server.start();
+      const token = createTokenCodec({
+        secret: fs.readFileSync(path.join(tmpDataDir, 'secret'), 'utf8').trim(),
+        issuer: 'http://localhost:0', audience: 'http://localhost:0/mcp',
+      }).issueAccessToken({ subject: 'u1', scopes: ['line'], ttlSeconds: 60 });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }));
+      expect(client.getInstructions()).toBeUndefined();
+      expect(JSON.stringify([await client.listTools(), await client.listResources()])).not.toContain('line://skills');
+    } finally {
+      await client.close();
+      await server.stop();
+      fs.rmSync(tmpDataDir, { recursive: true, force: true });
     }
   });
 
