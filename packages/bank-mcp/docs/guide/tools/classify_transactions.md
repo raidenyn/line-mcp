@@ -1,6 +1,6 @@
 # classify_transactions
 
-**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. When its bank message later gives other facts, they are proposed as the `correction` of the row in `list_transactions`, and it needs review again until the owner accepts or rejects them here ([Corrections](#corrections)). Send only answers the owner gave, never a guess. Also to accept, in one step, the automatic categories on the pages the owner saw ([Acknowledging](#acknowledging)), and to put tags, such as a trip, on transactions or take them off, by id or by filter.
+**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. When its bank message later gives other facts, they are proposed as the `correction` of the row in `list_transactions`, and it needs review again until the owner accepts or rejects them here ([Corrections](#corrections)). Send only answers the owner gave, never a guess. Also to accept, in one step, the automatic categories on the pages the owner saw ([Acknowledging](#acknowledging)), to mark a transaction as a duplicate of another one ([Duplicates](#duplicates)), and to put tags, such as a trip, on transactions or take them off, by id or by filter.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -15,11 +15,12 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `answers` | A list with one entry per transaction, which may be named only once. Their number has no limit of its own, but the server refuses a request over 100 kB: send at most about 700 answers in one call, fewer when the category names are long. |
 | `acknowledge` | A list with the `ack_token` of each page of `list_transactions` that the owner accepts, each once and unchanged. See [Acknowledging](#acknowledging). |
 | `corrections` | A list with the owner's decision on each proposed correction, see [Corrections](#corrections). |
+| `duplicates` | A list of transactions to mark as a duplicate of another one, or to unmark, see [Duplicates](#duplicates). |
 | `tags` | A list of entries that add or remove tags, see [Tags](#tags). |
 | `idempotency_key` | 1–200 characters. Makes the call safe to retry: a repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`. |
 | `expected_revision` | The `classification_revision` you worked from. When it is no longer the current one, the call is refused with `conflict` and `details.current_revision`. |
 
-At least one of `answers`, `acknowledge`, `corrections` and `tags` is **required**.
+At least one of `answers`, `acknowledge`, `corrections`, `duplicates` and `tags` is **required**.
 
 An entry of `answers`:
 
@@ -42,7 +43,7 @@ An entry of `answers`:
 - An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
 - A transaction with `reversal: true`, a message in which the bank reports a cancelled charge, needs neither: an entry with only its `transaction_id` checks it with the category it has. It stays out of the totals. The cancelled charge itself is another transaction, which the ledger does not look for: the owner marks that one with `refunded: true`.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
-- All or nothing: when one entry of `answers`, `acknowledge`, `corrections` or `tags` is refused, nothing of the call is stored.
+- All or nothing: when one entry of `answers`, `acknowledge`, `corrections`, `duplicates` or `tags` is refused, nothing of the call is stored.
 - An internal transfer, a reversal and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
 - A `suggested` transaction lists its likely categories in `suggested_categories`; the owner may choose any other.
 - **Changing an answer:** send another one for the same transaction. One call changes at most one transaction that was already checked, beside any number of open ones. An entry that repeats the stored answer changes nothing and does not count.
@@ -52,8 +53,8 @@ An entry of `answers`:
 ## The daily report
 
 1. Read the list: `list_transactions` with `needs_review: true` in `filter` and `include_summary`, every page. Keep the `ack_token` of each page. Show the owner the rows with their categories, and the summary with `unvalued`.
-2. Talk with the owner only about the rows without a category (`suggested` and `unidentified`), about the rows with a `correction`, whose old and new values you show, and about what they want to change.
-3. Write everything in one call: `answers` for the rows without a category, in `corrections` the decision on each correction, and in `acknowledge` the token of every page the owner saw. When every row is `auto`, the tokens alone are enough.
+2. Talk with the owner only about the rows without a category (`suggested` and `unidentified`), about the rows with a `correction`, whose old and new values you show, about the rows with `possible_duplicates` ([Duplicates](#duplicates)), and about what they want to change.
+3. Write everything in one call: `answers` for the rows without a category, in `corrections` the decision on each correction, in `duplicates` the rows the owner called duplicates, and in `acknowledge` the token of every page the owner saw. When every row is `auto`, the tokens alone are enough.
 4. Read the same days again without `needs_review` and with `include_summary`, and show the final list and figures.
 
 **Merchants come first.** When an answer holds for every transaction of a merchant, write it with `manage_merchants` before step 3. That changes the shown rows, so the old tokens of their pages no longer work: read the list again (step 1), show what changed, and only then answer, decide and acknowledge.
@@ -68,8 +69,9 @@ An entry of `answers`:
 - A token checks exactly the `auto` rows of its page, each with the category it has. Send only tokens of pages that the owner saw and accepted.
 - Rows without a category stay open; `open_on_pages` says how many. A transaction that arrived after the page was read is on no page: it stays open and is on the next list.
 - An answer for a row of an acknowledged page wins over the token, so the owner can accept a page except for one row.
-- When an `auto` row of a page is not as it was shown, or another row became `auto`, the whole call is refused with `conflict`, and neither the answers nor the other pages are stored. Causes are a merchant write, a changed bank message or template, a new name, a rate that arrived for a row without a base amount, or a row that was checked meanwhile. `details.stale_tokens` names each such page, as `{ "field": "acknowledge[1]", "ack_token": "…" }`. Read those pages again (the same `list_transactions` call with the same `cursor`), show the owner what changed, and repeat the call with the new tokens.
+- When an `auto` row of a page is not as it was shown, or another row became `auto`, the whole call is refused with `conflict`, and neither the answers nor the other pages are stored. Causes are a merchant write, a changed bank message or template, a new name, a rate that arrived for a row without a base amount, or a row that was checked or marked as a duplicate meanwhile. `details.stale_tokens` names each such page, as `{ "field": "acknowledge[1]", "ack_token": "…" }`. Read those pages again (the same `list_transactions` call with the same `cursor`), show the owner what changed, and repeat the call with the new tokens.
 - A checked row with a `correction` on a page is not touched by its token: only an entry of `corrections` decides the proposal, and one that appears later does not make the token stale.
+- A row that `duplicates` of the same call marks is not checked by the token: it stays open and hidden, and needs review again if it is unmarked.
 - Use an `idempotency_key`: a repeated call without one is a `conflict`, because its rows are checked by now.
 - A token of `period: "today"` still means that day after midnight. A token works only for the owner who read the page, and the server stores none.
 
@@ -96,6 +98,36 @@ A checked row whose bank message now gives other facts carries them as its `corr
 - When a correction was replaced, withdrawn or decided since the list was read, the whole call is refused with `conflict`. `details.not_pending` names each one, as `{ "field": "corrections[1]", "correction_id": "…", "decision": "replaced" }`. Read the list again, show the owner the corrections it has now, and repeat the call with their ids.
 - A decision cannot be undone.
 
+## Duplicates
+
+One payment can be in the ledger twice, for example after a chat export was imported. Nothing is merged or deleted; the owner says which row is the copy. An entry of `duplicates`:
+
+| Field | Meaning |
+|---|---|
+| `transaction_id` | **Required.** The row that is the copy. Each only once. |
+| `duplicate_of` | **Required.** The `id` of the row that stays, or `null` to take the mark off again. |
+
+```json
+{ "duplicates": [
+  { "transaction_id": "a7f0de0e-52f7-4b53-93c5-5e0a3f1b2c22", "duplicate_of": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10" },
+  { "transaction_id": "0b9c4c52-6a53-4c0e-8a8e-3a1f4f0f7a11", "duplicate_of": null }
+] }
+```
+
+**Settling `possible_duplicates`:**
+
+1. A row of `list_transactions` with `possible_duplicates` names the others. Read them with `transaction_ids`; one with a `duplicate_of` is settled already.
+2. Show the owner all of them and ask whether they are one payment, and which one stays. Prefer a row that is `checked`: its answer is kept.
+3. Mark the others with `duplicate_of` set to the row that stays. When they are separate payments, mark nothing: the flag is only a hint and stays on the rows.
+
+- A marked row is hidden from lists and their summary, has `counts_in_totals: false` and needs no review. The row that stays does not change; whether it counts depends on its own category and marks.
+- Any two transactions of the owner fit, flagged or not. After an export was imported with a wrong timezone, the same payments are there twice, some hours apart and without a flag: mark each copy with the wrong time.
+- The mark changes neither state nor category, so it is no answer: unmarked, the row is as it was, and an open one needs review again.
+- `list_transactions` with `marked_duplicate: true` lists the marked rows, and `transaction_ids` finds one by its id. A checked one whose message later gives other facts comes back to the review list with its `correction` until the owner decides.
+- The row that stays must not be marked itself, and a row that others point to cannot be marked. The entries of a call are judged together, so one call can turn a group around: unmark the new one that stays, and point all others to it.
+- Otherwise the whole call is refused with `conflict`. `details.marked` names each entry whose `duplicate_of` is marked itself, with the row that one points to; `details.pointed_to` names each entry whose `transaction_id` has duplicates of its own, and lists them in `duplicates`.
+- About 700 entries fit into one request.
+
 ## Tags
 
 An entry of `tags`:
@@ -104,7 +136,7 @@ An entry of `tags`:
 |---|---|
 | `add`, `remove` | Names of tags of `manage_categories`, in any case. One of the two or both, but no tag in both. A tag that does not exist is `not_found`; it is not created. |
 | `transaction_ids` | The transactions, each once. About 2,000 ids fit into one request: use a filter for more. |
-| `filter` | Instead of `transaction_ids`: a filter with the fields of `list_transactions`. The entry is about every stored transaction that the list returns for it, on all its pages. `{}` means every transaction. |
+| `filter` | Instead of `transaction_ids`: a filter with the fields of `list_transactions`. The entry is about every stored transaction that the list returns for it, on all its pages. `{}` means every transaction but the marked duplicates. |
 
 ```json
 { "tags": [
@@ -128,19 +160,20 @@ An entry of `tags`:
 - `checked`: open transactions that this call checked, by an answer or by a token.
 - `changed`: transactions that were checked before and have another answer now, 0 or 1.
 - `open_on_pages`: only when the call has `acknowledge`: how many of the open ones are on the acknowledged pages. These rows have no category yet: ask the owner.
-- `open`: the owner's transactions that are still open, over all sources and dates. Those from before the `review_from` of their source count here and do not need review.
+- `open`: the owner's transactions that are still open, over all sources and dates, without marked duplicates. Those from before the `review_from` of their source count here and do not need review.
 - `corrections`: only when the call has `corrections`: `{ "accepted": 2, "rejected": 1 }`. These are counted neither in `checked` nor in `changed`.
+- `duplicates`: only when the call has `duplicates`: `{ "marked": 1, "unmarked": 0 }`. A marked row that was pointed elsewhere counts as marked, an entry that repeats what is stored not at all.
 - `tags`: only when the call has `tags`, one result per entry in the same order. `matched` is the number of transactions it named or its filter matched, `changed` how many of them got or lost a tag by it. A repeated call changes none.
-- `classification_revision`: rises by one with each call that changed something, a tag included. `list_transactions` returns it too.
+- `classification_revision`: rises by one with each call that changed something, a tag or a duplicate mark included. `list_transactions` returns it too.
 
-The call works on the stored ledger and does not read LINE. Answers are not in the change log of `list_transactions`, which is about the facts of a transaction; decisions on corrections are, as `correction_accepted` and `correction_rejected`.
+The call works on the stored ledger and does not read LINE. Answers and duplicate marks are not in the change log of `list_transactions`, which is about the facts of a transaction; decisions on corrections are, as `correction_accepted` and `correction_rejected`.
 
 ## Errors
 
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. The `action` field says how to set up. |
-| `invalid_argument` | None of `answers`, `acknowledge`, `corrections` and `tags`, an empty list, a token that is damaged, sent twice or of another account, a transaction or correction named twice, a decision other than `accept` and `reject`, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`, `acknowledge[0]` or `tags[0].filter.period`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
+| `invalid_argument` | None of `answers`, `acknowledge`, `corrections`, `duplicates` and `tags`, an empty list, a token that is damaged, sent twice or of another account, a transaction or correction named twice, a transaction as a duplicate of itself, a decision other than `accept` and `reject`, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`, `acknowledge[0]` or `tags[0].filter.period`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
 | `not_found` | This account has no such transaction (`details.transaction_id`), correction (`details.correction_id`) or category, tag or name in a filter (`details.value`, with the place in `details.field`). |
-| `conflict` | A page that changed after it was read (`details.stale_tokens`), a correction that no longer waits for a decision (`details.not_pending`), a stale `expected_revision`, more than 20 tags on a transaction (`details.transactions` counts them), or an idempotency key reused with other arguments. |
+| `conflict` | A page that changed after it was read (`details.stale_tokens`), a correction that no longer waits for a decision (`details.not_pending`), a duplicate of a marked transaction or a mark on one that has duplicates (`details.marked`, `details.pointed_to`), a stale `expected_revision`, more than 20 tags on a transaction (`details.transactions` counts them), or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |
