@@ -45,8 +45,8 @@ export interface ComposedDeps {
 
 /**
  * Builds the composed server's full registration list: five messenger tools,
- * nine bank tools, and fifteen resources total (one composed overview + five
- * messenger guides + nine bank guides). Exported separately from `server.ts`
+ * nine bank tools, and as resources one composed overview, five messenger
+ * guides, nine bank guides and the skills with their index. Exported separately from `server.ts`
  * so tests can drive the EXACT same production wiring against test-double
  * `deps` (never a hand-rolled re-implementation that could drift from what
  * `createServer` actually registers) — only the LINE network layer inside

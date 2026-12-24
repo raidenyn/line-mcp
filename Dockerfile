@@ -3,7 +3,7 @@
 # Workspace-aware multi-stage build for the modular LINE MCP monorepo.
 #
 # Two runtime targets:
-#   * server   — the fully composed server (fourteen tools, fifteen resources).
+#   * server   — the fully composed server (fourteen tools, their guides and the skills).
 #                `docker build --target server .`   (Compose default)
 #   * line-mcp — the standalone messenger-only server (five tools).
 #                `docker build --target line-mcp .`

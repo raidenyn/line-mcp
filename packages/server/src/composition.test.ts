@@ -90,11 +90,14 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect(JSON.stringify(inputs)).toContain('active is ignored here');
   });
 
-  it('lists exactly fifteen resources: one composed overview + fourteen tool guides, with no duplicates', async () => {
+  it('lists one composed overview, fourteen tool guides and the skills with their index, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
-    expect(uris.sort()).toEqual(
+    // skills.test.ts holds the skills against the index, so that a new one changes no list here.
+    const skills = uris.filter((uri) => uri.startsWith('line://skills'));
+    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report']));
+    expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
       [
         'line://guide',
         'line://guide/tools/list_chats',
@@ -130,6 +133,20 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     }
   });
 
+  it.each(['line://skills', 'line://skills/period-report'])('reads %s', async (uri) => {
+    const [item] = (await client.readResource({ uri })).contents;
+    expect(item).toMatchObject({ uri, mimeType: 'text/markdown' });
+    expect('text' in item && item.text).toContain('period-report');
+  });
+
+  it('names the index of the skills in both overviews that serve it, and not in the one of the standalone server', async () => {
+    const [composed] = (await client.readResource({ uri: 'line://guide' })).contents;
+    expect('text' in composed && composed.text).toContain('`line://skills`');
+    const overview = (name: string): string => fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8');
+    expect(overview('bank-mcp')).toContain('`line://skills`');
+    expect(overview('line-mcp')).not.toContain('line://skills');
+  });
+
   const REMOVED = ['get_transactions', 'summarize_transactions'];
 
   it.each(REMOVED)('answers %s as an unknown tool', async (name) => {
@@ -140,10 +157,11 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
 
   it('names no removed tool in any tool definition or guide', async () => {
     const texts = [JSON.stringify(await client.listTools())];
-    for (const { uri } of (await client.listResources()).resources) texts.push(JSON.stringify(await client.readResource({ uri })));
+    const { resources } = await client.listResources();
+    for (const { uri } of resources) texts.push(JSON.stringify(await client.readResource({ uri })));
     // The two overviews that only the packages serve on their own.
     for (const name of ['bank-mcp', 'line-mcp']) texts.push(fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8'));
-    expect(texts).toHaveLength(18);
+    expect(texts).toHaveLength(resources.length + 3);
     for (const name of REMOVED) expect(texts.filter((text) => text.includes(name))).toEqual([]);
   });
 

@@ -341,17 +341,19 @@ describe('registerBankTools', () => {
 });
 
 describe('registerBankResources', () => {
-  it('registers the shared overview plus nine tool guides by default', () => {
+  const besideSkills = (server: FakeServer): string[] => [...server.resources.keys()].filter((uri) => !uri.startsWith('line://skills'));
+
+  it('registers the shared overview plus nine tool guides by default, and the skills with their index', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(server.resources.size).toBe(10);
-    expect([...server.resources.keys()]).toContain('line://guide');
+    expect(besideSkills(server)).toHaveLength(10);
+    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report']));
   });
 
   it('omits the shared overview URI when includeOverview is false', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
-    const uris = [...server.resources.keys()];
+    const uris = besideSkills(server);
     expect(uris).toHaveLength(9);
     expect(uris).not.toContain('line://guide');
   });
