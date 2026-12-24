@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `whole-branch review, then verify and the pull request`
+- Current task: `none — change complete; archive and pull request`
 - Head commit: `e8fbb56` on `fix/218-enforce-verify-task-end-on-main-so-that` (code; later commits are records)
 - Tasks: `4` of `4` complete
 
@@ -53,7 +53,7 @@ case pass: exit 0 in 88 s
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify, finalize and the pull request.
+- The pull request: checks, head review, then the owner merges it and adds `verify-task-end` to the ruleset.
 
 ## Risks
 
