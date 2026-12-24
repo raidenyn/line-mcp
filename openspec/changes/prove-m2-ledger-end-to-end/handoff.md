@@ -7,19 +7,44 @@
 
 ## State
 
-- Current task: `1.1 Contracts in their M2 shape` (planning is complete, nothing is implemented)
+- Current task: `none — all tasks are done`; the reviews and the pull request are left
 - Head commit: the head of `fix/199-prove-m2-end-to-end-and-measure-the-ques`
-- Tasks: `0` of `6` complete
+- Tasks: `6` of `6` complete
 
 ## Verified
 
-- In a throwaway clone of `6a0ec91` with the four patches of `prototype/`: lint, `openspec validate --all --strict`, 2065 unit tests and 96 smoke tests — passed
-- The real v0.2.0 on a data root with M2 decisions, and this build after it — passed
+- `./verify task-end` at `8c7a9c8` — passed
+- `pnpm run verify:all` at `8c7a9c8` — passed: 2168 tests, 8 Docker smoke tests, 7 packed-artifact tests
+
+## For the pull request
+
+Acceptance criteria:
+
+1. Daily report end to end — the smoke scenario "walks the daily report of M2, from on-boarding to the next day". The expected sums are added up in the test from the texts of the messages.
+2. Contracts — `packages/bank-mcp/src/contracts.test.ts`, 28 tests: one call with every argument, one bad part of each kind, every filter field with real names for the list, the summary and tagging.
+3. Rollback — "keeps every M2 decision while v0.2.0 uses the root in between" in `packages/server/src/ledger-rollback.test.ts`. The real v0.2.0, built from its tag, was also run once by hand on a data root with M2 decisions, during planning.
+4. Question rate — 1,387 transactions of one bank chat in 19 months: 214 `suggested` and 433 `unidentified` just before the owner's answer, or still, 47 % together. The counts per month are in the RFC's Amendments.
+5. Messenger tools, OAuth and cache as before — `pnpm run verify:all`.
+6. Standard checks — both commands above. None of the tests named as unstable failed.
+
+Differences from the task:
+
+- The branch is `fix/…`, given by the conductor, not `feat/…`.
+- The LINE mock could not add a message while it runs; the test support has a control route for it now.
+- The guides put the templates before `add_source`, where a template write checks no message. The order is corrected.
+- No temporary scaffolding of M2 was found.
+
+Size: 553 insertions and 23 deletions in 13 files outside `openspec/`, against about 750 lines and 10 files.
+
+## For later tasks
+
+- M3: a new filter field must join the test "combines every field with real names, …", and the ninth bank tool must join the list of tools in `contracts.test.ts`.
+- Most `unidentified` transactions are from merchants that appear once or twice in the whole period.
 
 ## Remaining
 
-- Tasks 1.1 to 2.3 by `plan.md`. Task 2.2 needs the owner's exports and one round of answers.
+- Reviews, pull request, merge
 
 ## Risks
 
-- The exports may arrive late: the other tasks do not wait for them.
+- None known

@@ -85,6 +85,7 @@ Source: criteria
 
 - Review mode: `batch`, because every criterion holds.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - The daily report is one smoke scenario, and the LINE mock can deliver messages while it runs.
 - The guides now put `add_source` before the templates.
@@ -94,6 +95,8 @@ Source: criteria
 - Batched review: 2 rounds, clean
 - First round of the batched review: two high findings (the measurement relied on tools that need LINE or do not show unread messages; the rollback test had no decision on a correction) and one low (order of two steps), all fixed.
 - The tests and documents were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
+- `origin/main` was merged into the branch before the first task (#213 and #214).
+- The question rate covers one bank chat, the one the owner provided; the data root was kept outside the repository because the owner asked for it.
 
 ## Open Questions
 
