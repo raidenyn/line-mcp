@@ -83,7 +83,8 @@ describe('verification entrypoints', () => {
     const job = ci.jobs['verify-task-end'];
     expect(job).toBeDefined();
     // The ruleset of `main` knows the check by the job id; a skipped job would count as passed.
-    for (const key of ['name', 'if', 'needs', 'continue-on-error']) expect(job, key).not.toHaveProperty(key);
+    // An allow-list: `name` or a matrix would rename the check, `if`, `needs` or `continue-on-error` defeat it.
+    expect(Object.keys(job).sort()).toEqual(['runs-on', 'steps']);
     const steps = job.steps ?? [];
     for (const step of steps) {
       expect(step).not.toHaveProperty('if');
@@ -92,6 +93,7 @@ describe('verification entrypoints', () => {
     // The gate compares with origin/main.
     expect(steps[0].uses).toBe('actions/checkout@v7');
     expect(steps[0].with).toEqual({ 'fetch-depth': 0 });
+    expect(steps.at(-1)).toEqual({ name: 'Pre-PR gate', run: './verify task-end' });
     // `changed` loads packages from dist before the gate builds them.
     expect(steps.slice(-3).map((step) => step.run)).toEqual([
       'pnpm install --frozen-lockfile',
