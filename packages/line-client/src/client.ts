@@ -149,7 +149,7 @@ function lineReadError(kind: LineReadErrorKind, message: string, cause?: unknown
   return result;
 }
 
-// The expiry of a JWT in epoch seconds, or 0 when it cannot be read.
+// The issue and expiry times of a JWT in epoch seconds, each 0 when it cannot be read.
 function jwtTimes(token: string): { iat: number; exp: number } {
   try {
     const payload = Buffer.from(token.split('.')[1], 'base64').toString('utf8');
@@ -160,11 +160,11 @@ function jwtTimes(token: string): { iat: number; exp: number } {
   }
 }
 
-// Seconds before expiry at which a token is refreshed: the last third of its
-// lifetime, at most 24 h. A fixed 24 h would refresh a token that lives 24 h or
-// less on every request.
+// Seconds before expiry at which a token is refreshed: half its lifetime, at
+// most 24 h. A fixed 24 h would refresh a token that lives 24 h or less on every
+// request; less than half could let one expire between two daily syncs.
 function refreshLead(iat: number, exp: number): number {
-  return iat > 0 && exp > iat ? Math.min(MAX_REFRESH_LEAD_SECONDS, (exp - iat) / 3) : MAX_REFRESH_LEAD_SECONDS;
+  return iat > 0 && exp > iat ? Math.min(MAX_REFRESH_LEAD_SECONDS, (exp - iat) / 2) : MAX_REFRESH_LEAD_SECONDS;
 }
 
 function isRefreshDemand(err: unknown): boolean {
