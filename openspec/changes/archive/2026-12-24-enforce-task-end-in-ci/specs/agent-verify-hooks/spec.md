@@ -17,9 +17,10 @@ when a command or a test suite has no counterpart there, or when a condition cou
 - **WHEN** such a step is removed from its CI job, or given a condition
 - **THEN** the release test fails
 
-### Requirement: The guide names the enforced form of the gates
-`AGENTS.md` SHALL state that the required checks of `main` are the enforced form of `./verify task-end` and `verify:all`,
-and name them, so that the ship flow can arm auto-merge.
+### Requirement: Agents learn the enforced form of the gates
+A hooked rule SHALL tell an agent that creates, readies or merges a pull request which required checks of `main` are the
+enforced form of `./verify task-end` and `verify:all`, so that the ship flow can arm auto-merge. `AGENTS.md` SHALL point
+to that rule.
 
 #### Scenario: Ship flow settles auto-merge
 - **WHEN** a pull request passes the ready gate and `main` requires `check`, `smoke`, `docker` and `pack-line-client`

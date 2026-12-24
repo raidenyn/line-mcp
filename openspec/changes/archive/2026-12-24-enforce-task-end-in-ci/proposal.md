@@ -4,7 +4,7 @@ The ship flow arms auto-merge only when `main` enforces every check the reposito
 
 ## What Changes
 
-- `AGENTS.md` says that the required checks `check` and `smoke` are `./verify task-end`, and with `docker` and `pack-line-client` are `verify:all`.
+- A hooked rule, `repo-auto-merge.md`, says that the required checks `check` and `smoke` are `./verify task-end`, and with `docker` and `pack-line-client` are `verify:all`.
 - A release test fails when a command or suite of the gate or of `verify:all` has no counterpart in those CI jobs, or when a condition could skip one.
 - `docs/ARCHITECTURE.md` describes this.
 
@@ -21,5 +21,6 @@ None.
 ## Impact
 
 - Tests: `tests/release/verify-entrypoint.test.ts`.
-- Documentation: `AGENTS.md`, `docs/ARCHITECTURE.md`.
+- Agent rules: `.agents/hooked-rules/repo-auto-merge.md` and its pointer in `AGENTS.md`.
+- Documentation: `docs/ARCHITECTURE.md`.
 - No product code, no dependency, no change to the gate, to a CI job or to the ruleset.

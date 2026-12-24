@@ -5,7 +5,7 @@ The evidence, the rejected alternatives and the constraints are in `brainstorm.m
 ## Goals / Non-Goals
 
 **Goals:**
-- An agent that settles auto-merge finds in `AGENTS.md` that `main` enforces the documented gates.
+- An agent that settles auto-merge is told by a hooked rule that `main` enforces the documented gates.
 - That statement stays true: a gap between the gate and CI fails a test, locally and in `check`.
 
 **Non-Goals:**
@@ -24,7 +24,7 @@ The decisions are in `brainstorm.md`, Key Decisions. Applied to the files:
 ## Risks / Trade-offs
 
 - [The table must be edited together with the gate] → intended: the edit is the moment to update CI.
-- [The owner removes one of the checks from the ruleset] → not detected by a test; `AGENTS.md` names the checks it relies on.
+- [The owner removes one of the checks from the ruleset] → not detected by a test; the rule names the checks it relies on.
 
 ## Migration Plan
 

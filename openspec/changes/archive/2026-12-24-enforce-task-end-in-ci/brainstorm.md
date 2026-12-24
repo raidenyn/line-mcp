@@ -1,6 +1,6 @@
 ## Design Summary
 
-Issue #218: agents leave auto-merge off, because the ship flow arms it only when `main` enforces every check the repository documents as required, and nothing says which required check is `./verify task-end` (seen on #215, where every check was green). The required checks `check`, `smoke`, `docker` and `pack-line-client` already run all of the gate and of `verify:all`. `AGENTS.md` now says so, and a release test fails when a command or suite of either has no counterpart in those jobs.
+Issue #218: agents leave auto-merge off, because the ship flow arms it only when `main` enforces every check the repository documents as required, and nothing says which required check is `./verify task-end` (seen on #215, where every check was green). The required checks `check`, `smoke`, `docker` and `pack-line-client` already run all of the gate and of `verify:all`. A hooked rule now says so when an agent creates or readies a pull request, and a release test fails when a command or suite of either has no counterpart in those jobs.
 
 The first version of this change added a CI job `verify-task-end` that ran the gate itself. The owner replaced it during the review of pull request #219 (Key Decisions).
 
@@ -31,9 +31,9 @@ Name the existing required checks as the enforced form of the gate, and test tha
 ## Key Decisions
 
 - Owner, 2026-12-24, in the thread of pull request #219: "go with C: keep the split jobs and add the drift test". This replaces the job that issue #218 asked for. The purpose, in the owner's words: agents do not merge pull requests because the gate does not run on `main`; "we need to find a way how to avoid the issue in the future".
-- `AGENTS.md` states the equivalence in the section on the pre-PR gate, with the word auto-merge, because an agent reads that section when it settles the checks. `verify:all` is included: for a Docker or packaging change it is a documented check too.
+- Owner, same thread: "Can we put the suggestions to hooked rules instead of explode agents.md?" So the statement is the rule `.agents/hooked-rules/repo-auto-merge.md`, delivered after `gh pr create`, `ready` and `merge`; `AGENTS.md` gets only the generated pointer. `verify:all` is included: for a Docker or packaging change it is a documented check too.
 - The test holds a table from each gate command to its CI commands, because the names differ. It compares the table with `.agents/harness.json`, `package.json` and `ci.yml`.
-- `ci.yml` and the ruleset do not change. The test cannot see the ruleset; removing one of these checks there would make the statement in `AGENTS.md` false.
+- `ci.yml` and the ruleset do not change. The test cannot see the ruleset; removing one of these checks there would make the rule false.
 
 ## Work decisions
 
@@ -63,7 +63,7 @@ Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The branch is the conductor's `fix/218-…`, not a fresh `ci/<topic>` branch.
 - Apply, whole-branch review: clean in 2 rounds (0 critical, 0 high; round 1 had 3 low). Fixed: the contract test now allows only the job's two keys. Deferred: `gate-breaks.sh` reads `ci.yml` from the working tree but clones `HEAD`; the timing of this pull request understates a dependency bump.
-- `AGENTS.md` also covers `verify:all`, which the owner did not ask for.
+- The rule also covers `verify:all`, which the owner did not ask for.
 - The archived files of this change were rewritten in place for the owner's decision, not put in a second change. `plan.md`, `apply.md`, `verify.md` and `retrospective.md` keep the first version, with a note.
 - Head review of the first version, round 1: 0 critical, 0 high, 1 low (`handoff.md` was out of date), fixed.
 

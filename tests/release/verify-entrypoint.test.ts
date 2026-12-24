@@ -20,8 +20,8 @@ type GateConfig = {
 };
 
 // What CI runs for each command of the pre-PR gate. `check` and `smoke` are required checks of
-// `main`; they run in parallel, so CI does not call the gate itself. AGENTS.md calls them the
-// gate, and the ship flow arms auto-merge on that, so nothing may be missing here.
+// `main`; they run in parallel, so CI does not call the gate itself. The rule
+// repo-auto-merge.md calls them the gate, so nothing may be missing here.
 const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[]> }> = {
   changed: {
     gate: 'node scripts/verify-changed.mjs',
@@ -147,6 +147,16 @@ describe('verification entrypoints', () => {
     }
   });
 
+  it('delivers those checks as the enforced form of the gates', () => {
+    // The ship flow arms auto-merge only when `main` enforces every documented check.
+    const rule = readFileSync('.agents/hooked-rules/repo-auto-merge.md', 'utf8');
+    const jobs = [...new Set(Object.values(CI_COUNTERPARTS).flatMap(({ ci }) => Object.keys(ci)))];
+    expect(rule).toContain(`\`./verify task-end\` is the required checks ${jobs.map((id) => `\`${id}\``).join(' and ')}.`);
+    expect(rule).toContain(
+      `\`pnpm run verify:all\` is those two with ${Object.keys(VERIFY_ALL_CI).map((id) => `\`${id}\``).join(' and ')}.`,
+    );
+  });
+
   it('splits the suites of the gate between the two CI test scripts', () => {
     const paths = (script: string, prefix: string) => {
       expect(script.startsWith(prefix), script).toBe(true);
@@ -168,11 +178,6 @@ describe('verification entrypoints', () => {
       expect(guide).toContain(command);
     }
     expect(guide).toContain('Measured');
-    // The ship flow arms auto-merge only when `main` enforces every documented check, by name.
-    expect(guide.replace(/\s+/g, ' ')).toContain(
-      '`main` enforces both gates. Its required checks `check` + `smoke` are `./verify task-end`; ' +
-        'with `docker` + `pack-line-client` they are `verify:all`.',
-    );
   });
 });
 

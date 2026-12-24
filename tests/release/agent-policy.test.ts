@@ -176,6 +176,20 @@ describe('agent harness', () => {
   }
 
   it.each([
+    ['gh pr create --draft', true],
+    ['gh pr ready 5', true],
+    ['gh pr merge 5 --auto --squash', true],
+    ['gh pr view 5', false],
+  ])('tells how `main` enforces the gates on %s: %s', (command, expected) => {
+    const rule = readFileSync('.agents/hooked-rules/repo-auto-merge.md', 'utf8');
+    const { commands } = parseRule('repo-auto-merge.md', rule) as { commands: Pattern[] };
+    const masked = maskCommand(command) as string;
+    expect(
+      commands.some((pattern) => new RegExp(typeof pattern === 'string' ? pattern : pattern.source, 'u').test(masked)),
+    ).toBe(expected);
+  });
+
+  it.each([
     ['gh pr ready 5', true],
     ['gh pr merge 5 --auto', true],
     ['gh pr ready 5 --undo', false],

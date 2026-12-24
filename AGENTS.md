@@ -94,10 +94,9 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
   that the remote branch holds it and the PR targets `main`. Run it again before
   you update a PR. Agents cannot push without a current fast pass, nor run
   `gh pr create` without a full one.
-- Touched `Dockerfile`, `docker-compose.yml`, or line-client packaging, vendoring
-  or `assets` → also run `pnpm run verify:all` (Docker smoke, packed artifact).
-- Auto-merge: `main` enforces both gates. Its required checks `check` + `smoke` are
-  `./verify task-end`; with `docker` + `pack-line-client` they are `verify:all`.
+- Touched `Dockerfile` or `docker-compose.yml`, or line-client packaging,
+  vendoring, or `assets` → also run `pnpm run verify:all`: it adds the Docker
+  smoke and the packed-artifact checks.
 - The live e2e suite is manual-only; never required for a PR.
 
 **Verification ladder** — run the cheapest rung that covers the change.
@@ -191,6 +190,7 @@ run on every tool call and turn end.
 - Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
 - Ready and merge need a Head review line that covers the PR head — .agents/harness/conductor-guards/rules/head-review-ready.md
 - Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
+- Auto-merge: required checks of `main` enforce `./verify task-end` and `verify:all` — .agents/hooked-rules/repo-auto-merge.md
 - A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
 - Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
 - Verify the committed head before creating a PR — .agents/hooked-rules/repo-pr-verified.md

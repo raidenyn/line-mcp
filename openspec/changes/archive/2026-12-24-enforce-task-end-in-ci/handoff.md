@@ -31,4 +31,4 @@ In a scratch clone of `6dcb457`, with a frozen install and a build. No broken co
 
 ## Risks
 
-- The test does not read the ruleset of `main`. If `check`, `smoke`, `docker` or `pack-line-client` is taken out of it, the statement in `AGENTS.md` is wrong.
+- The test does not read the ruleset of `main`. If `check`, `smoke`, `docker` or `pack-line-client` is taken out of it, the rule `repo-auto-merge.md` is wrong.
