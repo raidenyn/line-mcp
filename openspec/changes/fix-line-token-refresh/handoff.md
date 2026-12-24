@@ -3,30 +3,24 @@
 ## Change
 
 - Change id: `fix-line-token-refresh`
-- Change folder: `openspec/changes/fix-line-token-refresh/`
+- Change folder: `openspec/changes/fix-line-token-refresh/`, archived by the ship flow
 
 ## State
 
-- Current task: none, all tasks implemented; the apply receipt, `verify.md` and finalize are not written
-- Branch: `fix/line-auth-expiry`, not pushed
-- Tasks: 4 of 4 complete
+- Current task: none, 4 of 4 complete; the ship flow (archive, pull request, head review) is running
+- Branch: `fix/line-auth-expiry`
 
 ## Verified
 
-- `pnpm exec vitest run packages/line-client/src/client.test.ts` — 149 passed
-- `pnpm run test:smoke` — 93 passed
-- Batched planning review: 2 rounds, clean. Code review: 2 rounds, no critical or high finding, all low findings fixed.
-- The verify gate flagged `client.test.ts` because a test was added after a failed run (the failure was the 10 ms timing test in `regex-executor.test.ts`). An independent reviewer accepted the change: 19 added lines, none removed. Name this in the PR.
-
-- `./verify task-end` on the final commit: not green. `packages/bank-mcp/src/regex-executor.test.ts` (10 ms budget, untouched here) failed at load 20-30 on 6 cores; it passes alone. All checks passed one commit earlier.
-- `ledger_status stores each bank message once` failed once in a loaded gate run (0 rows instead of 3). It passed 5 of 5 alone and in the next gate run; the cause is not proven.
+- `./verify task-end` passed all checks at `bbc082f`; see `verify.md` for the run on the shipped tree.
+- Planning review: 2 rounds, clean. Whole-branch review: 4 rounds, clean, every low finding fixed.
+- The gate asked for an acceptance because `client.test.ts` changed after a failed run. The failures were a 10 ms timing test in `bank-mcp`, since fixed on `main` by #202. An independent non-editing reviewer decided on the acceptance.
 
 ## Remaining
 
-- Run `./verify task-end` again on a quiet machine; it is required before a push.
-- Write `apply.md`, run `openspec-verify-change`, then open the PR (title `fix(line-client): make the LINE token refresh work`, closes #49) and finalize.
-- After release: update the deployed image tag, then look for `[LINE] Token refreshed, valid for <h> h` in the log.
+- Release, then update the image tag of the deployment and look for `[LINE] Token refreshed, valid for <h> h` in the log.
 
 ## Risks
 
 - No refresh with real credentials was observed. `[LINE] Token refresh failed: status <n>` in the log would show that LINE wants something more.
+- `ledger_status stores each bank message once` failed once in a loaded gate run and never again; the cause is not established.

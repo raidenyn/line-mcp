@@ -58,6 +58,9 @@ Source: criteria
 - Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - The `line-message-read` requirements gain one case: a refresh that LINE demands and refuses is `session_expired`. Before, it fell under "any other non-2xx answer" and told the user to try later. Treated as an additive extension.
+- Whole-branch review: 4 rounds, clean. All low findings were fixed, the last two (the error reported when a new login races a refresh that gets no answer, and its tests) in `bbc082f`.
+- `main` was merged into the branch before the receipt, because the branch rules require an up-to-date head.
+- `ledger_status stores each bank message once` failed once in a gate run on an overloaded machine, before `main` was merged. It passed alone five times and in every later run; the cause is not established.
 
 ## Open Questions
 
