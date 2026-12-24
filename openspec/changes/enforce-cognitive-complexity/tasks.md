@@ -10,7 +10,7 @@
 
 ## 3. Guidance and documentation
 
-- [ ] 3.1 State the limit in `AGENTS.md` within 200 lines and add the hooked rule for the planning and apply skills. Outcome: both hosts get the rule text at these skills, and the pointers are current.
+- [x] 3.1 State the limit in `AGENTS.md` within 200 lines and add the hooked rule for the planning and apply skills. Outcome: both hosts get the rule text at these skills, and the pointers are current. (evidence: agent-policy tests, instruction-files lint, rule-engine check and pointers --check at 24e86ce)
   Verify: `pnpm exec vitest run tests/release/agent-policy.test.ts && node .agents/harness/instruction-files/cli.mjs lint && node .agents/harness/rule-engine/cli.mjs check && node .agents/harness/rule-engine/cli.mjs pointers --check`
 - [ ] 3.2 Describe the check in `docs/ARCHITECTURE.md`. Outcome: the verification ladder and the agent hooks paragraphs match the configuration.
   Verify: `grep -c 'scripts/complexity.mjs' docs/ARCHITECTURE.md && pnpm exec openspec validate --all --strict`
