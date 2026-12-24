@@ -14,7 +14,7 @@
 
 - [x] 3.1 Describe the skill, its use of `identify-merchant` and the steps of a trial in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`. (evidence: tests/release 271 passed, openspec validate --all --strict passed, at 458bd7b)
   Verify: `grep -q 'period-report,daily-report,identify-merchant,expense-ledger' docs/ARCHITECTURE.md && grep -q 'SIGUSR2' docs/ARCHITECTURE.md && grep -q 'run the daily report' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5).
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5). (evidence: ./verify task-end passed at dd32351)
   Verify: `test -s openspec/changes/run-daily-report-by-skill/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

@@ -16,7 +16,7 @@
 - `pnpm run test:smoke` — 97 passed (task 1.1)
 - `pnpm exec vitest run tests/release` — 271 passed; `pnpm exec openspec validate --all --strict` — 14 passed (task 3.1)
 - Skill trial on Claude Code, nine turns — `trial.md`
-- `./verify task-end` — see the line under "Gate"
+- `./verify task-end` — passed on the clean checkout at `dd32351`
 
 ## Remaining
 
