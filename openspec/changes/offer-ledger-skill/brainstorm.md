@@ -71,7 +71,7 @@ Source: criteria
 - Downstream cost: holds — the task settles the contracts, and texts, tests and trials ran as prototypes before the proposal was written.
 - Reversible: holds — texts, an optional argument and tests; no removed or renamed requirement, no migration, and nothing is released before the end of M4.
 - No staged review required: holds — no row of the policy asks or stops for the planned work, and no owner instruction asks for a staged review.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 
 ## Decided without you
@@ -82,10 +82,11 @@ Source: criteria
 - The agent answers first and offers the install at the end of that reply; no answer counts as a no.
 - The requirement "Index of the skills" gets an exception for the installed skill, as the contract says.
 - In a trial the configuration folder is not named `.claude`, because `claude -p` cannot ask for the permission to write there.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Round 1 of that review found 2 low findings in the steps of the trials (one output file for two trials; no next session after the install). Both are fixed.
 - Texts, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
