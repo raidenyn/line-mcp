@@ -78,6 +78,7 @@ Source: criteria
 - Reversible: holds — tests, documents and one added requirement; no product code, no schema step, no migration.
 - No staged review required: holds — the one point a policy row gives to the owner, the data for the measurement, is answered; no owner instruction asks for a staged review.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 
 ## Decided without you
@@ -89,6 +90,7 @@ Source: criteria
 - The guides now put `add_source` before the templates.
 - The real v0.2.0 was run once by hand on a data root with M2 decisions and is not part of the suite.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - First round of the batched review: two high findings (the measurement relied on tools that need LINE or do not show unread messages; the rollback test had no decision on a correction) and one low (order of two steps), all fixed.
 - The tests and documents were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
