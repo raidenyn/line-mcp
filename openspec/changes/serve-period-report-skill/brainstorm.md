@@ -88,6 +88,7 @@ Source: criteria
 - The Skill check also refuses `internal_error`, a placeholder without a value, and a code block that is neither `json <tool>` nor `text`; it accepts `not_found` and `conflict`.
 - The trial copies the sign-in without its refresh token and switches off the sync of the account's plugins and skills, which would break the isolation.
 - Texts, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Re-check: holds
 - Batched review: 2 rounds, clean
 - Round 1 of that review found 5 high findings: a trip answer has no period, three gaps in the Skill check, and a stop during the start of the helper. Round 2 found 4 low ones. All are fixed.
