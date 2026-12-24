@@ -58,6 +58,7 @@ Source: criteria
 
 Re-check: holds
 Batched review: 1 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
@@ -66,6 +67,8 @@ Batched review: 1 rounds, clean
 - Batched review: 1 rounds, clean. Five low findings, all fixed: the exact form of the listing's include patterns, a test of the shape of `biome.json`, several paths and unparsable files in the listing, and `build` in place of `feat` for the commits and the pull request title.
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for planning reviews (owner instruction: "Review rounds: 5")
+- Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - New dependency `@biomejs/biome` 2.6.12 (dev, exact), approved in the issue.
 - Suppression comments and nested Biome configs fail the check (the issue left the way open).
 - Limits are held equal to the highest score by a release test, which the issue asks for as a criterion but not as a check.
