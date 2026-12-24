@@ -487,6 +487,15 @@ describe('accounts and cards', () => {
     expect(body(await call({ action: 'update_card', card_id: card, name: 'Master' })).card).toMatchObject({ name: 'Master', revision: 2 });
   });
 
+  it('lists accounts of a source only with both of its fields, and changes only the identifier of a card', async () => {
+    await setupLedger('u-alice');
+    const card = await addCard(await addAccount('Savings'), 'Visa', 'x1');
+    expect(body(await call({ action: 'list_accounts', provider: 'line' })).error)
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'source_id' } });
+    expect(body(await call({ action: 'update_card', card_id: card, identifier: 'x2' })).card)
+      .toMatchObject({ name: 'Visa', identifier: 'x2', revision: 2 });
+  });
+
   it('refuses a card under a card, in every way to ask for it', async () => {
     await setupLedger('u-alice');
     const account = await addAccount('Savings');
@@ -841,6 +850,13 @@ describe('request_range', () => {
     const review = (await list({ filter: { needs_review: true }, order: 'date' })).transactions;
     expect(review.map((row) => row.date)).toEqual(['2026-01-05', '2026-01-06', '2026-03-10']);
     expect(body(await call({}, 'ledger_status')).sources?.[0].transactions).toEqual({ open: 4, needs_review: 3, proposed_corrections: 0 });
+  });
+
+  it('fetches a single day', async () => {
+    const seen: number[] = [];
+    liveFetch = (_chat, sinceMs, untilMs) => { seen.push(sinceMs, untilMs); return served([]); };
+    expect(await range({ ...JANUARY, date_to: '2026-01-01' })).toMatchObject({ range: { status: 'done', date_to: '2026-01-01' } });
+    expect(seen).toEqual([Date.parse('2026-01-01T00:00:00+07:00'), Date.parse('2026-01-02T00:00:00+07:00') - 1]);
   });
 
   it('reports a failure only in its own answer', async () => {
