@@ -6,7 +6,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`). Before the first one every action answers `setup_required`.
 
-**Next steps:** `classify_transactions` to put a transaction in a category or tags on transactions, `manage_merchants` to categorise by merchant, `list_transactions` with `categories` or `tags` in `filter`.
+**Next steps:** `classify_transactions` to put a transaction in a category or tags on transactions, `manage_merchants` to categorise by merchant, `list_transactions` with `categories` or `tags` in `filter`, `analyze_transactions` for the figures of a category or a tag.
 
 ## Actions
 
