@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/197-accept-or-reject-proposed-corrections`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/210`
+- **Archive**: `openspec/changes/archive/2026-12-24-decide-corrections/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-197-accept-or-reje-0a8d742cc84ba888`
