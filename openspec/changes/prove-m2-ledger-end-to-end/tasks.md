@@ -1,6 +1,6 @@
 ## 1. Tests
 
-- [ ] 1.1 Bring `packages/bank-mcp/src/contracts.test.ts` to the M2 shape: Classify request with every argument in one call and one bad part of each kind, every filter field with real names in one filter for the list, the summary and tagging, and the row (acceptance criterion 2). The tests fail when the merchant condition or the check of stale tokens is dropped.
+- [x] 1.1 Bring `packages/bank-mcp/src/contracts.test.ts` to the M2 shape: Classify request with every argument in one call and one bad part of each kind, every filter field with real names in one filter for the list, the summary and tagging, and the row (acceptance criterion 2). The tests fail when the merchant condition or the check of stale tokens is dropped. (evidence: 28 contract tests and eslint passed; the dropped merchant condition and the ignored stale tokens each failed one, at 44694d6)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/contracts.test.ts && pnpm exec eslint packages/bank-mcp/src/contracts.test.ts`
 - [ ] 1.2 Add the test "keeps every M2 decision while v0.2.0 uses the root in between" to `packages/server/src/ledger-rollback.test.ts` (spec Decisions after a rollback; acceptance criterion 3). The test fails when a start removes the owner's duplicate marks.
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/ledger-rollback.test.ts packages/bank-mcp/src/template-rollback.test.ts && pnpm exec eslint packages/server/src/ledger-rollback.test.ts`
