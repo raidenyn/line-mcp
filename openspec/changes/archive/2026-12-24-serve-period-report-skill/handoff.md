@@ -3,12 +3,12 @@
 ## Change
 
 - Change id: `serve-period-report-skill`
-- Change folder: `openspec/changes/serve-period-report-skill/`
+- Change folder: `openspec/changes/archive/2026-12-24-serve-period-report-skill/`
 
 ## State
 
-- Current task: `none — all tasks complete`
-- Head commit: `9665de6` on `feat/231-answer-period-questions-with-a-skill-the` holds the implementation
+- Current task: `none — all tasks complete; archived, pull request https://github.com/raidenyn/line-mcp/pull/238`
+- Branch: `feat/231-answer-period-questions-with-a-skill-the`; the head review fixes follow the archive
 - Tasks: `7` of `7` complete
 
 ## Verified
@@ -22,7 +22,7 @@ On the committed, clean checkout at `3e81fed`:
 
 ## Remaining
 
-- Apply receipt, verify, archive, pull request.
+- Head review, ready, merge of the pull request. The verify of the final apply tree is in `verify.md`.
 
 ## Risks
 
@@ -39,7 +39,7 @@ question about a period from `analyze_transactions` without calculating. No tool
 
 1. Resources on the composed server only: met. `composition.test.ts`, `register-tools.test.ts`, the smoke test, and `docker-smoke.test.ts` for the
    image.
-2. A wrong call, name or address fails with the skill and the word: met. `packages/server/src/skills.test.ts`, 27 tests, one broken text per kind;
+2. A wrong call, name or address fails with the skill and the word: met. `packages/server/src/skills.test.ts`, 28 tests, one broken text per kind;
    the texts as delivered pass.
 3. A fresh agent with an outage and an unvalued amount copies every figure and follows Report wording: met, by the Skill trial below.
 4. `./verify task-end` and `pnpm run verify:all`: met.

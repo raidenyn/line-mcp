@@ -125,9 +125,11 @@ async function callProblems(tool: string, body: string, surface: Surface): Promi
   return error && !STATE_ERRORS.includes(error.code) ? [`${tool} refuses ${JSON.stringify(call.args)}: ${error.code}, ${error.message}`] : [];
 }
 
-/** Everything in the text of a skill that the server does not have, each with the name of the skill. */
-/** An indented code block, which is no call that the check could send. A list item and its continuation are not one. */
-const INDENTED = /\n[ \t]*\n(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) )/;
+/**
+ * An indented code block, which is no call that the check could send: four spaces or a tab after a blank line or a
+ * heading. A nested list item is not one. A paragraph indented that far counts as code, also inside a list item.
+ */
+const INDENTED = /(?:\n[ \t]*|^#{1,6} [^\n]*)\n(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) )/m;
 
 /** The problems of code that no call is made of: names in prose and `text` blocks, and blocks that the check does not see. */
 function textProblems(text: string, surface: Surface): string[] {
@@ -138,6 +140,7 @@ function textProblems(text: string, surface: Surface): string[] {
   return problems;
 }
 
+/** Everything in the text of a skill that the server does not have, each with the name of the skill. */
 async function checkSkill(skill: string, text: string, surface: Surface): Promise<string[]> {
   const problems = textProblems(text, surface);
   for (const [, info, body] of text.matchAll(FENCE)) {
@@ -260,6 +263,7 @@ describe('skills', () => {
     ['an address that is not registered in a text block', '```text\nSee line://guide/tools/nothing\n```', 'line://guide/tools/nothing'],
     ['a name that does not exist in a text block', '```text\nReport same_span.\n```', 'same_span'],
     ['a call in a block indented by four spaces', 'Call this:\n\n    { "breakdown": 1 }\n', 'indented'],
+    ['an indented block directly under a heading', '## Calls\n    { "breakdown": 1 }\n', 'indented'],
     ['a call without its tool', '```json\n{}\n```', 'json'],
     ['a call in a block of another language', '```JSON list_transactions\n{}\n```', 'JSON'],
     ['a wrong call in a step of a list', `1. Call\n\n   ${block('analyze_transactions', { breakdown: 1 }).replaceAll('\n', '\n   ')}`, 'breakdown'],
