@@ -85,6 +85,7 @@ Source: criteria
 - Batched review: 1 rounds, clean
 - Low findings of the batched review, both fixed: no test of an already accepted correction as `conflict`, and the wording of a list in `docs/ARCHITECTURE.md`.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - An accepted foreign amount without a stored rate gets its rate at the next refresh, not at once.
 - The result names the numbers `accepted` and `rejected`; a refusal names every correction that no longer waits in `details.not_pending`.
