@@ -200,6 +200,7 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
+    analyze_transactions: { group_by: ['category'] },
     // Its arguments name a stored transaction, so the test fills them in.
     classify_transactions: {},
     ledger_status: {},
@@ -515,7 +516,11 @@ describe('contract: Filter set', () => {
     expect(Object.keys(filter.properties)).toEqual(expect.arrayContaining([
       'period', 'date_from', 'date_to', 'sources', 'accounts', 'cards', 'categories', 'state', 'needs_review', 'changed_since',
       'merchants', 'tags', 'currency', 'direction', 'amount_min', 'amount_max', 'counts_in_totals', 'marked_duplicate',
+      // M3
+      'has_account', 'has_card', 'has_merchant', 'has_tag',
     ]));
+    const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
+    expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
     expect(filter.properties.state.enum).toEqual(expect.arrayContaining(['open', 'auto', 'suggested', 'unidentified', 'checked']));
   });
 
@@ -555,7 +560,7 @@ describe('contract: Filter set', () => {
     expect(await shops(all)).toEqual([]);
   });
 
-  it('combines every field with real names, alike for the list, the summary and tagging', async () => {
+  it('combines every field with real names, alike for the list, the summary, the figures and tagging', async () => {
     await setUp();
     const add = async (name: string, identifier: string): Promise<{ account: string; card: string }> => {
       const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name });
@@ -575,9 +580,10 @@ describe('contract: Filter set', () => {
     const [lunch] = (await ok('list_transactions')).transactions as Body[];
     await ok('classify_transactions', { tags: [{ add: ['Food tag'], transaction_ids: [lunch.id] }] });
 
-    /** What the list, the summary and tagging find for one filter; they must agree. */
+    /** What the list, the summary, the figures and tagging find for one filter; they must agree. */
     const found = async (filter: Args): Promise<string[]> => {
       const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
+      expect(await ok('analyze_transactions', { filter }), JSON.stringify(filter)).toMatchObject({ total: summary.total, left_out: summary.left_out });
       const { tags } = await ok('classify_transactions', { tags: [{ add: ['Seen'], filter }] });
       const leftOut = summary.left_out.reduce((sum: number, { count }: Body) => sum + count, 0);
       expect([summary.total.count + leftOut, tags[0].matched], JSON.stringify(filter)).toEqual([transactions.length, transactions.length]);
@@ -588,6 +594,7 @@ describe('contract: Filter set', () => {
       sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['food'], state: 'auto', needs_review: true,
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
+      has_account: true, has_card: true, has_merchant: true, has_tag: true,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -602,11 +609,19 @@ describe('contract: Filter set', () => {
       period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
+      has_account: false, has_card: false, has_merchant: false, has_tag: false,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
     expect(await found({ ...dated, date_from: '2026-06-02' })).toEqual([]);
     expect(await found({ ...dated, date_to: '2026-05-31' })).toEqual([]);
+
+    // Without a name to filter by. Only the lunch is tagged so far, and each call tags what it finds.
+    expect(await found({ has_tag: false })).toEqual(['book']);
+    expect(await found({ has_tag: false })).toEqual([]);
+    expect(await found({ has_account: false })).toEqual(['book']);
+    expect(await found({ has_card: false })).toEqual(['book']);
+    expect(await found({ has_merchant: false })).toEqual([]);
 
     // A field added later must join this test.
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;

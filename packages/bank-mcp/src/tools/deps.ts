@@ -7,7 +7,7 @@ import type { LedgerStore } from '../ledger/ledger-store';
 import type { LedgerRefresher } from '../ledger/refresh';
 
 /**
- * Everything the eight bank tools need, injected explicitly rather than
+ * Everything the nine bank tools need, injected explicitly rather than
  * reached for through module globals.
  *
  * Two per-owner seams give two different principals two isolated views:

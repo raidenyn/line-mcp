@@ -1,11 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { summarise, type FigureGroup } from './figures';
+import { shareTenths, summarise, type FigureRow } from './figures';
+
+const row = (names: string[], outcome: bigint, ids = names): FigureRow => (
+  { values: names.map((name, index) => ({ id: ids[index], name })), left_out: null, income: 0n, outcome, count: 1 }
+);
+const labels = (rows: FigureRow[], limit = 20): unknown[] => summarise(rows, limit).groups.map(({ value }) => value && value.name);
 
 describe('summarise', () => {
-  it('orders categories of the same size and count by name, however they were read', () => {
-    const group = (category: string | null): FigureGroup => ({ category, left_out: null, income: 0n, outcome: 5n, count: 1 });
-    for (const read of [[null, 'C', 'B', 'A'], ['A', null, 'B', 'C']]) {
-      expect(summarise(read.map(group)).groups.map(({ category }) => category)).toEqual(['A', 'B', 'C', null]);
+  it('orders groups of the same size and count by name, however they were read', () => {
+    for (const read of [[[], ['C'], ['B'], ['A']], [['A'], [], ['B'], ['C']]]) {
+      expect(labels(read.map((names) => row(names, 5n)))).toEqual(['A', 'B', 'C', null]);
     }
+  });
+
+  it('keeps two values of one name apart, ordered by id', () => {
+    for (const ids of [['1', '2'], ['2', '1']]) {
+      const { groups } = summarise(ids.map((id) => row(['Visa'], 5n, [id])), 20);
+      expect(groups.map(({ value }) => value!.id)).toEqual(['1', '2']);
+    }
+  });
+
+  it('counts a transaction with several values in each group, and once in other and in total', () => {
+    const { total, groups, other } = summarise([row(['A', 'B', 'C'], 4n), row(['A'], 3n), row(['C'], 1n), row([], 9n)], 1);
+    expect(groups).toEqual([
+      { value: { id: 'A', name: 'A' }, income: 0n, outcome: 7n, count: 2 }, { value: null, income: 0n, outcome: 9n, count: 1 },
+    ]);
+    expect(other).toEqual({ groups: 2, income: 0n, outcome: 5n, count: 2 });
+    expect(total).toEqual({ income: 0n, outcome: 17n, count: 4 });
+  });
+});
+
+describe('shareTenths', () => {
+  it.each([
+    [1n, 3n, 333n], [2n, 3n, 667n], [1n, 2000n, 1n], [1n, 2001n, 0n], [0n, 5n, 0n], [5n, 5n, 1000n], [0n, 0n, null],
+  ])('%i of %i is %s tenths of a percent', (part, total, tenths) => {
+    expect(shareTenths(part, total)).toBe(tenths);
   });
 });

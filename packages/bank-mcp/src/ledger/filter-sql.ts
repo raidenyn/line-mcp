@@ -1,4 +1,5 @@
 import { dayMs, startOfDay } from './dates';
+import type { Breakdown } from './figures';
 import type { TransactionFilter } from './filter';
 import { amountBound } from './money';
 import type { Period } from './period';
@@ -60,6 +61,44 @@ export const TAG_NAMES = `(
   FROM ledger_transaction_tags x
   JOIN ledger_tags l ON l.id = x.tag_id
   WHERE x.transaction_id = t.id)`;
+
+/** What the `has_*` fields of a filter ask for, over `t` and `ACCOUNT_JOIN`. */
+const HAS = {
+  has_account: 'a.id IS NOT NULL',
+  has_card: 'a.parent IS NOT NULL',
+  has_merchant: 't.merchant_id IS NOT NULL',
+  has_tag: 'EXISTS (SELECT 1 FROM ledger_transaction_tags x WHERE x.transaction_id = t.id)',
+} as const;
+
+function presenceConditions(filter: TransactionFilter): string[] {
+  return (Object.keys(HAS) as Array<keyof typeof HAS>).flatMap((field) => {
+    if (filter[field] === undefined) return [];
+    return [filter[field] ? HAS[field] : `NOT (${HAS[field]})`];
+  });
+}
+
+/** One value of a transaction as a JSON list of `[id, name]`, empty when `id` is null. */
+const oneValue = (id: string, name: string): string => `CASE WHEN ${id} IS NULL THEN '[]' ELSE json_array(json_array(${id}, ${name})) END`;
+
+/**
+ * The values of a transaction `t` in a breakdown, as a JSON list of `[id, name]`, over its source `s`,
+ * `ACCOUNT_JOIN`, `CATEGORY_JOIN` and `MERCHANT_JOIN`. An expression gives the same text for the same values.
+ */
+export const BREAKDOWN_VALUES: Record<Exclude<Breakdown, 'tag'>, string> = {
+  category: oneValue('g.name', 'g.name'),
+  source: oneValue('s.source_id', 's.label'),
+  account: oneValue('COALESCE(p.id, a.id)', 'COALESCE(p.name, a.name)'),
+  card: oneValue('CASE WHEN a.parent IS NOT NULL THEN a.id END', 'a.name'),
+  merchant: oneValue('h.name', 'h.name'),
+  currency: oneValue('t.currency', 't.currency'),
+};
+
+/** The same for the tags; `only` keeps those that the parameter `@tag_ids` names. */
+export const tagValues = (only: boolean): string => `(
+  SELECT json_group_array(json_array(l.name, l.name) ORDER BY l.id)
+  FROM ledger_transaction_tags x
+  JOIN ledger_tags l ON l.id = x.tag_id
+  WHERE x.transaction_id = t.id${only ? ' AND l.id IN (SELECT value FROM json_each(@tag_ids))' : ''})`;
 
 /** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
 export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
@@ -142,6 +181,7 @@ export function filterConditions(
   } else if (!named && filter.needs_review !== true) {
     where.push(`NOT ${MARKED_DUPLICATE}`);
   }
+  where.push(...presenceConditions(filter));
   if (filter.changed_since !== undefined) {
     where.push('EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)');
     params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));

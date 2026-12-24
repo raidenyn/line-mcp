@@ -139,13 +139,13 @@ const FLOW_ROUTE_COUNTS = {
   recent: 9,
 } as const;
 
-// The daily report: one page for each of nine lists and for the first call of four template writes, and
-// one for the messenger sync that a start runs over a chat with cached messages. The first catch-up, the
+// The daily report: one page for each of ten lists, for the figures and for the first call of four template
+// writes, and one for the messenger sync that a start runs over a chat with cached messages. The first catch-up, the
 // sync of the new process and the catch-up of the next day return messages, so each resolves a sender name.
 const REPORT_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 3,
-  recent: 14,
+  recent: 16,
 } as const;
 
 /** Forwards to the mock until `down()`, then resets every connection until `up()`. */
@@ -808,6 +808,14 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(states(last.transactions)).toEqual({ ...Object.fromEntries(kept.map((name) => [name, 'checked'])), shopC: 'unidentified' });
       expect(shownSums(last)).toEqual(sums(kept));
       expect(last.summary.total).toEqual({ income: '20000.00', outcome: '1666.26', net: '18333.74', count: 6 });
+      const figures = await call<{ filter: Record<string, unknown>; total: Figure; groups: Array<{ category: string; count: number; filter: Record<string, unknown> }> }>(
+        'analyze_transactions', { filter: span, group_by: ['category'] },
+      );
+      expect(figures.total).toEqual(last.summary.total);
+      expect(figures.groups).toMatchObject(last.summary.groups);
+      const food = figures.groups.find(({ category }) => category === 'Food')!;
+      expect((await list({ ...figures.filter, ...food.filter })).transactions.map(({ id }) => id).sort())
+        .toEqual(kept.filter((name) => said[name].group === 'Food').map((name) => ids[name]).sort());
       const copies = await list({ ...span, marked_duplicate: true });
       expect(copies.transactions).toMatchObject([{ id: ids.copy, duplicate_of: ids.shopA, counts_in_totals: false }]);
       expect(shownSums(copies)).toEqual(sums(['copy']));

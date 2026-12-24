@@ -199,6 +199,19 @@ describe('composed server — ledger owner isolation', () => {
     expect((await list(bobClient, { transaction_ids: [alice[0]] })).error?.code).toBe('not_found');
   });
 
+  it('totals only the caller\u2019s transactions and answers another owner\u2019s source with not_found', async () => {
+    interface FiguresBody { base_currency: string; total: { count: number }; groups: unknown[]; error?: { code: string } }
+    const analyze = async (client: Client, source: string): Promise<FiguresBody> => (await client.callTool({
+      name: 'analyze_transactions', arguments: { filter: { sources: [source] }, group_by: ['source'] },
+    })).structuredContent as unknown as FiguresBody;
+    for (const [client, base, label, count] of [[aliceClient, 'THB', 'A', 2], [bobClient, 'USD', 'B', 1]] as const) {
+      expect(await analyze(client, SHARED_CHAT)).toMatchObject({
+        base_currency: base, total: { count }, groups: [{ source: { source_id: SHARED_CHAT, label }, count }],
+      });
+    }
+    expect((await analyze(bobClient, ALICE_CHAT)).error?.code).toBe('not_found');
+  });
+
   it('filters by the caller\u2019s own categories and answers another owner\u2019s name with not_found', async () => {
     interface ListBody { transactions: Array<{ id: string; category: string | null }>; error?: { code: string; details?: unknown } }
     const list = async (client: Client, categories?: string[]): Promise<ListBody> => (await client.callTool({

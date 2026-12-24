@@ -3,8 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { encodeAckToken, fingerprint, isReviewList } from '../ledger/acknowledge';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
-import { fetchError, invalidArgument } from '../ledger/errors';
-import { summarise, type CategorySummary, type Figures } from '../ledger/figures';
+import { GROUPS_DEFAULT, summarise, type FigureSummary } from '../ledger/figures';
 import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter, type TransactionFilter } from '../ledger/filter';
 import type { LedgerStore, LedgerTransaction, ListPosition, ResolvedFilter } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
@@ -14,6 +13,7 @@ import type { BankToolDeps } from './deps';
 import { runTool, transactionsResult } from './envelope';
 import { toFactValues, toLoggedValues } from './logged-values';
 import { PAGING_FIELDS } from './paging';
+import { fetchFields, refuseUnknownArguments, toFigures, toLeftOut, toPeriod } from './query';
 import { truncateRawText } from './raw-text';
 
 const ORDERS = ['ingest', 'date'] as const;
@@ -26,7 +26,8 @@ const DESCRIPTION =
   'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
   'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
   'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
-  'Never add amounts up: include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
+  'Never add amounts up: analyze_transactions answers every question about how much, with the same filter. ' +
+  'For the report of a list, include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
   'the query matches, not only the page. summary.other sums the categories beyond the largest, and summary.left_out gives what is in no ' +
   'category figure, by reason. Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
@@ -131,35 +132,13 @@ function toRow(
   };
 }
 
-function toFigures({ income, outcome, count }: Figures, base: string): Record<string, unknown> {
-  const digits = minorDigits(base);
-  return {
-    income: formatAmount(income, digits), outcome: formatAmount(outcome, digits), net: formatAmount(income - outcome, digits), count,
-  };
-}
-
-function toSummary({ total, groups, other, left_out: leftOut }: CategorySummary, base: string): Record<string, unknown> {
+function toSummary({ total, groups, other, left_out: leftOut }: FigureSummary, base: string): Record<string, unknown> {
   return {
     total: toFigures(total, base),
-    groups: groups.map((group) => ({ category: group.category ?? UNCATEGORISED, ...toFigures(group, base) })),
-    other: other && { categories: other.categories, ...toFigures(other, base) },
-    left_out: leftOut.map((group) => ({ reason: group.reason, ...toFigures(group, base) })),
+    groups: groups.map((group) => ({ category: group.value?.name ?? UNCATEGORISED, ...toFigures(group, base) })),
+    other: other && { categories: other.groups, ...toFigures(other, base) },
+    left_out: toLeftOut(leftOut, base),
   };
-}
-
-/** Says, for each source whose catch-up failed, that the list may not be full. */
-function incompleteEntries(refreshed: readonly SourceRefresh[]): Array<Record<string, unknown>> {
-  return refreshed.flatMap(({ provider, source_id, last_caught_up_at, error }) => error
-    ? [{
-        provider,
-        source_id,
-        last_caught_up_at,
-        error: fetchError(error),
-        message: 'The transaction list may not be full: LINE could not be read, so ' + (last_caught_up_at === null
-          ? 'any message may be missing: this source has never been read to the end.'
-          : 'messages after last_caught_up_at may be missing.') + ' Tell the owner.',
-      }]
-    : []);
 }
 
 /** The checked arguments of one call. */
@@ -175,18 +154,8 @@ interface ListRequest {
   cursor: ReturnType<typeof readCursor>;
 }
 
-function refuseUnknownArguments(input: Record<string, unknown>): void {
-  for (const name of Object.keys(input)) {
-    if (!Object.hasOwn(INPUT, name)) {
-      throw invalidArgument(name, Object.hasOwn(FILTER_SCHEMA.properties, name)
-        ? `${name} belongs inside filter`
-        : `list_transactions has no argument ${JSON.stringify(name)}`);
-    }
-  }
-}
-
 function parseRequest(input: Record<string, unknown>): ListRequest {
-  refuseUnknownArguments(input);
+  refuseUnknownArguments('list_transactions', INPUT, input);
   const filter = parseFilter(input.filter);
   const ids = optionalTexts(input.transaction_ids, 'transaction_ids');
   const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
@@ -219,21 +188,19 @@ function readAnswer(
     resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
   });
   const unvalued = store.unvalued(owner, { resolved, ids });
-  const summary = withSummary ? summarise(store.figures(owner, { resolved, ids })) : undefined;
+  const summary = withSummary ? summarise(store.figures(owner, { resolved, ids }, 'category'), GROUPS_DEFAULT) : undefined;
   const classificationRevision = store.classificationRevision(owner);
   const { from, to } = resolved.period;
-  const incomplete = incompleteEntries(refreshed);
   const base = store.getSettings(owner).base_currency;
   const ackToken = pageAckToken(owner, request, resolved.period, page);
   return transactionsResult(base, unvalued, {
-    period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
+    period: toPeriod(resolved),
     ...(summary ? { summary: toSummary(summary, base) } : {}),
     transactions: page.rows.map((row) => toRow(row, base, withText, withChanges)),
     classification_revision: classificationRevision,
     next_cursor: page.last === null ? null : encodeCursor('transactions', query, [from, to, ...page.last]),
     ...(ackToken === null ? {} : { ack_token: ackToken }),
-    sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
-    ...(incomplete.length > 0 ? { incomplete } : {}),
+    ...fetchFields(refreshed),
   });
 }
 

@@ -1,6 +1,6 @@
 # list_transactions
 
-**When to use:** To see the stored transactions of the signed-in owner: a period, one chat, everything that needs review, or the rows behind a question. It fetches new messages of the queried sources from LINE first, then answers from the stored ledger. It returns rows, and with `include_summary` the figures by category. Never add amounts up yourself.
+**When to use:** To see the stored transactions of the signed-in owner: a period, one chat, everything that needs review, or the rows behind a question. It fetches new messages of the queried sources from LINE first, then answers from the stored ledger. It returns rows, and with `include_summary` the figures by category beside them. For a question about how much, use `analyze_transactions`. Never add amounts up yourself.
 
 **Prerequisites:** A source (`manage_accounts`, `add_source`) and saved templates for its chat (`manage_templates`). Before the first source it answers `setup_required`.
 
@@ -41,6 +41,10 @@ All are optional. Without any, the answer is the first page of every transaction
 | `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates. |
 | `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with two exceptions: `needs_review: true` returns one with a `correction`, and `transaction_ids` returns those it names. |
 | `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
+| `has_account` | `false`: only rows with `account: null`. `true`: only the others. |
+| `has_card` | `false`: only rows with `card: null`, those of an account itself included. `true`: only the others. |
+| `has_merchant` | `false`: only rows with `merchant: null`. `true`: only the others. |
+| `has_tag` | `false`: only rows without a tag. `true`: only the others. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -160,7 +164,7 @@ With `include_summary`, the answer has `summary`, computed over everything that 
 - The `count` of `total` and those of `left_out` together are the number of transactions that the query matches.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included: report it next to the figures. When a rate arrives, the figures include the transaction.
 
-To see the rows behind a figure, repeat the call with the category in `categories` and `counts_in_totals: true`.
+To see the rows behind a figure, repeat the call with the category in `categories` and `counts_in_totals: true`. Other breakdowns, shares and more than 20 groups come from `analyze_transactions`.
 
 ## When LINE cannot be read
 

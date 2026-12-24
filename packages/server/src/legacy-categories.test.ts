@@ -142,6 +142,7 @@ describe('composed server — legacy categories table', () => {
       tags: [{ add: ['Trip'], filter: { categories: ['uncategorised'] } }],
     });
     expect(await ok('list_transactions', { filter: { tags: ['Trip'] } })).toContain('"tags":["Trip"]');
+    expect(await ok('analyze_transactions', { group_by: ['category'] })).toContain('"reason":"internal_transfer"');
 
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());
