@@ -477,6 +477,10 @@ describe('contract: Ledger data model', () => {
     ledger_classification_trace: [
       'transaction_id', 'set_by', 'at', 'state', 'merchant', 'category', 'reversal', 'refunded', 'duplicate_of',
     ],
+    ledger_corrections: [
+      'id', 'transaction_id', 'proposed_at', 'amount', 'currency', 'direction', 'date', 'occurred_at', 'account_identifier', 'merchant_code',
+      'stated_base_amount', 'decision', 'decided_at',
+    ],
     ledger_changes: ['transaction_id', 'kind', 'at', 'old_values', 'new_values'],
     ledger_fx_rates: ['date', 'from_currency', 'to_currency', 'rate'],
   };

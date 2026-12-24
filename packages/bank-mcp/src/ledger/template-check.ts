@@ -45,8 +45,8 @@ export interface TemplateEffect {
   };
   failing: Array<{ template: string; messages: number; stopped: boolean }>;
   newlyRead: { count: number; examples: Array<{ template: string; message: SourceMessage; values: LoggedValues }> };
-  /** All of them, by `seq`. */
-  changed: Array<{ seq: number; id: string; before: LoggedValues; after: LoggedValues }>;
+  /** All of them, by `seq`: open ones that take the new values, and checked ones that get them as a proposed correction. */
+  changed: Array<{ seq: number; id: string; kind: 'revised' | 'correction_proposed'; before: LoggedValues; after: LoggedValues }>;
   noLongerRead: number;
 }
 
@@ -64,7 +64,8 @@ export function snapshotWrite(
     base,
     rules.merchants.map(({ id, name, patterns, categories }) => [id, name, patterns, categories.map((category) => category.id)]),
     records.map((r) => [
-      r.id, r.createdAtMs, r.text, r.unreadable, r.transaction && [r.transaction.id, r.transaction.values],
+      r.id, r.createdAtMs, r.text, r.unreadable,
+      r.transaction && [r.transaction.id, r.transaction.values, r.transaction.corrections],
     ]),
   ]);
   const token = sha256([
@@ -164,7 +165,7 @@ export async function checkWrite(
     }
     if (overlapped) overlapping += 1;
 
-    if (unknown || !source || base === null || transaction?.values.state === 'checked') continue;
+    if (unknown || !source || base === null) continue;
     const [first] = reads;
     const read: MessageRead | null = first
       ? readFacts(first, after.currency_aliases, createdAtMs, source.timezone)
@@ -176,11 +177,15 @@ export async function checkWrite(
       // Records come oldest first, so the newest are at the front.
       examples.unshift({ message, values: store.newValues(owner, read, base, rules) });
       newly.set(first.template, examples.slice(0, EXAMPLES_PER_TEMPLATE));
+    } else if (transaction.values.state === 'checked') {
+      const { id: transactionId, seq, values, corrections } = transaction;
+      const { proposed } = store.correctionOf(owner, values, read, base, corrections);
+      if (proposed) changed.push({ seq, id: transactionId, kind: 'correction_proposed', before: values, after: proposed.values });
     } else if (!read) {
       if (!record.unreadable) noLongerRead += 1;
     } else {
       const values = store.rereadValues(owner, transaction.values, read, base, rules);
-      if (values) changed.push({ seq: transaction.seq, id: transaction.id, before: transaction.values, after: values });
+      if (values) changed.push({ seq: transaction.seq, id: transaction.id, kind: 'revised', before: transaction.values, after: values });
     }
   }
 

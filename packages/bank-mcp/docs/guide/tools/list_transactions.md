@@ -31,7 +31,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
 | `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
-| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate. `false`: all others. `state: "open"` also returns the older ones. |
+| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. `false`: all others. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `merchants` | Merchant names of `manage_merchants`, in any case. |
 | `categories` | Category names of `manage_categories`, in any case, such as `["Groceries"]`. `uncategorised` stands for the transactions without a category and can be combined with names. |
@@ -78,7 +78,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "tags": ["Japan 2026"],
       "needs_review": true,
       "counts_in_totals": true,
-      "possible_duplicates": []
+      "possible_duplicates": [],
+      "correction": null
     }
   ],
   "classification_revision": 4,
@@ -96,6 +97,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `unvalued` counts the transactions that the query matches and that have no base amount, on every page, with their incoming and outgoing totals per currency. Report it to the owner next to any figure. A rate is asked for again after half an hour, and a transaction that gets one is valued then.
 - `account_identifier` is what the message says about its account. `account` and `card` are the records of `manage_accounts` that hold that identifier: `card` is `null` for a transaction of the account itself, both are `null` when nothing holds it. They follow every change made there, for old rows too.
 - `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
+- `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
 - `state` says how the transaction got its category: `auto` from its merchant, `suggested` when its merchant has several, `unidentified` when no merchant or more than one matches its `merchant_code`, `checked` by the owner.
@@ -107,6 +109,25 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
 - `ack_token` stands for this page as it was shown. It comes with every page that has rows of a list with `needs_review: true` or `state: "open"`, with any other filter fields, in `ingest` order; other lists, `date` order and `transaction_ids` give none. When the owner accepts the `auto` rows of the page, send it in `acknowledge` of `classify_transactions`, whose guide describes the daily report. Keep the token of each page; it is long and must stay unchanged.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
+
+## Proposed corrections
+
+The facts of a checked transaction never change by themselves. When its bank message, the chat's templates or LINE's copy of an imported message now gives other facts, the row keeps its own, every figure keeps counting them, and the row carries the others as `correction`:
+
+```json
+"correction": {
+  "id": "2d6c0f0e-8a51-4d0e-9d0a-6a1f0f0c7b11",
+  "at": 1780729560000,
+  "old_values": { "amount": "1234.50", "currency": "THB", "direction": "out", "date": "2026-06-05", "occurred_at": 1780643100000, "account_identifier": "x1234", "merchant_code": "7-11 BANGKOK", "base_amount": "1234.50", "rate": null },
+  "new_values": { "amount": "1243.50", "currency": "THB", "direction": "out", "date": "2026-06-05", "occurred_at": 1780643100000, "account_identifier": "x1234", "merchant_code": "7-11 BANGKOK", "base_amount": "1243.50", "rate": null }
+}
+```
+
+- `old_values` are the facts of the row, `new_values` the proposed ones. `base_amount` and `rate` of `new_values` are what the proposed facts are worth now, `null` while their rate is not known. `at` is when they were proposed, epoch milliseconds.
+- Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. `filter: { "needs_review": true, "state": "checked" }` lists exactly these rows.
+- Show the owner both sets. Nothing accepts or rejects a proposal yet: it waits on the list, and neither an answer nor an `ack_token` decides it.
+- The latest read counts. Other facts replace the proposal under a new `id`. It goes away when the message gives the stored facts again or when no template reads it any more; a template that failed to run leaves it.
+- A changed `reversal` hint, merchant or category is never proposed.
 
 ## Summary
 
@@ -169,6 +190,7 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 | `new` | The transaction was stored. | new |
 | `revised` | The bank message or the chat's templates changed, and with it the facts, the reversal mark or the base amount of the transaction. A change of `state` alone, by a merchant or an answer, is not logged. | old and new |
 | `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
+| `correction_proposed` | The bank message or the chat's templates gave other facts for a checked transaction. The transaction kept the old ones; the new ones were only proposed. | old and new |
 | `unreadable` | The bank message or the chat's templates changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 
 ## Paging

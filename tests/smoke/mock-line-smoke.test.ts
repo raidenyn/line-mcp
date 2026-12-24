@@ -311,7 +311,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         return (status.structuredContent as { sources: Array<{ transactions: unknown }> }).sources[0].transactions;
       };
 
-      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      expect(await counts()).toEqual({ open: 3, needs_review: 3, proposed_corrections: 0 });
       const first = readLedger();
       expect(first.transactions).toMatchObject([
         { seq: 1, amount: 10_000, currency: 'THB', base_amount: 10_000 },
@@ -322,7 +322,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(first.messages).toHaveLength(4);
       expect(first.messages[3]).toEqual({ message_id: 'ledger-4', transaction_id: null });
 
-      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      expect(await counts()).toEqual({ open: 3, needs_review: 3, proposed_corrections: 0 });
       expect(readLedger()).toEqual(first);
 
       const list = async (args: Record<string, unknown>): Promise<{
@@ -389,7 +389,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         .toMatchObject(stored.slice(0, 2).map(({ id }) => ({ id, state: 'checked', tags: ['Trip'] })));
       expect((await list({ filter: { counts_in_totals: false } })).transactions)
         .toMatchObject(stored.slice(0, 2).map(({ id }) => ({ id, state: 'checked', needs_review: false })));
-      expect(await counts()).toEqual({ open: 1, needs_review: 1 });
+      expect(await counts()).toEqual({ open: 1, needs_review: 1, proposed_corrections: 0 });
       const db = new Database(bankDb, { readonly: true });
       try {
         expect(db.prepare('SELECT * FROM categories ORDER BY id').all()).toEqual(legacyRows);

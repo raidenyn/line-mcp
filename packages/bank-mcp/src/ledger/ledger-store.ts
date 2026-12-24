@@ -12,6 +12,9 @@ import {
   MERCHANT_ROWS, MerchantRules, type Classification, type LabelRef, type LedgerMerchant, type MerchantInput, type MerchantRow,
   type Reclassified,
 } from './merchants';
+import {
+  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionHistory, type StatedFacts,
+} from './corrections';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
@@ -19,7 +22,7 @@ import type { MessageRead, TransactionFacts } from './facts';
 import type { FigureGroup } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
+  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
   POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, type CategoryChoice,
 } from './filter-sql';
@@ -139,8 +142,10 @@ export interface FoundMessages {
 export interface TransactionCounts {
   /** Every transaction that is not checked. */
   open: number;
-  /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate. */
+  /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate; or with a proposed correction. */
   needs_review: number;
+  /** Checked, with a proposed correction that waits for the owner. */
+  proposed_corrections: number;
 }
 
 /** A filter checked against the owner's ledger. */
@@ -188,7 +193,7 @@ const fromValuesRow = <T extends ValuesRow>(row: T): Omit<T, 'reversal'> & { rev
 
 /** One entry of a transaction's change log. */
 export interface TransactionChange {
-  /** `new`, `revised` or `unreadable`; later tasks add kinds. */
+  /** `new`, `revised`, `valued`, `unreadable` or `correction_proposed`; later tasks add kinds. */
   kind: string;
   at: number;
   old_values: LoggedValues | null;
@@ -197,9 +202,19 @@ export interface TransactionChange {
 
 /** One recorded message with what was read from it, for the check of a template write. */
 export interface CheckedRecord extends SourceMessage {
-  transaction: { id: string; seq: number; values: LoggedValues } | null;
+  transaction: { id: string; seq: number; values: LoggedValues; corrections: CorrectionHistory } | null;
   /** The last read found no facts and was logged. */
   unreadable: boolean;
+}
+
+/** Facts the latest read of a checked transaction gave instead of the stored ones; the owner decides. */
+export interface ProposedCorrection {
+  id: string;
+  /** When it was proposed, epoch milliseconds. */
+  at: number;
+  old_values: TransactionFacts & Valuation;
+  /** With the base amount that these facts have by now. */
+  new_values: TransactionFacts & Valuation;
 }
 
 export interface LedgerTransaction extends TransactionFacts {
@@ -233,6 +248,8 @@ export interface LedgerTransaction extends TransactionFacts {
   fx_rate: number | null;
   /** The converted amount disagrees widely with the step of the account's balance. */
   balance_mismatch: boolean;
+  /** The proposed correction that waits for the owner, only on a checked one. */
+  correction: ProposedCorrection | null;
   /** The bank message, when asked for. */
   text: string | null;
   /** The change log, oldest entry first, when asked for. */
@@ -260,6 +277,25 @@ interface SourceRow {
   revision: number;
   created_at: number;
   updated_at: number;
+}
+
+/** The columns of a proposal `k` that hold its facts. */
+const STATED_FACTS = `k.amount, k.currency, k.direction, k.date, k.occurred_at, k.account_identifier, k.merchant_code, k.stated_base_amount`;
+
+/** The proposals `k` that still matter to a read: the pending one, and those rejected since the last one accepted. */
+const IN_FORCE = `k.decision IN ('pending', 'rejected') AND k.seq > COALESCE((
+  SELECT MAX(o.seq) FROM ledger_corrections o WHERE o.transaction_id = k.transaction_id AND o.decision = 'accepted'), 0)`;
+
+type CorrectionRow = StatedFacts & { transaction_id: string; id: string; decision: 'pending' | 'rejected' };
+
+/** The histories of the transactions that rows in force name. */
+function toHistories(rows: readonly CorrectionRow[]): Map<string, CorrectionHistory> {
+  const histories = new Map<string, CorrectionHistory>();
+  for (const { transaction_id: transaction, id, decision, ...facts } of rows) {
+    const { pending, rejected } = histories.get(transaction) ?? NO_CORRECTIONS;
+    histories.set(transaction, decision === 'pending' ? { pending: { ...facts, id }, rejected } : { pending, rejected: [...rejected, facts] });
+  }
+  return histories;
 }
 
 const SETTINGS_COLUMNS = 'base_currency, timezone, revision';
@@ -1289,6 +1325,12 @@ export class LedgerStore {
 
   /** Every recorded message of a source with its transaction, oldest first. */
   checkedRecords(owner: string, source: SourceRef): CheckedRecord[] {
+    const number = this.sourceNumber(owner, source);
+    const corrections = toHistories(this.database.prepare(`
+      SELECT k.transaction_id, k.id, k.decision, ${STATED_FACTS}
+      FROM ledger_transactions t JOIN ledger_corrections k ON k.transaction_id = t.id
+      WHERE t.owner = ? AND t.source = ? AND ${IN_FORCE} ORDER BY k.seq
+    `).all(owner, number) as CorrectionRow[]);
     const rows = this.database.prepare(`
       SELECT m.message_id AS id, m.created_at_ms AS createdAtMs, m.text, m.imported, m.unreadable,
              t.id AS transaction_id, t.seq, t.amount, t.currency, t.direction, t.date, t.occurred_at,
@@ -1296,7 +1338,7 @@ export class LedgerStore {
       FROM ledger_messages m
       LEFT JOIN ledger_transactions t ON t.id = m.transaction_id
       WHERE m.source = ? ORDER BY m.created_at_ms, m.id
-    `).all(this.sourceNumber(owner, source)) as Array<ValuesRow & {
+    `).all(number) as Array<ValuesRow & {
       id: string; createdAtMs: number; text: string; imported: number; unreadable: number;
       transaction_id: string | null; seq: number;
     }>;
@@ -1304,7 +1346,9 @@ export class LedgerStore {
       id, createdAtMs, text,
       imported: imported === 1,
       unreadable: unreadable === 1,
-      transaction: transaction_id === null ? null : { id: transaction_id, seq, values: fromValuesRow(values) },
+      transaction: transaction_id === null ? null : {
+        id: transaction_id, seq, values: fromValuesRow(values), corrections: corrections.get(transaction_id) ?? NO_CORRECTIONS,
+      },
     }));
   }
 
@@ -1319,6 +1363,17 @@ export class LedgerStore {
     const after: LoggedValues = this.newValues(owner, read, base, rules);
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
     return changed ? after : null;
+  }
+
+  /**
+   * What a read of a checked transaction does to its proposal, with the values
+   * to show and log for a new one. `read` is `null` when no template reads the message.
+   */
+  correctionOf(
+    owner: string, before: LoggedValues, read: MessageRead | null, base: string, corrections: CorrectionHistory,
+  ): { ended: 'replaced' | 'withdrawn' | null; proposed: { facts: StatedFacts; values: LoggedValues } | null } {
+    const { ended, proposed } = correctionStep(storedFacts(before, base), read && readFactsOf(read, base), corrections);
+    return { ended, proposed: proposed && { facts: proposed, values: { ...before, ...this.valuedFacts(owner, proposed, base) } } };
   }
 
   /** What a new transaction of a read holds, with the state that the owner's merchants give it. */
@@ -1358,7 +1413,8 @@ export class LedgerStore {
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
       SELECT COUNT(*) FILTER (WHERE ${OPEN}) AS open,
-             COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review
+             COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
+             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?
@@ -1459,7 +1515,7 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
-      | 'suggested_categories' | 'tags'
+      | 'suggested_categories' | 'tags' | 'correction'
     > & {
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
@@ -1470,6 +1526,7 @@ export class LedgerStore {
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
     const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
+    const corrections = this.pendingCorrections(owner, page);
     return {
       rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
@@ -1483,6 +1540,7 @@ export class LedgerStore {
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
         tags: JSON.parse(row.tags) as string[],
+        correction: corrections.get(row.id) ?? null,
         changes: log?.get(row.id) ?? [],
       })),
       last,
@@ -1559,6 +1617,32 @@ export class LedgerStore {
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
     return { conditions, params: { ...params, ...(ids ? { ids: JSON.stringify(ids) } : {}), owner } };
+  }
+
+  /** The pending proposals of listed transactions, with both sets of facts. */
+  private pendingCorrections(
+    owner: string, rows: ReadonlyArray<TransactionFacts & Valuation & { id: string }>,
+  ): Map<string, ProposedCorrection> {
+    const found = this.prepared(`
+      SELECT transaction_id, id, proposed_at, ${STATED_FACTS} FROM ledger_corrections k
+      WHERE k.transaction_id IN (SELECT value FROM json_each(?)) AND k.decision = 'pending'
+    `).all(JSON.stringify(rows.map(({ id }) => id))) as Array<StatedFacts & { transaction_id: string; id: string; proposed_at: number }>;
+    if (found.length === 0) return new Map();
+    const base = this.requireSettings(owner).base_currency;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return new Map(found.map(({ transaction_id: transaction, id, proposed_at: at, ...facts }) => {
+      const { amount, currency, direction, date, occurred_at, account_identifier, merchant_code, base_amount, fx_rate } = byId.get(transaction)!;
+      return [transaction, {
+        id, at,
+        old_values: { amount, currency, direction, date, occurred_at, account_identifier, merchant_code, base_amount, fx_rate },
+        new_values: this.valuedFacts(owner, facts, base),
+      }];
+    }));
+  }
+
+  /** Stated facts with the base amount they have at the rates stored now. */
+  private valuedFacts(owner: string, { stated_base_amount: stated, ...facts }: StatedFacts, base: string): TransactionFacts & Valuation {
+    return { ...facts, ...valueOf(facts, { amount: stated, currency: base, balance: null }, base, this.storedRate(owner, facts.date, facts.currency, base)) };
   }
 
   private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {
@@ -1751,8 +1835,9 @@ export class LedgerStore {
       } else if (result !== null) {
         this.applyReread(owner, transactionId, result, base, rules, now);
         unreadable = 0;
-      } else if (unreadable === 0) {
-        this.logChange(owner, transactionId, 'unreadable', now, null, null);
+      } else {
+        this.applyReread(owner, transactionId, null, base, rules, now);
+        if (unreadable === 0) this.logChange(owner, transactionId, 'unreadable', now, null, null);
         unreadable = 1;
       }
     }
@@ -1781,17 +1866,19 @@ export class LedgerStore {
   }
 
   /**
-   * Applies a successful new read of a message to its transaction. Facts and
-   * the base amount are replaced only by others, and never on a checked
-   * transaction; the classification follows the merchant code and the hint of the template.
+   * Applies a new read of a message to its transaction; `null` when no template
+   * reads it. Facts and the base amount are replaced only by others; the
+   * classification follows the merchant code and the hint of the template. On a
+   * checked transaction nothing is replaced: other facts become a proposal.
    */
-  private applyReread(owner: string, id: string, read: MessageRead, base: string, rules: MerchantRules, now: number): void {
+  private applyReread(owner: string, id: string, read: MessageRead | null, base: string, rules: MerchantRules, now: number): void {
     const before = fromValuesRow(this.prepared(`
       SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
              reversal, base_amount, fx_rate
       FROM ledger_transactions WHERE id = ?
     `).get(id) as ValuesRow);
-    if (before.state === 'checked') return;
+    if (before.state === 'checked') return this.applyCorrection(owner, id, before, read, base, now);
+    if (read === null) return;
     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
     this
       .prepared('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
@@ -1807,6 +1894,28 @@ export class LedgerStore {
     `).run({ ...after, id });
     this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
     this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  /** Ends the pending proposal of a checked transaction, or makes a new one, as its latest read says. */
+  private applyCorrection(owner: string, id: string, before: LoggedValues, read: MessageRead | null, base: string, now: number): void {
+    const history = toHistories(this.prepared(`
+      SELECT k.transaction_id, k.id, k.decision, ${STATED_FACTS} FROM ledger_corrections k
+      WHERE k.transaction_id = ? AND ${IN_FORCE} ORDER BY k.seq
+    `).all(id) as CorrectionRow[]).get(id) ?? NO_CORRECTIONS;
+    const { ended, proposed } = this.correctionOf(owner, before, read, base, history);
+    if (ended) {
+      this.prepared('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(ended, now, history.pending!.id);
+    }
+    if (!proposed) return;
+    this.prepared(`
+      INSERT INTO ledger_corrections
+        (id, owner, transaction_id, proposed_at, amount, currency, direction, date, occurred_at, account_identifier, merchant_code,
+         stated_base_amount)
+      VALUES
+        (@id, @owner, @transaction, @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code,
+         @stated_base_amount)
+    `).run({ ...proposed.facts, id: randomUUID(), owner, transaction: id, now });
+    this.logChange(owner, id, 'correction_proposed', now, before, proposed.values);
   }
 
   /** The base amount of what a message says, at the stored rate of its day. */

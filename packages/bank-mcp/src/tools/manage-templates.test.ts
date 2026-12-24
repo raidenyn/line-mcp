@@ -321,6 +321,85 @@ describe('manage_templates: the effect', () => {
     })]);
   });
 
+  describe('with checked transactions', () => {
+    const amount = (group: string): Record<string, unknown> => ({ ...PAY, pattern: group });
+    const FIRST = amount('PAY (?<original_amount>\\d+) of \\d+ (?<original_currency>[A-Z]{3})');
+    const SECOND = amount('PAY \\d+ of (?<original_amount>\\d+) (?<original_currency>[A-Z]{3})');
+    const check = async (...ids: string[]): Promise<void> => {
+      await client.callTool({ name: 'classify_transactions', arguments: { answers: ids.map((id) => ({ transaction_id: id, category: 'internal transfer' })) } });
+    };
+    /** Id, old and new amount of the proposals on the review list. */
+    const proposals = async (): Promise<unknown[]> => (await transactions()).filter((row) => row.correction)
+      .map((row) => [row.id, row.correction.old_values, row.correction.new_values]);
+
+    it('shows open changes and proposed corrections with old and new values, and the write makes just these', async () => {
+      hold(ALICE, 'PAY 1 of 10 THB', 'PAY 2 of 20 THB', 'PAY 3 of 3 THB', 'PAY 4 of 40 THB');
+      await confirm(upsert(FIRST));
+      const [open, second, same, fourth] = await transactions();
+      await check(second.id, same.id, fourth.id);
+      const before = await transactions();
+      const first = await body(upsert(SECOND, { limit: 2 }));
+      const page = first.effect.changed_transactions;
+      expect(page).toMatchObject({
+        count: 3, proposed_corrections: 2,
+        items: [
+          { id: open.id, kind: 'revised', old_values: { amount: '1.00' }, new_values: { amount: '10.00' } },
+          { id: second.id, kind: 'correction_proposed', old_values: { amount: '2.00', state: 'checked' }, new_values: { amount: '20.00', state: 'checked' } },
+        ],
+      });
+      const rest = (await body(upsert(SECOND, { limit: 2, cursor: page.next_cursor }))).effect.changed_transactions;
+      expect(rest).toMatchObject({ count: 3, proposed_corrections: 2, items: [{ id: fourth.id, kind: 'correction_proposed' }], next_cursor: null });
+      expect(await transactions()).toEqual(before);
+
+      expect((await body(upsert(SECOND, { confirm_token: first.confirm_token }))).status).toBe('saved');
+      const facts = ({ state: _state, reversal: _reversal, ...values }: Body): Body => values;
+      expect(await proposals()).toEqual([page.items[1], rest.items[0]].map((item: Body) => [item.id, facts(item.old_values), facts(item.new_values)]));
+      expect((await transactions())[0]).toMatchObject({ amount: '10.00', correction: null });
+      // A write that leaves the reading as it is causes no proposal again.
+      expect((await body(upsert({ ...SECOND, type: 'transfer' }))).effect.changed_transactions).toMatchObject({ count: 0, proposed_corrections: 0 });
+    });
+
+    it('never shows those of another owner, whose own refresh proposes them', async () => {
+      register(BOB);
+      hold(ALICE, 'PAY 1 of 10 THB');
+      hold(BOB, 'PAY 2 of 20 THB');
+      await confirm(upsert(FIRST));
+      owner = BOB;
+      const [bobs] = await transactions();
+      await check(bobs.id);
+      owner = ALICE;
+      await check((await transactions())[0].id);
+      const first = await body(upsert(SECOND));
+      expect(first.effect.changed_transactions).toMatchObject({ count: 1, proposed_corrections: 1 });
+      expect(JSON.stringify(first)).not.toContain(bobs.id);
+      await body(upsert(SECOND, { confirm_token: first.confirm_token }));
+      owner = BOB;
+      expect(await proposals()).toEqual([[bobs.id, expect.objectContaining({ amount: '2.00' }), expect.objectContaining({ amount: '20.00' })]]);
+    });
+
+    it('refuses the confirmation after a new proposal or a decision', async () => {
+      hold(ALICE, 'PAY 1 of 10 THB');
+      await confirm(upsert(FIRST));
+      const [{ id }] = await transactions();
+      await check(id);
+      const { db } = store as unknown as { db: import('better-sqlite3').Database };
+      const propose = db.prepare(`
+        INSERT INTO ledger_corrections (id, owner, transaction_id, proposed_at, amount, currency, direction, date)
+        VALUES ('k1', ?, ?, 1, 700, 'THB', 'out', '2026-06-01')
+      `);
+      for (const change of [
+        () => propose.run(ALICE, id), () => db.prepare("UPDATE ledger_corrections SET decision = 'rejected', decided_at = 2").run(),
+      ]) {
+        const { confirm_token } = await body(upsert(SECOND));
+        const before = file();
+        change();
+        expect((await body(upsert(SECOND, { confirm_token }))).error).toMatchObject({ code: 'conflict', details: { reason: 'effect_outdated' } });
+        expect(file()).toBe(before);
+      }
+      expect((await confirm(upsert(SECOND))).status).toBe('saved');
+    });
+  });
+
   it('counts transactions that no template would read any more', async () => {
     hold(ALICE, ...pays(2));
     await confirm(upsert(PAY));

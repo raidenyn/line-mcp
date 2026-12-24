@@ -85,7 +85,7 @@ const DESCRIPTION =
   'then save the templates here, then add the chat as a source (manage_accounts) and call ledger_status or list_transactions. ' +
   'Every write is two calls. The first saves nothing and returns status "not_saved", the effect of the write on the messages your ' +
   'expense ledger has recorded for the chat, and a confirm_token. The effect shows overlaps with other active templates, newly read ' +
-  'messages and the transactions that would change. Repeat the call with that confirm_token, and without cursor, to save. ' +
+  'messages and the transactions that would change: open ones take the new values, checked ones keep theirs and get a proposed correction for the owner. Repeat the call with that confirm_token, and without cursor, to save. ' +
   'A write is refused with conflict when two active templates would read the same message, when a template of it fails to run, or when ' +
   'anything changed since the effect: ask for the effect again. idempotency_key and expected_revision belong to the confirming call. ' +
   `${GUIDANCE} ` +
@@ -299,7 +299,7 @@ async function saveWrite<P extends Principal>(write: Write<P>, keys: WriteKeys):
 }
 
 function outdated(revision: string): LedgerError {
-  return new LedgerError('conflict', 'The templates, the messages, the owner\'s merchants or the arguments are not those of this effect.', {
+  return new LedgerError('conflict', 'The templates, the messages, the transactions, the owner\'s merchants or the arguments are not those of this effect.', {
     action: 'Ask for the effect again, without confirm_token.',
     details: { reason: 'effect_outdated', current_revision: revision },
   });
@@ -341,13 +341,14 @@ function refuseBlocked(effect: TemplateEffect, written: readonly string[], revis
 /** The changed transactions after `after`, with `base` given whenever there are any. */
 function changedPage(
   effect: TemplateEffect, base: string | null, after: number, limit: number, fingerprint: string,
-): { count: number; items: Array<Record<string, unknown>>; next_cursor: string | null } {
+): { count: number; proposed_corrections: number; items: Array<Record<string, unknown>>; next_cursor: string | null } {
   const rest = effect.changed.filter(({ seq }) => seq > after);
   const page = rest.slice(0, limit);
   return {
     count: effect.changed.length,
-    items: page.map(({ id, before, after: values }) => ({
-      id, old_values: toLoggedValues(before, base!), new_values: toLoggedValues(values, base!),
+    proposed_corrections: effect.changed.filter(({ kind }) => kind === 'correction_proposed').length,
+    items: page.map(({ id, kind, before, after: values }) => ({
+      id, kind, old_values: toLoggedValues(before, base!), new_values: toLoggedValues(values, base!),
     })),
     next_cursor: rest.length > page.length
       ? encodeCursor('template_changes', fingerprint, [page[page.length - 1].seq])

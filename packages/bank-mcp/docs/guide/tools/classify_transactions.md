@@ -1,6 +1,6 @@
 # classify_transactions
 
-**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. Send only answers the owner gave, never a guess. Also to accept, in one step, the automatic categories on the pages the owner saw ([Acknowledging](#acknowledging)), and to put tags, such as a trip, on transactions or take them off, by id or by filter.
+**When to use:** To store what the owner decided about transactions: the category of each, and whether a purchase was refunded in full or its charge cancelled. An answered transaction is `checked`: it no longer needs review, and no later message or template changes it; another answer of the owner changes its category or mark; only a missing base amount is still filled in. When its bank message later gives other facts, they are proposed as the `correction` of the row in `list_transactions`, and it needs review again; this tool does not decide a correction. Send only answers the owner gave, never a guess. Also to accept, in one step, the automatic categories on the pages the owner saw ([Acknowledging](#acknowledging)), and to put tags, such as a trip, on transactions or take them off, by id or by filter.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -68,6 +68,7 @@ An entry of `answers`:
 - Rows without a category stay open; `open_on_pages` says how many. A transaction that arrived after the page was read is on no page: it stays open and is on the next list.
 - An answer for a row of an acknowledged page wins over the token, so the owner can accept a page except for one row.
 - When an `auto` row of a page is not as it was shown, or another row became `auto`, the whole call is refused with `conflict`, and neither the answers nor the other pages are stored. Causes are a merchant write, a changed bank message or template, a new name, a rate that arrived for a row without a base amount, or a row that was checked meanwhile. `details.stale_tokens` names each such page, as `{ "field": "acknowledge[1]", "ack_token": "…" }`. Read those pages again (the same `list_transactions` call with the same `cursor`), show the owner what changed, and repeat the call with the new tokens.
+- A checked row with a `correction` on a page is not touched by its token: the proposal stays, and one that appears later does not make the token stale.
 - Use an `idempotency_key`: a repeated call without one is a `conflict`, because its rows are checked by now.
 - A token of `period: "today"` still means that day after midnight. A token works only for the owner who read the page, and the server stores none.
 

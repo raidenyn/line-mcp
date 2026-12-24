@@ -12,7 +12,11 @@ const FOUND = `EXISTS (
   SELECT 1 FROM ledger_messages m
   JOIN ledger_found_messages f ON f.source = m.source AND f.message_id = m.message_id
   WHERE m.transaction_id = t.id AND t.seq > f.after_seq)`;
-export const NEEDS_REVIEW = `(${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL)`;
+/** A read of the message of a checked transaction gave other facts, and the owner has not decided yet. */
+export const HAS_CORRECTION = `EXISTS (
+  SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
+/** A proposed correction needs review whatever the date, also on a marked duplicate. */
+export const NEEDS_REVIEW = `((${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL) OR ${HAS_CORRECTION})`;
 /** False for each mark and for the built-in category, internal transfer, whatever the state. */
 export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
