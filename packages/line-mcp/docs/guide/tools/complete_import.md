@@ -11,4 +11,6 @@
 - `timezone`: IANA timezone name (e.g. `"Asia/Bangkok"`). **Always ask the user explicitly** — LINE exports use local time with no timezone marker, so an incorrect timezone shifts all timestamps.
 - `chat_mid`: optional; used to override auto-detection when the tool returns candidate MIDs
 
+**Result:** JSON with a `status`. `success` comes with `parsed` and `imported` (messages in the file, and those that were new), `chat_mid`, `chat_name` and `date_range`: `from` and `to` are the times of the first and the last message, in UTC. `needs_info` comes with `missing` and a `message`. The answer of the upload also has `chat_name`, the chat that the file is of.
+
 **Avoid:** Don't guess the timezone — ask the user explicitly before calling. If `complete_import` returns `status: "needs_info"`, read its `message` field and ask the user for the missing information before retrying.

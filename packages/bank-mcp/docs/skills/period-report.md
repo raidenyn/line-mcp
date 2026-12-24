@@ -49,7 +49,7 @@ Replace what stands in `<` and `>`. A period has a name in `period`, or its firs
 
 **A comparison with the period before.** It needs no second call: the answer of a call without a time bucket has the figures of the period before in `previous`, and with a time bucket the bucket before is the comparison. The bucket that holds today is still running: say that it goes only up to today. The buckets after it are still empty. For a period that is still running, `previous_same_span` compares the total. To compare its categories too, repeat the call with `from` and `to` of `previous_same_span` as `date_from` and `date_to`.
 
-When the answer is `not_found`, the owner has no category or tag of that name. Look the names up as `line://guide/tools/manage_categories` says, and ask which one is meant. When it is `setup_required`, there is no ledger yet: tell the owner, and set it up as `line://guide` describes.
+When the answer is `not_found`, the owner has no category or tag of that name. Look the names up as `line://guide/tools/manage_categories` says, and ask which one is meant. When it is `setup_required`, there is no ledger yet: tell the owner, and set it up by `line://skills/on-board-owner`.
 
 ## Rows behind a figure
 

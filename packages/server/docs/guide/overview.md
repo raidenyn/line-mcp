@@ -10,7 +10,7 @@ Read `line://skills` before you report to the owner or answer a question about t
 
 | Workflow | Tool sequence |
 |----------|--------------|
-| Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
+| Set up the expense ledger | `line://skills/on-board-owner` has the steps: `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
 | Report the figures of a period | `line://skills/period-report` has the steps: `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
@@ -24,7 +24,7 @@ Read `line://skills` before you report to the owner or answer a question about t
 | Settle duplicates | `list_transactions` (read `possible_duplicates`), then with `transaction_ids` for the others → ask the owner which row stays → `classify_transactions` (`duplicates` with `transaction_id` and `duplicate_of`) → `list_transactions` with `marked_duplicate` in `filter` to see the marked ones |
 | Tag transactions | `manage_categories` (`add_tag`) → `list_transactions` with the `filter` that fits → `classify_transactions` (`tags` with `add` and the same `filter`) → `list_transactions` with `tags` in `filter` for the rows, `analyze_transactions` with it for what they add up to, such as a trip by `category` |
 | Write templates for a chat | `sample_messages` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `manage_templates` → `list_transactions` |
-| Import historical chat export | `initiate_import` → *(curl upload)* → `complete_import` |
+| Import historical chat export | `line://skills/on-board-owner` has the steps for a chat of the ledger: `initiate_import` → *(curl upload)* → `complete_import` |
 
 ## Key Facts
 
