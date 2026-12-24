@@ -68,7 +68,7 @@ One call has all of it. Leave out the arguments that have nothing.
 ```
 
 - `acknowledge` has the token of every page that the owner saw and said yes to, without an exception as under [Show and ask](#show-and-ask). On a day without questions it is the only argument beside the key.
-- `answers` has only what the owner said: a category for a row without one, or another one for a row that they corrected. A row that stays as it is needs none: the token of its page checks it.
+- `answers` has only what the owner said: a category for a row without one, or another one for a row that they corrected. A row that stays as it is needs none: the token of its page checks it. A category that the owner names and does not have yet is added first, with `manage_categories`: a call with an unknown category stores nothing.
 - `corrections` has the decision on each proposal. No token accepts one.
 - `idempotency_key` is a new text of your own for each new call. When you do not know whether a call arrived, send the same call with the same key again: it is stored only once.
 
@@ -111,4 +111,4 @@ Show the rows as before, and the summary, copied from this answer. Say what was 
   { "action": "request_range", "provider": "line", "source_id": "<source id>", "date_from": "<first day>", "date_to": "<last day>" }
   ```
 
-  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of that day with `sample_messages`, and tell the owner what you found. Never add a payment by hand, because there is no way to.
+  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` and `until` with the UTC offset of the owner, because a day without one is a day in UTC, and follow `next_cursor` to the end. Then tell the owner what you found. Never add a payment by hand, because there is no way to.

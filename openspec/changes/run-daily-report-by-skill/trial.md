@@ -79,4 +79,4 @@ BANGKOK) are Household, the merchant CJ MORE has Food and Household, the row of 
 Nothing that changes a criterion. In turn 1 the agent read `identify-merchant` although no row was unidentified, which only reads. On days
 without a converted amount the replies said that no amount was converted, instead of leaving the sentence on estimates out. The row that was
 left undecided, a gap in LINE's history and a row that moved to another day were not part of this trial; the first was tried with the prototype
-(see `brainstorm.md`).
+(see `brainstorm.md`). After the run the whole-branch review added two sentences to the skill, on a category that does not exist yet and on how to read the messages of a missing payment; no run covers them.
