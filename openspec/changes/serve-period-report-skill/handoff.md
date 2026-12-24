@@ -7,26 +7,67 @@
 
 ## State
 
-- Current task: `none started`; the planning is complete and reviewed (2 rounds, clean)
-- Head commit: `7ea7c1f` on `feat/231-answer-period-questions-with-a-skill-the` holds the planning files
-- Tasks: `0` of `7` complete
+- Current task: `none — all tasks complete`
+- Head commit: `3e81fed` on `feat/231-answer-period-questions-with-a-skill-the` holds the implementation
+- Tasks: `7` of `7` complete
 
 ## Verified
 
-On the prototype, a throwaway clone of `ebfad62` with the five patches of `prototype/` applied:
+On the committed, clean checkout at `3e81fed`:
 
-- `pnpm run test:unit` — 2358 passed
-- `pnpm exec vitest run tests/smoke` — 97 passed
-- `pnpm run lint` — passed
-- `prototype/trial-smoke.sh` — `trial helper: ok`
-- Trials with claude-opus-5-6 — weekly report, Food by month, rows behind a figure, cost of a trip
-
-Not run: the Docker smoke, `./verify task-end` and `pnpm run verify:all` with the patches applied.
+- `./verify task-end` — passed
+- `pnpm run verify:all` — passed: 2455 tests of `verify`, 8 Docker smoke tests, 7 packed-artifact tests
+- `bash openspec/changes/serve-period-report-skill/prototype/trial-smoke.sh` — `trial helper: ok` (task 2.1)
+- Skill trial with claude-opus-5-6 — passed, `trial.md`
 
 ## Remaining
 
-- Tasks 1.1 to 3.2 by `plan.md`. Task 3.2 replaces this file with the results and the text for the pull request.
+- Apply receipt, verify, archive, pull request.
 
 ## Risks
 
-- After the trials of the weekly report, Food by month and the rows, small parts of the skill's text changed; only the trip and the weekly report were asked again before the last wording fix. Task 2.2 asks all four on the final text.
+- none known
+
+## Text for the pull request
+
+`Closes raidenyn/line-mcp#231`
+
+The composed server serves the skill index `line://skills` and the skill `line://skills/period-report`, which answers the weekly report and any
+question about a period from `analyze_transactions` without calculating. No tool changes, no new dependency, fourteen tools.
+
+**Acceptance criteria**
+
+1. Resources on the composed server only: met. `composition.test.ts`, `register-tools.test.ts`, the smoke test, and `docker-smoke.test.ts` for the
+   image.
+2. A wrong call, name or address fails with the skill and the word: met. `packages/server/src/skills.test.ts`, 24 tests, one broken text per kind;
+   the texts as delivered pass.
+3. A fresh agent with an outage and an unvalued amount copies every figure and follows Report wording: met, by the Skill trial below.
+4. `./verify task-end` and `pnpm run verify:all`: met.
+
+**Skill trial** (`trial.md` in the change folder)
+
+- Agent: Claude Code 2.1.355, `claude -p`, model `claude-opus-5-6`; the trial server as its only MCP server.
+- Requests: the weekly report; Food month by month this year; which transactions are in last week's Food figure; what the Japan trip cost.
+- Tool calls in order: read `line://skills`, the skill and the guide of `analyze_transactions`; `analyze_transactions` (previous week by category);
+  `analyze_transactions` (Food by month); `list_transactions` (Food rows of the week); `analyze_transactions` (tag Japan), read the guide of
+  `manage_categories`, `list_transactions` (tag Japan by date).
+- State of the ledger: unchanged by the agent.
+- What went wrong: nothing in this run.
+
+**Changed**
+
+- Contracts produced: Skill resources, Skill check, Skill trial, Report wording. Consumed unchanged: Tool envelope, Filter set.
+- Areas: `packages/bank-mcp` (texts and their registration), both guide overviews, the Skill check, test support (helper, gate, seeded data
+  root), `docs/ARCHITECTURE.md`, `README.md`, and comments in `Dockerfile` and `registrations.ts`.
+- Spec: new capability `agent-skills`; `expense-ledger` now counts the resources as overview, fourteen guides and the skills.
+
+**Differs from the task**: nothing in scope, criteria or contracts. Two starting points have more places than named: comments of `Dockerfile` and
+`registrations.ts` also counted the resources, and `composition.test.ts` also counts them in "names no removed tool".
+
+**Size**: 693 insertions and 80 deletions in 20 files, outside `openspec/` (estimate: about 900 lines, 20 files).
+
+**For later tasks**: `docs/ARCHITECTURE.md` says how to add a skill. A scenario joins `SCENARIOS` with its tools; a placeholder joins `placeholders`
+of the Skill check and may take its value from the filled ledger. A trial must switch off the sync of the account's plugins and skills, which the
+printed command does.
+
+**Proposed new task**: a readable time beside `last_caught_up_at`, which an agent now converts from epoch milliseconds.
