@@ -1,6 +1,6 @@
 ## 1. The skill
 
-- [ ] 1.1 Serve `line://skills/daily-report` with its row in the index and its name in both overviews and in the guide of `classify_transactions`, and hold it with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Daily report, Questions of the review, One write for the report, Only what the owner decided, Merchants before the review, Refused write, Final list, Questions about earlier reports; acceptance criterion 1).
+- [x] 1.1 Serve `line://skills/daily-report` with its row in the index and its name in both overviews and in the guide of `classify_transactions`, and hold it with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Daily report, Questions of the review, One write for the report, Only what the owner decided, Merchants before the review, Refused write, Final list, Questions about earlier reports; acceptance criterion 1). (evidence: skills, composition, register-tools 57 passed, test:smoke 97 passed, a wrong field in the skill fails the check, at fd4248d)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/skills.test.ts packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts && pnpm run test:smoke`
 
 ## 2. Skill trial
