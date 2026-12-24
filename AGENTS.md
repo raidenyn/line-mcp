@@ -111,8 +111,7 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 `verify:changed` only covers tests inside the changed package: workspace
 packages import each other from compiled `dist`, so a change to exported package
 code needs `verify` to reach dependent packages' tests. Measured on a 4-core
-Linux container with a warm `node_modules`. CI keeps the existing verbose jobs
-(`check`, `smoke`, `docker`, `pack-line-client`).
+Linux container with a warm `node_modules`.
 
 **Code review**
 
@@ -191,6 +190,7 @@ run on every tool call and turn end.
 - Never edit .agents/harness/: it is an installed release of the tools — .agents/harness/hooked-rules/rules/harness-read-only.md
 - Ready and merge need a Head review line that covers the PR head — .agents/harness/conductor-guards/rules/head-review-ready.md
 - Push only after verify passed for the current tree — .agents/harness/hooked-rules/rules/push-verified.md
+- Auto-merge: required checks of `main` enforce `./verify task-end` and `verify:all` — .agents/hooked-rules/repo-auto-merge.md
 - A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
 - Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
 - Verify the committed head before creating a PR — .agents/hooked-rules/repo-pr-verified.md
