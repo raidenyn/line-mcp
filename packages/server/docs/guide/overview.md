@@ -9,7 +9,7 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
-| Report figures by category | `list_transactions` with `include_summary` and a `filter`, such as `needs_review` or a `period` → report `summary` with `unvalued` |
+| Report the figures of a period | `analyze_transactions` with a `period` or other `filter`, and `group_by` for one breakdown → report `groups` and `total` with `unvalued` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
 | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
@@ -23,16 +23,17 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 
 ## Key Facts
 
-- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories`, `manage_merchants`, `list_transactions` and `classify_transactions` work on one owner's base currency, timezone, sources, categories, tags and merchants; another account on the same server never sees them. The base currency is set once with the first source.
+- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories`, `manage_merchants`, `list_transactions`, `analyze_transactions` and `classify_transactions` work on one owner's base currency, timezone, sources, categories, tags and merchants; another account on the same server never sees them. The base currency is set once with the first source.
 - **Categories have no id:** use their names, in any case. Every owner has the built-in `internal transfer`, and `uncategorised` is reserved for transactions without a category.
 - **Merchants categorise open transactions:** `manage_merchants` ties patterns for `merchant_code` to categories. One matching merchant with one category sets it (`auto`), with several it suggests them (`suggested`); no match, or two matching merchants, leaves the transaction `unidentified`. Every write is applied at once to all open transactions and to none that is checked.
 - **Only the owner checks a transaction:** `classify_transactions` stores the owner's category or refunded mark, or accepts the automatic categories of the pages the owner saw (`acknowledge`), and makes these transactions `checked`; no later message or template changes it, only a missing base amount is still filled in. Other facts from a later read are only proposed: the row needs review again, with both sets in `correction`, and every figure keeps the stored ones until the owner accepts them (`corrections` of `classify_transactions`). An `internal transfer`, a reversal and a refunded transaction are left out of income and spending (`counts_in_totals: false`).
 - **A duplicate is marked, never deleted:** `possible_duplicates` of a row is only a hint. When the owner says that two rows are one payment, `duplicates` of `classify_transactions` marks the copy: it is hidden from lists, counts in no figure and needs no review, until it is unmarked. Any row can be marked, such as the copies of an export that was imported with a wrong timezone.
 - **Tags are free labels:** `manage_categories` keeps them, and one entry of `tags` in `classify_transactions` puts them on every transaction that a filter matches, or on given ids. They fit any state and change neither state nor totals. The server never sets one by itself.
 - **A cancelled charge is two transactions:** a template with `reversal: true` marks the bank's cancellation message, which its `transaction_id` alone then checks. The cancelled charge itself is marked by the owner, with `refunded: true`.
-- **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Add the chat as a source before its templates: without the source the effect of a template write checks no message. After a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
+- **Two tools for transactions:** `analyze_transactions` answers how much: totals and one breakdown for any filter. `list_transactions` answers which: the rows. Both take the same `filter`. `include_summary` of `list_transactions` is for the daily report, which shows rows and figures together.
+- **`ledger_status`, `list_transactions` and `analyze_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Add the chat as a source before its templates: without the source the effect of a template write checks no message. After a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` or `analyze_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Message cache:** Every message fetched is stored in a local SQLite database under the server's data folder. The cache persists history beyond LINE's ~2-week API window — `since` dates from months ago work without special configuration.
-- **Templates persist:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
+- **Templates persist:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status`, `list_transactions` and `analyze_transactions` in all future sessions. No need to re-derive patterns each session.
 - **Auth:** On first use, Claude Code opens a browser QR page. Scan with the LINE mobile app. Tokens refresh automatically; no manual intervention is needed after initial setup.
 
 ## Per-Tool Guides
@@ -51,4 +52,5 @@ Read these resources for workflow context on each tool:
 - `line://guide/tools/manage_categories`
 - `line://guide/tools/manage_merchants`
 - `line://guide/tools/list_transactions`
+- `line://guide/tools/analyze_transactions`
 - `line://guide/tools/classify_transactions`
