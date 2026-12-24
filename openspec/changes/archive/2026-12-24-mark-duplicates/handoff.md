@@ -7,14 +7,14 @@
 
 ## State
 
-- Current task: none; 1.1, 2.1 and 2.2 are done, then the apply review, verify and finalize follow
-- Head commit: the commit that adds this file, on `feat/198-mark-and-unmark-a-transaction-as-a-dupli`
+- Current task: `none — change complete`; the pull request is what is left
+- Head commit: the head of the pull request, on `feat/198-mark-and-unmark-a-transaction-as-a-dupli`
 - Tasks: `3` of `3` complete
 
 ## Verified
 
 - `./verify task-end` at `1314e6b` — passed
-- Size outside `openspec/`: 24 files, 717 insertions, 70 deletions (the task estimated about 750 lines in 12 files)
+- `./verify task-end` at `08a738e`, with the fix of the apply review — passed; `verify.md` reads PASS
 
 ## Changed existing assertions
 
@@ -36,7 +36,7 @@
 
 ## Remaining
 
-- Apply review, `apply.md`, `verify.md`, finalize
+- The pull request: head review, ready, merge
 
 ## Risks
 
