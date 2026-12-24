@@ -9,7 +9,7 @@
 
 ## 2. Skill trial
 
-- [ ] 2.1 Add the helper `pnpm run skill-trial <scenario> <sign-in file>` with the scenarios `empty` and `period-report`. Stopped, it prints the state of the ledger; stopped at any moment, it leaves no folder and no process (spec Trial of a skill).
+- [x] 2.1 Add the helper `pnpm run skill-trial <scenario> <sign-in file>` with the scenarios `empty` and `period-report`. Stopped, it prints the state of the ledger; stopped at any moment, it leaves no folder and no process (spec Trial of a skill). (evidence: lint and 97 smoke tests passed, trial-smoke.sh ok at 80b617b)
   Verify: `pnpm run lint && pnpm run test:smoke && bash openspec/changes/serve-period-report-skill/prototype/trial-smoke.sh`
 - [ ] 2.2 Run the Skill trial of `period-report` with a fresh agent on the texts of this branch and record every run in `trial.md` of this folder: agent and model, requests, tool calls in order, each figure found in an answer, each point of Report wording, the state of the ledger, what went wrong (acceptance criterion 3).
   Verify: `for h in Requests 'Tool calls' 'Report wording' 'State of the ledger' 'What went wrong'; do grep -q "^## $h" openspec/changes/serve-period-report-skill/trial.md || exit 1; done; grep -q '^Result: passed' openspec/changes/serve-period-report-skill/trial.md && pnpm exec vitest run packages/server/src/skills.test.ts`
