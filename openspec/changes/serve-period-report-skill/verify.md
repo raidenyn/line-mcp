@@ -1,9 +1,9 @@
 # Verification Report
 
 **Change**: `serve-period-report-skill`
-**Checked head**: `ab0fbe28f4683ce0511d634b39ad1eb9c591aed7`
-**Checked tree**: `f4f60d4e49dd30ec49b1d1b669bd86a63c3bf942`
-**Iteration**: `1`
+**Checked head**: `ceb0d7b32811a96e734c6b679f37ab50f8c581f8`
+**Checked tree**: `a9fb2ceeab88e9d869d75956a4ad4c087b8b3d4d`
+**Iteration**: `2`
 **Verifier**: the implementing session, claude-sonnet-5-6, with `openspec-verify-change`
 
 ---
@@ -40,23 +40,22 @@
 - [x] No unstaged files in the worktree
 - [x] Checked tree computed again after the checks equals the recorded one
 
-**Commit range**: `ebfad62..ab0fbe2`
+**Commit range**: `ebfad62..ceb0d7b`
 
 ## 6. Project Checks
 
 | Check | Required by | Result | Source |
 |---|---|---|---|
 | `./verify task-end` | `AGENTS.md`, Pre-PR gate | passed | run after the record on this tree |
-| `pnpm run verify:all` | `AGENTS.md`, a changed `Dockerfile` | passed: 2455, 8 and 7 tests | run after the record on this tree |
+| `pnpm run verify:all` | `AGENTS.md`, a changed `Dockerfile` | passed: 2458, 8 and 7 tests | run after the record on this tree |
 
 ---
 
 ## Overall Decision
 
-- [ ] ✅ PASS
+- [x] ✅ PASS — the finding of iteration 1 is fixed: the check reads `text` blocks and refuses an indented code block, with a broken text each
+  (`skills.test.ts`, 27 tests).
 - [ ] ⚠️ PASS_WITH_WARNINGS
-- [x] ❌ FAIL — CRITICAL: requirement "Skills in sync with the tools" is not held. `packages/server/src/skills.test.ts` drops `text` blocks from
-  the prose, so a `line://` address or a name that does not exist passes inside one, and it does not see a call in a code block indented by four
-  spaces (whole-branch review, low finding 1).
+- [ ] ❌ FAIL
 
-**Next step**: fix the check under a failing test, commit, write receipt 2 and verify again.
+**Next step**: finalize.
