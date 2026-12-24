@@ -9,7 +9,7 @@
 
 - [x] 2.1 Give the helper the scenario `offer`, and every other scenario the installed skill (spec Isolated agent of a trial). (evidence: lint and process-harness 14 passed at ed5d701)
   Verify: `pnpm run lint && pnpm exec vitest run tests/smoke/process-harness.test.ts && grep -q "offer: { prepare: reportScenario" tests/support/skill-trial.ts`
-- [ ] 2.2 Run the Skill trials on the texts of this branch and record every run in `trial.md` of this folder: the offer with a yes and a next session that uses the installed file, the offer with a no, the installed skill in a new session, all on Claude Code, and the installed skill once on OpenCode; for each the agent and model, the requests, the tool calls in order, the state of the ledger and what went wrong (acceptance criteria 3 and 4).
+- [x] 2.2 Run the Skill trials on the texts of this branch and record every run in `trial.md` of this folder: the offer with a yes and a next session that uses the installed file, the offer with a no, the installed skill in a new session, all on Claude Code, and the installed skill once on OpenCode; for each the agent and model, the requests, the tool calls in order, the state of the ledger and what went wrong (acceptance criteria 3 and 4). (evidence: trial.md Result: passed, skills.test.ts passed at b0456ce)
   Verify: `for h in 'Offer, yes' 'Offer, no' 'Installed skill' 'OpenCode' 'State of the ledger' 'What went wrong'; do grep -q "^## $h" openspec/changes/offer-ledger-skill/trial.md || exit 1; done; grep -q '^Result: passed' openspec/changes/offer-ledger-skill/trial.md && pnpm exec vitest run packages/server/src/skills.test.ts`
 
 ## 3. Documents and gate
