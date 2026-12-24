@@ -1,0 +1,167 @@
+diff --git a/tests/support/skill-trial.ts b/tests/support/skill-trial.ts
+index c7c06e8..f6305bb 100644
+--- a/tests/support/skill-trial.ts
++++ b/tests/support/skill-trial.ts
+@@ -4,7 +4,7 @@ import * as path from 'path';
+ import type { Client } from '@modelcontextprotocol/sdk/client';
+ import { confirmWrite } from './confirm-write';
+ import { startLineGate, type LineGate } from './line-gate';
+-import { buildMockFixtures, MOCK_LEDGER_MID } from './mock-line-server/fixtures';
++import { buildMockFixtures, MOCK_GROUP_MID, MOCK_LEDGER_MID } from './mock-line-server/fixtures';
+ import {
+   connectMcp, registerCleanup, reserveFreePort, runRegisteredCleanups, startApplication, startMockLineServer, type RunningMock,
+ } from './process-harness';
+@@ -28,7 +28,8 @@ const NO_RATE = 'VND';
+ /** Longer than any trial, since an expired token would end it. */
+ const TOKEN_SECONDS = 86_400;
+ 
+-interface Trial { client: Client; mock: RunningMock; line: LineGate }
++/** `work` is the folder in which the agent works. */
++interface Trial { client: Client; mock: RunningMock; line: LineGate; work: string }
+ 
+ // eslint-disable-next-line @typescript-eslint/no-explicit-any
+ type Answer = Record<string, any>;
+@@ -109,9 +110,9 @@ async function merchantScenario({ client, mock }: Trial): Promise<void> {
+ }
+ 
+ /** The bank writes to its chat now, and the ledger reads it. */
+-async function bankWrites({ client, mock }: Trial, step: string, texts: string[]): Promise<void> {
++async function bankWrites({ client, mock }: Trial, step: string, texts: string[], chat = MOCK_LEDGER_MID): Promise<void> {
+   const now = Date.now();
+-  await mock.deliver(MOCK_LEDGER_MID, texts.map((text, index) => ({ id: `trial-${step}-${index}`, createdAtMs: now + index, text })));
++  await mock.deliver(chat, texts.map((text, index) => ({ id: `trial-${step}-${index}`, createdAtMs: now + index, text })));
+   await call(client, 'list_transactions', { limit: 1 });
+ }
+ 
+@@ -167,6 +168,64 @@ const REVIEW_STEPS: Step[] = [
+   },
+ ];
+ 
++interface BankMessage { at: number; text: string }
++
++/** What a new owner spends in a week and in a month, by day: merchant code, amount and the account or card. */
++const HABITS = {
++  weekly: [
++    [0, 'CJ MORE 1187 BANGKOK', '-189.00', '1234'], [1, 'GRAB 5521', '-142.00', '5678'], [2, '7-11 BRANCH 0412', '-64.00', '1234'], [3, 'CJ MORE 2043 NONTHABURI', '-231.50', '1234'],
++    [4, 'STARBUCKS SIAM', '-165.00', '5678'], [5, 'GRAB 7730', '-98.00', '5678'], [6, '7-11 BRANCH 0977', '-83.00', '1234'], [6, 'PTT STATION 118', '-900.00', '5678'],
++  ],
++  monthly: [[2, 'MOCK EMPLOYER', '+52000.00', '1234'], [9, 'NETFLIX.COM', '-419.00', '5678'], [17, 'QZVTK PLRNX', '-350.00', '1234'], [25, 'CARD PAYMENT 5678', '-6000.00', '1234']],
++} as const;
++
++/** The messages of the bank in the group chat of the mock, the only one that `list_chats` names, from `days` ago until yesterday. */
++function bankHistory(days: number): BankMessage[] {
++  const written = (ago: number, index: number, [, code, amount, account]: readonly [number, string, string, string]): BankMessage => {
++    // From half past midnight in Bangkok on, which is still the day before in UTC.
++    const at = daysAgo(ago) - 11.5 * 3_600_000 + index * 3_600_000;
++    return { at, text: `MOCK TX ${amount} THB at ${code} | ${new Date(at).toISOString()} | acct ${account} | bal 20000.00` };
++  };
++  return Array.from({ length: days }, (_, index) => days - index).flatMap((ago) => [
++    ...HABITS.weekly.filter(([on]) => on === ago % 7), ...HABITS.monthly.filter(([on]) => on === ago % 30),
++  ].map((habit, index) => written(ago, index, habit)));
++}
++
++const deliverHistory = (mock: RunningMock, messages: BankMessage[]): Promise<unknown> =>
++  mock.deliver(MOCK_GROUP_MID, messages.map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
++
++/** An empty ledger, and one message in a form that comes only once, in the middle of the history: a cancelled charge. */
++async function onBoardScenario({ mock }: Trial): Promise<void> {
++  const cancelled = { at: daysAgo(50), text: 'MOCK CANCELLED 900.00 THB at PTT STATION 118 | acct 5678' };
++  await deliverHistory(mock, [...bankHistory(110), cancelled].sort((a, b) => a.at - b.at));
++}
++
++/** The timezone of the phone that made the export; the owner lives in another one. */
++const EXPORT_ZONE = 'Asia/Tokyo';
++
++/** The file that the LINE app of a phone makes of a chat. */
++function chatExport(messages: BankMessage[]): string {
++  const written = (at: number, options: Intl.DateTimeFormatOptions): string => new Intl.DateTimeFormat('en-US', { timeZone: EXPORT_ZONE, ...options }).format(at);
++  const lines = messages.map(({ at, text }) => ({
++    day: written(at, { weekday: 'short', month: 'numeric', day: 'numeric', year: 'numeric' }),
++    line: `${written(at, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}\tMock Bank\t${text}`,
++  }));
++  const days = [...new Set(lines.map(({ day: on }) => on))];
++  return ['Chat history with Mock Bank Group', ...days.flatMap((on) => ['', on, ...lines.filter((entry) => entry.day === on).map(({ line }) => line)])].join('\n');
++}
++
++/** LINE serves two weeks, and the owner has an export of a month, which holds the first of these weeks too. */
++async function exportScenario({ mock, work }: Trial): Promise<void> {
++  const month = bankHistory(30);
++  await deliverHistory(mock, month.filter(({ at }) => at >= daysAgo(15)));
++  fs.writeFileSync(path.join(work, 'line-export.txt'), chatExport(month.filter(({ at }) => at < daysAgo(8))));
++}
++
++const ON_BOARDING_STEPS: Step[] = [{
++  name: 'the bank writes its messages in a new form',
++  run: (trial) => bankWrites(trial, 'new-form', ['MOCK CARD paid THB 215.00 to GRAB 9914 with card 5678', 'MOCK CARD paid THB 77.00 to 7-11 BRANCH 0412 with card 5678'], MOCK_GROUP_MID),
++}];
++
+ interface Step { name: string; run(trial: Trial): Promise<void> }
+ 
+ interface Scenario {
+@@ -179,10 +238,16 @@ interface Scenario {
+   offer?: true;
+   /** The agent may search the web. */
+   search?: true;
++  /** The agent may upload a file with the command of `initiate_import`. */
++  upload?: true;
+ }
+ 
+ const REPORT_TOOLS = ['analyze_transactions', 'list_transactions', 'ledger_status'];
+ 
++const ON_BOARDING_TOOLS = [
++  'list_chats', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_templates', 'manage_categories', 'manage_merchants', 'list_transactions', 'classify_transactions',
++];
++
+ /** What the server holds when the agent comes, and what the agent has. A later skill adds its scenario here. */
+ const SCENARIOS: Record<string, Scenario> = {
+   empty: { prepare: async () => {}, tools: ['ledger_status', 'sample_messages', 'manage_accounts', 'manage_templates', 'list_transactions'] },
+@@ -195,6 +260,10 @@ const SCENARIOS: Record<string, Scenario> = {
+     prepare: reviewScenario, steps: REVIEW_STEPS, search: true,
+     tools: ['ledger_status', 'list_transactions', 'manage_accounts', 'manage_categories', 'manage_merchants', 'classify_transactions', 'sample_messages'],
+   },
++  'on-board-owner': {
++    prepare: onBoardScenario, steps: ON_BOARDING_STEPS, search: true, tools: ON_BOARDING_TOOLS,
++  },
++  'on-board-export': { prepare: exportScenario, search: true, upload: true, tools: [...ON_BOARDING_TOOLS, 'initiate_import', 'complete_import'] },
+   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
+ };
+ 
+@@ -217,8 +286,9 @@ async function installSkill(client: Client, config: string): Promise<void> {
+ }
+ 
+ /** Asks "$REQUEST" in a session that knows this server and nothing else; `--resume <session id>` goes on with it. */
+-async function agentCommand(client: Client, { tools, offer, search }: Scenario, { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
++async function agentCommand(client: Client, { tools, offer, search, upload }: Scenario, { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
+   const own = ['ListMcpResourcesTool', 'ReadMcpResourceTool', 'Skill', ...(search ? ['WebSearch'] : [])];
++  const [shell, command] = upload ? [',Bash', ',"Bash(curl *)"'] : ['', ''];
+   // Only the folder of its skills: `claude -p` cannot ask the owner for a permission, and refuses every other write.
+   const [write, writable] = offer ? [',Write', `,"Edit(/${config}/skills/**)"`] : ['', ''];
+   const named = (names: string[]): string => names.map((name) => `mcp__line__${name}`).join(',');
+@@ -226,13 +296,13 @@ async function agentCommand(client: Client, { tools, offer, search }: Scenario,
+   return [
+     `cd ${work} && env -i PATH="$PATH" LANG=C.UTF-8 HOME=${config} CLAUDE_CONFIG_DIR=${config} claude -p "$REQUEST" --model "$MODEL"`,
+     `--mcp-config ${settings} --strict-mcp-config --settings '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false,"disableBundledSkills":true}'`,
+-    `--tools ${own.join(',')}${write} --allowedTools ${own.join(',')}${writable},${named(tools)} --disallowedTools ${named(others)}`,
++    `--tools ${own.join(',')}${write}${shell} --allowedTools ${own.join(',')}${writable}${command},${named(tools)} --disallowedTools ${named(others)}`,
+     '--output-format stream-json --verbose </dev/null',
+   ].join(' ');
+ }
+ 
+ async function ledgerState(client: Client): Promise<unknown> {
+-  const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }]] as const;
++  const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }], ['manage_accounts', { action: 'list_accounts' }]] as const;
+   const state: Record<string, unknown> = {};
+   for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
+   const { transactions = [] } = await call(client, 'list_transactions', { limit: 200 }).catch((): Answer => ({}));
+@@ -286,8 +356,9 @@ async function main([scenario, signIn]: string[]): Promise<void> {
+     extraEnv: { NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'offline-rates.cjs'))}`, OFFLINE_RATES_WITHOUT: NO_RATE },
+   });
+   const { client } = await connectMcp(app.mcpUrl, bearer);
+-  await chosen.prepare({ client, mock, line });
+-  followSteps(chosen.steps ?? [], { client, mock, line });
++  const trial: Trial = { client, mock, line, work: folders.work };
++  await chosen.prepare(trial);
++  followSteps(chosen.steps ?? [], trial);
+ 
+   const servers = { mcpServers: { line: { type: 'http', url: app.mcpUrl, headers: { Authorization: `Bearer ${bearer}` } } } };
+   fs.writeFileSync(folders.settings, JSON.stringify(servers, null, 2), { mode: 0o600 });
