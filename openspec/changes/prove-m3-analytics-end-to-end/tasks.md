@@ -1,0 +1,17 @@
+## 1. Tests
+
+- [ ] 1.1 Bring `packages/bank-mcp/src/contracts.test.ts` to the M3 shape: the arguments and the fields of an answer of `analyze_transactions`, each of the 22 filter fields with each of the 12 breakdowns, the rows behind every group, and the case Nothing counts (acceptance criterion 2). A wrong filter for the transactions without a card fails it.
+  Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/contracts.test.ts && pnpm exec eslint packages/bank-mcp/src/contracts.test.ts && grep -q "contract: Analytics" packages/bank-mcp/src/contracts.test.ts`
+- [ ] 1.2 Add the scenario "answers the weekly report, a category by month and a trip of M3, the same after a restart" to `tests/smoke/mock-line-smoke.test.ts` without a change to an existing test (spec Repeated analysis; acceptance criterion 1). A truncated share and a same span that is one day too long each fail it.
+  Verify: `pnpm run test:smoke && pnpm exec eslint tests && grep -q 'a trip of M3' tests/smoke/mock-line-smoke.test.ts`
+
+## 2. Documents, real data and gate
+
+- [ ] 2.1 Correct both overviews, the guide of `manage_categories` and the README, and describe the new tests in `docs/ARCHITECTURE.md`.
+  Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'complete M3 shape' docs/ARCHITECTURE.md && grep -q 'such as a trip by' packages/server/docs/guide/overview.md && grep -q 'such as a trip by' packages/bank-mcp/docs/guide/overview.md`
+- [ ] 2.2 Run the test on real data once more on the code of this branch by the steps in `plan.md`, and propose its result as a clarification in the RFC under `## Amendments` (acceptance criterion 3).
+  Verify: `git diff origin/main -- openspec/archived/design/expense-ledger/rfc-expense-ledger.md | grep -q '^+.*Filter set on real data' && pnpm exec openspec validate --all --strict`
+- [ ] 2.3 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criteria 4 and 5).
+  Verify: `./verify task-end && pnpm run verify:all`
+
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

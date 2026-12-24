@@ -1,0 +1,548 @@
+// Tests the figures of the expense ledger on real bank messages, on a data root outside the repository. No part of the product.
+// Run it from the root of a built checkout. It prints counts, durations and pass or fail, and nothing else of the data.
+//   node real-data.mjs build <store> <dataRoot>   a data root from <store>/exports/*.txt and <store>/templates.json, without labels
+//   node real-data.mjs test <dataRoot>            on a COPY of a built data root: adds test labels, compares in parallel, then times alone
+// Bangkok time and THB. The server can reach nothing but this machine: LINE is a closed port, and the rates are invented.
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+
+const require = createRequire(join(process.cwd(), 'package.json'));
+const TOKEN = 'real-data';
+const OWNER = `u${'0'.repeat(32)}`;
+const CHAT = `c${'1'.repeat(32)}`;
+const ZONE = 'Asia/Bangkok';
+/** Invented from the letters of the currency. */
+const rateOf = (currency) => ([...currency].reduce((sum, letter) => sum * 7 + letter.charCodeAt(0), 0) % 977 + 1) / 100;
+/** The currency that gets no rate, so that its transactions stay unvalued: the rarest one of the data. */
+let unrated;
+const [command, ...args] = process.argv.slice(2);
+const SHARDS = 4;
+const shard = command === 'part' ? Number(args[1]) : 0;
+
+const network = globalThis.fetch;
+let rates = false;
+globalThis.fetch = (input, init) => {
+  const url = new URL(String(input instanceof Request ? input.url : input));
+  if (['127.0.0.1', 'localhost'].includes(url.hostname)) return network(input, init);
+  const from = url.searchParams.get('from');
+  if (rates && url.hostname === 'api.frankfurter.dev' && from !== unrated) return Promise.resolve(Response.json({ rates: { THB: rateOf(from) } }));
+  return Promise.reject(new Error('offline'));
+};
+
+async function withServer(dataRoot, work) {
+  const { createServer } = require('@raidenyn/server');
+  const { Client } = require('@modelcontextprotocol/sdk/client');
+  const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const port = 39426;
+  const authData = {
+    accessToken: 'none', refreshToken: 'none', certificate: 'none', wrappedNonce: 'none', kdfParameter1: 'none', kdfParameter2: 'none', mid: OWNER,
+  };
+  const server = createServer({ dataRoot, port, lineApiBaseUrl: 'http://127.0.0.1:9', testAuth: [{ token: TOKEN, authData }] });
+  await server.start();
+  const client = new Client({ name: 'real-data', version: '0.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+  }));
+  const raw = (name, input) => client.callTool({ name, arguments: input }, undefined, { timeout: 600_000 });
+  const call = async (name, input = {}) => {
+    const result = await raw(name, input);
+    // An error may quote the data, so only its code is shown.
+    if (result.isError) throw new Error(`${name}: ${result.structuredContent?.error?.code ?? 'failed'}`);
+    return result.structuredContent ?? JSON.parse(result.content.map((part) => part.text).join('\n'));
+  };
+  try {
+    return await work({ call, raw, port });
+  } finally {
+    await client.close();
+    await server.stop();
+  }
+}
+
+/** The compiled tools on the ledger of a data root, without a catch-up before each answer: the messages do not change here. */
+async function withTools(dataRoot, work) {
+  const bank = require('./packages/bank-mcp/dist/index.js');
+  const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+  const { Client } = require('@modelcontextprotocol/sdk/client');
+  const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+  const store = new bank.LedgerStore(bankOf(dataRoot));
+  const server = new McpServer({ name: 'real-data', version: '0.0.0' });
+  bank.registerBankTools(server, { principal: { subject: OWNER, scopes: [] }, request: {} }, {
+    ledger: store, refresher: { refresh: (_owner, sources) => Promise.resolve(sources.map((source) => ({ ...source, error: null }))) },
+  });
+  const [mine, its] = InMemoryTransport.createLinkedPair();
+  await server.connect(its);
+  const client = new Client({ name: 'real-data', version: '0.0.0' });
+  await client.connect(mine);
+  const raw = (name, input) => client.callTool({ name, arguments: input });
+  const call = async (name, input) => {
+    const result = await raw(name, input);
+    if (result.isError) throw new Error(`${name}: ${result.structuredContent?.error?.code ?? 'failed'}`);
+    return result.structuredContent;
+  };
+  try {
+    return await work({ call, raw });
+  } finally {
+    await client.close();
+    store.close();
+  }
+}
+
+async function build([store, dataRoot]) {
+  if (existsSync(dataRoot)) throw new Error('the data root exists already');
+  await withServer(dataRoot, async ({ call, port }) => {
+    await call('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: ZONE, review_from: '2025-01-01',
+    });
+    for (const file of readdirSync(join(store, 'exports'))) {
+      const target = new URL((await call('initiate_import')).upload_url);
+      const upload = await network(`http://127.0.0.1:${port}${target.pathname}${target.search}`, {
+        method: 'POST', headers: { 'content-type': 'text/plain' }, body: readFileSync(join(store, 'exports', file)),
+      });
+      if (!upload.ok) throw new Error(`upload: ${upload.status}`);
+      const { file_ref_id } = await upload.json();
+      console.log('imported', (await call('complete_import', { file_ref_id, timezone: ZONE, chat_mid: CHAT })).imported, 'messages');
+    }
+    for (const template of JSON.parse(readFileSync(join(store, 'templates.json'), 'utf8'))) {
+      const write = { chatMid: CHAT, action: 'upsert', template };
+      const { confirm_token } = await call('manage_templates', write);
+      await call('manage_templates', { ...write, confirm_token });
+    }
+    const { summary, unvalued } = await call('list_transactions', { limit: 1, include_summary: true });
+    console.log('transactions', summary.total.count + summary.left_out.reduce((sum, { count }) => sum + count, 0), 'unvalued', unvalued.count);
+  });
+}
+
+// ---- days, as numbers since 1970 ----
+const DAY = 86_400_000;
+const days = new Map();
+const dayOf = (text) => { let day = days.get(text); if (day === undefined) days.set(text, day = Date.parse(`${text}T00:00:00Z`) / DAY); return day; };
+const textOf = (day) => new Date(day * DAY).toISOString().slice(0, 10);
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date());
+const UNITS = ['day', 'week', 'month', 'quarter', 'year'];
+const VALUES = ['category', 'source', 'account', 'card', 'merchant', 'currency', 'tag'];
+const START = {
+  day: (day) => day,
+  // 1970-01-03 was a Saturday
+  week: (day) => day - ((((day - 2) % 7) + 7) % 7),
+  month: (day) => dayOf(`${textOf(day).slice(0, 7)}-01`),
+  quarter: (day) => {
+    const [year, month] = textOf(day).split('-').map(Number);
+    return dayOf(`${year}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`);
+  },
+  year: (day) => dayOf(`${textOf(day).slice(0, 4)}-01-01`),
+};
+const next = (unit, start) => { let day = start + 1; while (START[unit](day) === start) day += 1; return day; };
+
+function presetDays(period) {
+  const today = dayOf(TODAY);
+  const [which, unit] = period.split('_');
+  if (!unit) return which === 'today' ? [today, today] : [today - 1, today - 1];
+  const start = START[unit](today);
+  return which === 'this' ? [start, next(unit, start) - 1] : [START[unit](start - 1), start - 1];
+}
+const daysOf = ({ period, date_from, date_to }) => (period ? presetDays(period) : [date_from ? dayOf(date_from) : null, date_to ? dayOf(date_to) : null]);
+function previousDays([from, to]) {
+  if (from === null || to === null) return null;
+  const unit = ['month', 'quarter', 'year'].find((each) => START[each](from) === from && next(each, from) === to + 1);
+  return unit ? [START[unit](from - 1), from - 1] : [from - (to - from + 1), from - 1];
+}
+
+// ---- figures from rows, in hundredths of a baht ----
+const minor = (text) => { const [whole, fraction = ''] = text.split('.'); return Number(whole) * 100 + Number(fraction.padEnd(2, '0')); };
+const amount = (value) => `${value < 0 ? '-' : ''}${Math.floor(Math.abs(value) / 100)}.${String(Math.abs(value) % 100).padStart(2, '0')}`;
+function sum(rows) {
+  const figures = { income: 0, outcome: 0, count: rows.length };
+  for (const row of rows) if (row.base_amount !== null) figures[row.direction === 'in' ? 'income' : 'outcome'] += minor(row.base_amount);
+  return figures;
+}
+const shown = ({ income, outcome, count }) => ({ income: amount(income), outcome: amount(outcome), net: amount(income - outcome), count });
+const half = (value, by) => Math.sign(value) * Math.floor((2 * Math.abs(value) + by) / (2 * by));
+const perDay = (figures, days) => (days === null ? null : {
+  income: amount(half(figures.income, days)), outcome: amount(half(figures.outcome, days)), net: amount(half(figures.income - figures.outcome, days)), days,
+});
+const share = (part, of) => { if (of === 0) return null; const tenths = half(part * 1000, of); return `${Math.floor(tenths / 10)}.${tenths % 10}`; };
+
+const KEYS = {
+  category: (row) => [row.category ?? 'uncategorised'], source: (row) => [row.source_id], account: (row) => [row.account?.id ?? null],
+  card: (row) => [row.card?.id ?? null], merchant: (row) => [row.merchant], currency: (row) => [row.currency],
+  tag: (row) => (row.tags.length > 0 ? row.tags : [null]),
+  ...Object.fromEntries(UNITS.map((unit) => [unit, (row) => [String(START[unit](dayOf(row.date)))]])),
+};
+const held = new WeakMap();
+/** The groups of a row, worked out once. */
+function keysOf(breakdown, row) {
+  let known = held.get(row);
+  if (!known) held.set(row, known = {});
+  return known[breakdown] ??= KEYS[breakdown](row);
+}
+/** The rows of each group. */
+function byGroup(rows, keys) {
+  const found = new Map();
+  for (const row of rows ?? []) for (const key of keys(row)) { const own = found.get(key); if (own) own.push(row); else found.set(key, [row]); }
+  return found;
+}
+const keyShown = (breakdown, value) => {
+  if (UNITS.includes(breakdown)) return String(START[breakdown](dayOf(value.from)));
+  if (breakdown === 'source') return value.source_id;
+  return breakdown === 'account' || breakdown === 'card' ? value?.id ?? null : value;
+};
+const NONE = [null, 'uncategorised'];
+
+/** Everything one answer is checked against: the rows that count, now and in the period before, and the days. */
+class Check {
+  constructor(answer, rows, before, days, filter) {
+    Object.assign(this, { answer, days, filter, wrong: new Set() });
+    this.rows = rows.filter((row) => row.counts_in_totals);
+    this.before = before?.filter((row) => row.counts_in_totals) ?? null;
+    this.total = sum(this.rows);
+  }
+  same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) this.wrong.add(what); }
+  passed([from, to]) { const last = Math.min(to ?? Infinity, dayOf(TODAY)); return from === null || last < from ? null : last - from + 1; }
+
+  figures(what, got, rows, before, days, timed) {
+    const own = sum(rows);
+    this.same(`${what} figures`, { income: got.income, outcome: got.outcome, net: got.net, count: got.count }, shown(own));
+    this.same(`${what} average`, got.daily_average, perDay(own, days));
+    if (what !== 'total') this.same(`${what} share`, got.share, { income: share(own.income, this.total.income), outcome: share(own.outcome, this.total.outcome) });
+    this.same(`${what} previous`, got.previous, timed ? undefined : before && shown(sum(before)));
+  }
+
+  /** Buckets of the period, cut to it. */
+  buckets(unit) {
+    const seen = this.rows.map((row) => dayOf(row.date));
+    const from = this.days[0] ?? (seen.length ? Math.min(...seen) : null);
+    if (from === null) return [];
+    const to = this.days[1] ?? Math.max(dayOf(TODAY), ...seen);
+    const found = [];
+    for (let day = from; day <= to; day = next(unit, START[unit](day))) {
+      found.push({ from: textOf(day), to: textOf(Math.min(next(unit, START[unit](day)) - 1, to)) });
+    }
+    return found;
+  }
+
+  groups(what, got, [breakdown, ...inside], rows, before, days, limit, timed, chosen) {
+    // A filter that names tags leaves only these as groups.
+    const only = breakdown === 'tag' ? this.filter.tags : undefined;
+    const keys = (row) => (only ? keysOf(breakdown, row).filter((key) => only.includes(key)) : keysOf(breakdown, row));
+    const own = byGroup(rows, keys); const earlier = byGroup(before, keys);
+    const inTime = UNITS.includes(breakdown);
+    const names = got.groups.map((group) => keyShown(breakdown, group[breakdown]));
+    this.same(`${what} names`, new Set(names).size, names.length);
+    if (inTime) this.same(`${what} buckets`, got.groups.map((group) => group[breakdown]), this.buckets(breakdown));
+    else this.choice(what, got, names, keys, chosen ?? rows, chosen ? null : before, limit);
+    for (const [index, group] of got.groups.entries()) {
+      const mine = own.get(names[index]) ?? []; const past = before && (earlier.get(names[index]) ?? []);
+      const bucketDays = inTime ? this.passed([dayOf(group[breakdown].from), dayOf(group[breakdown].to)]) : days;
+      this.figures('group', group, mine, past, bucketDays, timed);
+      if (inside.length) this.groups('inner', group, inside, mine, past, bucketDays, limit, timed, inTime ? this.rows : undefined);
+    }
+    const named = new Set(names);
+    const unnamed = (all) => all?.filter((row) => keys(row).some((key) => !named.has(key))) ?? null;
+    const left = new Set([...(chosen ?? rows), ...(chosen ? [] : before ?? [])].flatMap(keys).filter((key) => !named.has(key)));
+    this.same(`${what} other`, got.other?.group_count ?? 0, inTime ? 0 : left.size);
+    if (got.other) this.figures('other', got.other, unnamed(rows), unnamed(before), days, timed);
+  }
+
+  /** How many groups an answer by two breakdowns would have. */
+  size([outer, inner], limit) {
+    const named = (breakdown, rows) => {
+      if (UNITS.includes(breakdown)) return this.buckets(breakdown).length;
+      const keys = [...byGroup(rows, (row) => keysOf(breakdown, row)).keys()];
+      return Math.min(limit, keys.filter((key) => !NONE.includes(key)).length) + keys.filter((key) => NONE.includes(key)).length;
+    };
+    if (UNITS.includes(outer)) return named(outer, this.rows) * (1 + named(inner, this.rows));
+    // Groups beyond the limit are left out here, so this is at most too low by the order of the largest.
+    const groups = [...byGroup(this.rows, (row) => keysOf(outer, row))].sort((a, b) => b[1].length - a[1].length);
+    return groups.slice(0, named(outer, this.rows)).reduce((sum, [, rows]) => sum + 1 + named(inner, rows), 0);
+  }
+
+  /** The named values are the largest, in order, with the group without a value last and on top of the limit. */
+  choice(what, got, names, keys, rows, before, limit) {
+    const now = byGroup(rows, keys); const then = byGroup(before, keys);
+    const size = (found, key) => { const { income, outcome, count } = sum(found.get(key) ?? []); return [income + outcome, count]; };
+    const all = [...new Set([...rows, ...(before ?? [])].flatMap(keys))];
+    const ranked = all.filter((key) => !NONE.includes(key)).map((key) => ({ key, by: [...size(now, key), ...size(then, key)] }))
+      .sort((a, b) => { const at = a.by.findIndex((value, index) => value !== b.by[index]); return at < 0 ? 0 : b.by[at] - a.by[at]; });
+    const rank = new Map(ranked.map(({ key, by }) => [key, String(by)]));
+    const valued = names.filter((key) => !NONE.includes(key));
+    this.same(`${what} order`, valued.map((key) => rank.get(key)), ranked.slice(0, limit).map(({ by }) => String(by)));
+    this.same(`${what} without a value`, names.slice(valued.length), all.filter((key) => NONE.includes(key)));
+  }
+}
+
+function leftOut(rows) {
+  const reason = (row) => (row.duplicate_of ? 'duplicate' : row.reversal ? 'reversal' : row.refunded ? 'refunded' : 'internal_transfer');
+  return ['duplicate', 'reversal', 'refunded', 'internal_transfer']
+    .map((each) => [each, rows.filter((row) => !row.counts_in_totals && reason(row) === each)])
+    .filter(([, found]) => found.length > 0).map(([each, found]) => ({ reason: each, ...shown(sum(found)) }));
+}
+
+// ---- what a filter selects, decided here from the fields of the rows ----
+const midnight = (day) => Date.parse(`${day}T00:00:00+07:00`);
+const TESTS = {
+  sources: (row, value) => value.includes(row.source_id), accounts: (row, value) => value.includes(row.account?.id), cards: (row, value) => value.includes(row.card?.id),
+  categories: (row, value) => value.includes(row.category ?? 'uncategorised'), state: (row, value) => (value === 'open' ? row.state !== 'checked' : row.state === value),
+  needs_review: (row, value) => row.needs_review === value, changed_since: (row, value) => row.changes.some(({ at }) => at >= midnight(value)),
+  merchants: (row, value) => value.includes(row.merchant), tags: (row, value) => row.tags.some((tag) => value.includes(tag)),
+  currency: (row, value) => row.currency === value, direction: (row, value) => row.direction === value,
+  amount_min: (row, value) => Number(row.amount) >= Number(value), amount_max: (row, value) => Number(row.amount) <= Number(value),
+  counts_in_totals: (row, value) => row.counts_in_totals === value, marked_duplicate: (row, value) => (row.duplicate_of !== null) === value,
+  has_account: (row, value) => (row.account !== null) === value, has_card: (row, value) => (row.card !== null) === value,
+  has_merchant: (row, value) => (row.merchant !== null) === value, has_tag: (row, value) => (row.tags.length > 0) === value,
+};
+const DATES = ['period', 'date_from', 'date_to'];
+function selects(filter, row) {
+  const [from, to] = daysOf(filter);
+  const day = dayOf(row.date);
+  if ((from !== null && day < from) || (to !== null && day > to)) return false;
+  if (filter.marked_duplicate === undefined && row.duplicate_of !== null) return false;
+  return Object.entries(filter).every(([field, value]) => DATES.includes(field) || TESTS[field](row, value));
+}
+
+/** The currencies of the rows, the most frequent first. */
+const currenciesOf = (rows) => [...byGroup(rows, (row) => [row.currency])].sort((a, b) => b[1].length - a[1].length).map(([currency]) => currency);
+
+/** Labels for the test, given by rule and not by the owner: they say nothing about the owner's spending. */
+async function label(call, rows) {
+  const [, second] = currenciesOf(rows);
+  const { account } = await call('manage_accounts', { action: 'add_account', provider: 'line', source_id: CHAT, name: 'test account' });
+  await call('manage_accounts', { action: 'add_card', account_id: account.id, name: 'test card', identifier: rows[0].account_identifier });
+  const categories = Array.from({ length: 24 }, (_, index) => `category ${index + 1}`);
+  for (const name of categories) await call('manage_categories', { action: 'add_category', name });
+  const tags = ['trip', 'online', 'large'];
+  for (const name of tags) await call('manage_categories', { action: 'add_tag', name });
+  const words = new Map();
+  for (const { merchant_code: code } of rows) {
+    const word = /^[A-Za-z0-9.]{3,}/.exec(code ?? '')?.[0].toUpperCase();
+    if (word) words.set(word, (words.get(word) ?? 0) + 1);
+  }
+  const top = [...words].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([word]) => word);
+  for (const [index, word] of top.entries()) {
+    const own = index === 7 ? ['internal transfer'] : [categories[index % 24], ...(index % 5 === 4 ? [categories[(index + 1) % 24]] : [])];
+    await call('manage_merchants', { action: 'add_merchant', name: `merchant ${index + 1}`, patterns: [`${word}*`], categories: own });
+  }
+  const open = await list(call, {});
+  const pick = (count, offset) => open.filter((row, index) => !row.reversal && index % Math.floor(open.length / count) === offset);
+  const refunded = pick(12, 3);
+  const answered = pick(150, 1).filter((row) => !refunded.includes(row));
+  const copies = pick(10, 5).filter((row) => !refunded.includes(row) && !answered.includes(row));
+  await call('classify_transactions', {
+    answers: [
+      ...refunded.map(({ id }) => ({ transaction_id: id, refunded: true })),
+      ...answered.map(({ id }, index) => ({ transaction_id: id, category: categories[index % 24] })),
+    ],
+    duplicates: copies.map(({ id }) => ({ transaction_id: id, duplicate_of: refunded[0].id })),
+    tags: [
+      { add: ['trip'], filter: { currency: second } }, { add: ['large'], filter: { amount_min: 5000, currency: 'THB' } },
+      { add: ['online', 'trip'], transaction_ids: open.filter((_, index) => index % 40 === 0).map(({ id }) => id).slice(0, 100) },
+    ],
+  });
+}
+
+async function list(call, filter) {
+  const rows = [];
+  let cursor;
+  do {
+    const page = await call('list_transactions', { filter, limit: 200, include_changes: true, ...(cursor && { cursor }) });
+    rows.push(...page.transactions);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return rows;
+}
+
+function filtersOf(rows, today) {
+  const { account, card } = rows.find((row) => row.card);
+  const currencies = currenciesOf(rows);
+  const tomorrow = textOf(dayOf(today) + 1);
+  const one = {
+    period: ['today', 'yesterday', 'this_week', 'previous_week', 'this_month', 'previous_month', 'this_year', 'previous_year'],
+    date_from: ['2026-05-10'], date_to: ['2025-11-20'], sources: [[CHAT]], accounts: [[account.id]], cards: [[card.id]],
+    categories: [['category 1'], ['uncategorised'], ['category 2', 'uncategorised']], state: ['open', 'auto', 'suggested', 'unidentified', 'checked'],
+    needs_review: [true, false], changed_since: [today, tomorrow], merchants: [['merchant 1'], ['merchant 2', 'merchant 3', 'merchant 9']],
+    tags: [['trip'], ['online', 'large']], currency: [...currencies.slice(0, 4), currencies.at(-1)], direction: ['in', 'out'], amount_min: ['1000'], amount_max: ['99.50'],
+    counts_in_totals: [true, false], marked_duplicate: [true, false], has_account: [true, false], has_card: [true, false], has_merchant: [true, false], has_tag: [true, false],
+  };
+  return [
+    {}, { date_from: '2026-02-01', date_to: '2026-04-30' }, { date_from: '2026-04-03', date_to: '2026-04-12' }, { date_from: '2026-03-07', date_to: '2026-03-13' },
+    ...Object.entries(one).flatMap(([field, values]) => values.flatMap((value) => [
+      { [field]: value },
+      // The same in a finished month or in the unfinished one, which have a period before.
+      ...(DATES.includes(field) ? [] : [{ [field]: value, ...(field.length % 2 ? { date_from: '2026-10-01', date_to: '2026-10-31' } : { period: 'this_month' }) }]),
+    ])),
+    { period: 'this_year', state: 'open', tags: ['trip'], currency: currencies[1], has_merchant: false, amount_min: '500' },
+    { period: 'this_year', cards: [card.id], categories: ['category 1', 'category 2', 'category 3'], direction: 'out', amount_max: '2000' },
+  ];
+}
+
+async function part([dataRoot]) {
+  rates = true;
+  const wrong = new Map();
+  const note = (kinds, where) => { for (const kind of kinds) wrong.set(kind, [...(wrong.get(kind) ?? []), where]); };
+  await withTools(dataRoot, async ({ call, raw }) => {
+    const all = [...await list(call, {}), ...await list(call, { marked_duplicate: true })];
+    const every = filtersOf(all, TODAY);
+    const filters = every.filter((_, index) => index % SHARDS === shard);
+    let figures = 0; let refused = 0; let behind = 0; let listed = 0;
+    const matched = {};
+    const empty = [];
+    const lists = new Map();
+    const rowsOf = async (filter) => {
+      const key = JSON.stringify(filter);
+      if (lists.has(key)) return lists.get(key);
+      const rows = await list(call, filter);
+      const want = all.filter((row) => selects(filter, row)).map(({ id }) => id).sort();
+      if (JSON.stringify(rows.map(({ id }) => id).sort()) !== JSON.stringify(want)) note(['rows of a filter'], Object.keys(filter).join('+'));
+      lists.set(key, rows);
+      return rows;
+    };
+    const PAIRS = [...VALUES, ...UNITS].flatMap((a) => [...VALUES, ...UNITS].filter((b) => a !== b && !(UNITS.includes(a) && UNITS.includes(b))).map((b) => [a, b]));
+    for (const filter of filters) {
+      const days = daysOf(filter);
+      const plain = Object.fromEntries(Object.entries(filter).filter(([field]) => !DATES.includes(field)));
+      const during = ([from, to]) => rowsOf({ ...plain, date_from: textOf(from), date_to: textOf(to) });
+      const rows = await rowsOf(filter);
+      if (rows.length === 0) empty.push(Object.entries(filter).map(([field, value]) => (field === 'period' ? value : field)).join('+'));
+      for (const field of Object.keys(filter)) matched[field] = Math.max(matched[field] ?? 0, rows.length);
+      const previous = previousDays(days);
+      const before = previous && await during(previous);
+      const today = dayOf(TODAY);
+      const running = previous && days[0] <= today && today <= days[1];
+      const span = running ? [previous[0], Math.min(previous[0] + today - days[0], previous[1])] : null;
+      const spanRows = span && (await during(span));
+      const full = Object.keys(filter).length === 0 || filter.date_from === '2026-02-01';
+      const breakdowns = [[], ...[...VALUES, ...UNITS].map((each) => [each]), ...(full ? PAIRS : [])];
+      const wide = Object.keys(filter).every((field) => DATES.includes(field));
+      for (const group_by of breakdowns) for (const limit of group_by.length === 2 ? [20] : wide && VALUES.includes(group_by[0]) ? [100, 3] : [100]) {
+        const where = `${Object.keys(filter).join('+') || 'no filter'} by ${group_by.join('+') || 'nothing'}`;
+        const result = await raw('analyze_transactions', { filter, group_by, limit });
+        if (result.isError) {
+          refused += 1;
+          const size = group_by.length < 2 ? 0 : new Check(null, rows, null, days, filter).size(group_by, limit);
+          if (size <= 1000 || result.structuredContent.error.code !== 'invalid_argument') note(['refused'], where);
+          continue;
+        }
+        const answer = result.structuredContent;
+        figures += 1;
+        const timed = group_by.some((each) => UNITS.includes(each));
+        const check = new Check(answer, rows, before, days, filter);
+        const first = check.rows.length ? Math.min(...check.rows.map((row) => dayOf(row.date))) : null;
+        const passed = check.passed([days[0] ?? first, days[1]]);
+        check.figures('total', answer.total, check.rows, check.before, passed, timed);
+        check.same('left out', answer.left_out, leftOut(rows));
+        check.same('unvalued', answer.unvalued.count, rows.filter((row) => row.base_amount === null).length);
+        const stated = (range) => range && { from: textOf(range[0]), to: textOf(range[1]) };
+        const got = (range) => range && { from: range.from, to: range.to };
+        check.same('previous days', got(answer.previous_period), timed ? undefined : stated(previous));
+        check.same('span days', got(answer.previous_same_span), stated(span));
+        if (span) check.same('span figures', answer.previous_same_span.total, shown(sum(spanRows.filter((row) => row.counts_in_totals))));
+        if (group_by.length) check.groups('outer', answer, group_by, check.rows, timed ? null : check.before, passed, limit, timed);
+        // The rows behind every group by the tests above, which `rowsOf` holds against the server, and of some by the server itself.
+        if (answer.filter && group_by.length > 0) {
+          const inner = answer.groups.flatMap((group) => group.groups ?? []);
+          for (const group of [...answer.groups, ...inner]) {
+            const found = check.rows.filter((row) => selects(group.filter, row)).length;
+            check.same('rows behind a group', found, group.count);
+            behind += 1;
+          }
+          const some = [...answer.groups.filter((_, index) => (wide && group_by[0] !== 'day' && group_by.length === 1) || index === 0), ...inner.slice(-1)];
+          for (const group of limit === 3 ? [] : some) {
+            const page = await call('list_transactions', { filter: { ...answer.filter, ...group.filter }, limit: 1, include_summary: true });
+            check.same('listed rows of a group', [page.summary.total.count, page.summary.left_out.length], [group.count, 0]);
+            listed += 1;
+          }
+        }
+        if (filter.counts_in_totals === false) check.same('nothing counts', [answer.filter, answer.total.count], [null, 0]);
+        note(check.wrong, where);
+      }
+    }
+    const has = (field, value) => all.filter((row) => TESTS[field](row, value)).length;
+    process.send({
+      seconds: Math.round(performance.now() / 1000),
+      transactions: all.length, unvalued: all.filter((row) => row.base_amount === null).length, filters: filters.length, figures, refused, behind, listed, matched, empty,
+      without: ['has_account', 'has_card', 'has_merchant', 'has_tag'].map((field) => has(field, false)), wrong: [...wrong],
+    });
+  });
+}
+
+/** One part in a process of its own, on a copy of the labelled data root. */
+function startPart(dataRoot, index) {
+  const copy = `${dataRoot}-part-${index}`;
+  cpSync(dataRoot, copy, { recursive: true });
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [process.argv[1], 'part', copy, String(index)], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    let report;
+    child.on('message', (message) => { report = message; });
+    child.on('exit', (code) => {
+      rmSync(copy, { recursive: true, force: true });
+      if (code === 0 && report) resolve(report); else reject(new Error(`part ${index} ended with ${code}`));
+    });
+  });
+}
+
+/** How long answers take with nothing else running: each three times, the median counts. */
+async function measure(dataRoot) {
+  const times = [];
+  await withServer(dataRoot, async ({ raw }) => {
+    const filters = { 'no filter': {}, 'this year': { period: 'this_year' }, 'a month': { date_from: '2026-10-01', date_to: '2026-10-31' }, 'a tag': { tags: ['trip'] } };
+    const breakdowns = [[], ...[...VALUES, ...UNITS].map((each) => [each]), ['month', 'category'], ['category', 'month'], ['merchant', 'month'], ['tag', 'merchant'], ['quarter', 'merchant']];
+    for (const [name, filter] of Object.entries(filters)) for (const group_by of breakdowns) {
+      const taken = [];
+      for (let run = 0; run < 3; run += 1) {
+        const started = performance.now();
+        const { isError } = await raw('analyze_transactions', { filter, group_by });
+        if (isError) throw new Error(`${name} by ${group_by.join('+')} was refused`);
+        taken.push(performance.now() - started);
+      }
+      times.push([taken.sort((a, b) => a - b)[1], taken[2], `${name} by ${group_by.join('+') || 'nothing'}`]);
+    }
+  });
+  times.sort((a, b) => b[0] - a[0]);
+  console.log('answers timed', times.length, 'median', times[times.length >> 1][0].toFixed(0), 'ms, longest single call', Math.max(...times.map(([, worst]) => worst)).toFixed(0), 'ms; slowest medians:');
+  for (const [ms, , where] of times.slice(0, 5)) console.log(`  ${ms.toFixed(0)} ms  ${where}`);
+}
+
+/** The bank database of a data root. */
+const bankOf = (dataRoot) => {
+  const generations = join(dataRoot, 'persistence-generations');
+  return join(generations, readdirSync(generations)[0], 'bank', 'bank.db');
+};
+
+async function test([dataRoot]) {
+  rates = true;
+  // A missing rate is asked for again after half an hour: here at once.
+  const Database = require('better-sqlite3');
+  const db = new Database(bankOf(dataRoot));
+  db.exec('UPDATE ledger_fx_rates SET asked_at = 0 WHERE rate IS NULL');
+  unrated = db.prepare('SELECT currency FROM ledger_transactions GROUP BY currency ORDER BY count(*), currency LIMIT 1').pluck().get();
+  db.close();
+  await withServer(dataRoot, async ({ call }) => label(call, await list(call, {})));
+  const stage = (name) => console.log(`${name}: ${(performance.now() / 1000).toFixed(0)} s after the start`);
+  stage('labelled');
+  const parts = await Promise.all(Array.from({ length: SHARDS }, (_, index) => startPart(dataRoot, index)));
+  stage('compared');
+  const total = (field) => parts.reduce((sum, each) => sum + each[field], 0);
+  const matched = {};
+  const wrong = new Map();
+  for (const each of parts) {
+    for (const [field, count] of Object.entries(each.matched)) matched[field] = Math.max(matched[field] ?? 0, count);
+    for (const [kind, where] of each.wrong) wrong.set(kind, [...(wrong.get(kind) ?? []), ...where]);
+  }
+  console.log('seconds of each part', parts.map(({ seconds }) => seconds).join(', '));
+  console.log('transactions', parts[0].transactions, 'without a rate', parts[0].unvalued);
+  console.log('filters', total('filters'), 'answers compared', total('figures'), 'refused as too long', total('refused'), 'groups checked', total('behind'), 'of them listed by the server', total('listed'));
+  console.log('most transactions found with each field', JSON.stringify(matched));
+  console.log('filters that found nothing:', parts.flatMap(({ empty }) => empty).join(', ') || 'none');
+  console.log('without account, card, merchant, tag:', parts[0].without.join(', '));
+  console.log(wrong.size === 0 ? 'PASS: no difference' : 'FAIL');
+  for (const [kind, where] of wrong) console.log(`  ${kind}: ${where.length}, such as ${[...new Set(where)].slice(0, 4).join('; ')}`);
+  await measure(dataRoot);
+  if (wrong.size > 0) process.exitCode = 1;
+}
+
+if (command === 'build') await build(args);
+else if (command === 'test') await test(args);
+else if (command === 'part') await part(args);
+else throw new Error('build or test');

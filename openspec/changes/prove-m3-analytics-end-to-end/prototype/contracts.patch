@@ -1,0 +1,168 @@
+diff --git a/packages/bank-mcp/src/contracts.test.ts b/packages/bank-mcp/src/contracts.test.ts
+index 9bec576..703bb5d 100644
+--- a/packages/bank-mcp/src/contracts.test.ts
++++ b/packages/bank-mcp/src/contracts.test.ts
+@@ -1,7 +1,8 @@
+-// The four contracts of the expense ledger RFC in their complete M2 shape
++// The four contracts of the expense ledger RFC in their complete M3 shape
+ // (openspec/archived/design/expense-ledger/rfc-expense-ledger.md, Contracts), and
+-// the one call of classify_transactions that the M2 tasks share (Classify request).
+-// M3 and M4 build on them: a later milestone adds to these lists and changes or removes nothing.
++// those that the tasks of a milestone share: the one call of classify_transactions (Classify request) and
++// the figures of analyze_transactions (Analytics request, Analytics result, Rows behind a group).
++// M4 builds on them: a later milestone adds to these lists and changes or removes nothing.
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+ import { tmpdir } from 'os';
+@@ -636,6 +637,151 @@ describe('contract: Filter set', () => {
+   });
+ });
+ 
++describe('contract: Analytics', () => {
++  const TIME = ['day', 'week', 'month', 'quarter', 'year'];
++  const BREAKDOWNS = ['category', 'source', 'account', 'card', 'merchant', 'currency', 'tag', ...TIME];
++  const FIGURES = ['income', 'outcome', 'net', 'count', 'daily_average'];
++  const figures = (args: Args): Promise<Body> => ok('analyze_transactions', args);
++  const keys = (body: Body): string[] => Object.keys(body).sort();
++  let ids: Record<string, string>;
++  let account: string;
++  let card: string;
++
++  /** Two sources, an account with a card, merchants, categories, tags, and every reason to leave a transaction out. */
++  beforeEach(async () => {
++    await setUp();
++    // Beside the lunch by card x1 and the book by x2, which nothing holds.
++    for (const text of [
++      '-30.00 THB 2026-05-28 lunch FROM x1', '-40.00 THB 2026-05-29 book FROM a1', '700.00 THB 2026-06-03 salary FROM a1',
++      '-7.77 JPY 2026-06-04 market', '-25.00 THB 2026-06-04 returned FROM x1', '-60.00 THB 2026-06-04 moved FROM a1',
++      '-100.00 THB 2026-06-01 copy FROM x1',
++    ]) pay(BANK, text);
++    pay(OTHER, '-12.00 THB 2026-06-05 lunch');
++    const added = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Savings', identifier: 'a1' });
++    account = added.account.id;
++    card = (await accounts({ action: 'add_card', account_id: account, name: 'Visa', identifier: 'x1' })).card.id;
++    for (const [name, pattern] of [['Food', 'lunch'], ['Books', 'book']]) {
++      await ok('manage_categories', { action: 'add_category', name });
++      await ok('manage_merchants', { action: 'add_merchant', name: `${name} shop`, patterns: [pattern], categories: [name] });
++    }
++    for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
++    const { transactions } = await ok('list_transactions');
++    ids = Object.fromEntries((transactions as Body[]).map(({ merchant_code: code, id }) => [code, id]));
++    await ok('classify_transactions', {
++      answers: [
++        { transaction_id: ids.returned, refunded: true }, { transaction_id: ids.moved, category: 'internal transfer' },
++        { transaction_id: ids.salary, category: 'Books' },
++      ],
++      duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.lunch }],
++      tags: [{ add: ['Trip'], filter: { merchants: ['Food shop'] } }, { add: ['AI'], filter: { sources: [OTHER] } }],
++    });
++    // The clock stands still here, so the book of June is made a day older past the tools.
++    const db = new Database(join(root, 'bank.db'));
++    db.prepare(`UPDATE ledger_changes SET at = at - 86400000 WHERE transaction_id =
++      (SELECT id FROM ledger_transactions WHERE merchant_code = 'book' AND currency = 'USD')`).run();
++    db.close();
++  });
++
++  /** One value of each field that finds some transactions and not all. `counts_in_totals: false` is the case Nothing counts, tested by itself. */
++  const FILTERS: Record<string, () => Args> = {
++    period: () => ({ period: 'this_month' }), date_from: () => ({ date_from: '2026-05-29' }), date_to: () => ({ date_to: '2026-06-02' }),
++    sources: () => ({ sources: [BANK] }), accounts: () => ({ accounts: [account] }), cards: () => ({ cards: [card] }),
++    categories: () => ({ categories: ['Food', 'uncategorised'] }), state: () => ({ state: 'open' }), needs_review: () => ({ needs_review: true }),
++    changed_since: () => ({ changed_since: '2026-06-05' }), merchants: () => ({ merchants: ['Food shop'] }), tags: () => ({ tags: ['Trip', 'AI'] }),
++    currency: () => ({ currency: 'THB' }), direction: () => ({ direction: 'out' }), amount_min: () => ({ amount_min: 30 }),
++    amount_max: () => ({ amount_max: '40.00' }), counts_in_totals: () => ({ counts_in_totals: true }), marked_duplicate: () => ({ marked_duplicate: false }),
++    has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
++    has_tag: () => ({ has_tag: false }),
++  };
++
++  it('declares every argument, every breakdown and the filter of list_transactions', async () => {
++    const { tools } = await client.listTools();
++    const inputOf = (name: string): Record<string, Body> => tools.find((tool) => tool.name === name)!.inputSchema.properties as Record<string, Body>;
++    const input = inputOf('analyze_transactions');
++    expect(keys(input)).toEqual(['filter', 'group_by', 'limit']);
++    expect(input.group_by).toMatchObject({ maxItems: 2, items: { enum: BREAKDOWNS } });
++    expect(input.filter.properties).toEqual(inputOf('list_transactions').filter.properties);
++    // A field added later must join the test below.
++    expect(keys(FILTERS)).toEqual(keys(input.filter.properties as Body));
++  });
++
++  /** Every group of an answer lists, with its own fields in the filter of the answer, as many transactions as it counts. */
++  async function expectRowsBehind(filter: Args, groups: Body[], label: string): Promise<void> {
++    for (const group of groups) {
++      const { transactions } = await ok('list_transactions', { filter: { ...filter, ...group.filter } });
++      expect(transactions, `${label} ${JSON.stringify(group.filter)}`).toHaveLength(group.count as number);
++      await expectRowsBehind(filter, (group.groups ?? []) as Body[], label);
++    }
++  }
++
++  const REQUESTS = [...BREAKDOWNS.map((breakdown) => [breakdown]), ['month', 'category'], ['tag', 'merchant']];
++
++  it.each(Object.keys(FILTERS))('combines the filter field %s with every breakdown', async (field) => {
++    const filter = FILTERS[field]();
++    const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
++    expect(summary.total.count).toBeGreaterThan(0);
++    // Without the field marked duplicates are hidden too, so `false` finds what no filter finds; `true` has its own test.
++    if (field !== 'marked_duplicate') {
++      expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
++    }
++    expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);
++    for (const group_by of REQUESTS) {
++      const label = group_by.join(' and ');
++      const answer = await figures({ filter, group_by, limit: 100 });
++      expect(answer, label).toMatchObject({ total: summary.total, left_out: summary.left_out, other: null });
++      expect(answer.groups.length, label).toBeGreaterThan(0);
++      await expectRowsBehind(answer.filter as Args, answer.groups as Body[], label);
++    }
++  });
++
++  it('counts a marked duplicate nowhere, and names it when the filter asks for it', async () => {
++    const answer = await figures({ filter: { marked_duplicate: true }, group_by: ['category'] });
++    expect(answer).toMatchObject({ total: { outcome: '0.00', count: 0 }, groups: [], left_out: [{ reason: 'duplicate', outcome: '100.00', count: 1 }] });
++  });
++
++  it.each(BREAKDOWNS)('counts nothing by %s when the filter asks for what is left out', async (breakdown) => {
++    const filter = { counts_in_totals: false };
++    const { summary } = await ok('list_transactions', { filter, include_summary: true });
++    expect(summary.left_out.map(({ reason }: Body) => reason)).toEqual(['refunded', 'internal_transfer']);
++    const zero = { income: '0.00', outcome: '0.00', net: '0.00', count: 0 };
++    const answer = await figures({ filter: { ...filter, period: 'this_month' }, group_by: [breakdown] });
++    expect(answer).toMatchObject({ filter: null, total: zero, left_out: summary.left_out, other: null });
++    expect(answer.groups.length > 0).toBe(TIME.includes(breakdown));
++    for (const group of answer.groups) expect(group).toMatchObject({ ...zero, filter: null, share: { income: null, outcome: null } });
++  });
++
++  it('answers with the fields of the contract', async () => {
++    const plain = ['base_currency', 'filter', 'left_out', 'period', 'previous_same_span', 'sources', 'total', 'unvalued'];
++    const filter = { period: 'this_month' };
++    const totals = await figures({ filter });
++    expect(keys(totals)).toEqual([...plain, 'previous_period'].sort());
++    expect(keys(totals.total as Body)).toEqual([...FIGURES, 'previous'].sort());
++    expect(keys(totals.total.daily_average as Body)).toEqual(['days', 'income', 'net', 'outcome']);
++    expect(keys(totals.previous_period as Body)).toEqual(['from', 'timezone', 'to', 'unvalued']);
++    expect(keys(totals.previous_same_span as Body)).toEqual(['from', 'timezone', 'to', 'total', 'unvalued']);
++    expect(keys(totals.left_out[0] as Body)).toEqual(['count', 'income', 'net', 'outcome', 'reason']);
++    expect(totals.filter).toEqual({ date_from: '2026-06-01', date_to: '2026-06-30', counts_in_totals: true });
++
++    const named = await figures({ filter, group_by: ['currency'], limit: 1 });
++    expect(keys(named)).toEqual([...plain, 'previous_period', 'groups', 'other'].sort());
++    expect(keys(named.groups[0] as Body)).toEqual([...FIGURES, 'previous', 'share', 'filter', 'currency'].sort());
++    expect(keys(named.groups[0].share as Body)).toEqual(['income', 'outcome']);
++    expect(keys(named.other as Body)).toEqual([...FIGURES, 'previous', 'share', 'group_count'].sort());
++
++    // Over time the bucket before is the comparison.
++    const timed = await figures({ filter, group_by: ['month', 'currency'], limit: 1 });
++    expect(keys(timed)).toEqual([...plain, 'groups', 'other'].sort());
++    const [month] = timed.groups as Body[];
++    expect(keys(month)).toEqual([...FIGURES, 'share', 'filter', 'month', 'groups', 'other'].sort());
++    expect(month.month).toEqual({ from: '2026-06-01', to: '2026-06-30' });
++    expect(keys(month.groups[0] as Body)).toEqual([...FIGURES, 'share', 'filter', 'currency'].sort());
++    expect(keys(month.other as Body)).toEqual([...FIGURES, 'share', 'group_count'].sort());
++
++    failure = { kind: 'unavailable', message: 'no LINE' };
++    expect(keys(await figures({ filter }))).toEqual([...plain, 'previous_period', 'incomplete'].sort());
++  });
++});
++
+ describe('contract: Ledger data model', () => {
+   it('gives a row with every field of M1 and M2', async () => {
+     await setUp();
