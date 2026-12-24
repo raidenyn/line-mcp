@@ -73,6 +73,7 @@ Source: criteria
 - No staged review required: holds — no row of the policy asks or stops for the planned work, and no owner instruction asks for a staged review.
 - Re-check: holds
 - Batched review: 2 rounds, clean
+- Re-check: holds (apply)
 
 ## Decided without you
 
@@ -88,6 +89,7 @@ Source: criteria
   ones (no trial of two merchants, a too strict expectation of the searches, one cause too few for `unidentified`). Round 2 found 2 low ones (which codes a narrower pattern must keep, and what holds after the old pattern
   was put back). All are fixed.
 - Batched review: 2 rounds, clean
+- Re-check: holds (apply)
 
 ## Open Questions
 
