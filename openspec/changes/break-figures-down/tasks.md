@@ -7,7 +7,7 @@
 
 ## 2. The tool
 
-- [ ] 2.1 Add `analyze_transactions` with its guide, its registration and its place in every list of tools and guides: tool tests with sums made by hand for the totals, each of the seven breakdowns with the rows behind each group after midnight, two tags, the limit, nothing that counts, an outage, two owners, setup and refused arguments; the isolation test of the composed server (design § Request to Rows behind a figure; spec, all added requirements).
+- [x] 2.1 Add `analyze_transactions` with its guide, its registration and its place in every list of tools and guides: tool tests with sums made by hand for the totals, each of the seven breakdowns with the rows behind each group after midnight, two tags, the limit, nothing that counts, an outage, two owners, setup and refused arguments; the isolation test of the composed server (design § Request to Rows behind a figure; spec, all added requirements). (evidence: lint, build, bank, server, architecture and smoke 1396 tests, at 8094499)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server tests/architecture tests/smoke/mock-line-smoke.test.ts && grep -q 'analyze_transactions' packages/server/src/ledger-isolation.test.ts && grep -q 'analyze_transactions' tests/docker/docker-smoke.test.ts`
 
 ## 3. Compiled server, documents and gate

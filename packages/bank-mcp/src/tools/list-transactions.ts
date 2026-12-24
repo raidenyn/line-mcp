@@ -26,7 +26,8 @@ const DESCRIPTION =
   'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
   'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
   'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
-  'Never add amounts up: include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
+  'Never add amounts up: analyze_transactions answers every question about how much, with the same filter. ' +
+  'For the report of a list, include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
   'the query matches, not only the page. summary.other sums the categories beyond the largest, and summary.left_out gives what is in no ' +
   'category figure, by reason. Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
