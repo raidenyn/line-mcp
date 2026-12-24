@@ -73,8 +73,9 @@ ledger feature:
    compared with the merchant code of each open and new transaction: a merchant with one category sets it (`auto`), one
    with several suggests them (`suggested`). A code that no merchant, or more than one, matches stays `unidentified`.
 9. `classify_transactions` — store the owner's answer for each transaction: a category, `refunded: true` or both. It is
-   then `checked` and off the review list, and no later message or template changes it. Internal transfers, reversals and refunded
-   transactions are left out of income and spending (`counts_in_totals: false`).
+   then `checked` and off the review list, and no later message or template changes it: when its bank message later
+   gives other facts, they are only proposed (`correction`) and it is on the review list again. Internal transfers,
+   reversals and refunded transactions are left out of income and spending (`counts_in_totals: false`).
    For the daily report, `list_transactions` gives an `ack_token` with each page of what needs review: sent in
    `acknowledge`, the tokens check every automatically categorised row the owner was shown, or refuse when one changed.
    The same tool puts tags of `manage_categories` (`add_tag`), such as a trip, on given transactions or on everything a
