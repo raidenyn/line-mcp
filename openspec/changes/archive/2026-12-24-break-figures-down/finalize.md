@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/223-break-the-figures-of-a-period-down-with`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/227`
+- **Archive**: `openspec/changes/archive/2026-12-24-break-figures-down/`, specs synced: `yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-223-break-the-figu-a509ecff37b4913a`
