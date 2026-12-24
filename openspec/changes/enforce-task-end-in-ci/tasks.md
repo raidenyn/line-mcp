@@ -10,7 +10,7 @@
 
 ## 3. Proof
 
-- [ ] 3.1 The job's own commands, read from `ci.yml`, fail in a scratch clone for a lint break and for a broken spec with a failing smoke test, and pass for a change to a package test only; command and result are in `handoff.md` for the pull request.
+- [x] 3.1 The job's own commands, read from `ci.yml`, fail in a scratch clone for a lint break and for a broken spec with a failing smoke test, and pass for a change to a package test only; command and result are in `handoff.md` for the pull request. (evidence: gate-breaks.sh exit 0, three cases as expected, at e8fbb56)
   Verify: `bash openspec/changes/enforce-task-end-in-ci/tools/gate-breaks.sh`
 - [ ] 3.2 The full gate passes on the committed tree.
   Verify: `./verify task-end`
