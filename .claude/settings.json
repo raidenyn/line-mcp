@@ -6,6 +6,7 @@
     "allow": [
       "Bash(pnpm run lint*)",
       "Bash(pnpm run build*)",
+      "Bash(pnpm run complexity*)",
       "Bash(pnpm run test:unit*)",
       "Bash(pnpm run test:smoke*)",
       "Bash(pnpm run verify*)",

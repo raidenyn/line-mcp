@@ -2,6 +2,34 @@
   "hook-runtime": {},
   "verify-gate": {
     "base": "origin/main",
+    "testFiles": [
+      "**/test/**",
+      "**/tests/**",
+      "**/__tests__/**",
+      "**/__snapshots__/**",
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/*_test.*",
+      "**/*_spec.*",
+      "**/test_*.py",
+      "**/conftest.py",
+      "**/*Test.java",
+      "**/*Tests.java",
+      "**/*Test.kt",
+      "**/*Tests.cs",
+      "**/*Tests.swift",
+      "**/jest.config.*",
+      "**/vitest.config.*",
+      "**/vitest.workspace.*",
+      "**/playwright.config.*",
+      "**/cypress.config.*",
+      "**/karma.conf.*",
+      "**/.mocharc.*",
+      "**/pytest.ini",
+      "**/tox.ini",
+      "**/phpunit.xml*",
+      "biome.json"
+    ],
     "taskFiles": [
       "openspec/changes/*/tasks.md"
     ],
@@ -14,6 +42,14 @@
             "command": [
               "node",
               "scripts/verify-changed.mjs"
+            ]
+          },
+          {
+            "id": "complexity",
+            "command": [
+              "node",
+              "scripts/complexity.mjs",
+              "--check"
             ]
           }
         ]

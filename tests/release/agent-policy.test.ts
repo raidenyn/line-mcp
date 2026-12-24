@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-// The copied rule engine is plain ESM without declarations.
+// The copied tools are plain ESM without declarations.
+import { DEFAULT_TEST_FILES } from '../../.agents/harness/verify-gate/lib/guard.mjs';
 import { maskCommand } from '../../.agents/harness/rule-engine/lib/mask.mjs';
 import { parseRule } from '../../.agents/harness/rule-engine/lib/rules.mjs';
 
@@ -136,12 +137,38 @@ describe('agent harness', () => {
     expect(gate.command).toBeUndefined();
     expect(gate.gates['turn-end'].commands.map((entry: { command: string[] }) => entry.command)).toEqual([
       ['node', 'scripts/verify-changed.mjs'],
+      ['node', 'scripts/complexity.mjs', '--check'],
     ]);
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
     const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n')
       .replace('pnpm run verify:tests', scripts['verify:tests']);
     for (const part of ['pnpm run lint', 'pnpm run build', 'openspec validate --all --strict', 'packages', 'tests/architecture', 'tests/release', 'tests/harness', 'tests/smoke']) {
       expect(full).toContain(part);
+    }
+  });
+
+  it('guards biome.json next to the default test files', () => {
+    const gate = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['verify-gate'];
+    // A tool update that extends the defaults must reach this copy of them.
+    expect(gate.testFiles).toEqual([...DEFAULT_TEST_FILES, 'biome.json']);
+  });
+
+  it('tells the complexity limit at the planning and apply skills, and denies nothing', () => {
+    const file = '.agents/hooked-rules/repo-complexity-limit.md';
+    const rule = readFileSync(file, 'utf8');
+    const { skills, gates } = parseRule('repo-complexity-limit.md', rule) as { skills: string[]; gates: Pattern[] };
+    expect(skills).toEqual(
+      expect.arrayContaining(
+        ['new-change', 'continue-change', 'ff-change', 'propose', 'update-change', 'apply-change'].map(
+          (name) => `openspec-${name}`,
+        ),
+      ),
+    );
+    expect(gates).toEqual([]);
+    for (const text of [rule, readFileSync('AGENTS.md', 'utf8')]) {
+      for (const part of [/cognitive complexity/i, /\b15\b/, /biome\.json/, /pnpm run complexity/]) {
+        expect(text).toMatch(part);
+      }
     }
   });
 

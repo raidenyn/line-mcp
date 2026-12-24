@@ -1,0 +1,50 @@
+{
+  "root": true,
+  "files": {
+    "includes": [
+      "packages/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+      "scripts/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+      "tests/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+      "!!**/dist",
+      "!!packages/line-client/assets",
+      "!!**/.claude/worktrees",
+      "!!**/.worktrees"
+    ]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } }
+      }
+    }
+  },
+  "overrides": [
+    { "includes": ["packages/bank-mcp/src/ledger/dates.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } } } } } },
+    { "includes": ["packages/bank-mcp/src/ledger/filter-sql.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 30 } } } } } },
+    { "includes": ["packages/bank-mcp/src/ledger/ledger-store.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 30 } } } } } },
+    { "includes": ["packages/bank-mcp/src/ledger/tags.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
+    { "includes": ["packages/bank-mcp/src/ledger/template-check.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 73 } } } } } },
+    { "includes": ["packages/bank-mcp/src/preset-store.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 29 } } } } } },
+    { "includes": ["packages/bank-mcp/src/regex-executor.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
+    { "includes": ["packages/bank-mcp/src/tools/classify-transactions.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 28 } } } } } },
+    { "includes": ["packages/bank-mcp/src/tools/list-transactions.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 43 } } } } } },
+    { "includes": ["packages/bank-mcp/src/tools/manage-accounts.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 41 } } } } } },
+    { "includes": ["packages/line-client-sqlite/src/migration.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } } } } } },
+    { "includes": ["packages/line-client-sqlite/src/sqlite-message-cache.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 38 } } } } } },
+    { "includes": ["packages/line-client/src/client.test.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 25 } } } } } },
+    { "includes": ["packages/line-client/src/client.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 52 } } } } } },
+    { "includes": ["packages/line-client/src/signer.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
+    { "includes": ["packages/line-mcp/src/auth/oauth-router.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 31 } } } } } },
+    { "includes": ["packages/line-mcp/src/auth/redirect-policy.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 27 } } } } } },
+    { "includes": ["packages/mcp-runtime/src/token-codec.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 17 } } } } } },
+    { "includes": ["packages/server/src/persistence-migration.test.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
+    { "includes": ["tests/smoke/process-harness.test.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 22 } } } } } },
+    { "includes": ["tests/support/mock-line-server/contracts.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } } } } } },
+    { "includes": ["tests/support/mock-line-server/server.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 32 } } } } } },
+    { "includes": ["tests/support/mock-line-server/state.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 43 } } } } } },
+    { "includes": ["tests/support/process-harness.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 25 } } } } } }
+  ]
+}
