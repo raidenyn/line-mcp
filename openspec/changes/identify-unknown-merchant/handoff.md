@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: `3.2`, then the whole-branch review and verify
+- Current task: none; the ship flow
 - Branch: `feat/233-identify-an-unknown-merchant-by-web-sear`
-- Tasks: see `tasks.md`
+- Tasks: `5` of `5` complete
 
 ## Verified
 
@@ -20,7 +20,7 @@
 
 ## Remaining
 
-- Whole-branch review, receipt, verify, finalize: draft pull request, head review, ready, merge
+- Draft pull request, head review, ready, merge
 
 ## Risks
 
@@ -40,10 +40,10 @@ owner confirmed. No tool changes, no new dependency, fourteen tools.
 2. A row with the code of a real merchant, two categories and the one of the row: met, Skill trial turns 1 and 2 (`CJ MORE`, pattern
    `CJ MORE *`, Food and Household, the row `checked` with Household, nothing stored before the answer).
 3. A code that no search explains and a row without a code: met, turns 3 and 4. Searches sent: `CJ MORE Thailand`, `"QZVTK PLRNX"`,
-   `QZVTK Thailand`.
-4. `./verify task-end`: met, passed at `40da876`.
+   `QZVTK Thailand` in run 1; `CJ MORE Bangkok`, `QZVTK PLRNX`, `QZVTK Thailand` in run 2.
+4. `./verify task-end`: met, passed at `939f932`.
 
-**Skill trial** (`trial.md` in the change folder): Claude Code 2.1.355, `claude -p`, `claude-opus-5-6`, one session of five turns, mock data
+**Skill trial** (`trial.md` in the change folder): Claude Code 2.1.355, `claude -p`, `claude-opus-5-6`, two runs (five and six turns), mock data
 only; requests, calls, searches, the state of the ledger and what went wrong are there.
 
 **Changed**
