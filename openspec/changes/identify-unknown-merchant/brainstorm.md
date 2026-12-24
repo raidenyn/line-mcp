@@ -92,6 +92,10 @@ Source: criteria
 - Batched review: 2 rounds, clean
 - Re-check: holds (apply)
 
+- Apply, whole-branch review: 2 rounds, 0 critical, 0 high; four low findings of round 1 fixed (the skill text and a second trial), one low of round 2 fixed in `trial.md`.
+- Apply, whole-branch review: the items the reviewer declined to judge stand: the trial record matches the runs, handing an answer back waits for `daily-report`, and a confirmed one-category row stays `auto` as the task says.
+- Verify: PASS_WITH_WARNINGS, since handing an answer back to another skill has no test.
+
 ## Open Questions
 
 None.
