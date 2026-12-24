@@ -79,11 +79,14 @@ Source: criteria
 - Reversible: holds — no schema step, no stored data, no removed or renamed requirement; one argument takes more values.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
 Re-check: holds
+Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
 - Re-check: holds
+- Batched review: 1 rounds, clean
+- Batched review, two low findings, fixed: the refusal of a too long answer always names a shorter period, also without a time bucket; "Breakdown of the figures" points to the rules for buckets with zeros.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - A time bucket is shown as `{ from, to }`.

@@ -332,7 +332,7 @@ describe('bucketsBetween', () => {
 
 ```diff
 diff --git a/packages/bank-mcp/src/tools/analyze-transactions.test.ts b/packages/bank-mcp/src/tools/analyze-transactions.test.ts
-index 7c194db..a67448d 100644
+index 7c194db..8a5061c 100644
 --- a/packages/bank-mcp/src/tools/analyze-transactions.test.ts
 +++ b/packages/bank-mcp/src/tools/analyze-transactions.test.ts
 @@ -23,14 +23,16 @@ interface Figures {
@@ -354,7 +354,7 @@ index 7c194db..a67448d 100644
    left_out: Array<Figures & { reason: string }>;
    sources: unknown[];
    incomplete?: unknown[];
-@@ -376,6 +378,249 @@ describe('analyze_transactions limit', () => {
+@@ -376,6 +378,265 @@ describe('analyze_transactions limit', () => {
    });
  });
  
@@ -599,12 +599,28 @@ index 7c194db..a67448d 100644
 +    expect((await refused({ filter: longer, group_by: ['day', 'currency'] }))!.message)
 +      .toBe(`${TOO_MANY}a longer time bucket, a shorter period, a lower limit.`);
 +  });
++
++  it('names no longer bucket for two breakdowns that are not time', async () => {
++    const currencies = 'THB USD EUR GBP JPY CHF AUD CAD NZD SEK NOK DKK PLN CZK HUF SGD HKD KRW INR IDR MYR'.split(' ');
++    // A transaction can carry 20 tags, so three of each currency carry 17 tags each.
++    const days = ['2026-06-01', '2026-06-02', '2026-06-03'];
++    for (const day of days) for (const currency of currencies) pay(CARD, `-1.00 ${currency} ${day} shop`);
++    await analyze();
++    for (const day of days) {
++      const add = Array.from({ length: 17 }, (_, index) => `${day} ${index}`);
++      for (const name of add) await ok('manage_categories', { action: 'add_tag', name });
++      await ok('classify_transactions', { tags: [{ add, filter: { date_from: day, date_to: day } }] });
++    }
++    // 21 currencies with 51 tags each are 1092 groups.
++    expect((await refused({ group_by: ['currency', 'tag'], limit: 100 }))!.message).toBe(`${TOO_MANY}a shorter period, a lower limit.`);
++    expect((await analyze({ group_by: ['currency', 'tag'], limit: 21 })).groups).toHaveLength(21);
++  });
 +});
 +
  describe('analyze_transactions answers', () => {
    it('answers from the stored ledger when LINE cannot be read, and says so like the list', async () => {
      pay(CARD, '-1.00 THB 2026-06-05 lunch');
-@@ -418,8 +663,12 @@ describe('analyze_transactions answers', () => {
+@@ -418,8 +679,12 @@ describe('analyze_transactions answers', () => {
  
    it.each([
      ['group_by', { group_by: 'category' }],
@@ -619,7 +635,7 @@ index 7c194db..a67448d 100644
      ['group_by', { group_by: [null] }],
      ['group_by', { group_by: null }],
      ['limit', { limit: 0 }],
-@@ -444,6 +693,7 @@ describe('analyze_transactions answers', () => {
+@@ -444,6 +709,7 @@ describe('analyze_transactions answers', () => {
      const { tools } = await client.listTools();
      const description = (name: string): string => tools.find((tool) => tool.name === name)!.description!;
      expect(description('analyze_transactions')).toContain('list_transactions shows the rows');
@@ -788,7 +804,8 @@ function refuseTooManyGroups(breakdowns: readonly Breakdown[], groups: readonly 
   const count = groups.reduce((sum, { inner }) => sum + 1 + (inner?.groups.length ?? 0), 0);
   if (count <= ANSWER_GROUPS_MAX) return;
   const helps = [
-    ...(breakdowns.some(isTimeBucket) ? ['a longer time bucket', 'a shorter period'] : ['a narrower filter']),
+    ...(breakdowns.some(isTimeBucket) ? ['a longer time bucket'] : []),
+    'a shorter period',
     ...(breakdowns.length > 1 ? ['a lower limit'] : []),
   ];
   throw invalidArgument('group_by', `This would give more than ${ANSWER_GROUPS_MAX} groups. What helps: ${helps.join(', ')}.`);
@@ -1044,5 +1061,5 @@ index 7a70d39..78ab471 100644
 ## Task 3.2: Gate
 
 - [ ] **Step 1: Run `./verify task-end`** on the committed, clean checkout (shell timeout at least 320 s) — expected: exit 0. `verify:all` is not needed: no Docker file and no line-client packaging is touched.
-- [ ] **Step 2: Write `handoff.md`** in this folder from `openspec/templates/handoff.md`: the results, the change size outside `openspec/changes/` against the estimate (about 900 lines, 10 files; the prototype: 17 files, +710 / -92), and the two replaced test rows.
+- [ ] **Step 2: Write `handoff.md`** in this folder from `openspec/templates/handoff.md`: the results, the change size outside `openspec/changes/` against the estimate (about 900 lines, 10 files; the prototype: 17 files, +727 / -92), and the two replaced test rows.
 - [ ] **Step 3: Commit** `docs(openspec): record the gate of break-figures-down-over-time` and run `./verify task-end` again before the push.

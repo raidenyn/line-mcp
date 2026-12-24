@@ -67,6 +67,10 @@ An answer SHALL hold at most 1,000 groups over both levels, `other` not counted.
 - **WHEN** 1,000 days and then 1,001 days are broken down by `day`
 - **THEN** the first answer has 1,000 groups and the second is `invalid_argument` and names a longer time bucket and a shorter period
 
+#### Scenario: Two that are not time
+- **WHEN** 21 currencies with 51 tags each are broken down by `["currency", "tag"]` with `limit: 100`
+- **THEN** the answer is `invalid_argument` and names a shorter period and a lower limit
+
 #### Scenario: Both levels
 - **WHEN** 251 days with three currencies are broken down by `["day", "currency"]`
 - **THEN** the answer is `invalid_argument` and also names a lower limit
@@ -74,7 +78,7 @@ An answer SHALL hold at most 1,000 groups over both levels, `other` not counted.
 ## MODIFIED Requirements
 
 ### Requirement: Breakdown of the figures
-With `group_by`, a list of `category`, `source`, `account`, `card`, `merchant`, `currency`, `tag` or a time bucket, the answer SHALL have `groups` with the four figures, one for each value with transactions that count. The transactions without a value SHALL be a group of their own, with the category `uncategorised` and otherwise `null`. An empty list SHALL be the same as no `group_by`.
+With `group_by`, a list of `category`, `source`, `account`, `card`, `merchant`, `currency`, `tag` or a time bucket, the answer SHALL have `groups` with the four figures, one for each value with transactions that count; for time buckets and the groups in them "Buckets of a period" and "Same groups in every bucket" hold. The transactions without a value SHALL be a group of their own, with the category `uncategorised` and otherwise `null`. An empty list SHALL be the same as no `group_by`.
 
 #### Scenario: Each breakdown
 - **WHEN** the same week is broken down by each of the seven values in turn

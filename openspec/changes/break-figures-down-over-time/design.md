@@ -94,8 +94,8 @@ A row with several tags stays one row with several values at either level, so ea
 
 `intoBuckets` stops at 1,001 buckets, so a request for ten thousand years of days is refused and not computed. The refusal
 is `invalid_argument` on `group_by`: "This would give more than 1000 groups. What helps: a longer time bucket, a shorter
-period, a lower limit." It names only what helps for the request: the first two with a time bucket, else "a narrower
-filter", and the limit with two breakdowns. It comes after the fetch, because the number depends on the ledger.
+period, a lower limit." It names only what helps for the request: a longer bucket with a time bucket, and a lower
+limit with two breakdowns. It comes after the fetch, because the number depends on the ledger.
 
 ## Risks / Trade-offs
 
