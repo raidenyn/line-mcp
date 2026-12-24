@@ -34,6 +34,17 @@ export function errorResult(error: ToolError): CallToolResult {
   };
 }
 
+/** What has no amount in the base currency: the count and the original amounts per currency. */
+export function toUnvalued(unvalued: readonly UnvaluedTotal[]): Record<string, unknown> {
+  return {
+    count: unvalued.reduce((sum, total) => sum + total.count, 0),
+    totals: unvalued.map(({ currency, count, in: incoming, out }) => {
+      const digits = minorDigits(currency);
+      return { currency, count, in: formatAmount(incoming, digits), out: formatAmount(out, digits) };
+    }),
+  };
+}
+
 /**
  * The answer of a tool that returns or totals transactions: the base currency
  * and what has no amount in it, before the tool's own fields.
@@ -43,13 +54,7 @@ export function transactionsResult(
 ): Record<string, unknown> {
   return {
     base_currency: baseCurrency,
-    unvalued: {
-      count: unvalued.reduce((sum, total) => sum + total.count, 0),
-      totals: unvalued.map(({ currency, count, in: incoming, out }) => {
-        const digits = minorDigits(currency);
-        return { currency, count, in: formatAmount(incoming, digits), out: formatAmount(out, digits) };
-      }),
-    },
+    unvalued: toUnvalued(unvalued),
     ...fields,
   };
 }

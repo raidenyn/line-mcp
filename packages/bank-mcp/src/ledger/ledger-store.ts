@@ -1743,6 +1743,21 @@ export class LedgerStore {
     }));
   }
 
+  /** The day of the first transaction that a query matches and that counts in totals, `null` without one. */
+  firstDay(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): string | null {
+    const { conditions, params } = this.matching(owner, resolved, ids);
+    const { day, instant } = this.database.prepare(`
+      SELECT MIN(CASE WHEN t.occurred_at IS NULL THEN t.date END) AS day, MIN(t.occurred_at) AS instant
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
+      WHERE ${[...conditions, COUNTS_IN_TOTALS].join(' AND ')}
+    `).get(params) as { day: string | null; instant: number | null };
+    if (instant === null) return day;
+    const instantDay = dayFinder()(resolved.timezone, instant);
+    return day !== null && day < instantDay ? day : instantDay;
+  }
+
   /** The ids of every transaction that a filter matches, whatever the pages of its list. */
   private matchingIds(owner: string, resolved: ResolvedFilter): string[] {
     const { conditions, params } = this.matching(owner, resolved, undefined);

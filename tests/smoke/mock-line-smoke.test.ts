@@ -811,7 +811,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       const figures = await call<{ filter: Record<string, unknown>; total: Figure; groups: Array<{ category: string; count: number; filter: Record<string, unknown> }> }>(
         'analyze_transactions', { filter: span, group_by: ['category'] },
       );
-      expect(figures.total).toEqual(last.summary.total);
+      expect(figures.total).toMatchObject(last.summary.total);
       expect(figures.groups).toMatchObject(last.summary.groups);
       const food = figures.groups.find(({ category }) => category === 'Food')!;
       expect((await list({ ...figures.filter, ...food.filter })).transactions.map(({ id }) => id).sort())

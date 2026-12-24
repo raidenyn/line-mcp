@@ -2,18 +2,19 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { intoBuckets } from '../ledger/buckets';
+import { daysPassed, previousPeriod, sameSpan, type Days } from '../ledger/comparison';
 import { invalidArgument } from '../ledger/errors';
 import {
-  ANSWER_GROUPS_MAX, BREAKDOWNS, GROUPS_DEFAULT, GROUPS_MAX, TIME_BUCKETS, isTimeBucket, shareTenths, summarise,
-  type Breakdown, type FigureGroup, type Figures, type GroupValue, type Grouping,
+  ANSWER_GROUPS_MAX, BREAKDOWNS, GROUPS_DEFAULT, GROUPS_MAX, NO_FIGURES, TIME_BUCKETS, isTimeBucket, shareTenths, summarise, withPrevious,
+  type Breakdown, type ComparedFigures, type FigureGroup, type FigureRow, type Figures, type GroupValue, type Grouping,
 } from '../ledger/figures';
 import { FILTER_SCHEMA, UNCATEGORISED, parseFilter, type TransactionFilter } from '../ledger/filter';
 import type { LedgerStore, ResolvedFilter } from '../ledger/ledger-store';
-import { formatAmount } from '../ledger/money';
+import { formatAmount, minorDigits, perDay } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { optionalChoice, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
-import { runTool, transactionsResult } from './envelope';
+import { runTool, toUnvalued, transactionsResult } from './envelope';
 import { fetchFields, refuseUnknownArguments, toFigures, toLeftOut, toPeriod } from './query';
 
 const DESCRIPTION =
@@ -25,6 +26,10 @@ const DESCRIPTION =
   'income and of the outcome of total, null when that is zero. ' +
   'day, week (Saturday to Friday), month, quarter and year break down over time: every bucket of the period in time order, with its first and last day. ' +
   'The bucket before is the comparison. ' +
+  'Without a time bucket previous, in total, every group and other, has the figures of the period before, whose days and own unvalued are in previous_period: ' +
+  'the month, quarter or year before, otherwise the same number of days before; null when the period has an open end. ' +
+  'Compare an unfinished period with previous_same_span instead, the total of the first days of the period before, as many as have passed in this one; null for any other period. ' +
+  'daily_average is the figure per calendar day passed, today included, over its days; never divide yourself. ' +
   'Two breakdowns, such as ["month", "category"], give each group of the first its own groups and other by the second; at most one of them is a time bucket. ' +
   'The transactions without a value are the last group (category "uncategorised", otherwise null). ' +
   'other sums the groups beyond `limit`, never a time bucket: raise limit or narrow the filter to see them. ' +
@@ -104,37 +109,64 @@ function toValue(breakdown: Breakdown, value: GroupValue | null): unknown {
   return breakdown === 'account' || breakdown === 'card' ? value : value.id;
 }
 
-/** The figures with their share of the totals, each a percentage with one digit after the point. */
-function toShared(figures: Figures, total: Figures, base: string): Record<string, unknown> {
-  const share = (of: 'income' | 'outcome'): string | null => {
-    const tenths = shareTenths(figures[of], total[of]);
-    return tenths === null ? null : formatAmount(tenths, 1);
-  };
-  return { ...toFigures(figures, base), share: { income: share('income'), outcome: share('outcome') } };
-}
-
-/** What every group of an answer needs: the totals for its share, and whether anything the query matches can count. */
+/** What every figure of an answer needs besides itself. */
 interface AnswerParts {
+  /** The totals for the share of a group. */
   total: Figures;
   base: string;
+  /** Whether anything the query matches can count. */
   counts: boolean;
+  today: string;
+  /** Whether there is a previous period; `undefined` in a time breakdown, which says nothing about one. */
+  compared: boolean | undefined;
 }
 
-/** The groups of the first breakdown, with those of the second inside; `outside` is the filter of the group around them. */
+/** The figures per day passed of their period or bucket, `null` when there is none. */
+function toDailyAverage({ income, outcome }: Figures, days: number | null, base: string): Record<string, unknown> | null {
+  if (days === null) return null;
+  const average = (amount: bigint): string => formatAmount(perDay(amount, days), minorDigits(base));
+  return { income: average(income), outcome: average(outcome), net: average(income - outcome), days };
+}
+
+/** The figures with their daily average and those of the previous period. */
+function toCompared(figures: ComparedFigures, days: number | null, { base, compared }: AnswerParts): Record<string, unknown> {
+  return {
+    ...toFigures(figures, base),
+    daily_average: toDailyAverage(figures, days, base),
+    ...(compared !== undefined && { previous: compared ? toFigures(figures.previous ?? NO_FIGURES, base) : null }),
+  };
+}
+
+/** The same with their share of the totals, each a percentage with one digit after the point. */
+function toShared(figures: ComparedFigures, days: number | null, parts: AnswerParts): Record<string, unknown> {
+  const share = (of: 'income' | 'outcome'): string | null => {
+    const tenths = shareTenths(figures[of], parts.total[of]);
+    return tenths === null ? null : formatAmount(tenths, 1);
+  };
+  return { ...toCompared(figures, days, parts), share: { income: share('income'), outcome: share('outcome') } };
+}
+
+/** A group around others: its filter, and how many of its days have passed. */
+interface Outside {
+  filter: TransactionFilter;
+  days: number | null;
+}
+
+/** The groups of the first breakdown, with those of the second inside. */
 function toGroups(
-  [breakdown, ...inside]: readonly Breakdown[], { groups, other }: Grouping, parts: AnswerParts, outside: TransactionFilter = {},
+  [breakdown, ...inside]: readonly Breakdown[], { groups, other }: Grouping, parts: AnswerParts, outside: Outside,
 ): Record<string, unknown> {
-  const { total, base, counts } = parts;
   const toGroup = ({ value, inner, ...figures }: FigureGroup): Record<string, unknown> => {
-    const filter = { ...outside, ...(value === null ? SELECT[breakdown].none : SELECT[breakdown].value(value)) };
+    const filter = { ...outside.filter, ...(value === null ? SELECT[breakdown].none : SELECT[breakdown].value(value)) };
+    const days = value?.days ? daysPassed(value.days, parts.today) : outside.days;
     return {
-      [breakdown]: toValue(breakdown, value), ...toShared(figures, total, base), filter: counts ? filter : null,
-      ...(inner && toGroups(inside, inner, parts, filter)),
+      [breakdown]: toValue(breakdown, value), ...toShared(figures, days, parts), filter: parts.counts ? filter : null,
+      ...(inner && toGroups(inside, inner, parts, { filter, days })),
     };
   };
   return {
     groups: groups.map(toGroup),
-    other: other && { group_count: other.groups, ...toShared(other, total, base) },
+    other: other && { group_count: other.groups, ...toShared(other, outside.days, parts) },
   };
 }
 
@@ -158,23 +190,68 @@ function countedFilter({ filter, period }: ResolvedFilter): TransactionFilter | 
   };
 }
 
+/** The periods of one call beside its own, worked out from the same day. */
+interface Comparison {
+  /** `undefined` in a time breakdown, `null` for a period that is compared with none. */
+  previous: Days | null | undefined;
+  span: Days | null;
+}
+
+function comparisonOf({ period, today }: ResolvedFilter, breakdowns: readonly Breakdown[]): Comparison {
+  const previous = previousPeriod(period);
+  return { previous: breakdowns.some(isTimeBucket) ? undefined : previous, span: sameSpan(period, previous, today) };
+}
+
+/** The days compared with, and what has no base amount in them. */
+function toComparedDays(store: LedgerStore, owner: string, resolved: ResolvedFilter): Record<string, unknown> {
+  return { ...toPeriod(resolved), unvalued: toUnvalued(store.unvalued(owner, { resolved })) };
+}
+
+/** `previous_period`, which a time breakdown has not, and `previous_same_span`. */
+function toComparison(
+  store: LedgerStore, owner: string, resolved: ResolvedFilter, { previous, span }: Comparison, base: string,
+): Record<string, unknown> {
+  const during = (period: Days): ResolvedFilter => ({ ...resolved, period });
+  const spanTotal = (period: Days): Figures => summarise(store.figures(owner, { resolved: during(period) }, []), GROUPS_DEFAULT).total;
+  return {
+    ...(previous !== undefined && { previous_period: previous && toComparedDays(store, owner, during(previous)) }),
+    previous_same_span: span && { ...toComparedDays(store, owner, during(span)), total: toFigures(spanTotal(span), base) },
+  };
+}
+
+/** The rows of the figures, with those of the previous period when there is one. */
+function readRows(
+  store: LedgerStore, owner: string, resolved: ResolvedFilter, breakdowns: readonly Breakdown[], previous: Comparison['previous'],
+): FigureRow[] {
+  const rows = store.figures(owner, { resolved }, breakdowns);
+  return previous ? withPrevious(rows, store.figures(owner, { resolved: { ...resolved, period: previous } }, breakdowns)) : rows;
+}
+
 /** Reads every figure with no await in between, so all show one state. */
 function readAnswer(
   store: LedgerStore, owner: string, { breakdowns, limit }: AnalyzeRequest, resolved: ResolvedFilter, refreshed: readonly SourceRefresh[],
 ): Record<string, unknown> {
+  const { period, today } = resolved;
   const unvalued = store.unvalued(owner, { resolved });
+  const comparison = comparisonOf(resolved, breakdowns);
   const { rows, levels } = intoBuckets(
-    store.figures(owner, { resolved }, breakdowns), breakdowns, resolved.period, resolved.today, ANSWER_GROUPS_MAX + 1,
+    readRows(store, owner, resolved, breakdowns, comparison.previous), breakdowns, period, today, ANSWER_GROUPS_MAX + 1,
   );
   const summary = summarise(rows, limit, levels);
   refuseTooManyGroups(breakdowns, summary.groups);
   const base = store.getSettings(owner).base_currency;
   const filter = countedFilter(resolved);
+  const parts: AnswerParts = {
+    total: summary.total, base, counts: filter !== null, today,
+    compared: comparison.previous === undefined ? undefined : comparison.previous !== null,
+  };
+  const days = daysPassed({ from: period.from ?? store.firstDay(owner, { resolved }), to: period.to }, today);
   return transactionsResult(base, unvalued, {
     period: toPeriod(resolved),
     filter,
-    total: toFigures(summary.total, base),
-    ...(breakdowns.length > 0 && toGroups(breakdowns, summary, { total: summary.total, base, counts: filter !== null })),
+    ...toComparison(store, owner, resolved, comparison, base),
+    total: toCompared(summary.total, days, parts),
+    ...(breakdowns.length > 0 && toGroups(breakdowns, summary, parts, { filter: {}, days })),
     left_out: toLeftOut(summary.left_out, base),
     ...fetchFields(refreshed),
   });

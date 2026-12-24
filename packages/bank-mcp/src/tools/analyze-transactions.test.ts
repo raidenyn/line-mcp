@@ -22,15 +22,21 @@ interface Figures {
   net: string;
   count: number;
 }
+type Average = { income: string; outcome: string; net: string; days: number } | null;
+/** The figures of an answer with what stands beside them; a time breakdown has no `previous`. */
+type Compared = Figures & { daily_average: Average; previous?: Figures | null };
+type ComparedDays = { from: string; to: string; timezone: string; unvalued: Answer['unvalued'] };
 type Shared = Figures & { share: { income: string | null; outcome: string | null } };
-type Other = (Shared & { group_count: number }) | null;
-type Group = Shared & { filter: Args | null; groups?: Group[]; other?: Other } & Record<string, unknown>;
+type Other = (Shared & Compared & { group_count: number }) | null;
+type Group = Shared & Compared & { filter: Args | null; groups?: Group[]; other?: Other } & Record<string, unknown>;
 interface Answer {
   base_currency: string;
   unvalued: { count: number; totals: unknown[] };
   period: { from: string | null; to: string | null; timezone: string } | null;
   filter: Args | null;
-  total: Figures;
+  previous_period?: ComparedDays | null;
+  previous_same_span: (ComparedDays & { total: Figures }) | null;
+  total: Compared;
   groups?: Group[];
   other?: Other;
   left_out: Array<Figures & { reason: string }>;
@@ -83,12 +89,14 @@ const codes = async (filter: Args): Promise<string[]> =>
 
 const figures = (income: string, outcome: string, net: string, count: number): Figures => ({ income, outcome, net, count });
 const shared = (sums: Figures, income: string | null, outcome: string | null): Shared => ({ ...sums, share: { income, outcome } });
+/** Figures without their daily average and those of the previous period, which have tests of their own. */
+const alone = <T extends Partial<Compared>>({ daily_average: _average, previous: _previous, ...rest }: T): Omit<T, 'daily_average' | 'previous'> => rest;
 const NOTHING = figures('0.00', '0.00', '0.00', 0);
 
 /** A bank message: sign, amount, currency, date, merchant code and account, as the template below reads them. */
-function pay(chat: string, text: string): void {
+function pay(chat: string, text: string, at = NOW - 1_000_000): void {
   const held = (messages[chat] ??= []);
-  held.push({ id: `${chat}-${held.length}`, createdAtMs: NOW - 1_000_000 + held.length, text: `PAY ${text}`, imported: false });
+  held.push({ id: `${chat}-${held.length}`, createdAtMs: at + held.length, text: `PAY ${text}`, imported: false });
 }
 
 const addSource = (source: string, currency = 'THB', label?: string): unknown => store.addSource(owner, {
@@ -221,7 +229,14 @@ describe('analyze_transactions totals', () => {
       unvalued: { count: 1, totals: [{ currency: 'USD', count: 1, in: '0.00', out: '10.00' }] },
       period: { from: '2026-05-30', to: '2026-06-05', timezone: 'Asia/Bangkok' },
       filter: { date_from: '2026-05-30', date_to: '2026-06-05', counts_in_totals: true },
-      total: TOTAL,
+      previous_period: { from: '2026-05-23', to: '2026-05-29', timezone: 'Asia/Bangkok', unvalued: { count: 0, totals: [] } },
+      // It is the last day of the week, so the span is all of the week before.
+      previous_same_span: {
+        from: '2026-05-23', to: '2026-05-29', timezone: 'Asia/Bangkok', unvalued: { count: 0, totals: [] }, total: figures('0.00', '7.00', '-7.00', 1),
+      },
+      total: {
+        ...TOTAL, daily_average: { income: '147.14', outcome: '24.29', net: '122.86', days: 7 }, previous: figures('0.00', '7.00', '-7.00', 1),
+      },
       left_out: LEFT_OUT,
       sources: [{ provider: 'line', source_id: CARD, ...caughtUp }, { provider: 'line', source_id: BANK, ...caughtUp }],
     });
@@ -299,7 +314,7 @@ describe('analyze_transactions breakdowns', () => {
     const answer = await analyze({ filter: WEEK, group_by: [breakdown] });
     expect(answer).toMatchObject({ total: TOTAL, other: null, left_out: LEFT_OUT });
     const expected = EXPECTED[breakdown]();
-    expect(answer.groups!.map(({ filter: _filter, ...group }) => group)).toEqual(
+    expect(answer.groups!.map(({ filter: _filter, ...group }) => alone(group))).toEqual(
       expected.map(([value, sums]) => ({ [breakdown]: value, ...sums })),
     );
     // After midnight, in the next week, the filters still select the same rows.
@@ -310,7 +325,7 @@ describe('analyze_transactions breakdowns', () => {
 
   it('has groups only for the tags that the filter names', async () => {
     const answer = await analyze({ filter: { ...WEEK, tags: ['ai'] }, group_by: ['tag'] });
-    expect(answer.total).toEqual(figures('0.00', '100.00', '-100.00', 2));
+    expect(answer.total).toMatchObject(figures('0.00', '100.00', '-100.00', 2));
     expect(answer.groups).toMatchObject([{ tag: 'AI', count: 2, filter: { tags: ['AI'] } }]);
     expect((await codes({ ...answer.filter, ...answer.groups![0].filter })).sort()).toEqual(['book', 'lunch']);
   });
@@ -360,10 +375,10 @@ describe('analyze_transactions limit', () => {
     expect(all).toMatchObject({ total, other: null });
     expect(all.groups!.map(({ tag, outcome }) => [tag, outcome])).toEqual([['A', '12.00'], ['B', '6.00'], ['C', '3.00'], [null, '0.50']]);
     const capped = await analyze({ group_by: ['tag'], limit: 1 });
-    expect(capped.total).toEqual(total);
+    expect(capped.total).toEqual(all.total);
     expect(capped.groups).toEqual([all.groups![0], all.groups![3]]);
     // b, c and d, although c has two of the tags; 7 of 15.50 is 45.16 %.
-    expect(capped.other).toEqual({ group_count: 2, ...shared(figures('0.00', '7.00', '-7.00', 3), null, '45.2') });
+    expect(alone(capped.other!)).toEqual({ group_count: 2, ...shared(figures('0.00', '7.00', '-7.00', 3), null, '45.2') });
     expect((await analyze({ group_by: ['tag'], limit: 3 })).other).toBeNull();
   });
 
@@ -494,11 +509,13 @@ describe('analyze_transactions over time', () => {
   it('has the buckets of the period with zeros and no filter when nothing counts', async () => {
     await fill();
     const filter = { ...WEEK, counts_in_totals: false };
-    const zeros = (unit: string, from: string, to: string): Args => ({ [unit]: { from, to }, ...shared(NOTHING, null, null), filter: null });
+    const zeros = (unit: string, from: string, to: string): Args => ({
+      [unit]: { from, to }, ...shared(NOTHING, null, null), filter: null,
+    });
     const weeks = await analyze({ filter, group_by: ['week'] });
     expect(weeks).toMatchObject({ filter: null, total: NOTHING, left_out: LEFT_OUT, other: null });
-    expect(weeks.groups).toEqual([zeros('week', '2026-05-30', '2026-06-05')]);
-    expect((await analyze({ filter, group_by: ['month', 'tag'] })).groups).toEqual([
+    expect(weeks.groups!.map(alone)).toEqual([zeros('week', '2026-05-30', '2026-06-05')]);
+    expect((await analyze({ filter, group_by: ['month', 'tag'] })).groups!.map(alone)).toEqual([
       { ...zeros('month', '2026-05-30', '2026-05-31'), groups: [], other: null },
       { ...zeros('month', '2026-06-01', '2026-06-05'), groups: [], other: null },
     ]);
@@ -578,7 +595,7 @@ describe('analyze_transactions by two breakdowns', () => {
     const months = await analyze({ filter: SPAN, group_by: ['month', 'category'], limit: 1 });
     expect(months.other).toBeNull();
     expect(months.groups!.map(({ groups }) => groups!.map(({ category }) => category))).toEqual([['Work', 'uncategorised'], ['Work', 'uncategorised']]);
-    expect(months.groups!.map(({ other }) => other)).toEqual([
+    expect(months.groups!.map(({ other }) => alone(other!))).toEqual([
       { group_count: 1, ...shared(NOTHING, '0.0', '0.0') },
       { group_count: 1, ...shared(figures('30.00', '150.00', '-120.00', 3), '2.9', '84.7') },
     ]);
@@ -592,6 +609,204 @@ describe('analyze_transactions by two breakdowns', () => {
     expect(accounts.groups!.map(({ groups, other }) => [groups!.map(({ tag }) => tag), other && other.group_count])).toEqual([
       [['Trip', null], 1], [[null], null],
     ]);
+  });
+});
+
+describe('analyze_transactions beside the previous period', () => {
+  const merchants = async (...names: string[]): Promise<void> => {
+    await ok('manage_categories', { action: 'add_category', name: 'Shops' });
+    for (const name of names) await ok('manage_merchants', { action: 'add_merchant', name, patterns: [name.toLowerCase()], categories: ['Shops'] });
+  };
+  const ZERO = figures('0.00', '0.00', '0.00', 0);
+  const day = (text: string, away: number): string => new Date(Date.parse(text) + away * 86_400_000).toISOString().slice(0, 10);
+
+  /** A finished period and the one before it. */
+  const PERIODS: Array<[string, Args, [string, string], [string, string]]> = [
+    ['week', { period: 'previous_week' }, ['2026-05-23', '2026-05-29'], ['2026-05-16', '2026-05-22']],
+    ['month', { date_from: '2026-03-01', date_to: '2026-03-31' }, ['2026-03-01', '2026-03-31'], ['2026-02-01', '2026-02-28']],
+    ['quarter', { date_from: '2026-01-01', date_to: '2026-03-31' }, ['2026-01-01', '2026-03-31'], ['2025-10-01', '2025-12-31']],
+    ['year', { period: 'previous_year' }, ['2025-01-01', '2025-12-31'], ['2024-01-01', '2024-12-31']],
+    ['range of 10 days', { date_from: '2026-03-05', date_to: '2026-03-14' }, ['2026-03-05', '2026-03-14'], ['2026-02-23', '2026-03-04']],
+  ];
+
+  /** Amounts that are powers of two on the first and the last day of both periods, and one beyond each end. */
+  const fillPeriods = async ([from, to]: [string, string], [before, last]: [string, string]): Promise<void> => {
+    for (const [chat, amount, date, shop] of [
+      [CARD, '-1', day(before, -1), 'a'], [CARD, '-2', before, 'a'], [CARD, '-128', before, 'x'], [BANK, '+64', last, 'a'], [BANK, '-4', last, 'b'],
+      [CARD, '-8', from, 'a'], [BANK, '-16', to, 'c'], [BANK, '-32', day(to, 1), 'c'],
+    ]) pay(chat, `${amount}.00 THB ${date} ${shop}`, Date.parse(date));
+    await merchants('A', 'B', 'C');
+  };
+  /** The value, the outcome and count of the period, and the figures of the previous one. */
+  const lines = (breakdown: string, groups: Group[]): unknown[] => (
+    groups.map((group) => [group[breakdown], group.outcome, group.count, group.previous])
+  );
+
+  it.each(PERIODS)('compares a finished %s with the one before', async (_name, filter, period, previous) => {
+    await fillPeriods(period, previous);
+    const total = { ...figures('0.00', '24.00', '-24.00', 2), previous: figures('64.00', '134.00', '-70.00', 4) };
+    const compared = {
+      period: { from: period[0], to: period[1] },
+      previous_period: { from: previous[0], to: previous[1], timezone: 'Asia/Bangkok', unvalued: { count: 0, totals: [] } },
+      previous_same_span: null, total,
+    };
+    expect(await analyze({ filter })).toMatchObject(compared);
+
+    const one = await analyze({ filter, group_by: ['merchant'] });
+    expect(one).toMatchObject({ ...compared, other: null });
+    // Largest first in this period, then in the previous one; B and the group without a merchant are only in that.
+    const [c, a, b, none] = [
+      ['C', '16.00', 1, ZERO], ['A', '8.00', 1, figures('64.00', '2.00', '62.00', 2)],
+      ['B', '0.00', 0, figures('0.00', '4.00', '-4.00', 1)], [null, '0.00', 0, figures('0.00', '128.00', '-128.00', 1)],
+    ];
+    expect(lines('merchant', one.groups!)).toEqual([c, a, b, none]);
+
+    const capped = await analyze({ filter, group_by: ['merchant'], limit: 1 });
+    expect(lines('merchant', capped.groups!)).toEqual([c, none]);
+    expect(capped.other).toMatchObject({ group_count: 2, ...figures('0.00', '8.00', '-8.00', 1), previous: figures('64.00', '6.00', '58.00', 3) });
+
+    const two = await analyze({ filter, group_by: ['merchant', 'source'], limit: 2 });
+    expect(two.groups!.map(({ groups }) => groups!.map((group) => [(group.source as { source_id: string }).source_id, group.outcome, group.previous]))).toEqual([
+      [[BANK, '16.00', ZERO]],
+      [[CARD, '8.00', figures('0.00', '2.00', '-2.00', 1)], [BANK, '0.00', figures('64.00', '0.00', '64.00', 1)]],
+      [[CARD, '0.00', figures('0.00', '128.00', '-128.00', 1)]],
+    ]);
+    expect(two.other).toMatchObject({ group_count: 1, ...ZERO, previous: figures('0.00', '4.00', '-4.00', 1) });
+    const inner = (await analyze({ filter, group_by: ['merchant', 'source'], limit: 1 })).groups!;
+    expect(inner.map(({ other }) => other)).toMatchObject([null, null]);
+    const sources = await analyze({ filter, group_by: ['source', 'merchant'], limit: 1 });
+    // BANK names C; A and B, both only in the previous period there, are its other.
+    expect(sources.groups![0].other).toMatchObject({ group_count: 2, ...ZERO, previous: figures('64.00', '4.00', '60.00', 2) });
+  });
+
+  it('says nothing about it in a time breakdown', async () => {
+    const [, filter, period, previous] = PERIODS[1];
+    await fillPeriods(period, previous);
+    for (const breakdowns of [['week'], ['month', 'merchant'], ['merchant', 'month']]) {
+      const answer = await analyze({ filter, group_by: breakdowns });
+      expect(answer.total.count).toBe(2);
+      expect(JSON.stringify(answer), breakdowns.join()).not.toMatch(/"previous"|"previous_period"/);
+    }
+    const outer = await analyze({ filter, group_by: ['merchant', 'month'] });
+    // B and the group without a merchant are only in the previous period.
+    expect(outer.groups!.map(({ merchant }) => merchant)).toEqual(['C', 'A']);
+  });
+
+  it('compares nothing with an open end, and nothing before the first day of the calendar', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 shop');
+    for (const filter of [{}, { date_from: '2026-06-01' }, { date_to: '2026-06-30' }, { date_from: '0000-01-01', date_to: '2026-06-30' }]) {
+      const answer = await analyze({ filter, group_by: ['merchant'] });
+      expect(answer, JSON.stringify(filter)).toMatchObject({
+        previous_period: null, previous_same_span: null, total: { count: 1, previous: null }, groups: [{ previous: null }],
+      });
+    }
+  });
+
+  it('has zeros for both periods when only what does not count is asked for', async () => {
+    await fill();
+    expect(await analyze({ filter: { ...WEEK, counts_in_totals: false }, group_by: ['tag'] })).toMatchObject({
+      previous_period: { from: '2026-05-23' }, previous_same_span: { total: NOTHING }, total: { ...NOTHING, previous: NOTHING }, groups: [], other: null,
+    });
+  });
+
+  it('gives the same first days of the previous period while a period lasts', async () => {
+    const at = (date: string): void => { now = Date.parse(`${date}T05:00:00Z`); };
+    for (const [amount, date] of [
+      ['1', '2026-01-31'], ['2', '2026-02-01'], ['4', '2026-02-28'], ['8', '2026-04-30'], ['16', '2026-05-01'], ['32', '2026-05-10'], ['64', '2026-05-11'],
+      ['128', '2026-06-02'],
+    ]) pay(CARD, `-${amount}.00 THB ${date} shop`);
+    const span = async (filter: Args, breakdowns: string[] = []): Promise<unknown> => {
+      const found = (await analyze({ filter, group_by: breakdowns })).previous_same_span;
+      return found && [found.from, found.to, found.total];
+    };
+    at('2026-06-10');
+    const tenDays = ['2026-05-01', '2026-05-10', figures('0.00', '48.00', '-48.00', 2)];
+    for (const breakdowns of [[], ['merchant'], ['day'], ['month', 'merchant']]) {
+      expect(await span({ period: 'this_month' }, breakdowns), breakdowns.join()).toEqual(tenDays);
+    }
+    expect(await span({ date_from: '2026-06-01', date_to: '2026-06-10' })).toEqual(['2026-05-22', '2026-05-31', ZERO]);
+    for (const filter of [
+      { period: 'previous_month' }, { date_from: '2026-06-11', date_to: '2026-06-20' }, { date_from: '2026-06-01' }, { date_to: '2026-06-30' }, {},
+    ]) {
+      for (const breakdowns of [[], ['month']]) expect(await span(filter, breakdowns), JSON.stringify(filter)).toBeNull();
+    }
+    at('2026-03-31');
+    expect(await span({ period: 'this_month' })).toEqual(['2026-02-01', '2026-02-28', figures('0.00', '6.00', '-6.00', 2)]);
+  });
+
+  it('gives what has no base amount in the previous period and in the same span on its own', async () => {
+    pay(CARD, '-10.00 USD 2026-05-02 book');
+    pay(CARD, '+3.00 USD 2026-05-04 book');
+    pay(CARD, '-500 JPY 2026-05-20 book');
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    const usd = { currency: 'USD', count: 2, in: '3.00', out: '10.00' };
+    const answer = await analyze({ filter: { period: 'this_month' } });
+    expect(answer).toMatchObject({
+      unvalued: { count: 0, totals: [] },
+      previous_period: { from: '2026-05-01', to: '2026-05-31', unvalued: { count: 3, totals: [{ currency: 'JPY', count: 1, in: '0', out: '500' }, usd] } },
+      previous_same_span: { from: '2026-05-01', to: '2026-05-05', unvalued: { count: 2, totals: [usd] }, total: { ...ZERO, count: 2 } },
+      total: { count: 1, previous: { ...ZERO, count: 3 } },
+    });
+  });
+});
+
+describe('analyze_transactions per day', () => {
+  const average = (income: string, outcome: string, net: string, days: number): Average => ({ income, outcome, net, days });
+
+  it('divides by every day of a finished period and by the days passed of another', async () => {
+    pay(CARD, '-100.00 THB 2026-05-23 a');
+    pay(BANK, '+50.00 THB 2026-05-24 b');
+    pay(CARD, '-1.00 THB 2026-06-02 a');
+    const finished = await analyze({ filter: { period: 'previous_week' }, group_by: ['source'], limit: 1 });
+    expect(finished.total.daily_average).toEqual(average('7.14', '14.29', '-7.14', 7));
+    expect(finished.groups![0].daily_average).toEqual(average('0.00', '14.29', '-14.29', 7));
+    expect(finished.other!.daily_average).toEqual(average('7.14', '0.00', '7.14', 7));
+    const lasting = await analyze({ filter: { period: 'this_month' }, group_by: ['source', 'currency'] });
+    const five = average('0.00', '0.20', '-0.20', 5);
+    expect([lasting.total, lasting.groups![0], lasting.groups![0].groups![0]].map((part) => part.daily_average)).toEqual([five, five, five]);
+    const ahead = await analyze({ filter: { date_from: '2026-06-06', date_to: '2026-06-07' } });
+    expect(ahead).toMatchObject({ previous_period: { from: '2026-06-04', to: '2026-06-05' }, total: { daily_average: null } });
+  });
+
+  it('divides a bucket, and what is inside it, by its own days passed', async () => {
+    pay(CARD, '-10.00 THB 2026-05-30 a');
+    pay(CARD, '-30.00 THB 2026-06-05 a');
+    const filter = { date_from: '2026-05-28', date_to: '2026-07-31' };
+    const [may, june] = [average('0.00', '2.50', '-2.50', 4), average('0.00', '6.00', '-6.00', 5)];
+    const months = await analyze({ filter, group_by: ['month', 'currency'], limit: 1 });
+    expect(months.total.daily_average).toEqual(average('0.00', '4.44', '-4.44', 9));
+    expect(months.groups!.map((group) => group.daily_average)).toEqual([may, june, null]);
+    expect(months.groups!.map(({ groups }) => groups![0].daily_average)).toEqual([may, june, null]);
+    const [thb] = (await analyze({ filter, group_by: ['currency', 'month'] })).groups!;
+    expect([thb, ...thb.groups!].map((group) => group.daily_average)).toEqual([months.total.daily_average, may, june, null]);
+  });
+
+  it('starts an open period with the first transaction that counts', async () => {
+    expect((await analyze()).total.daily_average).toBeNull();
+    pay(CARD, '-3.00 THB 2026-07-01 later');
+    expect((await analyze()).total.daily_average).toBeNull();
+    // 00:30 on 27 May in Bangkok.
+    pay(CARD, '-7.00 THB 2026-05-26T17:30:00Z first');
+    pay(CARD, '-10.00 THB 2026-06-01 second');
+    const open = await analyze({ group_by: ['month'] });
+    expect(open.total.daily_average).toEqual(average('0.00', '2.00', '-2.00', 10));
+    expect(open.groups!.map(({ daily_average: own }) => own)).toEqual([average('0.00', '1.40', '-1.40', 5), average('0.00', '2.00', '-2.00', 5), null]);
+    expect((await analyze({ filter: { date_to: '2026-05-30' } })).total.daily_average).toEqual(average('0.00', '1.75', '-1.75', 4));
+    expect((await analyze({ filter: { date_from: '2026-05-31' } })).total.daily_average!.days).toBe(6);
+    // What does not count starts no period, and a day without an instant does.
+    const { transactions } = await ok<Listed>('list_transactions');
+    const first = transactions.find((row) => row.merchant_code === 'first')!;
+    await ok('classify_transactions', { answers: [{ transaction_id: first.id, refunded: true }] });
+    expect((await analyze()).total.daily_average!.days).toBe(5);
+  });
+
+  it('rounds to a base currency without decimals', async () => {
+    owner = 'u-bob';
+    addSource(CARD, 'JPY');
+    pay(CARD, '-5 JPY 2026-06-01 a');
+    pay(CARD, '+2 JPY 2026-06-02 a');
+    const { total } = await analyze({ filter: { date_from: '2026-06-01', date_to: '2026-06-02' } });
+    expect(total.daily_average).toEqual(average('1', '3', '-2', 2));
   });
 });
 
@@ -659,7 +874,7 @@ describe('analyze_transactions answers', () => {
     messages[CARD] = [{ ...messages[CARD][0], text: 'PAY -5 JPY 2026-06-05 lunch FROM x1' }];
     for (const breakdown of ['category', 'account', 'card', 'merchant', 'tag']) {
       const { base_currency: base, total, groups } = await analyze({ group_by: [breakdown] });
-      expect([base, total], breakdown).toEqual(['JPY', figures('0', '5', '-5', 1)]);
+      expect([base, alone(total)], breakdown).toEqual(['JPY', figures('0', '5', '-5', 1)]);
       expect(groups, breakdown).toMatchObject([{ [breakdown]: breakdown === 'category' ? 'uncategorised' : null, count: 1 }]);
     }
     fetches = 0;
@@ -710,6 +925,7 @@ describe('analyze_transactions answers', () => {
     const description = (name: string): string => tools.find((tool) => tool.name === name)!.description!;
     expect(description('analyze_transactions')).toContain('list_transactions shows the rows');
     expect(description('analyze_transactions')).toContain('The bucket before is the comparison');
+    for (const field of ['previous_period', 'previous_same_span', 'daily_average']) expect(description('analyze_transactions')).toContain(field);
     expect(description('list_transactions')).toContain('analyze_transactions answers every question about how much');
     for (const name of ['analyze_transactions', 'list_transactions']) expect(description(name)).toContain('Never add amounts up');
   });
