@@ -4,7 +4,7 @@
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/contracts.test.ts && pnpm exec eslint packages/bank-mcp/src/contracts.test.ts`
 - [x] 1.2 Add the test "keeps every M2 decision while v0.2.0 uses the root in between" to `packages/server/src/ledger-rollback.test.ts` (spec Decisions after a rollback; acceptance criterion 3). The test fails when a start removes the owner's duplicate marks. (evidence: rollback tests and eslint passed; duplicate marks removed at a start failed the new one, at 60bbd32)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/ledger-rollback.test.ts packages/bank-mcp/src/template-rollback.test.ts && pnpm exec eslint packages/server/src/ledger-rollback.test.ts`
-- [ ] 1.3 Let the LINE mock deliver messages while it runs, and add the scenario "walks the daily report of M2" to `tests/smoke/mock-line-smoke.test.ts` without a change to an existing test (acceptance criterion 1). The scenario fails when marked duplicates count, and when a token acknowledges nothing.
+- [x] 1.3 Let the LINE mock deliver messages while it runs, and add the scenario "walks the daily report of M2" to `tests/smoke/mock-line-smoke.test.ts` without a change to an existing test (acceptance criterion 1). The scenario fails when marked duplicates count, and when a token acknowledges nothing. (evidence: 96 smoke tests and eslint passed; counted duplicates and tokens that acknowledge nothing each failed the scenario, at df8ae5d)
   Verify: `pnpm run test:smoke && pnpm exec eslint tests && grep -q 'walks the daily report of M2' tests/smoke/mock-line-smoke.test.ts`
 
 ## 2. Documents, measurement and gate
