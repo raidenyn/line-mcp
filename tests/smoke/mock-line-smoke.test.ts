@@ -705,11 +705,11 @@ describe.sequential('mock-backed LINE smoke', () => {
         { id: `report-${name}`, createdAtMs: Date.UTC(2026, 6, 18, 5, index), text: said[name].text }
       )));
       /** The figures of the given messages by group, summed here and not by the server. */
-      const sums = (counted: string[]): Record<string, Figure> => {
+      const sums = (counted: string[], messages = said): Record<string, Figure> => {
         const baht = (minor: number): string => (minor / 100).toFixed(2);
         const totals = new Map<string, { income: number; outcome: number; count: number }>();
         for (const name of counted) {
-          const { minor, group } = said[name];
+          const { minor, group } = messages[name];
           const total = totals.get(group) ?? { income: 0, outcome: 0, count: 0 };
           if (minor < 0) total.income -= minor; else total.outcome += minor;
           total.count += 1;
@@ -765,6 +765,11 @@ describe.sequential('mock-backed LINE smoke', () => {
         shopA: 'auto', shopB: 'unidentified', shopC: 'unidentified', ride: 'suggested', meal: 'suggested',
         cancelled: 'auto', cancellation: 'auto', card: 'auto', salary: 'auto', copy: 'auto',
       });
+      // Before the owner's answers only the merchants decide, and shop B still has the amount up to its comma.
+      const byMerchant = { ...said, shopB: { ...said.shopB, minor: 100, group: 'uncategorised' } };
+      for (const name of ['ride', 'meal']) byMerchant[name] = { ...said[name], group: 'uncategorised' };
+      for (const name of ['cancelled', 'copy']) byMerchant[name] = { ...said[name], group: 'Food' };
+      expect(shownSums(pages[0])).toEqual(sums(names, byMerchant));
 
       // Steps 2 and 3: the owner answers all but one, and everything is written in one call.
       const write = {
