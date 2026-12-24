@@ -5,5 +5,6 @@ A skill says how to do one job for the owner with these tools: in which order to
 | Skill | When to use it | Address |
 |---|---|---|
 | `period-report` | The weekly report, and every question about a period: what was spent and on what, a category over time, a trip, a comparison with the time before, or a figure that looks wrong. | `line://skills/period-report` |
+| `identify-merchant` | A payment or a merchant code that the ledger does not know: what it is, which merchant it belongs to, and which categories it has. | `line://skills/identify-merchant` |
 
 The arguments and the fields of the tools are in their guides, which `line://guide` lists.

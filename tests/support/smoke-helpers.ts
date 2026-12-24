@@ -24,7 +24,7 @@ const BANK_TOOLS = [
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 /** Every skill that the composed server serves; the standalone server has none. */
-const SKILLS = ['period-report', 'expense-ledger'];
+const SKILLS = ['period-report', 'identify-merchant', 'expense-ledger'];
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
   BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
 );
