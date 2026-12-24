@@ -347,7 +347,7 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
     expect(besideSkills(server)).toHaveLength(10);
-    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/expense-ledger']));
+    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/identify-merchant', 'line://skills/expense-ledger']));
   });
 
   it('omits the shared overview URI when includeOverview is false', () => {

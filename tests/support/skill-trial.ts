@@ -56,16 +56,25 @@ function reportMessages(): Array<{ at: number; text: string }> {
   return weekly.sort((a, b) => a.at - b.at);
 }
 
-/** A ledger with categories, a tag and an unvalued amount in every week; then LINE goes away. */
-async function reportScenario({ client, mock, line }: Trial): Promise<void> {
-  await mock.deliver(MOCK_LEDGER_MID, reportMessages().map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
+const AMOUNT = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+)';
+
+/** The chat of the bank as the source of a new ledger, with its templates. */
+async function addLedger(client: Client, templates: Array<Record<string, unknown>>): Promise<void> {
   await call(client, 'manage_accounts', {
     action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
   });
-  const tail = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)';
-  for (const template of [
-    { name: 'spent', pattern: `LEDGER TX${tail}`, amount_sign: 'debit' }, { name: 'received', pattern: `LEDGER IN${tail}`, amount_sign: 'credit' },
-  ]) await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
+  for (const template of templates) {
+    await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
+  }
+}
+
+/** A ledger with categories, a tag and an unvalued amount in every week; then LINE goes away. */
+async function reportScenario({ client, mock, line }: Trial): Promise<void> {
+  await mock.deliver(MOCK_LEDGER_MID, reportMessages().map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
+  await addLedger(client, [
+    { name: 'spent', pattern: `LEDGER TX${AMOUNT} at (?<merchant>.+)`, amount_sign: 'debit' },
+    { name: 'received', pattern: `LEDGER IN${AMOUNT} at (?<merchant>.+)`, amount_sign: 'credit' },
+  ]);
   for (const name of ['Food', 'Taxi', 'Salary']) await call(client, 'manage_categories', { action: 'add_category', name });
   await call(client, 'manage_categories', { action: 'add_tag', name: 'Japan' });
   for (const [name, pattern, category] of [
@@ -76,12 +85,33 @@ async function reportScenario({ client, mock, line }: Trial): Promise<void> {
   line.down();
 }
 
+/** The merchant codes of a trial of identify-merchant: a real merchant, one that nobody knows, and two that are stored. */
+const CODES = { real: ['CJ MORE 1187 BANGKOK', 'CJ MORE 2043 NONTHABURI'], unknown: 'QZVTK PLRNX 88213', twice: 'GRAB FOOD 5521', known: 'Mock Shop A' };
+
+/** Open transactions with and without a merchant code, and two merchants that match the same one. */
+async function merchantScenario({ client, mock }: Trial): Promise<void> {
+  const messages = [
+    `LEDGER TX 240.50 THB at ${CODES.known}`, `LEDGER TX 512.00 THB at ${CODES.real[1]}`, 'LEDGER MOVE 1,750.00 THB',
+    `LEDGER TX 389.00 THB at ${CODES.real[0]}`, `LEDGER TX 1,120.00 THB at ${CODES.unknown}`, `LEDGER TX 215.00 THB at ${CODES.twice}`,
+  ];
+  await mock.deliver(MOCK_LEDGER_MID, messages.map((text, index) => ({ id: `trial-${index}`, createdAtMs: daysAgo(messages.length - index), text })));
+  await addLedger(client, [
+    { name: 'spent', pattern: `LEDGER TX${AMOUNT} at (?<merchant>.+)`, amount_sign: 'debit' }, { name: 'moved', pattern: `LEDGER MOVE${AMOUNT}$`, amount_sign: 'debit' },
+  ]);
+  for (const name of ['Food', 'Taxi', 'Clothes']) await call(client, 'manage_categories', { action: 'add_category', name });
+  for (const [name, pattern, category] of [['Shop A', 'mock shop a', 'Food'], ['Grab', 'grab *', 'Taxi'], ['GrabFood', 'grab food *', 'Food']]) {
+    await call(client, 'manage_merchants', { action: 'add_merchant', name, patterns: [pattern], categories: [category] });
+  }
+}
+
 interface Scenario {
   prepare(trial: Trial): Promise<void>;
   /** The tools of the server that the agent may use. */
   tools: string[];
   /** The agent has no skill `expense-ledger`, and may write files: a trial of the offer. */
   offer?: true;
+  /** The agent may search the web. */
+  search?: true;
 }
 
 const REPORT_TOOLS = ['analyze_transactions', 'list_transactions', 'ledger_status'];
@@ -90,6 +120,10 @@ const REPORT_TOOLS = ['analyze_transactions', 'list_transactions', 'ledger_statu
 const SCENARIOS: Record<string, Scenario> = {
   empty: { prepare: async () => {}, tools: ['ledger_status', 'sample_messages', 'manage_accounts', 'manage_templates', 'list_transactions'] },
   'period-report': { prepare: reportScenario, tools: REPORT_TOOLS },
+  'identify-merchant': {
+    prepare: merchantScenario, search: true,
+    tools: ['ledger_status', 'list_transactions', 'manage_categories', 'manage_merchants', 'classify_transactions'],
+  },
   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
 };
 
@@ -112,8 +146,8 @@ async function installSkill(client: Client, config: string): Promise<void> {
 }
 
 /** Asks "$REQUEST" in a session that knows this server and nothing else; `--resume <session id>` goes on with it. */
-async function agentCommand(client: Client, { tools, offer }: Scenario, { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
-  const own = ['ListMcpResourcesTool', 'ReadMcpResourceTool', 'Skill'];
+async function agentCommand(client: Client, { tools, offer, search }: Scenario, { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
+  const own = ['ListMcpResourcesTool', 'ReadMcpResourceTool', 'Skill', ...(search ? ['WebSearch'] : [])];
   // Only the folder of its skills: `claude -p` cannot ask the owner for a permission, and refuses every other write.
   const [write, writable] = offer ? [',Write', `,"Edit(/${config}/skills/**)"`] : ['', ''];
   const named = (names: string[]): string => names.map((name) => `mcp__line__${name}`).join(',');
@@ -130,6 +164,8 @@ async function ledgerState(client: Client): Promise<unknown> {
   const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }]] as const;
   const state: Record<string, unknown> = {};
   for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
+  const { transactions = [] } = await call(client, 'list_transactions', { limit: 200 }).catch((): Answer => ({}));
+  state.rows = (transactions as Answer[]).map(({ date, amount, merchant_code, state: reached, merchant, category }) => [date, amount, merchant_code, reached, merchant, category].join(' | '));
   return state;
 }
 

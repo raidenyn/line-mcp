@@ -111,7 +111,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
     // skills.test.ts holds the skills against the index, so that a new one changes no list here.
     const skills = uris.filter((uri) => uri.startsWith('line://skills'));
-    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report']));
+    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report', 'line://skills/identify-merchant']));
     expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
       [
         'line://guide',
@@ -148,10 +148,13 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     }
   });
 
-  it.each(['line://skills', 'line://skills/period-report'])('reads %s', async (uri) => {
+  it.each([
+    ['line://skills', '`line://skills/period-report`'], ['line://skills', '`line://skills/identify-merchant`'],
+    ['line://skills/period-report', '# period-report'], ['line://skills/identify-merchant', '# identify-merchant'],
+  ])('reads %s with %s', async (uri, part) => {
     const [item] = (await client.readResource({ uri })).contents;
     expect(item).toMatchObject({ uri, mimeType: 'text/markdown' });
-    expect('text' in item && item.text).toContain('period-report');
+    expect('text' in item && item.text).toContain(part);
   });
 
   it('names the index of the skills in both overviews that serve it, and not in the one of the standalone server', async () => {

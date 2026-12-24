@@ -19,6 +19,8 @@ const CHAT = 'c-skill-bank';
 
 const CATEGORY = 'Food';
 const TAG = 'Japan';
+const MERCHANT = 'Shop A';
+const PATTERN = 'shop a';
 
 /** Calls a tool of the filled ledger that must succeed, and returns its answer. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -31,6 +33,11 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'first day': '2026-06-01',
     'last day': '2026-06-30',
     category: CATEGORY,
+    'new category': 'Household',
+    merchant: MERCHANT,
+    'old pattern': PATTERN,
+    'new merchant': 'Shop B',
+    pattern: 'shop b *',
     tag: TAG,
     'transaction id': page.transactions[0].id,
     'ack token': page.ack_token,
@@ -195,9 +202,9 @@ describe('skills', () => {
     });
     await ask('manage_categories', { action: 'add_category', name: CATEGORY });
     await ask('manage_categories', { action: 'add_tag', name: TAG });
-    await ask('manage_merchants', { action: 'add_merchant', name: 'Shop A', patterns: ['shop a'], categories: [CATEGORY] });
+    await ask('manage_merchants', { action: 'add_merchant', name: MERCHANT, patterns: [PATTERN], categories: [CATEGORY] });
     await ask('list_transactions', {});
-    await ask('classify_transactions', { tags: [{ add: [TAG], filter: { merchants: ['Shop A'] } }] });
+    await ask('classify_transactions', { tags: [{ add: [TAG], filter: { merchants: [MERCHANT] } }] });
     return {
       values: await placeholders(ask),
       send: async (call) => {
@@ -236,7 +243,7 @@ describe('skills', () => {
 
   it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
     const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
-    expect(skills).toContain('line://skills/period-report');
+    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/identify-merchant']));
     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
