@@ -1,8 +1,8 @@
 ## 1. Tests
 
-- [ ] 1.1 Bring `packages/bank-mcp/src/contracts.test.ts` to the M3 shape: the arguments and the fields of an answer of `analyze_transactions`, each of the 22 filter fields with each of the 12 breakdowns, the rows behind every group, and the case Nothing counts (acceptance criterion 2). A wrong filter for the transactions without a card fails it.
+- [x] 1.1 Bring `packages/bank-mcp/src/contracts.test.ts` to the M3 shape: the arguments and the fields of an answer of `analyze_transactions`, each of the 22 filter fields with each of the 12 breakdowns, the rows behind every group, and the case Nothing counts (acceptance criterion 2). A wrong filter for the transactions without a card fails it. (evidence: contracts.test.ts 65 passed, has_card break fails it, at 92659cb)
   Verify: `pnpm run build && pnpm exec vitest run packages/bank-mcp/src/contracts.test.ts && pnpm exec eslint packages/bank-mcp/src/contracts.test.ts && grep -q "contract: Analytics" packages/bank-mcp/src/contracts.test.ts`
-- [ ] 1.2 Add the scenario "answers the weekly report, a category by month and a trip of M3, the same after a restart" to `tests/smoke/mock-line-smoke.test.ts` without a change to an existing test (spec Repeated analysis; acceptance criterion 1). A truncated share and a same span that is one day too long each fail it.
+- [x] 1.2 Add the scenario "answers the weekly report, a category by month and a trip of M3, the same after a restart" to `tests/smoke/mock-line-smoke.test.ts` without a change to an existing test (spec Repeated analysis; acceptance criterion 1). A truncated share and a same span that is one day too long each fail it. (evidence: test:smoke 97 passed, both breaks fail the scenario, at 7c49e89)
   Verify: `pnpm run test:smoke && pnpm exec eslint tests && grep -q 'a trip of M3' tests/smoke/mock-line-smoke.test.ts`
 
 ## 2. Documents, real data and gate
