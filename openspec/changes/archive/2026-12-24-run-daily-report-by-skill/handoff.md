@@ -7,20 +7,19 @@
 
 ## State
 
-- Current task: none; the whole-branch review and the ship flow
+- Current task: none; the change is archived, the ship flow goes on with the pull request
 - Branch: `feat/234-run-the-daily-report-and-review-by-a-ski`
 - Tasks: `5` of `5` complete
 
 ## Verified
 
-- `pnpm run test:smoke` — 97 passed (task 1.1)
-- `pnpm exec vitest run tests/release` — 271 passed; `pnpm exec openspec validate --all --strict` — 14 passed (task 3.1)
 - Skill trial on Claude Code, nine turns — `trial.md`
-- `./verify task-end` — passed on the clean checkout at `dd32351`
+- Whole-branch review: three rounds, no critical or high finding
+- `./verify task-end` — passed on the clean checkout at `5e99f15` (`verify.md`)
 
 ## Remaining
 
-- Whole-branch review, receipt, verify, finalize: draft pull request, head review, ready, merge
+- Draft pull request, checks, head review, ready, merge
 
 ## Risks
 
