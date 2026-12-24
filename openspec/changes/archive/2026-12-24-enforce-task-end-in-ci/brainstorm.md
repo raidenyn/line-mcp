@@ -64,6 +64,7 @@ Re-check: holds (apply)
 - The check is named `verify-task-end`.
 - The branch is the conductor's `fix/218-…`, not a fresh `ci/<topic>` branch.
 - Apply, whole-branch review: clean in 2 rounds (0 critical, 0 high; round 1 had 3 low). Fixed: the contract test now allows only the job's two keys. Deferred: `gate-breaks.sh` reads `ci.yml` from the working tree but clones `HEAD`; the timing of this pull request understates a dependency bump.
+- Head review, round 1: 0 critical, 0 high, 1 low (`handoff.md` was out of date), fixed.
 
 ## Open Questions
 

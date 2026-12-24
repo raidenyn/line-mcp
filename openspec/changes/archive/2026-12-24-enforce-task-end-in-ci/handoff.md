@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `enforce-task-end-in-ci`
-- Change folder: `openspec/changes/enforce-task-end-in-ci/`
+- Change folder: `openspec/changes/archive/2026-12-24-enforce-task-end-in-ci/`
 
 ## State
 
@@ -15,7 +15,8 @@
 
 - `pnpm exec vitest run tests/release` — 229/229 passed
 - `./verify task-end` at `463cfdc` — passed in 87 s
-- `bash openspec/changes/enforce-task-end-in-ci/tools/gate-breaks.sh` at `e8fbb56` — exit 0, output below
+- `bash openspec/changes/archive/2026-12-24-enforce-task-end-in-ci/tools/gate-breaks.sh` (then in the
+  unarchived change folder) at `e8fbb56` — exit 0, output below
 
 ```text
 job commands:
@@ -57,4 +58,5 @@ case pass: exit 0 in 88 s
 
 ## Risks
 
-- The time of the gate on a GitHub runner is not measured yet; `plan.md` says what to do above 200 s.
+- The gate step took 61 s on a GitHub runner (job `verify-task-end`, head `389b443`), below the
+  200 s at which `plan.md` raises the timeout. A `package.json` change runs the unit suites twice.
