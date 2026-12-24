@@ -1521,6 +1521,23 @@ describe('refresh: proposed corrections', () => {
     expect(JSON.parse(entry.new_values!)).toMatchObject({ amount: 200, merchant_code: 'SHOP', state: 'checked', base_amount: 200 });
   });
 
+  it('proposes them for a marked duplicate too, whose mark stays through a read and a decision', async () => {
+    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 5 THB'));
+    await refresh();
+    const [first, second] = transactions().map(({ id }) => id);
+    store.classify(OWNER, { duplicates: [{ transaction_id: first, duplicate_of: second }] }, {});
+    const needing = (): number => store.transactionCounts(OWNER, { provider: 'line', source_id: 'c-1' }).needs_review;
+    const before = needing();
+    hold(message('m1', 'PAY 2 THB'), message('m2', 'PAY 5 THB'));
+    await refresh();
+    expect(decisions()).toEqual([[200, 'pending']]);
+    expect(needing()).toBe(before + 1);
+    expect(transactions()[0]).toMatchObject({ amount: 100, state: 'checked', duplicate_of: second });
+    decide('accept');
+    expect(needing()).toBe(before);
+    expect(transactions()[0]).toMatchObject({ amount: 200, state: 'checked', duplicate_of: second });
+  });
+
   it('replaces it under a new id when a later read gives other facts', async () => {
     await change('PAY 2 THB');
     await change('PAY 3 THB');

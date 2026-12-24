@@ -1,0 +1,640 @@
+diff --git a/packages/bank-mcp/src/ledger/acknowledge.test.ts b/packages/bank-mcp/src/ledger/acknowledge.test.ts
+index 69fb98b..1a9210b 100644
+--- a/packages/bank-mcp/src/ledger/acknowledge.test.ts
++++ b/packages/bank-mcp/src/ledger/acknowledge.test.ts
+@@ -4,7 +4,7 @@ import type { LedgerTransaction } from './ledger-store';
+ 
+ const row = {
+   id: 't1', state: 'auto', amount: 100, currency: 'THB', direction: 'out', date: '2026-06-05', occurred_at: null, account_identifier: 'x1',
+-  merchant_code: 'cafe', base_amount: null, fx_rate: null, merchant: 'Cafe', category: 'Food', reversal: false, refunded: false,
++  merchant_code: 'cafe', base_amount: null, fx_rate: null, merchant: 'Cafe', category: 'Food', reversal: false, refunded: false, duplicate_of: null,
+   tags: [], text: null, needs_review: true,
+ } as unknown as LedgerTransaction;
+ 
+@@ -13,7 +13,7 @@ describe('fingerprint', () => {
+     const changes: Array<Partial<LedgerTransaction>> = [
+       { id: 't2' }, { state: 'suggested' }, { amount: 101 }, { currency: 'USD' }, { direction: 'in' }, { date: '2026-06-04' }, { occurred_at: 0 },
+       { account_identifier: null }, { merchant_code: 'cafe 2' }, { base_amount: 100 }, { fx_rate: 1 }, { merchant: 'Bistro' },
+-      { category: 'Travel' }, { reversal: true }, { refunded: true },
++      { category: 'Travel' }, { reversal: true }, { refunded: true }, { duplicate_of: 't2' },
+     ];
+     const all = [row, ...changes.map((change) => ({ ...row, ...change }))].map((changed) => fingerprint([changed]));
+     expect(new Set(all).size).toBe(changes.length + 1);
+diff --git a/packages/bank-mcp/src/ledger/filter.test.ts b/packages/bank-mcp/src/ledger/filter.test.ts
+index 3ddb4bd..f3fadc9 100644
+--- a/packages/bank-mcp/src/ledger/filter.test.ts
++++ b/packages/bank-mcp/src/ledger/filter.test.ts
+@@ -5,7 +5,7 @@ describe('parseFilter', () => {
+   it('declares every field of the filter set', () => {
+     expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
+       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
+-      'date_from', 'date_to', 'direction', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
++      'date_from', 'date_to', 'direction', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
+     ]);
+   });
+ 
+diff --git a/packages/bank-mcp/src/ledger/refresh.test.ts b/packages/bank-mcp/src/ledger/refresh.test.ts
+index a70eca0..0277deb 100644
+--- a/packages/bank-mcp/src/ledger/refresh.test.ts
++++ b/packages/bank-mcp/src/ledger/refresh.test.ts
+@@ -1521,6 +1521,23 @@ describe('refresh: proposed corrections', () => {
+     expect(JSON.parse(entry.new_values!)).toMatchObject({ amount: 200, merchant_code: 'SHOP', state: 'checked', base_amount: 200 });
+   });
+ 
++  it('proposes them for a marked duplicate too, whose mark stays through a read and a decision', async () => {
++    hold(message('m1', 'PAY 1 THB'), message('m2', 'PAY 5 THB'));
++    await refresh();
++    const [first, second] = transactions().map(({ id }) => id);
++    store.classify(OWNER, { duplicates: [{ transaction_id: first, duplicate_of: second }] }, {});
++    const needing = (): number => store.transactionCounts(OWNER, { provider: 'line', source_id: 'c-1' }).needs_review;
++    const before = needing();
++    hold(message('m1', 'PAY 2 THB'), message('m2', 'PAY 5 THB'));
++    await refresh();
++    expect(decisions()).toEqual([[200, 'pending']]);
++    expect(needing()).toBe(before + 1);
++    expect(transactions()[0]).toMatchObject({ amount: 100, state: 'checked', duplicate_of: second });
++    decide('accept');
++    expect(needing()).toBe(before);
++    expect(transactions()[0]).toMatchObject({ amount: 200, state: 'checked', duplicate_of: second });
++  });
++
+   it('replaces it under a new id when a later read gives other facts', async () => {
+     await change('PAY 2 THB');
+     await change('PAY 3 THB');
+diff --git a/packages/bank-mcp/src/tools/acknowledge.test.ts b/packages/bank-mcp/src/tools/acknowledge.test.ts
+index 4aec17b..6f10973 100644
+--- a/packages/bank-mcp/src/tools/acknowledge.test.ts
++++ b/packages/bank-mcp/src/tools/acknowledge.test.ts
+@@ -66,7 +66,8 @@ const states = async (): Promise<Record<string, unknown>> =>
+ /** Every page of a list, three rows each. */
+ async function pages(filter: Args = REVIEW, limit = 3): Promise<Body[]> {
+   const found = [await list({ filter, limit })];
+-  while (found[found.length - 1].next_cursor !== null) {
++  // An error has no cursor, so the loop ends with it.
++  while (found[found.length - 1].next_cursor) {
+     found.push(await list({ filter, limit, cursor: found[found.length - 1].next_cursor }));
+   }
+   return found;
+@@ -231,10 +232,12 @@ describe('classify_transactions acknowledge', () => {
+     expect(await classify({ acknowledge: tokens([first]) })).toMatchObject({ checked: 1, open: 6, open_on_pages: 2 });
+     expect(await classify({ answers: [{ transaction_id: ids.grab, category: 'Food' }] })).not.toHaveProperty('open_on_pages');
+     database().prepare('UPDATE ledger_transactions SET duplicate_of = ? WHERE id = ?').run(ids.cafe_1, ids.misc);
+-    // An open list still shows the marked duplicate, which neither number counts.
++    // An open list shows the marked duplicate only when asked for it, and neither number counts it.
+     const [open] = await pages({ state: 'open' });
+-    expect(open.transactions.map(({ merchant_code: shop }) => shop)).toEqual(['misc', 'market', 'hotel']);
+-    expect(await classify({ acknowledge: tokens([open]) })).toMatchObject({ checked: 2, open: 2, open_on_pages: 0 });
++    const [marked] = await pages({ state: 'open', marked_duplicate: true });
++    expect([open, marked].map(({ transactions }) => transactions.map(({ merchant_code: shop }) => shop)))
++      .toEqual([['market', 'hotel', 'kiosk'], ['misc']]);
++    expect(await classify({ acknowledge: tokens([open, marked]) })).toMatchObject({ checked: 2, open: 2, open_on_pages: 1 });
+   });
+ 
+   it('leaves a transaction open that arrived after the page was read', async () => {
+diff --git a/packages/bank-mcp/src/tools/classify-transactions.test.ts b/packages/bank-mcp/src/tools/classify-transactions.test.ts
+index 864d7df..d45bade 100644
+--- a/packages/bank-mcp/src/tools/classify-transactions.test.ts
++++ b/packages/bank-mcp/src/tools/classify-transactions.test.ts
+@@ -240,7 +240,7 @@ describe('classify_transactions refusals', () => {
+     for (const subject of [ALICE, 'u-fresh']) {
+       owner = subject;
+       for (const answers of [undefined, [], {}, null]) await refused(answers, { code: 'invalid_argument', details: { field: 'answers' } });
+-      for (const name of ['duplicates', 'filter']) {
++      for (const name of ['duplicate_of', 'filter']) {
+         await refused(good, { code: 'invalid_argument', details: { field: name } }, { [name]: [] });
+       }
+       await refused(good, { code: 'invalid_argument', details: { field: 'expected_revision' } }, { expected_revision: '1' });
+@@ -256,6 +256,13 @@ describe('classify_transactions refusals', () => {
+         type: 'array',
+         items: { properties: { transaction_id: { type: 'string' }, category: { type: 'string' }, refunded: { type: 'boolean' } } },
+       },
++      duplicates: {
++        type: 'array',
++        items: {
++          required: ['transaction_id', 'duplicate_of'],
++          properties: { transaction_id: { type: 'string' }, duplicate_of: { type: ['string', 'null'] } },
++        },
++      },
+       corrections: {
+         type: 'array',
+         items: { properties: { correction_id: { type: 'string' }, decision: { type: 'string', enum: ['accept', 'reject'] } } },
+diff --git a/packages/bank-mcp/src/tools/corrections.test.ts b/packages/bank-mcp/src/tools/corrections.test.ts
+index bc80df4..233d0a2 100644
+--- a/packages/bank-mcp/src/tools/corrections.test.ts
++++ b/packages/bank-mcp/src/tools/corrections.test.ts
+@@ -79,6 +79,10 @@ const answer = async (...found: string[]): Promise<Body> => call('classify_trans
+   answers: (await list()).transactions.filter((entry) => found.includes(entry.merchant_code))
+     .map(({ id }) => ({ transaction_id: id, category: 'Food' })),
+ });
++/** Marks the row "copy" as a duplicate of the row "shop". */
++const markCopy = async (): Promise<Body> => call('classify_transactions', {
++  duplicates: [{ transaction_id: (await row('copy')).id, duplicate_of: (await row('shop')).id }],
++});
+ /** Everything about a transaction that no proposal may move. */
+ const stored = (): unknown[] => database().prepare('SELECT * FROM ledger_transactions ORDER BY owner, seq').all();
+ const figures = async (): Promise<unknown> => {
+@@ -235,12 +239,43 @@ describe('a proposed correction in list_transactions', () => {
+     pay(BANK, '1.00 THB 2026-06-05 shop');
+     pay(BANK, '2.00 THB 2026-06-05 copy');
+     await answer('shop', 'copy');
+-    database().prepare("UPDATE ledger_transactions SET duplicate_of = (SELECT id FROM ledger_transactions WHERE merchant_code = 'shop') WHERE merchant_code = 'copy'").run();
++    await markCopy();
+     rewrite('2.00 THB', '3.00 THB');
+     expect(await shops(REVIEW)).toEqual(['copy']);
+     rewrite('3.00 THB', '2.00 THB');
+     expect(await shops(REVIEW)).toEqual([]);
+-    expect((await row('copy')).correction).toBeNull();
++    expect((await list({ filter: { marked_duplicate: true } })).transactions).toMatchObject([{ merchant_code: 'copy', correction: null }]);
++  });
++
++  it.each(['accept', 'reject'] as const)('brings a marked duplicate onto the review list until the owner decides (%s), and keeps its mark', async (decision) => {
++    pay(BANK, '1.00 THB 2026-05-05 shop');
++    pay(BANK, '2.00 THB 2026-05-05 copy');
++    await answer('shop', 'copy');
++    const shop = await row('shop');
++    await markCopy();
++    const counts = async (): Promise<Args> => (await call('ledger_status')).sources[0].transactions;
++    expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
++
++    rewrite('2.00 THB', '3.00 THB');
++    const { transactions: [copy, ...others] } = await list({ filter: REVIEW });
++    expect(others).toEqual([]);
++    expect(copy).toMatchObject({
++      merchant_code: 'copy', amount: '2.00', state: 'checked', needs_review: true, counts_in_totals: false, duplicate_of: shop.id,
++      correction: { new_values: { amount: '3.00' } },
++    });
++    expect(await counts()).toEqual({ open: 0, needs_review: 1, proposed_corrections: 1 });
++    expect(await shops({ ...REVIEW, state: 'checked' })).toEqual(['copy']);
++    // Only the review list shows it unasked.
++    for (const filter of [{}, { state: 'checked' }, { needs_review: false }]) expect(await shops(filter)).toEqual(['shop']);
++    expect(await shops({ ...REVIEW, marked_duplicate: false })).toEqual([]);
++
++    await decide({ [copy.correction!.id]: decision });
++    expect(await shops(REVIEW)).toEqual([]);
++    expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
++    expect((await list({ transaction_ids: [copy.id] })).transactions).toEqual([{
++      ...copy, needs_review: false, correction: null, ...(decision === 'accept' ? { amount: '3.00', base_amount: '3.00' } : {}),
++    }]);
++    expect(await row('shop')).toEqual(shop);
+   });
+ 
+   it('keeps the proposals of two owners of one chat apart', async () => {
+diff --git a/packages/bank-mcp/src/tools/duplicates.test.ts b/packages/bank-mcp/src/tools/duplicates.test.ts
+new file mode 100644
+index 0000000..6cfc42e
+--- /dev/null
++++ b/packages/bank-mcp/src/tools/duplicates.test.ts
+@@ -0,0 +1,397 @@
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { mkdtempSync, rmSync } from 'fs';
++import { tmpdir } from 'os';
++import { join } from 'path';
++import type { Database } from 'better-sqlite3';
++import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
++import { Client } from '@modelcontextprotocol/sdk/client';
++import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
++import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
++import { registerBankTools } from './index';
++import { LedgerRefresher } from '../ledger/refresh';
++import { LedgerStore } from '../ledger/ledger-store';
++import type { SourceMessage } from '../ledger/source-port';
++import { PresetStore } from '../preset-store';
++import { RegexExecutor } from '../regex-executor';
++import { TemplateStore } from '../template-store';
++
++type Args = Record<string, unknown>;
++interface Row extends Args {
++  id: string;
++  merchant_code: string;
++}
++interface Body extends Args {
++  transactions: Row[];
++  next_cursor: string | null;
++  ack_token?: string;
++  classification_revision: number;
++  error?: { code: string; message: string; action?: string; details?: Args };
++}
++
++// Friday 2026-06-05, 23:00 in Bangkok.
++const NOW = Date.parse('2026-06-05T16:00:00Z');
++const ALICE = 'u-alice';
++const BOB = 'u-bob';
++const CHAT = 'c-bank';
++const REVIEW = { needs_review: true };
++
++let root: string;
++let now: number;
++let owner: string;
++let fetches: number;
++let messages: SourceMessage[];
++let store: LedgerStore;
++let regex: RegexExecutor;
++let server: McpServer;
++let client: Client;
++/** The transactions of Alice by their shop. */
++let ids: Record<string, string>;
++
++const database = (): Database => (store as unknown as { db: Database }).db;
++
++async function call(tool: string, args: Args = {}): Promise<Body> {
++  const result = await client.callTool({ name: tool, arguments: args });
++  expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
++  return result.structuredContent as Body;
++}
++const list = (args: Args = {}): Promise<Body> => call('list_transactions', args);
++const classify = (args: Args): Promise<Body> => call('classify_transactions', args);
++const merchant = (action: string, args: Args): Promise<Body> => call('manage_merchants', { action, ...args });
++const rows = async (): Promise<Record<string, Row>> =>
++  Object.fromEntries((await list({ limit: 200 })).transactions.map((row) => [row.merchant_code, row]));
++/** The first rows of these shops, marked duplicates included. */
++const named = async (...found: string[]): Promise<Row[]> => (await list({ transaction_ids: found.map((shop) => ids[shop]) })).transactions;
++const shops = async (filter: Args): Promise<string[]> => (await list({ filter, limit: 200 })).transactions.map((row) => row.merchant_code);
++/** Marks each shop as a duplicate of another one, or unmarks it, as `duplicates` takes it. */
++const marks = (wanted: Record<string, string | null>): Args[] => Object.entries(wanted)
++  .map(([shop, of]) => ({ transaction_id: ids[shop], duplicate_of: of === null ? null : ids[of] }));
++const mark = (wanted: Record<string, string | null>, args: Args = {}): Promise<Body> => classify({ duplicates: marks(wanted), ...args });
++
++/** Every page of a list, three rows each. */
++async function pages(filter: Args = REVIEW, limit = 3): Promise<Body[]> {
++  const found = [await list({ filter, limit })];
++  // An error has no cursor, so the loop ends with it.
++  while (found[found.length - 1].next_cursor) {
++    found.push(await list({ filter, limit, cursor: found[found.length - 1].next_cursor }));
++  }
++  return found;
++}
++const tokens = (shown: readonly Body[]): string[] => shown.map(({ ack_token: token }) => token!);
++
++function pay(text: string): void {
++  messages.push({ id: `m${messages.length}`, createdAtMs: NOW - 1000 + messages.length, text: `PAY ${text}`, imported: false });
++}
++
++/** Everything a call may change, over all owners. */
++const written = (): unknown[] => [
++  'ledger_transactions', 'ledger_classification_trace', 'ledger_owners', 'ledger_changes', 'ledger_transaction_tags',
++].map((table) => database().prepare(`SELECT * FROM ${table}`).all());
++const trace = (shop: string): unknown[] => database().prepare(`
++  SELECT set_by, at, state, category, refunded, duplicate_of FROM ledger_classification_trace WHERE transaction_id = ? ORDER BY id
++`).all(ids[shop]);
++
++async function refused(args: Args, error: Args): Promise<void> {
++  const before = written();
++  expect((await classify(args)).error, JSON.stringify(args)).toMatchObject(error);
++  expect(written(), JSON.stringify(args)).toEqual(before);
++}
++
++beforeEach(async () => {
++  root = mkdtempSync(join(tmpdir(), 'duplicates-'));
++  now = NOW;
++  owner = ALICE;
++  fetches = 0;
++  messages = [];
++  store = new LedgerStore(':memory:', { now: () => now });
++  // These tests do not test the time limit, so load must not reach it.
++  regex = new RegexExecutor({ timeoutMs: 1000 });
++  const templates = new TemplateStore(join(root, 'templates'));
++  const context = {
++    get principal(): Principal { return { subject: owner, scopes: [] }; },
++    request: {},
++  } as unknown as RequestContext<Principal>;
++  server = new McpServer({ name: 'test', version: '0.0.0' });
++  registerBankTools(server, context, {
++    createMessageReader: async () => ({ getMessages: async () => [], getMessagesInRange: async () => [] }),
++    refresher: new LedgerRefresher({
++      store,
++      openPort: () => ({
++        catchUp: async () => {
++          fetches += 1;
++          return { ok: true, messages: [], caughtUpAt: now };
++        },
++        fetchRange: async () => ({ ok: true, messages: [], reachedStart: true }),
++        read: () => messages,
++      }),
++      templates,
++      regex,
++      rates: async () => null,
++    }),
++    templates,
++    presets: new PresetStore(join(root, 'presets')),
++    regex,
++    ledger: store,
++  });
++  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
++  await server.connect(serverSide);
++  client = new Client({ name: 'test', version: '0.0.0' });
++  await client.connect(clientSide);
++
++  templates.upsert(CHAT, {
++    name: 'pay',
++    pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+) (?<date>\\S+) (?<merchant>\\S+)(?: AS (?<amount>\\S+) (?<currency>\\S+))?',
++    amount_sign: 'debit',
++  });
++  for (const subject of [ALICE, BOB]) {
++    store.addSource(subject, {
++      provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
++    }, {});
++    owner = subject;
++    for (const name of ['Food', 'Travel']) await call('manage_categories', { action: 'add_category', name });
++    await merchant('add_merchant', { name: 'Cafe', patterns: ['cafe*'], categories: ['Food'] });
++    await merchant('add_merchant', { name: 'Grab', patterns: ['grab'], categories: ['Food', 'Travel'] });
++    await merchant('add_merchant', { name: 'Market', patterns: ['market'], categories: ['Food'] });
++    await merchant('add_merchant', { name: 'Hotel', patterns: ['hotel'], categories: ['Travel'] });
++  }
++  owner = ALICE;
++  // Three pages of three rows: one auto; two auto, of which one has no rate and one states its base amount; one auto.
++  pay('100.00 THB 2026-06-05 cafe_1');
++  pay('200.00 THB 2026-06-05 grab');
++  pay('300.00 THB 2026-06-05 misc');
++  pay('10.00 USD 2026-06-05 market');
++  pay('20.00 USD 2026-06-05 hotel AS 700.00 THB');
++  pay('400.00 THB 2026-06-05 kiosk');
++  pay('500.00 THB 2026-06-05 cafe_2');
++  ids = Object.fromEntries(Object.entries(await rows()).map(([shop, { id }]) => [shop, id]));
++});
++
++afterEach(async () => {
++  await client.close();
++  await server.close();
++  store.close();
++  await regex.close();
++  rmSync(root, { recursive: true, force: true });
++});
++
++describe('classify_transactions duplicates', () => {
++  it.each([['auto', 'cafe_1'], ['unidentified', 'misc'], ['checked', 'grab']])('hides an %s row, and brings it back as it was', async (state, shop) => {
++    await classify({ answers: [{ transaction_id: ids.grab, category: 'Food' }] });
++    const before = await rows();
++    const summary = async (): Promise<unknown> => (await list({ include_summary: true })).summary;
++    const [figures, reviewed] = [await summary(), await shops(REVIEW)];
++    expect(before[shop]).toMatchObject({ state, needs_review: state !== 'checked', counts_in_totals: true, duplicate_of: null });
++    now += 1000;
++    fetches = 0;
++    const open = state === 'checked' ? 6 : 5;
++    expect(await mark({ [shop]: 'kiosk' })).toEqual({
++      checked: 0, changed: 0, open, duplicates: { marked: 1, unmarked: 0 }, classification_revision: 3,
++    });
++    expect(fetches).toBe(0);
++
++    const { [shop]: row, ...others } = before;
++    expect(await rows()).toEqual(others);
++    expect(await shops(REVIEW)).toEqual(reviewed.filter((name) => name !== shop));
++    for (const filter of [{ counts_in_totals: false }, { state }, { needs_review: false }, { changed_since: '2026-06-01' }, { marked_duplicate: false }]) {
++      expect(await shops(filter), JSON.stringify(filter)).not.toContain(shop);
++    }
++    const marked = { ...row, needs_review: false, counts_in_totals: false, duplicate_of: ids.kiosk };
++    expect((await list({ filter: { marked_duplicate: true } })).transactions).toEqual([marked]);
++    expect(await named(shop)).toEqual([marked]);
++    expect(await summary()).not.toEqual(figures);
++    expect((await list({ transaction_ids: [ids[shop]], include_changes: true })).transactions[0].changes).toMatchObject([{ kind: 'new' }]);
++
++    expect(await mark({ [shop]: null })).toMatchObject({ checked: 0, open: 6, duplicates: { marked: 0, unmarked: 1 } });
++    expect(await rows()).toEqual(before);
++    expect(await summary()).toEqual(figures);
++    expect(await shops(REVIEW)).toEqual(reviewed);
++    const kept = { set_by: 'owner', at: now, state, category: row.category, refunded: 0 };
++    expect(trace(shop).slice(-2)).toEqual([{ ...kept, duplicate_of: ids.kiosk }, { ...kept, duplicate_of: null }]);
++  });
++
++  it('settles a flagged pair, whose flag stays', async () => {
++    const copy = (id: string, imported: boolean): SourceMessage => ({ id, createdAtMs: NOW - 60_000, text: 'PAY 9.00 THB 2026-06-05 coffee', imported });
++    messages.push(copy('export-a', true), copy('export-b', true));
++    await list();
++    messages.splice(-2, 2, copy('export-b', true), copy('f1', false));
++    const flagged = (await list({ filter: REVIEW })).transactions.filter(({ merchant_code: shop }) => shop === 'coffee');
++    expect(flagged).toHaveLength(3);
++    const [kept, ...copies] = flagged.map(({ id }) => id);
++    await classify({ duplicates: copies.map((id) => ({ transaction_id: id, duplicate_of: kept })) });
++    expect((await list()).transactions.filter(({ merchant_code: shop }) => shop === 'coffee')).toEqual([flagged[0]]);
++    expect(flagged[0].possible_duplicates).toEqual(copies);
++  });
++
++  it('changes nothing for an entry that repeats what is stored, and points a marked row elsewhere', async () => {
++    await mark({ misc: 'cafe_1' });
++    const before = written();
++    expect(await mark({ misc: 'cafe_1', kiosk: null })).toMatchObject({ duplicates: { marked: 0, unmarked: 0 }, classification_revision: 2 });
++    expect(written()).toEqual(before);
++    expect(await mark({ misc: 'cafe_2' })).toMatchObject({ duplicates: { marked: 1, unmarked: 0 }, classification_revision: 3 });
++    expect(await named('misc')).toMatchObject([{ duplicate_of: ids.cafe_2 }]);
++  });
++
++  it('applies a repeated call once with a key, and compares the classification revision', async () => {
++    await refused({ duplicates: marks({ misc: 'cafe_1' }), expected_revision: 2 }, { code: 'conflict', details: { current_revision: 1 } });
++    const first = await mark({ misc: 'cafe_1' }, { idempotency_key: 'k1' });
++    await mark({ misc: null });
++    expect(await mark({ misc: 'cafe_1' }, { idempotency_key: 'k1' })).toEqual(first);
++    expect(await named('misc')).toMatchObject([{ duplicate_of: null }]);
++  });
++
++  it('stores an answer and a mark of one row together, with one entry in the trace', async () => {
++    expect(await mark({ grab: 'misc' }, { answers: [{ transaction_id: ids.grab, category: 'Travel', refunded: true }] }))
++      .toMatchObject({ checked: 1, open: 6, duplicates: { marked: 1, unmarked: 0 } });
++    expect(await named('grab')).toMatchObject([{ state: 'checked', category: 'Travel', refunded: true, duplicate_of: ids.misc }]);
++    expect(trace('grab').slice(1)).toEqual([
++      { set_by: 'owner', at: now, state: 'checked', category: 'Travel', refunded: 1, duplicate_of: ids.misc },
++    ]);
++  });
++});
++
++describe('classify_transactions duplicates refusals', () => {
++  const conflict = (details: Args): Args => ({ code: 'conflict', details: { field: 'duplicates', marked: [], pointed_to: [], ...details } });
++
++  it('refuses a mark on itself and a malformed list', async () => {
++    const good = marks({ misc: 'cafe_1' })[0];
++    for (const [entry, field] of [
++      [{ transaction_id: ids.grab, duplicate_of: ids.grab }, 'duplicates[1].duplicate_of'],
++      [{ transaction_id: ids.grab, duplicate_of: ` ${ids.grab} ` }, 'duplicates[1].duplicate_of'],
++      [{ transaction_id: ids.grab }, 'duplicates[1].duplicate_of'],
++      [{ transaction_id: ids.grab, duplicate_of: '' }, 'duplicates[1].duplicate_of'],
++      [{ duplicate_of: ids.grab }, 'duplicates[1].transaction_id'],
++      [{ transaction_id: ids.misc, duplicate_of: null }, 'duplicates[1].transaction_id'],
++      [{ transaction_id: ids.grab, duplicate_of: null, reason: 'x' }, 'duplicates[1].reason'],
++      [ids.grab, 'duplicates[1]'],
++    ] as const) await refused({ duplicates: [good, entry] }, { code: 'invalid_argument', details: { field } });
++    for (const none of [[], {}, null, ids.grab]) {
++      await refused({ duplicates: none, answers: [{ transaction_id: ids.grab, category: 'Food' }] }, {
++        code: 'invalid_argument', details: { field: 'duplicates' },
++      });
++    }
++    owner = 'u-fresh';
++    await refused({ duplicates: [good] }, { code: 'setup_required' });
++  });
++
++  it('answers a transaction of another owner like one that nobody has, on both sides', async () => {
++    const alices = ids;
++    owner = BOB;
++    const bobs = (await rows()).misc.id;
++    owner = ALICE;
++    for (const id of [bobs, 'nope']) {
++      for (const entry of [
++        { transaction_id: id, duplicate_of: alices.misc }, { transaction_id: id, duplicate_of: null }, { transaction_id: alices.misc, duplicate_of: id },
++      ]) {
++        await refused({ duplicates: [...marks({ grab: 'kiosk' }), entry], answers: [{ transaction_id: ids.cafe_1, category: 'Food' }] }, {
++          code: 'not_found', details: { transaction_id: id },
++        });
++      }
++    }
++  });
++
++  it('refuses a duplicate of a marked transaction, stored or marked by the call', async () => {
++    await mark({ misc: 'cafe_1' });
++    await refused({ duplicates: marks({ kiosk: 'grab', cafe_2: 'misc' }) }, conflict({
++      marked: [{ field: 'duplicates[1].duplicate_of', transaction_id: ids.misc, duplicate_of: ids.cafe_1 }],
++    }));
++    await refused({ duplicates: marks({ kiosk: 'grab', grab: 'hotel' }) }, conflict({
++      marked: [{ field: 'duplicates[0].duplicate_of', transaction_id: ids.grab, duplicate_of: ids.hotel }],
++    }));
++    // Two that name each other.
++    await refused({ duplicates: marks({ kiosk: 'grab', grab: 'kiosk' }) }, conflict({
++      marked: [
++        { field: 'duplicates[0].duplicate_of', transaction_id: ids.grab, duplicate_of: ids.kiosk },
++        { field: 'duplicates[1].duplicate_of', transaction_id: ids.kiosk, duplicate_of: ids.grab },
++      ],
++    }));
++  });
++
++  it('refuses a mark on a transaction that others point to, and accepts it once they point elsewhere, also in the same call', async () => {
++    await mark({ misc: 'cafe_1', kiosk: 'cafe_1' });
++    const wanted = marks({ cafe_1: 'cafe_2' });
++    await refused({ duplicates: wanted }, conflict({
++      pointed_to: [{ field: 'duplicates[0].transaction_id', transaction_id: ids.cafe_1, duplicates: [ids.misc, ids.kiosk] }],
++    }));
++    await mark({ misc: 'cafe_2' });
++    await refused({ duplicates: wanted }, conflict({
++      pointed_to: [{ field: 'duplicates[0].transaction_id', transaction_id: ids.cafe_1, duplicates: [ids.kiosk] }],
++    }));
++    // The entries are judged together, whatever their order.
++    expect(await mark({ cafe_1: 'cafe_2', kiosk: null })).toMatchObject({ duplicates: { marked: 1, unmarked: 1 } });
++    expect(await named('cafe_1', 'misc', 'kiosk', 'cafe_2')).toMatchObject([
++      { duplicate_of: ids.cafe_2 }, { duplicate_of: ids.cafe_2 }, { duplicate_of: null }, { duplicate_of: null },
++    ]);
++    // The other one stays instead: one call turns the group around.
++    expect(await mark({ cafe_1: null, misc: 'cafe_1', cafe_2: 'cafe_1' })).toMatchObject({ duplicates: { marked: 2, unmarked: 1 } });
++    expect(await shops({ marked_duplicate: true })).toEqual(['misc', 'cafe_2']);
++  });
++});
++
++describe('duplicates beside the other lists', () => {
++  it('makes the token of a page with the marked row stale', async () => {
++    const [first, second] = await pages();
++    await mark({ cafe_1: 'cafe_2' });
++    await refused({ acknowledge: tokens([second, first]) }, {
++      code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[1]', ack_token: first.ack_token }] },
++    });
++    // A page of marked rows shows what they point to, so its token holds that too.
++    const [marked] = await pages({ state: 'open', marked_duplicate: true });
++    await mark({ cafe_1: 'misc' });
++    await refused({ acknowledge: tokens([marked]) }, { code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[0]' }] } });
++  });
++
++  it('leaves a row open that is marked in the call of its token', async () => {
++    const [first, second] = await pages();
++    expect(await mark({ market: 'cafe_1' }, { acknowledge: tokens([first, second]) })).toEqual({
++      checked: 2, changed: 0, open: 4, open_on_pages: 3, duplicates: { marked: 1, unmarked: 0 }, classification_revision: 2,
++    });
++    expect(await named('cafe_1', 'market', 'hotel')).toMatchObject([
++      { state: 'checked' }, { state: 'auto', needs_review: false, duplicate_of: ids.cafe_1 }, { state: 'checked' },
++    ]);
++    await mark({ market: null });
++    expect(await named('market')).toMatchObject([{ state: 'auto', needs_review: true }]);
++    // An entry that repeats the mark says the same about the row.
++    await mark({ cafe_2: 'cafe_1' });
++    const marked = await pages({ state: 'open', marked_duplicate: true });
++    expect(await mark({ cafe_2: 'cafe_1' }, { acknowledge: tokens(marked) })).toMatchObject({ checked: 0 });
++  });
++
++  it('matches the filters of tags before the marks, and tags and sums up what the list shows', async () => {
++    await call('manage_categories', { action: 'add_tag', name: 'Trip' });
++    expect(await mark({ misc: 'grab' }, { tags: [{ add: ['Trip'], filter: {} }] })).toMatchObject({ tags: [{ matched: 7, changed: 7 }] });
++    await classify({ tags: [{ remove: ['Trip'], filter: { marked_duplicate: true } }], answers: [{ transaction_id: ids.hotel, category: 'Food' }] });
++    await mark({ hotel: 'market' });
++    for (const [index, filter] of [
++      {}, { marked_duplicate: true }, { marked_duplicate: false }, { state: 'open' }, { state: 'open', marked_duplicate: true }, REVIEW,
++      { needs_review: false }, { needs_review: false, marked_duplicate: true }, { counts_in_totals: false },
++      { counts_in_totals: false, marked_duplicate: true }, { counts_in_totals: true, marked_duplicate: true }, { tags: ['Trip'] },
++    ].entries()) {
++      const { transactions, summary } = await list({ filter, include_summary: true });
++      const { total, left_out: left } = summary as { total: { count: number }; left_out: Array<{ count: number }> };
++      expect(total.count + left.reduce((sum, { count }) => sum + count, 0), JSON.stringify(filter)).toBe(transactions.length);
++      const name = `T${index}`;
++      await call('manage_categories', { action: 'add_tag', name });
++      expect(await classify({ tags: [{ add: [name], filter }] })).toMatchObject({ tags: [{ matched: transactions.length }] });
++      const tagged = [...await shops({ tags: [name] }), ...await shops({ tags: [name], marked_duplicate: true })];
++      expect(tagged.sort(), JSON.stringify(filter)).toEqual(transactions.map(({ merchant_code: shop }) => shop).sort());
++    }
++    expect(await shops({ marked_duplicate: true })).toEqual(['misc', 'hotel']);
++  });
++
++  it('keeps each count of ledger_status equal to its list', async () => {
++    const compare = async (): Promise<unknown> => {
++      const [{ transactions }] = (await call('ledger_status')).sources as Array<{ transactions: Record<string, number> }>;
++      const sizes = await Promise.all([{ state: 'open' }, REVIEW, { ...REVIEW, state: 'checked' }].map(async (filter) => (await shops(filter)).length));
++      expect(Object.values(transactions)).toEqual(sizes);
++      return transactions;
++    };
++    pay('1.00 THB 2026-04-01 old_1');
++    pay('1.00 THB 2026-04-01 old_2');
++    ids = Object.fromEntries(Object.entries(await rows()).map(([shop, { id }]) => [shop, id]));
++    expect(await compare()).toEqual({ open: 9, needs_review: 7, proposed_corrections: 0 });
++    await mark({ old_2: 'old_1', misc: 'grab' });
++    expect(await compare()).toEqual({ open: 7, needs_review: 6, proposed_corrections: 0 });
++    await classify({ answers: [{ transaction_id: ids.misc, category: 'Food' }] });
++    messages = messages.map((message) => ({ ...message, text: message.text.replace('300.00', '310.00') }));
++    expect(await compare()).toEqual({ open: 7, needs_review: 7, proposed_corrections: 1 });
++  });
++});
+diff --git a/packages/bank-mcp/src/tools/list-transactions.test.ts b/packages/bank-mcp/src/tools/list-transactions.test.ts
+index 991437b..3648212 100644
+--- a/packages/bank-mcp/src/tools/list-transactions.test.ts
++++ b/packages/bank-mcp/src/tools/list-transactions.test.ts
+@@ -376,7 +376,10 @@ describe('list_transactions filters', () => {
+   it.each(['reversal', 'refunded', 'duplicate_of'])('does not count a row with %s in the totals', async (column) => {
+     const [salary] = (await list({ filter: { direction: 'in' } })).transactions;
+     mark('lunch', column, column === 'duplicate_of' ? salary.id : 1);
+-    expect(await shops({ counts_in_totals: false, currency: 'THB', sources: [CARD] })).toEqual(['lunch']);
++    const left = { counts_in_totals: false, currency: 'THB', sources: [CARD] };
++    expect(await shops({ ...left, marked_duplicate: column === 'duplicate_of' })).toEqual(['lunch']);
++    // A marked duplicate is hidden unless the filter asks for it.
++    expect(await shops(left)).toEqual(column === 'duplicate_of' ? [] : ['lunch']);
+   });
+ 
+   it('does not count an internal transfer in the totals, also in the remainder without a base amount', async () => {
+@@ -522,7 +525,7 @@ describe('list_transactions answer', () => {
+         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
+         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
+         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [],
+-        needs_review: true, counts_in_totals: true, possible_duplicates: [], correction: null,
++        needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], correction: null,
+       }],
+       classification_revision: 1,
+       next_cursor: null,
+@@ -758,7 +761,7 @@ describe('list_transactions summary', () => {
+     for (const shop of ['returned', 'all', 'no-copy', 'refunded-transfer']) mark(shop, 'refunded', 1);
+     for (const shop of ['copy', 'all']) mark(shop, 'duplicate_of', transactions[0].id);
+ 
+-    const all = await summary();
++    const all = await summary({ transaction_ids: transactions.map(({ id }) => id) });
+     expect(all).toEqual({
+       total: figures('0.00', '1.00', '-1.00', 1),
+       groups: [{ category: 'Food', ...figures('0.00', '1.00', '-1.00', 1) }],
+@@ -771,8 +774,12 @@ describe('list_transactions summary', () => {
+       ],
+     });
+     expect([all.total, ...all.left_out].reduce((sum, { count }) => sum + count, 0)).toBe(transactions.length);
++    // Without the ids the marked duplicates are in the summary only when the filter asks for them.
++    const [duplicates, ...others] = all.left_out;
++    expect(await summary()).toEqual({ ...all, left_out: others });
++    expect(await summary({ filter: { marked_duplicate: true } })).toEqual({ ...all, total: NOTHING, groups: [], left_out: [duplicates] });
+     expect(await summary({ filter: { counts_in_totals: true } })).toEqual({ ...all, left_out: [] });
+-    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [] });
++    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [], left_out: others });
+   });
+ 
+   it('counts an unvalued transaction without its amount until its rate arrives', async () => {
+@@ -983,6 +990,6 @@ describe('list_transactions arguments', () => {
+     const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
+     expect(filter.type).toBe('object');
+     expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
+-    expect(Object.keys(filter.properties)).toHaveLength(17);
++    expect(Object.keys(filter.properties)).toHaveLength(18);
+   });
+ });

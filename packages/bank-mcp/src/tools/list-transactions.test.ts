@@ -376,7 +376,10 @@ describe('list_transactions filters', () => {
   it.each(['reversal', 'refunded', 'duplicate_of'])('does not count a row with %s in the totals', async (column) => {
     const [salary] = (await list({ filter: { direction: 'in' } })).transactions;
     mark('lunch', column, column === 'duplicate_of' ? salary.id : 1);
-    expect(await shops({ counts_in_totals: false, currency: 'THB', sources: [CARD] })).toEqual(['lunch']);
+    const left = { counts_in_totals: false, currency: 'THB', sources: [CARD] };
+    expect(await shops({ ...left, marked_duplicate: column === 'duplicate_of' })).toEqual(['lunch']);
+    // A marked duplicate is hidden unless the filter asks for it.
+    expect(await shops(left)).toEqual(column === 'duplicate_of' ? [] : ['lunch']);
   });
 
   it('does not count an internal transfer in the totals, also in the remainder without a base amount', async () => {
@@ -522,7 +525,7 @@ describe('list_transactions answer', () => {
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [],
-        needs_review: true, counts_in_totals: true, possible_duplicates: [], correction: null,
+        needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], correction: null,
       }],
       classification_revision: 1,
       next_cursor: null,
@@ -758,7 +761,7 @@ describe('list_transactions summary', () => {
     for (const shop of ['returned', 'all', 'no-copy', 'refunded-transfer']) mark(shop, 'refunded', 1);
     for (const shop of ['copy', 'all']) mark(shop, 'duplicate_of', transactions[0].id);
 
-    const all = await summary();
+    const all = await summary({ transaction_ids: transactions.map(({ id }) => id) });
     expect(all).toEqual({
       total: figures('0.00', '1.00', '-1.00', 1),
       groups: [{ category: 'Food', ...figures('0.00', '1.00', '-1.00', 1) }],
@@ -771,8 +774,12 @@ describe('list_transactions summary', () => {
       ],
     });
     expect([all.total, ...all.left_out].reduce((sum, { count }) => sum + count, 0)).toBe(transactions.length);
+    // Without the ids the marked duplicates are in the summary only when the filter asks for them.
+    const [duplicates, ...others] = all.left_out;
+    expect(await summary()).toEqual({ ...all, left_out: others });
+    expect(await summary({ filter: { marked_duplicate: true } })).toEqual({ ...all, total: NOTHING, groups: [], left_out: [duplicates] });
     expect(await summary({ filter: { counts_in_totals: true } })).toEqual({ ...all, left_out: [] });
-    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [] });
+    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [], left_out: others });
   });
 
   it('counts an unvalued transaction without its amount until its rate arrives', async () => {
@@ -983,6 +990,6 @@ describe('list_transactions arguments', () => {
     const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
     expect(filter.type).toBe('object');
     expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(Object.keys(filter.properties)).toHaveLength(17);
+    expect(Object.keys(filter.properties)).toHaveLength(18);
   });
 });

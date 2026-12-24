@@ -66,7 +66,8 @@ const states = async (): Promise<Record<string, unknown>> =>
 /** Every page of a list, three rows each. */
 async function pages(filter: Args = REVIEW, limit = 3): Promise<Body[]> {
   const found = [await list({ filter, limit })];
-  while (found[found.length - 1].next_cursor !== null) {
+  // An error has no cursor, so the loop ends with it.
+  while (found[found.length - 1].next_cursor) {
     found.push(await list({ filter, limit, cursor: found[found.length - 1].next_cursor }));
   }
   return found;
@@ -231,10 +232,12 @@ describe('classify_transactions acknowledge', () => {
     expect(await classify({ acknowledge: tokens([first]) })).toMatchObject({ checked: 1, open: 6, open_on_pages: 2 });
     expect(await classify({ answers: [{ transaction_id: ids.grab, category: 'Food' }] })).not.toHaveProperty('open_on_pages');
     database().prepare('UPDATE ledger_transactions SET duplicate_of = ? WHERE id = ?').run(ids.cafe_1, ids.misc);
-    // An open list still shows the marked duplicate, which neither number counts.
+    // An open list shows the marked duplicate only when asked for it, and neither number counts it.
     const [open] = await pages({ state: 'open' });
-    expect(open.transactions.map(({ merchant_code: shop }) => shop)).toEqual(['misc', 'market', 'hotel']);
-    expect(await classify({ acknowledge: tokens([open]) })).toMatchObject({ checked: 2, open: 2, open_on_pages: 0 });
+    const [marked] = await pages({ state: 'open', marked_duplicate: true });
+    expect([open, marked].map(({ transactions }) => transactions.map(({ merchant_code: shop }) => shop)))
+      .toEqual([['market', 'hotel', 'kiosk'], ['misc']]);
+    expect(await classify({ acknowledge: tokens([open, marked]) })).toMatchObject({ checked: 2, open: 2, open_on_pages: 1 });
   });
 
   it('leaves a transaction open that arrived after the page was read', async () => {

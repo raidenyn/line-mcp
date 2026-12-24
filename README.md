@@ -42,8 +42,8 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
-| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages; a summary by category over everything the query matches, the change log and the bank message text only on request |
-| `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. One call also accepts the automatic categories of all pages the owner saw, and accepts or rejects any number of proposed corrections. Also puts tags on transactions or takes them off, by id or for everything a filter matches |
+| `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages, without marked duplicates unless asked for; a summary by category over everything the query matches, the change log and the bank message text only on request |
+| `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. One call also accepts the automatic categories of all pages the owner saw, and accepts or rejects any number of proposed corrections. It marks a transaction as a duplicate of another one, or unmarks it. Also puts tags on transactions or takes them off, by id or for everything a filter matches |
 
 > **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). Figures by category come from `list_transactions` with `include_summary`. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
@@ -77,6 +77,8 @@ ledger feature:
    gives other facts, they are only proposed (`correction`) and it is on the review list again, until you accept or
    reject them with the same tool (`corrections`). Internal transfers, reversals and refunded transactions are left out
    of income and spending (`counts_in_totals: false`).
+   When two rows are one payment, `duplicates` marks the copy: it is hidden (`marked_duplicate` in the filter shows it),
+   counts in no figure, and can be unmarked.
    For the daily report, `list_transactions` gives an `ack_token` with each page of what needs review: sent in
    `acknowledge`, the tokens check every automatically categorised row the owner was shown, or refuse when one changed.
    The same tool puts tags of `manage_categories` (`add_tag`), such as a trip, on given transactions or on everything a

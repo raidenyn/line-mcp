@@ -38,19 +38,21 @@ const DESCRIPTION =
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
   'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
-  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal and a refunded transaction: they are no income or spending. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal, a refunded transaction and a marked duplicate: they are no income or spending. ' +
   'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
   'ack_token comes with each page of a list with needs_review: true or state: "open" in ingest order: once the owner saw the page and accepts its auto rows, ' +
   'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
+  'When the owner says that a row is a duplicate, mark it with duplicates of classify_transactions: duplicate_of then names the row that stays. ' +
+  'Marked duplicates are hidden and in no summary, unless filter.marked_duplicate is true or transaction_ids names them; one with a correction is on the needs_review list. ' +
   'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
   'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
 const INPUT = {
-  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to list. Without it, everything.' }),
+  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to list. Without it, everything but marked duplicates.' }),
   transaction_ids: z.unknown().optional().meta({
     type: 'array', items: { type: 'string' }, description: 'Only these transactions, 1 to 100 ids. An unknown id is not_found.',
   }),
@@ -112,6 +114,7 @@ function toRow(
     tags: row.tags,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
+    duplicate_of: row.duplicate_of,
     possible_duplicates: row.possible_duplicates,
     correction: correction && {
       id: correction.id,

@@ -36,6 +36,8 @@ export interface TransactionFilter {
   amount_min?: string;
   amount_max?: string;
   counts_in_totals?: boolean;
+  /** Without it marked duplicates are hidden, see `filterConditions`. */
+  marked_duplicate?: boolean;
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -62,7 +64,8 @@ export const FILTER_SCHEMA = {
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
-    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones.' },
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates.' },
+    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are hidden, except with needs_review: true when one has a proposed correction, and those named in transaction_ids.' },
   },
 };
 
@@ -103,6 +106,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     amount_min: parseDecimal(input.amount_min, 'filter.amount_min'),
     amount_max: parseDecimal(input.amount_max, 'filter.amount_max'),
     counts_in_totals: optionalBoolean(input.counts_in_totals, 'filter.counts_in_totals'),
+    marked_duplicate: optionalBoolean(input.marked_duplicate, 'filter.marked_duplicate'),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');
