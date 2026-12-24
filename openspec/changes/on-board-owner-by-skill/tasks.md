@@ -14,7 +14,7 @@
 
 - [x] 3.1 Describe the skill and the two scenarios in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`. (evidence: greps, tests/release 271/271, openspec validate 14/14 on this commit)
   Verify: `grep -q 'identify-merchant,on-board-owner,expense-ledger' docs/ARCHITECTURE.md && grep -q 'line-export.txt' docs/ARCHITECTURE.md && grep -q 'set the ledger up with you' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5).
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5). (evidence: ./verify task-end passed at 61b7137)
   Verify: `test -s openspec/changes/on-board-owner-by-skill/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

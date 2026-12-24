@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: 3.2, the gate
+- Current task: none; the apply reviews, verify and finalize remain
 - Head commit: `2c7e9ab` plus this file, on `feat/235-on-board-an-owner-by-a-skill`
-- Tasks: `4` of `5` complete
+- Tasks: `5` of `5` complete
 
 ## Verified
 
@@ -17,10 +17,11 @@
 - `pnpm run test:smoke` — 97 passed
 - `pnpm exec vitest run tests/release` — 271 passed; `openspec validate --all --strict` — 14 passed
 - The two Skill trials — `trial.md`, `Result: passed`
+- `./verify task-end` on `61b7137` — passed
 
 ## Remaining
 
-- The gate, the apply reviews, verify and finalize
+- The apply reviews, verify and finalize
 
 ## Risks
 
@@ -44,7 +45,7 @@ Closes raidenyn/line-mcp#235
 3. Export of one month: Skill trial `on-board-export`. The timezone of the export was asked and used,
    `review_from` became its first day (2026-11-24); without an export it is three months back.
 4. A new session after the templates asked for nothing stored: `trial.md`, turn 4.
-5. `./verify task-end`: the result is recorded below.
+5. `./verify task-end` passed on `61b7137` (changed, complexity, lint, openspec, instructions, rules, tests).
 
 **Changed:** the skill `on-board-owner` with its registration; `index.md`, `period-report.md`,
 `daily-report.md` and both overviews; the description of the answer in the guide of `complete_import`;
