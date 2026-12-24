@@ -82,9 +82,10 @@ A name, alias or preset that does not exist is `not_found`.
 
 **Preset workflow:**
 1. Call `list_presets` to see available built-in bank presets.
-2. Call `apply_preset` with `preset_name` and `chatMid`, read the effect, and confirm it: one write copies all templates and currency aliases into the chat's template file.
-3. Add or override individual templates with `upsert` (save and confirm) if the preset doesn't cover all message formats in this chat; `sample_messages` shows them.
-4. Call `ledger_status` or `list_transactions` once the chat is a ledger source (`manage_accounts`, `add_source`) — templates are loaded automatically.
+2. Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet, so that the effect of the next step checks its messages.
+3. Call `apply_preset` with `preset_name` and `chatMid`, read the effect, and confirm it: one write copies all templates and currency aliases into the chat's template file.
+4. Add or override individual templates with `upsert` (save and confirm) if the preset doesn't cover all message formats in this chat; `sample_messages` shows them.
+5. Call `ledger_status` or `list_transactions` — templates are loaded automatically.
 
 **Currency aliases:** When a template captures a non-standard currency string (e.g. Thai `"บาท"` or abbreviated `"บ"`), use `upsert_alias` to map it to a standard code. Aliases are applied when the ledger reads a message, so it stores the canonical code. Presets include aliases — `apply_preset` loads them automatically.
 
