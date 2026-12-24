@@ -5,6 +5,7 @@ import { invalidArgument } from '../ledger/errors';
 import { UNCATEGORISED } from '../ledger/filter';
 import type { WriteKeys } from '../ledger/ledger-store';
 import { requestHash } from '../ledger/request-hash';
+import { TAGS_MAX } from '../ledger/tags';
 import { labelKey, optionalIdempotencyKey, optionalRevision, parseText } from '../ledger/validation';
 import { field, parseAction, refuseUnusedFields } from './actions';
 import type { BankToolDeps } from './deps';
@@ -12,7 +13,9 @@ import { runTool } from './envelope';
 import { PAGING_FIELDS, planListPage } from './paging';
 
 const TOOL = 'manage_categories';
-const ACTIONS = ['add_category', 'list_categories', 'rename_category', 'delete_category'] as const;
+const ACTIONS = [
+  'add_category', 'list_categories', 'rename_category', 'delete_category', 'add_tag', 'list_tags', 'rename_tag', 'delete_tag',
+] as const;
 type Action = (typeof ACTIONS)[number];
 
 const WRITE_KEYS = ['idempotency_key', 'expected_revision'] as const;
@@ -23,19 +26,25 @@ const ALLOWED_FIELDS: Record<Action, readonly string[]> = {
   list_categories: ['limit', 'cursor'],
   rename_category: ['name', 'new_name', ...WRITE_KEYS],
   delete_category: ['name', ...WRITE_KEYS],
+  add_tag: ['name', ...WRITE_KEYS],
+  list_tags: ['limit', 'cursor'],
+  rename_tag: ['name', 'new_name', ...WRITE_KEYS],
+  delete_tag: ['name', ...WRITE_KEYS],
 };
 
 const DESCRIPTION =
-  'Keep the categories of the signed-in owner, by which the transactions of the expense ledger are sorted. ' +
+  'Keep the categories of the signed-in owner, by which the transactions of the expense ledger are sorted, and their tags, free labels such as a trip. ' +
   `\`action\` is required and is one of ${ACTIONS.join(', ')}. ` +
-  'add_category and delete_category need name; rename_category needs name and new_name. ' +
-  'A category is always named by its name, here, in the filter of list_transactions and on its rows. ' +
+  'The add and delete actions need name; the rename actions need name and new_name. ' +
+  `A transaction has at most one category and up to ${TAGS_MAX} tags; classify_transactions puts tags on. ` +
+  'A category or tag is always named by its name, here, in the filter of list_transactions and on its rows. ' +
   'Names are compared without regard to case and returned as the owner wrote them. ' +
   'Every owner has the built-in category "internal transfer", for money moved between their own accounts; it cannot be renamed or deleted. ' +
   `"${UNCATEGORISED}" is reserved: in a filter it means the transactions without a category. ` +
-  'A rename shows on every transaction of the category at once. A category that a transaction is in cannot be deleted: conflict, with the number of uses. ' +
-  'list_categories comes in pages: follow next_cursor until it is null. ' +
-  'Every write accepts idempotency_key and expected_revision; list_categories does not. ' +
+  'A rename shows on every transaction of the category at once. A category that a transaction is in or that a merchant has cannot be deleted: conflict, with the numbers of uses. ' +
+  'A tag that a transaction carries cannot be deleted either: conflict, with their number. ' +
+  'The lists come in pages: follow next_cursor until it is null. ' +
+  'Every write accepts idempotency_key and expected_revision; the lists do not. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 export function registerManageCategories<P extends Principal>(
@@ -50,11 +59,11 @@ export function registerManageCategories<P extends Principal>(
       // Loose, so that an argument the tool does not have is refused and not dropped.
       inputSchema: z.looseObject({
         action: field(`Required. One of ${ACTIONS.join(', ')}.`, 'string'),
-        name: field('The name of the category, 1-200 characters. On rename_category, its name now.', 'string'),
-        new_name: field('For rename_category: the new name, 1-200 characters.', 'string'),
+        name: field('The name of the category or tag, 1-200 characters. On a rename, its name now.', 'string'),
+        new_name: field('For the rename actions: the new name, 1-200 characters.', 'string'),
         idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
         expected_revision: field(
-          'Refuse the write with conflict when this does not match the current revision: of the category, or of the owner settings for add_category.',
+          'Refuse the write with conflict when this does not match the current revision: of the category or tag, or of the owner settings for the add actions.',
           'integer',
         ),
         ...PAGING_FIELDS,
@@ -98,6 +107,21 @@ function planAction<P extends Principal>(
     case 'delete_category': {
       const name = parseText(input.name, 'name');
       return (keys) => deps.ledger.deleteCategory(owner, name, keys);
+    }
+    case 'add_tag': {
+      const name = parseNewName(input.name, 'name');
+      return (keys) => deps.ledger.addTag(owner, name, keys);
+    }
+    case 'list_tags':
+      return planListPage(input, 'tags', undefined, (limit, after) => deps.ledger.tagPage(owner, limit, after));
+    case 'rename_tag': {
+      const name = parseText(input.name, 'name');
+      const newName = parseNewName(input.new_name, 'new_name');
+      return (keys) => deps.ledger.renameTag(owner, name, newName, keys);
+    }
+    case 'delete_tag': {
+      const name = parseText(input.name, 'name');
+      return (keys) => deps.ledger.deleteTag(owner, name, keys);
     }
   }
 }

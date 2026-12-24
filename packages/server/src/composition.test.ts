@@ -67,7 +67,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     fs.rmSync(authStoreDir, { recursive: true, force: true });
   });
 
-  it('lists exactly eleven tools, with no duplicates', async () => {
+  it('lists exactly thirteen tools, with no duplicates', async () => {
     const result = await client.listTools();
     const names = result.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length); // no duplicate registrations
@@ -76,6 +76,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'list_chats', 'get_messages', 'get_image', 'initiate_import', 'complete_import',
         'manage_templates', 'sample_messages',
         'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+        'manage_merchants', 'classify_transactions',
       ].sort(),
     );
   });
@@ -89,7 +90,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect(JSON.stringify(inputs)).toContain('active is ignored here');
   });
 
-  it('lists exactly twelve resources: one composed overview + eleven tool guides, with no duplicates', async () => {
+  it('lists exactly fourteen resources: one composed overview + thirteen tool guides, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
@@ -107,11 +108,13 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'line://guide/tools/manage_accounts',
         'line://guide/tools/manage_categories',
         'line://guide/tools/list_transactions',
+        'line://guide/tools/manage_merchants',
+        'line://guide/tools/classify_transactions',
       ].sort(),
     );
   });
 
-  it('reads the composed (eleven-tool) overview at line://guide — not either package-relative one', async () => {
+  it('reads the composed (thirteen-tool) overview at line://guide — not either package-relative one', async () => {
     const result = await client.readResource({ uri: 'line://guide' });
     const item = result.contents[0];
     expect(item.mimeType).toBe('text/markdown');
@@ -139,7 +142,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     for (const { uri } of (await client.listResources()).resources) texts.push(JSON.stringify(await client.readResource({ uri })));
     // The two overviews that only the packages serve on their own.
     for (const name of ['bank-mcp', 'line-mcp']) texts.push(fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8'));
-    expect(texts).toHaveLength(15);
+    expect(texts).toHaveLength(17);
     for (const name of REMOVED) expect(texts.filter((text) => text.includes(name))).toEqual([]);
   });
 

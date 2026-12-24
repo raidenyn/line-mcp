@@ -28,6 +28,8 @@ export interface AccountFigures {
 export interface MessageRead {
   facts: TransactionFacts;
   account: AccountFigures;
+  /** The template says that its messages report a cancelled charge. */
+  reversal: boolean;
 }
 
 /** A captured currency after the chat's aliases, as the ledger stores it. */
@@ -52,7 +54,7 @@ export function currencyCode(text: string): string {
  * captured original amount is not a number the ledger can store.
  */
 export function readFacts(
-  match: TemplateMatch<TransactionTemplate & { timezone?: string }>,
+  match: TemplateMatch<TransactionTemplate & { timezone?: string; reversal?: boolean }>,
   aliases: Record<string, string>,
   createdAtMs: number,
   timezone: string,
@@ -71,5 +73,5 @@ export function readFacts(
     account_identifier: captures.account?.trim() || null,
     merchant_code: captures.merchant?.trim().replace(/\s+/g, ' ') || null,
   };
-  return { facts, account: readAccount(match, aliases) };
+  return { facts, account: readAccount(match, aliases), reversal: template.reversal === true };
 }

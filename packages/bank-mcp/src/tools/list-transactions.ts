@@ -1,16 +1,18 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { encodeAckToken, fingerprint, isReviewList } from '../ledger/acknowledge';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
-import { FILTER_SCHEMA, comparedFilter, parseFilter } from '../ledger/filter';
+import { summarise, type CategorySummary, type Figures } from '../ledger/figures';
+import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter } from '../ledger/filter';
 import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool, transactionsResult } from './envelope';
-import { toLoggedValues } from './logged-values';
+import { toFactValues, toLoggedValues } from './logged-values';
 import { PAGING_FIELDS } from './paging';
 import { truncateRawText } from './raw-text';
 
@@ -24,13 +26,26 @@ const DESCRIPTION =
   'converted means an exchange rate (rate) was applied. It is null while there is no rate, and unvalued gives the number of such ' +
   'transactions that the query matches, on every page, with their incoming and outgoing totals per currency. ' +
   'balance_mismatch marks a converted amount that disagrees widely with the change of the account balance. ' +
-  'The answer has rows and no totals of the valued ones: do not add amounts up. ' +
+  'Never add amounts up: include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
+  'the query matches, not only the page. summary.other sums the categories beyond the largest, and summary.left_out gives what is in no ' +
+  'category figure, by reason. Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
-  'category is the name of the transaction\'s category of manage_categories, null without one. ' +
+  'state is auto when the merchant of the row gave it its category, suggested when the merchant has several, listed in suggested_categories, ' +
+  'unidentified when no merchant or more than one matches merchant_code, and checked when the owner answered. ' +
+  'merchant is the name of a merchant of manage_merchants, null without one. ' +
+  'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
+  'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal and a refunded transaction: they are no income or spending. ' +
+  'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
+  'classification_revision is the expected_revision of classify_transactions. ' +
+  'ack_token comes with each page of a list with needs_review: true or state: "open" in ingest order: once the owner saw the page and accepts its auto rows, ' +
+  'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
+  'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
+  'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
@@ -41,6 +56,9 @@ const INPUT = {
   }),
   order: z.unknown().optional().meta({
     type: 'string', enum: [...ORDERS], description: '"ingest" (default): new rows always come last. "date": by transaction date.',
+  }),
+  include_summary: z.unknown().optional().meta({
+    type: 'boolean', description: 'Add summary: figures by category over everything the query matches. One page is enough: it is the same on each.',
   }),
   include_changes: z.unknown().optional().meta({ type: 'boolean', description: 'Add the change log of each row, oldest entry first.' }),
   include_raw_text: z.unknown().optional().meta({ type: 'boolean', description: 'Add the shortened bank message to each row.' }),
@@ -64,7 +82,7 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
 }
 
 function toRow(
-  { amount, currency, text, changes, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
+  { amount, currency, text, changes, correction, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
   base: string, withText: boolean, withChanges: boolean,
 ): Record<string, unknown> {
   return {
@@ -86,16 +104,43 @@ function toRow(
     account: row.account,
     card: row.card,
     state: row.state,
+    merchant: row.merchant,
     category: row.category,
+    suggested_categories: row.suggested_categories,
+    reversal: row.reversal,
+    refunded: row.refunded,
+    tags: row.tags,
     needs_review: row.needs_review,
     counts_in_totals: row.counts_in_totals,
     possible_duplicates: row.possible_duplicates,
+    correction: correction && {
+      id: correction.id,
+      at: correction.at,
+      old_values: toFactValues(correction.old_values, base),
+      new_values: toFactValues(correction.new_values, base),
+    },
     ...(withChanges ? {
       changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
         kind, at, old_values: toLoggedValues(before, base), new_values: toLoggedValues(after, base),
       })),
     } : {}),
     ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
+  };
+}
+
+function toFigures({ income, outcome, count }: Figures, base: string): Record<string, unknown> {
+  const digits = minorDigits(base);
+  return {
+    income: formatAmount(income, digits), outcome: formatAmount(outcome, digits), net: formatAmount(income - outcome, digits), count,
+  };
+}
+
+function toSummary({ total, groups, other, left_out: leftOut }: CategorySummary, base: string): Record<string, unknown> {
+  return {
+    total: toFigures(total, base),
+    groups: groups.map((group) => ({ category: group.category ?? UNCATEGORISED, ...toFigures(group, base) })),
+    other: other && { categories: other.categories, ...toFigures(other, base) },
+    left_out: leftOut.map((group) => ({ reason: group.reason, ...toFigures(group, base) })),
   };
 }
 
@@ -138,6 +183,7 @@ export function registerListTransactions<P extends Principal>(
       const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
       const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
       const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
+      const withSummary = optionalBoolean(input.include_summary, 'include_summary') ?? false;
       const limit = parseLimit(input.limit);
       const query = queryHash({ filter: comparedFilter(filter), ids, order });
       const cursor = readCursor(input.cursor, query, order);
@@ -146,18 +192,26 @@ export function registerListTransactions<P extends Principal>(
       if (ids) store.requireTransactions(owner, ids);
       const refreshed = await deps.refresher.refresh(owner, resolved.sources);
 
-      const { rows, last } = store.listTransactions(owner, {
+      const { rows, last, range } = store.listTransactions(owner, {
         resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
       });
-      // Read with no await after the page, so both show one state.
+      // Read with no await after the page, so all show one state.
       const unvalued = store.unvalued(owner, { resolved, ids });
+      const summary = withSummary ? summarise(store.figures(owner, { resolved, ids })) : undefined;
+      const classificationRevision = store.classificationRevision(owner);
       const { from, to } = resolved.period;
       const incomplete = incompleteEntries(refreshed);
       const base = store.getSettings(owner).base_currency;
+      const ackToken = range && !ids && order === 'ingest' && isReviewList(filter)
+        ? encodeAckToken(owner, { filter, period: resolved.period, ...range, fingerprint: fingerprint(rows) })
+        : null;
       return transactionsResult(base, unvalued, {
         period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
+        ...(summary ? { summary: toSummary(summary, base) } : {}),
         transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
+        classification_revision: classificationRevision,
         next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
+        ...(ackToken === null ? {} : { ack_token: ackToken }),
         sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
         ...(incomplete.length > 0 ? { incomplete } : {}),
       });

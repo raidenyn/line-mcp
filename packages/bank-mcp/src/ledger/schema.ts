@@ -243,6 +243,124 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       FROM ledger_owners ORDER BY owner;
     `,
   },
+  {
+    // Step 9: the owner's answers. The revision of an owner rises with each
+    // call that changed a classification. The trace has one entry each time one
+    // is set or changed, with what resulted; it keeps the names of that moment,
+    // since a category can be renamed or deleted. Nothing is decided by it.
+    step: 9,
+    sql: `
+      ALTER TABLE ledger_owners ADD COLUMN classification_revision INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE ledger_classification_trace (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        set_by TEXT NOT NULL CHECK (set_by IN ('auto', 'owner')),
+        at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('auto', 'suggested', 'unidentified', 'checked')),
+        merchant TEXT NULL,
+        category TEXT NULL,
+        reversal INTEGER NOT NULL CHECK (reversal IN (0, 1)),
+        refunded INTEGER NOT NULL CHECK (refunded IN (0, 1)),
+        duplicate_of TEXT NULL
+      );
+      CREATE INDEX ledger_classification_trace_transaction ON ledger_classification_trace (transaction_id);
+    `,
+  },
+  {
+    // Step 10: the owner's merchants. The ids of patterns and categories keep
+    // the order in which the owner gave them. `merchant_id` is the merchant
+    // that classified an open transaction, or did when it was checked.
+    step: 10,
+    sql: `
+      CREATE TABLE ledger_merchants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,      -- list order
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (owner, name_key)
+      );
+
+      CREATE TABLE ledger_merchant_patterns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        merchant_id INTEGER NOT NULL REFERENCES ledger_merchants(id),
+        pattern TEXT NOT NULL
+      );
+      CREATE INDEX ledger_merchant_patterns_merchant ON ledger_merchant_patterns (merchant_id);
+
+      CREATE TABLE ledger_merchant_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        merchant_id INTEGER NOT NULL REFERENCES ledger_merchants(id),
+        category_id INTEGER NOT NULL REFERENCES ledger_categories(id),
+        UNIQUE (merchant_id, category_id)
+      );
+      CREATE INDEX ledger_merchant_categories_category ON ledger_merchant_categories (category_id);
+
+      ALTER TABLE ledger_transactions ADD COLUMN merchant_id INTEGER NULL REFERENCES ledger_merchants(id);
+      CREATE INDEX ledger_transactions_merchant ON ledger_transactions (merchant_id);
+    `,
+  },
+  {
+    // Step 11: the owner's tags and the transactions that carry them. A tag is
+    // no part of the classification, so the trace does not know it.
+    step: 11,
+    sql: `
+      CREATE TABLE ledger_tags (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,      -- list order
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (owner, name_key)
+      );
+
+      CREATE TABLE ledger_transaction_tags (
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        tag_id INTEGER NOT NULL REFERENCES ledger_tags(id),
+        PRIMARY KEY (transaction_id, tag_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX ledger_transaction_tags_tag ON ledger_transaction_tags (tag_id);
+    `,
+  },
+  {
+    // Step 12: proposed corrections of checked transactions. `seq` gives their
+    // order; one transaction has one pending proposal at most, so a decision is
+    // never older than that of a lower `seq`. `stated_base_amount` is what the
+    // message states in the base currency, NULL when the currency is that one.
+    step: 12,
+    sql: `
+      CREATE TABLE ledger_corrections (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,                   -- random UUID
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        proposed_at INTEGER NOT NULL,
+        amount INTEGER NOT NULL CHECK (amount >= 0),
+        currency TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+        date TEXT NOT NULL,
+        occurred_at INTEGER NULL,
+        account_identifier TEXT NULL,
+        merchant_code TEXT NULL,
+        stated_base_amount INTEGER NULL,
+        decision TEXT NOT NULL DEFAULT 'pending'
+          CHECK (decision IN ('pending', 'accepted', 'rejected', 'replaced', 'withdrawn')),
+        decided_at INTEGER NULL,
+        CHECK ((decision = 'pending') = (decided_at IS NULL))
+      );
+      CREATE INDEX ledger_corrections_transaction ON ledger_corrections (transaction_id);
+      CREATE UNIQUE INDEX ledger_corrections_pending ON ledger_corrections (transaction_id) WHERE decision = 'pending';
+    `,
+  },
 ];
 
 /**

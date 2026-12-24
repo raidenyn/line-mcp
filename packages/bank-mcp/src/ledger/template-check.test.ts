@@ -165,14 +165,38 @@ describe('template check: changed transactions', () => {
     expect(effect.changed).toEqual([]);
   });
 
-  it('leaves out a checked transaction', async () => {
+  it('lists a transaction whose reversal mark alone changes, and its token covers the mark', async () => {
+    const hinted = set({ ...PAY, reversal: true });
+    messages('PAY 1 THB', 'PAY 2 THB');
+    await ingest(set(PAY));
+    db.prepare("UPDATE ledger_transactions SET state = 'checked' WHERE seq = 2").run();
+    const write = { before: set(PAY), after: hinted, written: ['pay'] };
+    const taken = snapshot(write);
+    const { changed } = await refresher.templateEffect(OWNER, taken);
+    expect(changed).toEqual([{ seq: 1, id: expect.any(String), kind: 'revised', before: expect.objectContaining({ reversal: false }), after: { ...changed[0].before, reversal: true } }]);
+    db.prepare('UPDATE ledger_transactions SET reversal = 1 WHERE seq = 1').run();
+    expect(snapshot(write).token).not.toBe(taken.token);
+    expect((await refresher.templateEffect(OWNER, snapshot(write))).changed).toEqual([]);
+  });
+
+  it('gives other facts of a checked transaction as a proposal, unless they are pending or rejected', async () => {
     messages('PAY 1 of 10 THB');
     await ingest(set(OF));
     db.prepare("UPDATE ledger_transactions SET state = 'checked'").run();
-    for (const after of [set(SECOND), set()]) {
-      const effect = await refresher.templateEffect(OWNER, snapshot({ before: set(OF), after, written: [] }));
-      expect([effect.changed, effect.noLongerRead]).toEqual([[], 0]);
+    const effect = (after: TemplateSet): Promise<TemplateEffect> =>
+      refresher.templateEffect(OWNER, snapshot({ before: set(OF), after, written: [] }));
+    const { changed } = await effect(set(SECOND));
+    expect(changed).toMatchObject([{ seq: 1, kind: 'correction_proposed', before: { amount: 100 }, after: { amount: 1000, state: 'checked' } }]);
+    expect(await effect(set())).toMatchObject({ changed: [], noLongerRead: 0 });
+
+    const tokens = new Set([snapshot({ before: set(OF), after: set(SECOND) }).token]);
+    await ingest(set(SECOND));
+    for (const decision of [null, 'rejected']) {
+      if (decision) db.prepare('UPDATE ledger_corrections SET decision = ?, decided_at = 1').run(decision);
+      expect((await effect(set(SECOND))).changed).toEqual([]);
+      tokens.add(snapshot({ before: set(OF), after: set(SECOND) }).token);
     }
+    expect(tokens.size).toBe(3);
   });
 });
 
@@ -298,5 +322,39 @@ describe('template check: token and cache', () => {
     await refresher.close();
     await running;
     expect(done).toBe(true);
+  });
+});
+
+describe('template check: merchants', () => {
+  const AT = named('at', 'AT (?<merchant>\\S+) (?<original_amount>\\d+) (?<original_currency>[A-Z]{3})');
+  const FIRST = named('at', 'AT (?<merchant>\\S)\\S* (?<original_amount>\\d+) (?<original_currency>[A-Z]{3})');
+  const addCafe = (categories = ['internal transfer']): void => {
+    store.addMerchant(OWNER, { name: 'Cafe', patterns: ['cafe'], categories }, {});
+  };
+
+  it('shows the state that the merchants give', async () => {
+    addCafe();
+    messages('AT cafe 1 THB');
+    expect((await check(set(), set(AT), ['at'])).newlyRead.examples[0].values).toMatchObject({ merchant_code: 'cafe', state: 'auto' });
+    const { changed } = await check(set(AT), set(FIRST), ['at']);
+    expect(changed).toMatchObject([{ before: { state: 'auto' }, after: { merchant_code: 'c', state: 'unidentified' } }]);
+  });
+
+  it('is outdated by a merchant that would change it', async () => {
+    store.addCategory(OWNER, 'Food', {});
+    messages('AT cafe 1 THB');
+    await ingest(set());
+    const write = { before: set(), after: set(AT), written: ['at'] };
+    const { token } = snapshot(write);
+    expect(snapshot(write).token).toBe(token);
+    addCafe();
+    const outdated = snapshot(write).token;
+    expect(outdated).not.toBe(token);
+    store.updateMerchant(OWNER, 'Cafe', { categories: ['Food'] }, {});
+    const another = snapshot(write).token;
+    expect(another).not.toBe(outdated);
+    // The name of a category is not in the effect.
+    store.renameCategory(OWNER, 'Food', 'Meals', {});
+    expect(snapshot(write).token).toBe(another);
   });
 });

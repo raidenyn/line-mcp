@@ -12,8 +12,21 @@ const FOUND = `EXISTS (
   SELECT 1 FROM ledger_messages m
   JOIN ledger_found_messages f ON f.source = m.source AND f.message_id = m.message_id
   WHERE m.transaction_id = t.id AND t.seq > f.after_seq)`;
-export const NEEDS_REVIEW = `(${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL)`;
-export const COUNTS_IN_TOTALS = '(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL)';
+/** A read of the message of a checked transaction gave other facts, and the owner has not decided yet. */
+export const HAS_CORRECTION = `EXISTS (
+  SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
+/** A proposed correction needs review whatever the date, also on a marked duplicate. */
+export const NEEDS_REVIEW = `((${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL) OR ${HAS_CORRECTION})`;
+/** False for each mark and for the built-in category, internal transfer, whatever the state. */
+export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
+  SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
+/** Why a transaction is in no total, as one of `LEFT_OUT_REASONS`; null exactly when it counts. */
+export const LEFT_OUT_REASON = `CASE
+  WHEN ${COUNTS_IN_TOTALS} THEN NULL
+  WHEN t.duplicate_of IS NOT NULL THEN 'duplicate'
+  WHEN t.reversal = 1 THEN 'reversal'
+  WHEN t.refunded = 1 THEN 'refunded'
+  ELSE 'internal_transfer' END`;
 
 /**
  * Ties a transaction `t` to the record `a` of its source that holds its account
@@ -27,12 +40,22 @@ export const ACCOUNT_JOIN = `
 /** Ties a transaction `t` to its category `g`; one without a category has none. */
 export const CATEGORY_JOIN = 'LEFT JOIN ledger_categories g ON g.id = t.category_id AND g.owner = t.owner';
 
+/** Ties a transaction `t` to its merchant `h`; one without a merchant has none. */
+export const MERCHANT_JOIN = 'LEFT JOIN ledger_merchants h ON h.id = t.merchant_id AND h.owner = t.owner';
+
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
   FROM ledger_messages own
   JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
   WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
+
+/** The names of a transaction's tags, as a JSON list in the order in which the owner added the tags. */
+export const TAG_NAMES = `(
+  SELECT json_group_array(l.name ORDER BY l.id)
+  FROM ledger_transaction_tags x
+  JOIN ledger_tags l ON l.id = x.tag_id
+  WHERE x.transaction_id = t.id)`;
 
 /** The name under which the store registers `minorDigits` of `money.ts` for SQL. */
 export const MINOR_DIGITS_FUNCTION = 'ledger_minor_digits';
@@ -57,7 +80,8 @@ export interface SqlConditions {
  * only a day belongs to that day.
  */
 export function filterConditions(
-  filter: TransactionFilter, categories: CategoryChoice | null, period: Period, timezone: string,
+  filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null, tags: readonly number[] | null,
+  period: Period, timezone: string,
 ): SqlConditions {
   const where: string[] = [];
   const params: SqlConditions['params'] = {};
@@ -88,6 +112,16 @@ export function filterConditions(
   if (categories) {
     where.push(`(t.category_id IN (SELECT value FROM json_each(@category_ids))${categories.uncategorised ? ' OR t.category_id IS NULL' : ''})`);
     params.category_ids = JSON.stringify(categories.ids);
+  }
+  if (merchants) {
+    where.push('t.merchant_id IN (SELECT value FROM json_each(@merchant_ids))');
+    params.merchant_ids = JSON.stringify(merchants);
+  }
+  if (tags) {
+    where.push(`EXISTS (
+      SELECT 1 FROM ledger_transaction_tags x
+      WHERE x.transaction_id = t.id AND x.tag_id IN (SELECT value FROM json_each(@tag_ids)))`);
+    params.tag_ids = JSON.stringify(tags);
   }
   if (filter.state === 'open') {
     where.push(OPEN);

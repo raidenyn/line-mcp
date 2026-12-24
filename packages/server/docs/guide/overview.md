@@ -9,16 +9,25 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_templates` for the chat → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
+| Report figures by category | `list_transactions` with `include_summary` and a `filter`, such as `needs_review` or a `period` → report `summary` with `unvalued` |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
 | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
+| Categorise by merchant | `list_transactions` (read `merchant_code`) → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant` with `patterns` + `categories`) → `list_transactions` with `merchants` in `filter` |
+| Record the owner's answers | `list_transactions` with `needs_review` in `filter` → ask the owner → `classify_transactions` (`answers` with a `category`, `refunded` or both) |
+| Daily report | `list_transactions` with `needs_review` in `filter` and `include_summary`, every page → ask about the rows without a category, and show both sets of facts of a row with a `correction` → `manage_merchants` for what holds for a whole merchant, then read the list again → `classify_transactions` once (`answers`, `corrections` with the owner's decision on each, and `acknowledge` with the `ack_token` of each page shown) → `list_transactions` for the same days |
+| Tag transactions | `manage_categories` (`add_tag`) → `list_transactions` with the `filter` that fits → `classify_transactions` (`tags` with `add` and the same `filter`) → `list_transactions` with `tags` in `filter` |
 | Write templates for a chat | `sample_messages` → `manage_templates` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `list_transactions` |
 | Import historical chat export | `initiate_import` → *(curl upload)* → `complete_import` |
 
 ## Key Facts
 
-- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories` and `list_transactions` work on one owner's base currency, timezone, sources and categories; another account on the same server never sees them. The base currency is set once with the first source.
+- **The ledger is per account:** `ledger_status`, `manage_accounts`, `manage_categories`, `manage_merchants`, `list_transactions` and `classify_transactions` work on one owner's base currency, timezone, sources, categories, tags and merchants; another account on the same server never sees them. The base currency is set once with the first source.
 - **Categories have no id:** use their names, in any case. Every owner has the built-in `internal transfer`, and `uncategorised` is reserved for transactions without a category.
+- **Merchants categorise open transactions:** `manage_merchants` ties patterns for `merchant_code` to categories. One matching merchant with one category sets it (`auto`), with several it suggests them (`suggested`); no match, or two matching merchants, leaves the transaction `unidentified`. Every write is applied at once to all open transactions and to none that is checked.
+- **Only the owner checks a transaction:** `classify_transactions` stores the owner's category or refunded mark, or accepts the automatic categories of the pages the owner saw (`acknowledge`), and makes these transactions `checked`; no later message or template changes it, only a missing base amount is still filled in. Other facts from a later read are only proposed: the row needs review again, with both sets in `correction`, and every figure keeps the stored ones until the owner accepts them (`corrections` of `classify_transactions`). An `internal transfer`, a reversal and a refunded transaction are left out of income and spending (`counts_in_totals: false`).
+- **Tags are free labels:** `manage_categories` keeps them, and one entry of `tags` in `classify_transactions` puts them on every transaction that a filter matches, or on given ids. They fit any state and change neither state nor totals. The server never sets one by itself.
+- **A cancelled charge is two transactions:** a template with `reversal: true` marks the bank's cancellation message, which its `transaction_id` alone then checks. The cancelled charge itself is marked by the owner, with `refunded: true`.
 - **`ledger_status` and `list_transactions` fetch:** they read new messages of the sources from LINE and store each one that a saved template reads as one transaction. Save and confirm a chat's templates before the first call; after a change of templates or aliases the next call reads the recorded messages of the chat again. The server also refreshes every source each hour. When `list_transactions` could not catch a source up, it adds `incomplete`: tell the owner.
 - **Message cache:** Every message fetched is stored in a local SQLite database under the server's data folder. The cache persists history beyond LINE's ~2-week API window — `since` dates from months ago work without special configuration.
 - **Templates persist:** Regex templates saved with `manage_templates` (every write is two calls: the effect, then the confirmation) are stored per-chat in `data/templates/<chatMid>.json` and used by `ledger_status` and `list_transactions` in all future sessions. No need to re-derive patterns each session.
@@ -38,4 +47,6 @@ Read these resources for workflow context on each tool:
 - `line://guide/tools/ledger_status`
 - `line://guide/tools/manage_accounts`
 - `line://guide/tools/manage_categories`
+- `line://guide/tools/manage_merchants`
 - `line://guide/tools/list_transactions`
+- `line://guide/tools/classify_transactions`

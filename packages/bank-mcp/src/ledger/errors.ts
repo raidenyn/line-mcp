@@ -44,6 +44,17 @@ export function invalidArgument(field: string, message: string): LedgerError {
   return new LedgerError('invalid_argument', message, { details: { field } });
 }
 
+/** Runs a check of a part of an argument, and names `place` before the field of its refusal. */
+export function atField<T>(place: string, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    if (!(error instanceof LedgerError) || typeof error.details?.field !== 'string') throw error;
+    const { code, message, action, details } = error;
+    throw new LedgerError(code, `${place}: ${message}`, { action, details: { ...details, field: `${place}.${error.details.field}` } });
+  }
+}
+
 /** A failed fetch as `last_error` and `incomplete` name it. */
 export function fetchError(error: SourceError): { code: 'line_session_expired' | 'unavailable'; message: string } {
   return { code: error.code === 'session_expired' ? 'line_session_expired' : error.code, message: error.message };

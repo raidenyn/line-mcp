@@ -50,6 +50,7 @@ describe('process harness', () => {
         args: ['-e', "setInterval(() => {}, 1000); process.stdout.write('not-ready\\n')"],
         readyLine: line => line === 'ready',
         readyTimeoutMs: 500,
+        expectedOutput: { seen: stdout => stdout.includes('not-ready\n') },
         onSpawn: (child) => { capturedPid = child.pid; },
       });
     })()).rejects.toThrow(/readiness timeout after 500ms/);
@@ -67,6 +68,26 @@ describe('process harness', () => {
       expect((err as NodeJS.ErrnoException).code).toBe('ESRCH');
     }
     expect(alive).toBe(false);
+  });
+
+  it('starts the readiness clock when the expected output has arrived', async () => {
+    await expect(spawnManagedNode({
+      label: 'late-output-fixture', cwd: projectRoot,
+      args: ['-e', "setInterval(() => {}, 1000); setTimeout(() => process.stderr.write('late output'), 1000)"],
+      readyLine: line => line === 'ready',
+      readyTimeoutMs: 100,
+      expectedOutput: { seen: (_stdout, stderr) => stderr.endsWith('late output') },
+    })).rejects.toThrow(/readiness timeout after 100ms[\s\S]*late output/);
+  });
+
+  it('says so when the expected output never arrives', async () => {
+    await expect(spawnManagedNode({
+      label: 'silent-fixture', cwd: projectRoot,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      readyLine: line => line === 'ready',
+      readyTimeoutMs: 100,
+      expectedOutput: { seen: stdout => stdout !== '', timeoutMs: 300 },
+    })).rejects.toThrow(/expected output missing after 300ms/);
   });
 
   it('terminates a process group even when a descendant ignores SIGTERM', async () => {
@@ -212,6 +233,7 @@ describe('process harness', () => {
         env: { ...process.env, MOCK_LINE_CONTROL_TOKEN: secretValue },
         readyLine: line => line === 'ready',
         readyTimeoutMs: 500,
+        expectedOutput: { seen: stdout => stdout.includes('not-ready\n') },
       });
     } catch (err) {
       thrown = err as Error;
@@ -237,6 +259,7 @@ describe('process harness', () => {
         args: ['-e', `process.stderr.write('accessToken=${jwtValue} refreshToken=${refreshSecret} certificate=${certValue} wrappedNonce=wn123 kdfParameter1=k1 kdfParameter2=k2 x-line-access: abc.def.ghi bare=${jwtValue}'); setInterval(() => {}, 1000); process.stdout.write('not-ready\\n')`],
         readyLine: line => line === 'ready',
         readyTimeoutMs: 500,
+        expectedOutput: { seen: (_stdout, stderr) => stderr.endsWith(jwtValue) },
       });
     } catch (err) {
       thrown = err as Error;
@@ -294,6 +317,7 @@ describe('process harness', () => {
         args: ['-e', `process.stderr.write(${JSON.stringify(output.join('\n'))}); setInterval(() => {}, 1000); process.stdout.write('not-ready\\n')`],
         readyLine: line => line === 'ready',
         readyTimeoutMs: 500,
+        expectedOutput: { seen: (_stdout, stderr) => stderr.endsWith(endTruncated) },
       });
     } catch (err) {
       thrown = err as Error;
@@ -335,6 +359,7 @@ describe('process harness', () => {
         args: ['-e', `process.stderr.write(${JSON.stringify(payload)}); setInterval(() => {}, 1000); process.stdout.write('not-ready\\n')`],
         readyLine: line => line === 'ready',
         readyTimeoutMs: 500,
+        expectedOutput: { seen: (_stdout, stderr) => stderr.endsWith(sentinel) },
         stdioCap,
       });
     } catch (err) {

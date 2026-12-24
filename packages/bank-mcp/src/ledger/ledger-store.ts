@@ -5,21 +5,34 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import { fingerprint, type Acknowledged } from './acknowledge';
+import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
+import {
+  MERCHANT_ROWS, MerchantRules, type Classification, type LabelRef, type LedgerMerchant, type MerchantInput, type MerchantRow,
+  type Reclassified,
+} from './merchants';
+import {
+  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionDecision,
+  type CorrectionHistory, type StatedFacts,
+} from './corrections';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
-import { LedgerError, fetchError, invalidArgument } from './errors';
+import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
+import type { FigureGroup } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN, POSSIBLE_DUPLICATES, filterConditions,
-  type CategoryChoice,
+  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
+  POSSIBLE_DUPLICATES, TAG_NAMES,
+  filterConditions, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceRef } from './source-port';
+import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
@@ -130,8 +143,10 @@ export interface FoundMessages {
 export interface TransactionCounts {
   /** Every transaction that is not checked. */
   open: number;
-  /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate. */
+  /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate; or with a proposed correction. */
   needs_review: number;
+  /** Checked, with a proposed correction that waits for the owner. */
+  proposed_corrections: number;
 }
 
 /** A filter checked against the owner's ledger. */
@@ -141,6 +156,10 @@ export interface ResolvedFilter {
   sources: LedgerSource[];
   /** The categories the filter names, `null` when it names none. */
   categories: CategoryChoice | null;
+  /** The ids of the merchants the filter names, `null` when it names none. */
+  merchants: number[] | null;
+  /** The ids of the tags the filter names, `null` when it names none. */
+  tags: number[] | null;
   period: Period;
   timezone: string;
 }
@@ -156,18 +175,26 @@ export interface TransactionQuery {
   order: ListOrder;
   limit: number;
   after?: ListPosition;
+  /** The number (`seq`) of the last row to return, in ingest order. */
+  until?: number;
   /** Read the message text too. */
   text: boolean;
   /** Read the change log too. */
   changes: boolean;
 }
 
-/** What a log entry holds of a transaction; entries written before base amounts existed lack the two names. */
-export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state'] } & Partial<Valuation>;
+/** What a log entry holds of a transaction; entries written before base amounts or reversals existed lack those names. */
+export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state']; reversal?: boolean } & Partial<Valuation>;
+
+/** Logged values as SQLite returns them. */
+type ValuesRow = Omit<LoggedValues, 'reversal'> & { reversal: number };
+const fromValuesRow = <T extends ValuesRow>(row: T): Omit<T, 'reversal'> & { reversal: boolean } => (
+  { ...row, reversal: row.reversal === 1 }
+);
 
 /** One entry of a transaction's change log. */
 export interface TransactionChange {
-  /** `new`, `revised` or `unreadable`; later tasks add kinds. */
+  /** `new`, `revised`, `valued`, `unreadable`, `correction_proposed`, `correction_accepted` or `correction_rejected`. */
   kind: string;
   at: number;
   old_values: LoggedValues | null;
@@ -176,9 +203,19 @@ export interface TransactionChange {
 
 /** One recorded message with what was read from it, for the check of a template write. */
 export interface CheckedRecord extends SourceMessage {
-  transaction: { id: string; seq: number; values: LoggedValues } | null;
+  transaction: { id: string; seq: number; values: LoggedValues; corrections: CorrectionHistory } | null;
   /** The last read found no facts and was logged. */
   unreadable: boolean;
+}
+
+/** Facts the latest read of a checked transaction gave instead of the stored ones; the owner decides. */
+export interface ProposedCorrection {
+  id: string;
+  /** When it was proposed, epoch milliseconds. */
+  at: number;
+  old_values: TransactionFacts & Valuation;
+  /** With the base amount that these facts have by now. */
+  new_values: TransactionFacts & Valuation;
 }
 
 export interface LedgerTransaction extends TransactionFacts {
@@ -192,8 +229,18 @@ export interface LedgerTransaction extends TransactionFacts {
   /** The account of the transaction, also when it was made with a card of it. */
   account: { id: string; name: string } | null;
   card: { id: string; name: string } | null;
+  /** The name of the merchant its code gave it, `null` without one. */
+  merchant: string | null;
   /** The name of its category, `null` without one. */
   category: string | null;
+  /** The names of the merchant's categories to choose from, only in the state `suggested`. */
+  suggested_categories: string[];
+  /** The names of its tags, in the order in which the owner added the tags. */
+  tags: string[];
+  /** The bank reported a charge as cancelled: its template has the reversal hint. */
+  reversal: boolean;
+  /** The owner marked it as refunded in full. */
+  refunded: boolean;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** Minor units of the base currency, without a sign; `null` while unvalued. */
@@ -202,6 +249,8 @@ export interface LedgerTransaction extends TransactionFacts {
   fx_rate: number | null;
   /** The converted amount disagrees widely with the step of the account's balance. */
   balance_mismatch: boolean;
+  /** The proposed correction that waits for the owner, only on a checked one. */
+  correction: ProposedCorrection | null;
   /** The bank message, when asked for. */
   text: string | null;
   /** The change log, oldest entry first, when asked for. */
@@ -229,6 +278,34 @@ interface SourceRow {
   revision: number;
   created_at: number;
   updated_at: number;
+}
+
+/** The columns of a proposal `k` that hold its facts. */
+const STATED_FACTS = `k.amount, k.currency, k.direction, k.date, k.occurred_at, k.account_identifier, k.merchant_code, k.stated_base_amount`;
+
+/** The proposals `k` that still matter to a read: the pending one, and those rejected since the last one accepted. */
+const IN_FORCE = `k.decision IN ('pending', 'rejected') AND k.seq > COALESCE((
+  SELECT MAX(o.seq) FROM ledger_corrections o WHERE o.transaction_id = k.transaction_id AND o.decision = 'accepted'), 0)`;
+
+type CorrectionRow = StatedFacts & { transaction_id: string; id: string; decision: 'pending' | 'rejected' };
+
+/** The histories of the transactions that rows in force name. */
+function toHistories(rows: readonly CorrectionRow[]): Map<string, CorrectionHistory> {
+  const histories = new Map<string, CorrectionHistory>();
+  for (const { transaction_id: transaction, id, decision, ...facts } of rows) {
+    const { pending, rejected } = histories.get(transaction) ?? NO_CORRECTIONS;
+    histories.set(transaction, decision === 'pending' ? { pending: { ...facts, id }, rejected } : { pending, rejected: [...rejected, facts] });
+  }
+  return histories;
+}
+
+/** A decision of the owner on a pending proposal, before it is written. */
+interface PlannedDecision {
+  id: string;
+  accept: boolean;
+  transaction: string;
+  before: LoggedValues;
+  proposed: LoggedValues;
 }
 
 const SETTINGS_COLUMNS = 'base_currency, timezone, revision';
@@ -264,6 +341,10 @@ function toSource(row: SourceRow): LedgerSource {
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+function unknownTransaction(id: string): LedgerError {
+  return new LedgerError('not_found', 'No such transaction.', { details: { transaction_id: id } });
 }
 
 function sameTimezone(a: string, b: string): boolean {
@@ -719,17 +800,19 @@ export class LedgerStore {
     });
   }
 
-  /** Deletes a category that no transaction is in. Returns its name as the owner wrote it. */
+  /** Deletes a category that no transaction and no merchant uses. Returns its name as the owner wrote it. */
   deleteCategory(owner: string, name: string, keys: WriteKeys): { deleted: string } {
     return this.write(owner, keys, () => {
       const current = this.requireOwnCategory(owner, name, keys);
-      const transactions = this.database
-        .prepare('SELECT COUNT(*) FROM ledger_transactions WHERE owner = ? AND category_id = ?')
-        .pluck().get(owner, current.id) as number;
-      if (transactions > 0) {
-        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', {
-          details: { uses: { transactions } },
-        });
+      const uses = Object.fromEntries(
+        [['transactions', 'ledger_transactions'], ['merchants', 'ledger_merchant_categories']]
+          .map(([kind, table]) => [kind, this.database
+            .prepare(`SELECT COUNT(*) FROM ${table} WHERE owner = ? AND category_id = ?`)
+            .pluck().get(owner, current.id) as number] as const)
+          .filter(([, count]) => count > 0),
+      );
+      if (Object.keys(uses).length > 0) {
+        throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', { details: { uses } });
       }
       this.database.prepare('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
       return { deleted: current.name };
@@ -781,6 +864,492 @@ export class LedgerStore {
     }
   }
 
+  addTag(owner: string, name: string, keys: WriteKeys): { tag: LedgerTag } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeTagName(owner, name);
+      const now = this.now();
+      this.database.prepare(`
+        INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+      `).run(owner, name, labelKey(name), now, now);
+      return { tag: toTag(this.findTag(owner, name)!) };
+    });
+  }
+
+  renameTag(owner: string, name: string, newName: string, keys: WriteKeys): { tag: LedgerTag } {
+    return this.write(owner, keys, () => {
+      const current = this.requireTag(owner, name, keys);
+      if (newName === current.name) return { tag: toTag(current) };
+      this.requireFreeTagName(owner, newName, current.id);
+      this.database.prepare(`
+        UPDATE ledger_tags SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(newName, labelKey(newName), this.now(), current.id);
+      return { tag: toTag(this.findTag(owner, newName)!) };
+    });
+  }
+
+  /** Deletes a tag that no transaction carries. Returns its name as the owner wrote it. */
+  deleteTag(owner: string, name: string, keys: WriteKeys): { deleted: string } {
+    return this.write(owner, keys, () => {
+      const current = this.requireTag(owner, name, keys);
+      const transactions = this.database.prepare('SELECT COUNT(*) FROM ledger_transaction_tags WHERE tag_id = ?')
+        .pluck().get(current.id) as number;
+      if (transactions > 0) {
+        throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
+          details: { uses: { transactions } },
+        });
+      }
+      this.database.prepare('DELETE FROM ledger_tags WHERE id = ?').run(current.id);
+      return { deleted: current.name };
+    });
+  }
+
+  /** One page of the owner's tags, in the order they were added. */
+  tagPage(owner: string, limit: number, after = 0): { tags: LedgerTag[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as TagRow[];
+    const rows = found.slice(0, limit);
+    return { tags: rows.map(toTag), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  private findTag(owner: string, name: string): TagRow | undefined {
+    return this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND name_key = ?`).get(owner, labelKey(name)) as TagRow | undefined;
+  }
+
+  /** The tag a rename or deletion is for. */
+  private requireTag(owner: string, name: string, keys: WriteKeys): TagRow {
+    this.requireSettings(owner);
+    const row = this.findTag(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such tag.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    return row;
+  }
+
+  /** `except` is the tag being renamed, which may change the case of its own name. */
+  private requireFreeTagName(owner: string, name: string, except?: number): void {
+    const taken = this.findTag(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A tag with this name already exists.', { details: { tag: toTag(taken) } });
+    }
+  }
+
+  /** Adds a merchant and applies it to every open transaction of the owner. */
+  addMerchant(owner: string, input: MerchantInput, keys: WriteKeys): { merchant: LedgerMerchant; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
+      this.requireFreeMerchantName(owner, input.name);
+      const categories = this.merchantCategories(owner, input.categories);
+      const now = this.now();
+      const id = Number(this.database.prepare(`
+        INSERT INTO ledger_merchants (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
+      `).run(owner, input.name, labelKey(input.name), now, now).lastInsertRowid);
+      this.setPatterns(owner, id, input.patterns);
+      this.setMerchantCategories(owner, id, categories);
+      return { merchant: this.merchantNamed(owner, input.name), transactions: this.reclassify(owner, now) };
+    });
+  }
+
+  /** Changes what `patch` gives and applies the result to every open transaction of the owner. */
+  updateMerchant(
+    owner: string, name: string, patch: Partial<MerchantInput>, keys: WriteKeys,
+  ): { merchant: LedgerMerchant; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      const row = this.requireMerchant(owner, name, keys);
+      const current = this.toMerchants([row])[0];
+      const next = { name: patch.name ?? row.name, patterns: patch.patterns ?? current.patterns };
+      if (next.name !== row.name) this.requireFreeMerchantName(owner, next.name, row.id);
+      const categories = this.merchantCategories(owner, patch.categories ?? current.categories);
+      const same = (a: readonly string[], b: readonly string[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+      if (next.name === row.name && same(next.patterns, current.patterns)
+        && same(categories.map((category) => category.name), current.categories)) {
+        return { merchant: current, transactions: { changed: 0, auto: 0, suggested: 0, unidentified: 0 } };
+      }
+      const now = this.now();
+      this.database.prepare(`
+        UPDATE ledger_merchants SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+      `).run(next.name, labelKey(next.name), now, row.id);
+      this.setPatterns(owner, row.id, next.patterns);
+      this.setMerchantCategories(owner, row.id, categories);
+      return { merchant: this.merchantNamed(owner, next.name), transactions: this.reclassify(owner, now) };
+    });
+  }
+
+  /** Deletes a merchant that no checked transaction has; the open ones are classified again without it. */
+  deleteMerchant(owner: string, name: string, keys: WriteKeys): { deleted: string; transactions: Reclassified } {
+    return this.write(owner, keys, () => {
+      const row = this.requireMerchant(owner, name, keys);
+      const checked = this.database
+        .prepare(`SELECT COUNT(*) FROM ledger_transactions t WHERE t.merchant_id = ? AND NOT ${OPEN}`)
+        .pluck().get(row.id) as number;
+      if (checked > 0) {
+        throw new LedgerError('conflict', 'A checked transaction has this merchant, so it cannot be deleted. It can be renamed.', {
+          details: { uses: { transactions: checked } },
+        });
+      }
+      // Without a pattern it matches nothing, so no transaction refers to it when its row goes.
+      this.setPatterns(owner, row.id, []);
+      this.setMerchantCategories(owner, row.id, []);
+      const transactions = this.reclassify(owner, this.now());
+      this.database.prepare('DELETE FROM ledger_merchants WHERE id = ?').run(row.id);
+      return { deleted: row.name, transactions };
+    });
+  }
+
+  /** One page of the owner's merchants, in the order they were added. */
+  merchantPage(owner: string, limit: number, after = 0): { merchants: LedgerMerchant[]; last: number | null } {
+    this.requireSettings(owner);
+    const found = this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+      .all(owner, after, limit + 1) as MerchantRow[];
+    const rows = found.slice(0, limit);
+    return { merchants: this.toMerchants(rows), last: found.length > limit ? rows[rows.length - 1].id : null };
+  }
+
+  /** The owner's merchants as they are now, as the rule for open transactions. */
+  merchantRules(owner: string): MerchantRules {
+    const rows = this.prepared(`${MERCHANT_ROWS} WHERE owner = ? ORDER BY id`).all(owner) as MerchantRow[];
+    const { patterns, categories } = this.merchantParts(rows);
+    return new MerchantRules(rows.map(({ id, name }) => (
+      { id, name, patterns: patterns.get(id) ?? [], categories: categories.get(id) ?? [] }
+    )));
+  }
+
+  private toMerchants(rows: readonly MerchantRow[]): LedgerMerchant[] {
+    const { patterns, categories } = this.merchantParts(rows);
+    return rows.map(({ id, name, ...times }) => (
+      { name, patterns: patterns.get(id) ?? [], categories: (categories.get(id) ?? []).map((category) => category.name), ...times }
+    ));
+  }
+
+  /** The patterns and categories of merchants, each in the order of the owner. */
+  private merchantParts(rows: readonly MerchantRow[]): { patterns: Map<number, string[]>; categories: Map<number, LabelRef[]> } {
+    const ids = JSON.stringify(rows.map(({ id }) => id));
+    const patterns = new Map<number, string[]>();
+    const categories = new Map<number, LabelRef[]>();
+    const add = <T>(map: Map<number, T[]>, id: number, value: T): void => { map.set(id, [...map.get(id) ?? [], value]); };
+    for (const { merchant_id: id, pattern } of this.prepared(`
+      SELECT merchant_id, pattern FROM ledger_merchant_patterns
+      WHERE merchant_id IN (SELECT value FROM json_each(?)) ORDER BY id
+    `).all(ids) as Array<{ merchant_id: number; pattern: string }>) add(patterns, id, pattern);
+    for (const { merchant_id: id, ...category } of this.prepared(`
+      SELECT mc.merchant_id, g.id, g.name FROM ledger_merchant_categories mc
+      JOIN ledger_categories g ON g.id = mc.category_id
+      WHERE mc.merchant_id IN (SELECT value FROM json_each(?)) ORDER BY mc.id
+    `).all(ids) as Array<LabelRef & { merchant_id: number }>) add(categories, id, category);
+    return { patterns, categories };
+  }
+
+  private setPatterns(owner: string, merchant: number, patterns: readonly string[]): void {
+    this.database.prepare('DELETE FROM ledger_merchant_patterns WHERE merchant_id = ?').run(merchant);
+    const insert = this.database.prepare('INSERT INTO ledger_merchant_patterns (owner, merchant_id, pattern) VALUES (?, ?, ?)');
+    for (const pattern of patterns) insert.run(owner, merchant, pattern);
+  }
+
+  private setMerchantCategories(owner: string, merchant: number, categories: readonly LabelRef[]): void {
+    this.database.prepare('DELETE FROM ledger_merchant_categories WHERE merchant_id = ?').run(merchant);
+    const insert = this.database.prepare('INSERT INTO ledger_merchant_categories (owner, merchant_id, category_id) VALUES (?, ?, ?)');
+    for (const { id } of categories) insert.run(owner, merchant, id);
+  }
+
+  private merchantCategories(owner: string, names: readonly string[]): LabelRef[] {
+    return names.map((name) => {
+      const category = this.findCategory(owner, name);
+      if (!category) throw new LedgerError('not_found', 'No such category.', { details: { field: 'categories', value: name } });
+      return { id: category.id, name: category.name };
+    });
+  }
+
+  private findMerchant(owner: string, name: string): MerchantRow | undefined {
+    return this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND name_key = ?`)
+      .get(owner, labelKey(name)) as MerchantRow | undefined;
+  }
+
+  private merchantNamed(owner: string, name: string): LedgerMerchant {
+    return this.toMerchants([this.findMerchant(owner, name)!])[0];
+  }
+
+  /** The merchant an update or deletion is for. */
+  private requireMerchant(owner: string, name: string, keys: WriteKeys): MerchantRow {
+    this.requireSettings(owner);
+    const row = this.findMerchant(owner, name);
+    if (!row) throw new LedgerError('not_found', 'No such merchant.', { details: { field: 'name', value: name } });
+    this.checkExpectedRevision(keys.expectedRevision, row.revision);
+    return row;
+  }
+
+  /** `except` is the merchant being renamed, which may change the case of its own name. */
+  private requireFreeMerchantName(owner: string, name: string, except?: number): void {
+    const taken = this.findMerchant(owner, name);
+    if (taken && taken.id !== except) {
+      throw new LedgerError('conflict', 'A merchant with this name already exists.', {
+        details: { merchant: this.toMerchants([taken])[0] },
+      });
+    }
+  }
+
+  /** Applies the owner's merchants to every open transaction. Call it in the transaction that changed one. */
+  private reclassify(owner: string, now: number): Reclassified {
+    const rules = this.merchantRules(owner);
+    const open = this.database
+      .prepare(`SELECT t.id, t.merchant_code FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} ORDER BY t.seq`)
+      .all(owner) as Array<{ id: string; merchant_code: string | null }>;
+    const counts: Reclassified = { changed: 0, auto: 0, suggested: 0, unidentified: 0 };
+    for (const { id, merchant_code: code } of open) {
+      const classification = rules.classify(code);
+      if (!this.applyClassification(id, classification, now)) continue;
+      counts.changed += 1;
+      counts[classification.state] += 1;
+    }
+    return counts;
+  }
+
+  /**
+   * Gives an open transaction its classification, with a trace entry when it is another one. A checked one is left alone.
+   * Only a read of its message knows the reversal mark; without it the mark stays.
+   */
+  private applyClassification(id: string, { state, merchant, category }: Classification, now: number, reversal?: boolean): boolean {
+    const { changes } = this.prepared(`
+      UPDATE ledger_transactions AS t
+         SET state = @state, merchant_id = @merchant, category_id = @category, reversal = COALESCE(@reversal, t.reversal)
+      WHERE t.id = @id AND ${OPEN}
+        AND (t.state <> @state OR t.merchant_id IS NOT @merchant OR t.category_id IS NOT @category
+             OR t.reversal <> COALESCE(@reversal, t.reversal))
+    `).run({
+      id, state, merchant: merchant?.id ?? null, category: category?.id ?? null,
+      reversal: reversal === undefined ? null : Number(reversal),
+    });
+    if (changes > 0) this.traceClassification(id, 'auto', now);
+    return changes > 0;
+  }
+
+  /** Rises with each `classify` that changed something. */
+  classificationRevision(owner: string): number {
+    this.requireSettings(owner);
+    return this.database.prepare('SELECT classification_revision FROM ledger_owners WHERE owner = ?').pluck().get(owner) as number;
+  }
+
+  /**
+   * Stores the owner's answers, tags, acknowledgements and decisions on
+   * corrections, all or none. Each answered transaction and each `auto` one of
+   * an acknowledged page becomes `checked`: this is the only way into that
+   * state, and nothing leads out of it. Tags and corrections change no
+   * classification.
+   */
+  classify(owner: string, { answers = [], tags, acknowledge, corrections }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+    return this.write(owner, keys, () => {
+      this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
+      // Every entry is checked on the state before the call, and only then is one written.
+      const changes = answers.flatMap((answer, index) => this.planAnswer(owner, answer, `answers[${index}]`) ?? []);
+      const again = changes.filter(({ wasChecked }) => wasChecked);
+      if (again.length > 1) {
+        throw new LedgerError('invalid_argument', 'One call can change the answer of one checked transaction; send the others in calls of their own.', {
+          details: { field: 'answers', transaction_ids: again.map(({ id }) => id) },
+        });
+      }
+      const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
+      const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
+      const decisions = corrections && this.planDecisions(owner, corrections);
+      const now = this.now();
+      for (const { id, categoryId, refunded } of changes) {
+        this.prepared(`
+          UPDATE ledger_transactions SET state = 'checked', category_id = ?, refunded = ? WHERE id = ?
+        `).run(categoryId, refunded, id);
+        this.traceClassification(id, 'owner', now);
+      }
+      // An answer wins over the acknowledgement of its page: its transaction is checked by now.
+      const accept = this.prepared(`UPDATE ledger_transactions AS t SET state = 'checked' WHERE t.id = ? AND ${OPEN}`);
+      const accepted = (pages?.auto ?? []).filter((id) => accept.run(id).changes > 0);
+      for (const id of accepted) this.traceClassification(id, 'owner', now);
+      const tagged = planned && this.applyTags(owner, planned);
+      for (const decision of decisions ?? []) this.applyDecision(owner, decision, now);
+      if (changes.length + accepted.length + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
+        this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
+      }
+      const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL`;
+      return {
+        checked: changes.length - again.length + accepted.length,
+        changed: again.length,
+        open: this.prepared(open).pluck().get(owner) as number,
+        ...(pages ? {
+          open_on_pages: this.prepared(`${open} AND t.id IN (SELECT value FROM json_each(?))`)
+            .pluck().get(owner, JSON.stringify(pages.shown)) as number,
+        } : {}),
+        ...(tagged ? { tags: tagged } : {}),
+        ...(decisions ? {
+          corrections: {
+            accepted: decisions.filter(({ accept }) => accept).length,
+            rejected: decisions.filter(({ accept }) => !accept).length,
+          },
+        } : {}),
+        classification_revision: this.classificationRevision(owner),
+      };
+    });
+  }
+
+  /**
+   * What each decision is about, as it is before the call: the values the
+   * transaction has, and those that its proposal has at the rates stored now.
+   * Throws when a proposal does not wait for the owner any more.
+   */
+  private planDecisions(owner: string, decisions: readonly CorrectionDecision[]): PlannedDecision[] {
+    const base = this.requireSettings(owner).base_currency;
+    const find = this.prepared(`
+      SELECT k.decision, k.transaction_id, ${STATED_FACTS} FROM ledger_corrections k WHERE k.owner = ? AND k.id = ?
+    `);
+    const found = decisions.map(({ correction_id: id, decision: wanted }) => {
+      const row = find.get(owner, id) as StatedFacts & { decision: string; transaction_id: string } | undefined;
+      if (!row) throw new LedgerError('not_found', 'No such correction.', { details: { correction_id: id } });
+      const { decision, transaction_id: transaction, ...facts } = row;
+      return { id, accept: wanted === 'accept', decision, transaction, facts };
+    });
+    const decided = found.flatMap(({ id, decision }, index) => (
+      decision === 'pending' ? [] : [{ field: `corrections[${index}]`, correction_id: id, decision }]
+    ));
+    if (decided.length > 0) {
+      throw new LedgerError('conflict', 'A correction does not wait for a decision any more, so nothing was stored.', {
+        action: 'Read the list with needs_review again, show the owner the corrections it has now, and repeat the call with their ids.',
+        details: { field: 'corrections', not_pending: decided },
+      });
+    }
+    return found.map(({ id, accept, transaction, facts }) => {
+      const before = this.loggedValues(transaction);
+      return { id, accept, transaction, before, proposed: { ...before, ...this.valuedFacts(owner, facts, base) } };
+    });
+  }
+
+  /** Ends a proposal as the owner decided; an accepted one replaces the facts and nothing else. */
+  private applyDecision(owner: string, { id, accept, transaction, before, proposed }: PlannedDecision, now: number): void {
+    const decision = accept ? 'accepted' : 'rejected';
+    this.prepared('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(decision, now, id);
+    if (accept) this.replaceFacts(transaction, proposed);
+    this.logChange(owner, transaction, `correction_${decision}`, now, before, proposed);
+  }
+
+  /**
+   * The transactions of acknowledged pages, as they are before the call: all of
+   * them, and the `auto` ones. Throws when a page would show other `auto` rows now.
+   */
+  private planAcknowledge(owner: string, pages: readonly Acknowledged[]): { shown: string[]; auto: string[] } {
+    const found = pages.map((page) => this.shownAgain(owner, page));
+    const stale = pages.flatMap(({ token }, index) => found[index] ? [] : [{ field: `acknowledge[${index}]`, ack_token: token }]);
+    if (stale.length > 0) {
+      throw new LedgerError('conflict', 'Transactions of an acknowledged page changed after it was read, so nothing was stored.', {
+        action: 'Read the pages of details.stale_tokens again, show the owner what changed, and repeat the call with their new tokens.',
+        details: { field: 'acknowledge', stale_tokens: stale },
+      });
+    }
+    const rows = found.flatMap((page) => page ?? []);
+    const ids = (of: readonly LedgerTransaction[]): string[] => [...new Set(of.map(({ id }) => id))];
+    return { shown: ids(rows), auto: ids(rows.filter(({ state }) => state === 'auto')) };
+  }
+
+  /** The rows of a page selected again, `null` when its `auto` rows are not the ones that were shown. */
+  private shownAgain(owner: string, { filter, period, first, last, fingerprint: shown }: Acknowledged): LedgerTransaction[] | null {
+    let resolved: ResolvedFilter;
+    try {
+      resolved = this.resolveFilter(owner, filter, period);
+    } catch (error) {
+      // A name in the filter was changed or deleted after the page was read.
+      if (error instanceof LedgerError && error.code === 'not_found') return null;
+      throw error;
+    }
+    const { rows } = this.listTransactions(owner, {
+      resolved, order: 'ingest', after: [first - 1], until: last, limit: last - first + 1, text: false, changes: false,
+    });
+    return fingerprint(rows) === shown ? rows : null;
+  }
+
+  /** The transactions and tags an entry is about, as they are before the call. `field` names the entry in a refusal. */
+  private planTags(owner: string, entry: TagEntry, field: string): { ids: string[]; add: number[]; remove: number[] } {
+    const tagIds = (names: readonly string[], list: 'add' | 'remove'): number[] => names.map((name) => {
+      const tag = this.findTag(owner, name);
+      if (!tag) throw new LedgerError('not_found', 'No such tag.', { details: { field: `${field}.${list}`, value: name } });
+      return tag.id;
+    });
+    const add = tagIds(entry.add, 'add');
+    const remove = tagIds(entry.remove, 'remove');
+    if ('filter' in entry) {
+      return { ids: this.matchingIds(owner, atField(field, () => this.resolveFilter(owner, entry.filter))), add, remove };
+    }
+    this.requireTransactions(owner, entry.transaction_ids);
+    return { ids: entry.transaction_ids, add, remove };
+  }
+
+  /** Applies planned entries in their order. Throws when a transaction would carry too many tags. */
+  private applyTags(owner: string, planned: ReadonlyArray<{ ids: string[]; add: number[]; remove: number[] }>): TagResult[] {
+    const removing = this.database.prepare(`
+      DELETE FROM ledger_transaction_tags
+      WHERE transaction_id IN (SELECT value FROM json_each(@ids)) AND tag_id IN (SELECT value FROM json_each(@tags))
+      RETURNING transaction_id
+    `).pluck();
+    const adding = this.database.prepare(`
+      INSERT OR IGNORE INTO ledger_transaction_tags (owner, transaction_id, tag_id)
+      SELECT @owner, i.value, g.value FROM json_each(@ids) i CROSS JOIN json_each(@tags) g
+      RETURNING transaction_id
+    `).pluck();
+    const results = planned.map(({ ids: list, add, remove }) => {
+      const ids = JSON.stringify(list);
+      const changed = new Set([
+        ...removing.all({ ids, tags: JSON.stringify(remove) }), ...adding.all({ owner, ids, tags: JSON.stringify(add) }),
+      ]);
+      return { matched: list.length, changed: changed.size };
+    });
+    const over = this.database.prepare(`
+      SELECT COUNT(*) FROM (
+        SELECT 1 FROM ledger_transaction_tags WHERE owner = ? GROUP BY transaction_id HAVING COUNT(*) > ?)
+    `).pluck().get(owner, TAGS_MAX) as number;
+    if (over > 0) {
+      throw new LedgerError('conflict', `A transaction can carry at most ${TAGS_MAX} tags.`, {
+        details: { field: 'tags', limit: TAGS_MAX, transactions: over },
+      });
+    }
+    return results;
+  }
+
+  /** What an answer changes, `null` when it repeats the stored one. `field` names its entry in a refusal. */
+  private planAnswer(owner: string, answer: Answer, field: string): {
+    id: string; wasChecked: boolean; categoryId: number | null; refunded: 0 | 1;
+  } | null {
+    const id = answer.transaction_id;
+    const before = this.prepared('SELECT state, category_id, refunded, reversal FROM ledger_transactions WHERE owner = ? AND id = ?')
+      .get(owner, id) as { state: LedgerTransaction['state']; category_id: number | null; refunded: 0 | 1; reversal: 0 | 1 } | undefined;
+    if (!before) throw unknownTransaction(id);
+    // The mark of the bank is an answer by itself, so the owner only has to name the transaction.
+    const reversal = before.reversal === 1;
+    if (!reversal && answer.category === undefined && answer.refunded === undefined) {
+      throw invalidArgument(field, `${field} needs a category or refunded: only a reversal is answered by its id alone`);
+    }
+    let categoryId = before.category_id;
+    if (answer.category !== undefined) {
+      const category = this.findCategory(owner, answer.category);
+      if (!category) {
+        throw new LedgerError('not_found', 'No such category.', { details: { field: `${field}.category`, value: answer.category } });
+      }
+      categoryId = category.id;
+    }
+    const refunded = answer.refunded === undefined ? before.refunded : answer.refunded ? 1 : 0;
+    const wasChecked = before.state === 'checked';
+    if (!wasChecked && !reversal && answer.category === undefined && answer.refunded !== true) {
+      throw invalidArgument(`${field}.category`, `${field} needs a category or refunded: true, because the transaction is still open`);
+    }
+    if (categoryId === null && refunded === 0 && !reversal) {
+      throw invalidArgument(`${field}.category`, `${field} needs a category: without the refunded mark the transaction would have no answer`);
+    }
+    if (wasChecked && categoryId === before.category_id && refunded === before.refunded) return null;
+    return { id, wasChecked, categoryId, refunded };
+  }
+
+  /** Records the classification a transaction has now. Call it in the transaction that set or changed it. */
+  private traceClassification(id: string, setBy: 'auto' | 'owner', now: number): void {
+    this.prepared(`
+      INSERT INTO ledger_classification_trace
+        (owner, transaction_id, set_by, at, state, merchant, category, reversal, refunded, duplicate_of)
+      SELECT t.owner, t.id, @setBy, @now, t.state, h.name, g.name, t.reversal, t.refunded, t.duplicate_of
+      FROM ledger_transactions t ${CATEGORY_JOIN} ${MERCHANT_JOIN}
+      WHERE t.id = @id
+    `).run({ id, setBy, now });
+  }
+
   /** The stored answer of an idempotency key, `undefined` when there is none. */
   replayed<T>(owner: string, keys: WriteKeys): T | undefined {
     return this.replay<T>(owner, keys, this.now());
@@ -814,14 +1383,20 @@ export class LedgerStore {
 
   /** Every recorded message of a source with its transaction, oldest first. */
   checkedRecords(owner: string, source: SourceRef): CheckedRecord[] {
+    const number = this.sourceNumber(owner, source);
+    const corrections = toHistories(this.database.prepare(`
+      SELECT k.transaction_id, k.id, k.decision, ${STATED_FACTS}
+      FROM ledger_transactions t JOIN ledger_corrections k ON k.transaction_id = t.id
+      WHERE t.owner = ? AND t.source = ? AND ${IN_FORCE} ORDER BY k.seq
+    `).all(owner, number) as CorrectionRow[]);
     const rows = this.database.prepare(`
       SELECT m.message_id AS id, m.created_at_ms AS createdAtMs, m.text, m.imported, m.unreadable,
              t.id AS transaction_id, t.seq, t.amount, t.currency, t.direction, t.date, t.occurred_at,
-             t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate
+             t.account_identifier, t.merchant_code, t.state, t.reversal, t.base_amount, t.fx_rate
       FROM ledger_messages m
       LEFT JOIN ledger_transactions t ON t.id = m.transaction_id
       WHERE m.source = ? ORDER BY m.created_at_ms, m.id
-    `).all(this.sourceNumber(owner, source)) as Array<LoggedValues & {
+    `).all(number) as Array<ValuesRow & {
       id: string; createdAtMs: number; text: string; imported: number; unreadable: number;
       transaction_id: string | null; seq: number;
     }>;
@@ -829,7 +1404,9 @@ export class LedgerStore {
       id, createdAtMs, text,
       imported: imported === 1,
       unreadable: unreadable === 1,
-      transaction: transaction_id === null ? null : { id: transaction_id, seq, values },
+      transaction: transaction_id === null ? null : {
+        id: transaction_id, seq, values: fromValuesRow(values), corrections: corrections.get(transaction_id) ?? NO_CORRECTIONS,
+      },
     }));
   }
 
@@ -837,16 +1414,31 @@ export class LedgerStore {
    * The values a successful re-read would store for a transaction, or `null`
    * when it would change nothing: a checked one is never changed.
    */
-  rereadValues(owner: string, before: LoggedValues, read: MessageRead, base: string): LoggedValues | null {
+  rereadValues(
+    owner: string, before: LoggedValues, read: MessageRead, base: string, rules = this.merchantRules(owner),
+  ): LoggedValues | null {
     if (before.state === 'checked') return null;
-    const after: LoggedValues = { ...read.facts, state: before.state, ...this.value(owner, read, base) };
+    const after: LoggedValues = this.newValues(owner, read, base, rules);
     const changed = (Object.keys(before) as Array<keyof LoggedValues>).some((name) => before[name] !== after[name]);
     return changed ? after : null;
   }
 
-  /** What a new transaction of a read holds. Until merchants exist, it starts `unidentified`. */
-  newValues(owner: string, read: MessageRead, base: string): LoggedValues & Valuation {
-    return { ...read.facts, state: 'unidentified', ...this.value(owner, read, base) };
+  /**
+   * What a read of a checked transaction does to its proposal, with the values
+   * to show and log for a new one. `read` is `null` when no template reads the message.
+   */
+  correctionOf(
+    owner: string, before: LoggedValues, read: MessageRead | null, base: string, corrections: CorrectionHistory,
+  ): { ended: 'replaced' | 'withdrawn' | null; proposed: { facts: StatedFacts; values: LoggedValues } | null } {
+    const { ended, proposed } = correctionStep(storedFacts(before, base), read && readFactsOf(read, base), corrections);
+    return { ended, proposed: proposed && { facts: proposed, values: { ...before, ...this.valuedFacts(owner, proposed, base) } } };
+  }
+
+  /** What a new transaction of a read holds, with the state that the owner's merchants give it. */
+  newValues(owner: string, read: MessageRead, base: string, rules = this.merchantRules(owner)): LoggedValues & Valuation {
+    return {
+      ...read.facts, state: rules.classify(read.facts.merchant_code).state, reversal: read.reversal, ...this.value(owner, read, base),
+    };
   }
 
   /** The template revision last applied to a source, `null` before the first. */
@@ -879,7 +1471,8 @@ export class LedgerStore {
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
       SELECT COUNT(*) FILTER (WHERE ${OPEN}) AS open,
-             COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review
+             COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
+             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?
@@ -900,15 +1493,20 @@ export class LedgerStore {
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
-    // The tables of these names come with later tasks, so no name can match yet.
-    for (const field of ['merchants', 'tags'] as const) {
-      const unknown = filter[field]?.[0];
-      if (unknown !== undefined) throw this.unknownName(field, unknown);
-    }
     return {
       filter,
       sources,
       categories: filter.categories ? this.resolveCategories(owner, filter.categories) : null,
+      merchants: filter.merchants?.map((name) => {
+        const row = this.findMerchant(owner, name);
+        if (!row) throw this.unknownName('merchants', name);
+        return row.id;
+      }) ?? null,
+      tags: filter.tags?.map((name) => {
+        const row = this.findTag(owner, name);
+        if (!row) throw this.unknownName('tags', name);
+        return row.id;
+      }) ?? null,
       period: period ?? (filter.period
         ? presetPeriod(filter.period, settings.timezone, this.now())
         : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
@@ -934,61 +1532,77 @@ export class LedgerStore {
   requireTransactions(owner: string, ids: readonly string[]): void {
     const find = this.database.prepare('SELECT 1 FROM ledger_transactions WHERE owner = ? AND id = ?');
     for (const id of ids) {
-      if (!find.get(owner, id)) {
-        throw new LedgerError('not_found', 'No such transaction.', { details: { transaction_id: id } });
-      }
+      if (!find.get(owner, id)) throw unknownTransaction(id);
     }
   }
 
-  /** One page of the owner's transactions, and where the next one starts (`null` on the last page). */
-  listTransactions(owner: string, query: TransactionQuery): { rows: LedgerTransaction[]; last: ListPosition | null } {
-    const { resolved, ids, order, limit, after, text, changes } = query;
+  /**
+   * One page of the owner's transactions, where the next one starts (`null` on the last page), and the numbers
+   * (`seq`) of its first and last row (`null` without one).
+   */
+  listTransactions(owner: string, query: TransactionQuery): {
+    rows: LedgerTransaction[]; last: ListPosition | null; range: { first: number; last: number } | null;
+  } {
+    const { resolved, ids, order, limit, after, until, text, changes } = query;
     const { conditions, params } = this.matching(owner, resolved, ids);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
+    if (until !== undefined) conditions.push('t.seq <= @until');
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
-             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.base_amount, t.fx_rate, t.balance_mismatch,
+             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
+             t.balance_mismatch,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
-             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, g.name AS category,
-             ${POSSIBLE_DUPLICATES} AS possible_duplicates,
+             CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
+             ${POSSIBLE_DUPLICATES} AS possible_duplicates, ${TAG_NAMES} AS tags,
              ${text ? '(SELECT m.text FROM ledger_messages m WHERE m.transaction_id = t.id)' : 'NULL'} AS text
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
       ${CATEGORY_JOIN}
+      ${MERCHANT_JOIN}
       WHERE ${conditions.join(' AND ')}
       ORDER BY ${position}
       LIMIT @limit
     `).all({
       ...params,
       ...Object.fromEntries((after ?? []).map((value, index) => [`after${index}`, value])),
+      ...(until === undefined ? {} : { until }),
       limit: limit + 1,
     }) as Array<Omit<
       LedgerTransaction,
-      'needs_review' | 'counts_in_totals' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
+      'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
+      | 'suggested_categories' | 'tags' | 'correction'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; possible_duplicates: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
     const end = page[page.length - 1];
     let last: ListPosition | null = null;
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
+    const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
+    const corrections = this.pendingCorrections(owner, page);
     return {
       rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
         account: accountId === null ? null : { id: accountId, name: accountName },
         card: cardId === null ? null : { id: cardId, name: ownName },
+        suggested_categories: row.state === 'suggested' ? rules!.classify(row.merchant_code).suggested.map(({ name }) => name) : [],
         needs_review: row.needs_review === 1,
         counts_in_totals: row.counts_in_totals === 1,
+        reversal: row.reversal === 1,
+        refunded: row.refunded === 1,
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
+        tags: JSON.parse(row.tags) as string[],
+        correction: corrections.get(row.id) ?? null,
         changes: log?.get(row.id) ?? [],
       })),
       last,
+      range: end ? { first: page[0].seq, last: end.seq } : null,
     };
   }
 
@@ -1014,15 +1628,79 @@ export class LedgerStore {
     ));
   }
 
+  /**
+   * The one calculation of figures: income, outcome and count of all that a
+   * query matches, whatever its page, per category for the transactions that
+   * count in totals and per reason for the others.
+   */
+  figures(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): FigureGroup[] {
+    const { conditions, params } = this.matching(owner, resolved, ids);
+    const rows = this.database.prepare(`
+      SELECT found.left_out, CASE WHEN found.left_out IS NULL THEN found.category END AS category, COUNT(*) AS count,
+             CAST(SUM(CASE found.direction WHEN 'in' THEN found.base_amount ELSE 0 END) AS TEXT) AS income,
+             CAST(SUM(CASE found.direction WHEN 'out' THEN found.base_amount ELSE 0 END) AS TEXT) AS outcome
+      FROM (
+        SELECT ${LEFT_OUT_REASON} AS left_out, g.name AS category, t.direction, COALESCE(t.base_amount, 0) AS base_amount
+        FROM ledger_transactions t
+        JOIN ledger_sources s ON s.id = t.source
+        ${ACCOUNT_JOIN}
+        ${CATEGORY_JOIN}
+        WHERE ${conditions.join(' AND ')}
+      ) found
+      GROUP BY 1, 2
+    `).all(params) as Array<Pick<FigureGroup, 'left_out' | 'category' | 'count'> & { income: string; outcome: string }>;
+    return rows.map(({ income, outcome, ...group }) => ({ ...group, income: BigInt(income), outcome: BigInt(outcome) }));
+  }
+
+  /** The ids of every transaction that a filter matches, whatever the pages of its list. */
+  private matchingIds(owner: string, resolved: ResolvedFilter): string[] {
+    const { conditions, params } = this.matching(owner, resolved, undefined);
+    return this.database.prepare(`
+      SELECT t.id
+      FROM ledger_transactions t
+      JOIN ledger_sources s ON s.id = t.source
+      ${ACCOUNT_JOIN}
+      WHERE ${conditions.join(' AND ')}
+    `).pluck().all(params) as string[];
+  }
+
   /** The conditions and parameters of the owner's transactions that a filter and ids match. */
   private matching(owner: string, resolved: ResolvedFilter, ids: readonly string[] | undefined): {
     conditions: string[];
     params: Record<string, unknown>;
   } {
-    const { where, params } = filterConditions(resolved.filter, resolved.categories, resolved.period, resolved.timezone);
+    const { where, params } = filterConditions(
+      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.timezone,
+    );
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
     return { conditions, params: { ...params, ...(ids ? { ids: JSON.stringify(ids) } : {}), owner } };
+  }
+
+  /** The pending proposals of listed transactions, with both sets of facts. */
+  private pendingCorrections(
+    owner: string, rows: ReadonlyArray<TransactionFacts & Valuation & { id: string }>,
+  ): Map<string, ProposedCorrection> {
+    const found = this.prepared(`
+      SELECT transaction_id, id, proposed_at, ${STATED_FACTS} FROM ledger_corrections k
+      WHERE k.transaction_id IN (SELECT value FROM json_each(?)) AND k.decision = 'pending'
+    `).all(JSON.stringify(rows.map(({ id }) => id))) as Array<StatedFacts & { transaction_id: string; id: string; proposed_at: number }>;
+    if (found.length === 0) return new Map();
+    const base = this.requireSettings(owner).base_currency;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return new Map(found.map(({ transaction_id: transaction, id, proposed_at: at, ...facts }) => {
+      const { amount, currency, direction, date, occurred_at, account_identifier, merchant_code, base_amount, fx_rate } = byId.get(transaction)!;
+      return [transaction, {
+        id, at,
+        old_values: { amount, currency, direction, date, occurred_at, account_identifier, merchant_code, base_amount, fx_rate },
+        new_values: this.valuedFacts(owner, facts, base),
+      }];
+    }));
+  }
+
+  /** Stated facts with the base amount they have at the rates stored now. */
+  private valuedFacts(owner: string, { stated_base_amount: stated, ...facts }: StatedFacts, base: string): TransactionFacts & Valuation {
+    return { ...facts, ...valueOf(facts, { amount: stated, currency: base, balance: null }, base, this.storedRate(owner, facts.date, facts.currency, base)) };
   }
 
   private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {
@@ -1116,7 +1794,8 @@ export class LedgerStore {
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
       for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
-      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, now);
+      const rules = this.merchantRules(owner);
+      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, rules, now);
       return found ? this.markFound(owner, found) : 0;
     });
     return publish.immediate();
@@ -1164,10 +1843,10 @@ export class LedgerStore {
   private valueLate(owner: string, sourceNumber: number, base: string, now: number): void {
     const rows = this.database.prepare(`
       SELECT id, amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
-             base_amount, fx_rate
+             reversal, base_amount, fx_rate
       FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL ORDER BY seq
-    `).all(owner, sourceNumber) as Array<LoggedValues & { id: string }>;
-    for (const { id, ...before } of rows) {
+    `).all(owner, sourceNumber) as Array<ValuesRow & { id: string }>;
+    for (const { id, ...before } of rows.map(fromValuesRow)) {
       const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
       if (value.base_amount === null) continue;
       this.database
@@ -1177,7 +1856,7 @@ export class LedgerStore {
     }
   }
 
-  private writeOutcome(owner: string, outcome: IngestOutcome, base: string, now: number): void {
+  private writeOutcome(owner: string, outcome: IngestOutcome, base: string, rules: MerchantRules, now: number): void {
     const { source, message, record, possibleDuplicates, result } = outcome;
     const sourceNumber = this.sourceNumber(owner, source);
     const taken = this
@@ -1210,12 +1889,13 @@ export class LedgerStore {
     const reread = transactionId !== null;
     if (result !== 'failed') {
       if (transactionId === null) {
-        if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, now);
+        if (result !== null) transactionId = this.insertTransaction(owner, sourceNumber, result, recordId, base, rules, now);
       } else if (result !== null) {
-        this.applyReread(owner, transactionId, result, base, now);
+        this.applyReread(owner, transactionId, result, base, rules, now);
         unreadable = 0;
-      } else if (unreadable === 0) {
-        this.logChange(owner, transactionId, 'unreadable', now, null, null);
+      } else {
+        this.applyReread(owner, transactionId, null, base, rules, now);
+        if (unreadable === 0) this.logChange(owner, transactionId, 'unreadable', now, null, null);
         unreadable = 1;
       }
     }
@@ -1244,23 +1924,37 @@ export class LedgerStore {
   }
 
   /**
-   * Applies a successful new read of a message to its transaction. Facts and
-   * the base amount are replaced only by others, and never on a checked
-   * transaction.
+   * Applies a new read of a message to its transaction; `null` when no template
+   * reads it. Facts and the base amount are replaced only by others; the
+   * classification follows the merchant code and the hint of the template. On a
+   * checked transaction nothing is replaced: other facts become a proposal.
    */
-  private applyReread(owner: string, id: string, read: MessageRead, base: string, now: number): void {
-    const before = this.prepared(`
-      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
-             base_amount, fx_rate
-      FROM ledger_transactions WHERE id = ?
-    `).get(id) as LoggedValues;
-    if (before.state === 'checked') return;
+  private applyReread(owner: string, id: string, read: MessageRead | null, base: string, rules: MerchantRules, now: number): void {
+    const before = this.loggedValues(id);
+    if (before.state === 'checked') return this.applyCorrection(owner, id, before, read, base, now);
+    if (read === null) return;
     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
     this
       .prepared('UPDATE ledger_transactions SET balance = ?, balance_currency = ? WHERE id = ?')
       .run(read.account.balance, read.account.currency, id);
-    const after = this.rereadValues(owner, before, read, base);
+    const after = this.rereadValues(owner, before, read, base, rules);
     if (after === null) return;
+    this.replaceFacts(id, after);
+    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
+    this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  /** What the change log holds of a transaction as it is now. */
+  private loggedValues(id: string): LoggedValues {
+    return fromValuesRow(this.prepared(`
+      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
+             reversal, base_amount, fx_rate
+      FROM ledger_transactions WHERE id = ?
+    `).get(id) as ValuesRow);
+  }
+
+  /** Stores other facts with their base amount and rate; the classification stays. */
+  private replaceFacts(id: string, after: LoggedValues): void {
     this.prepared(`
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
@@ -1268,7 +1962,28 @@ export class LedgerStore {
              base_amount = @base_amount, fx_rate = @fx_rate
        WHERE id = @id
     `).run({ ...after, id });
-    this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  /** Ends the pending proposal of a checked transaction, or makes a new one, as its latest read says. */
+  private applyCorrection(owner: string, id: string, before: LoggedValues, read: MessageRead | null, base: string, now: number): void {
+    const history = toHistories(this.prepared(`
+      SELECT k.transaction_id, k.id, k.decision, ${STATED_FACTS} FROM ledger_corrections k
+      WHERE k.transaction_id = ? AND ${IN_FORCE} ORDER BY k.seq
+    `).all(id) as CorrectionRow[]).get(id) ?? NO_CORRECTIONS;
+    const { ended, proposed } = this.correctionOf(owner, before, read, base, history);
+    if (ended) {
+      this.prepared('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(ended, now, history.pending!.id);
+    }
+    if (!proposed) return;
+    this.prepared(`
+      INSERT INTO ledger_corrections
+        (id, owner, transaction_id, proposed_at, amount, currency, direction, date, occurred_at, account_identifier, merchant_code,
+         stated_base_amount)
+      VALUES
+        (@id, @owner, @transaction, @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code,
+         @stated_base_amount)
+    `).run({ ...proposed.facts, id: randomUUID(), owner, transaction: id, now });
+    this.logChange(owner, id, 'correction_proposed', now, before, proposed.values);
   }
 
   /** The base amount of what a message says, at the stored rate of its day. */
@@ -1287,26 +2002,32 @@ export class LedgerStore {
   }
 
   private insertTransaction(
-    owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, now: number,
+    owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, rules: MerchantRules, now: number,
   ): string {
     const id = randomUUID();
-    const values = this.newValues(owner, read, base);
+    const values = this.newValues(owner, read, base, rules);
+    const { merchant, category } = rules.classify(values.merchant_code);
     this.prepared(`
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
-         account_identifier, merchant_code, state, base_amount, fx_rate, balance, balance_currency, balance_mismatch)
+         account_identifier, merchant_code, state, merchant_id, category_id, reversal, base_amount, fx_rate, balance, balance_currency,
+         balance_mismatch)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
     `).run({
       ...values, id, owner, source: sourceNumber, now,
+      merchant_id: merchant?.id ?? null,
+      category_id: category?.id ?? null,
+      reversal: read.reversal ? 1 : 0,
       balance: read.account.balance,
       balance_currency: read.account.currency,
       balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,
     });
     this.logChange(owner, id, 'new', now, null, values);
+    this.traceClassification(id, 'auto', now);
     return id;
   }
 

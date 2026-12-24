@@ -51,4 +51,7 @@ parentPort.on('message', (job) => {
     });
   }
 });
+
+// The executor gives out jobs only from here on, so a job does not pay for the start.
+parentPort.postMessage({ ready: true });
 `;

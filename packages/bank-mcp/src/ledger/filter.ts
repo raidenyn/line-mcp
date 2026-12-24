@@ -54,15 +54,15 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, whatever its date. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
-    merchants: texts('Merchants. None exists yet, so any value is not_found.'),
-    tags: texts('Tags. None exists yet, so any value is not_found.'),
+    merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
+    tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
     currency: { type: 'string', description: 'Currency of the transaction, such as THB.' },
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
-    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending.' },
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones.' },
   },
 };
 
@@ -117,10 +117,10 @@ export function parseFilter(value: unknown): TransactionFilter {
   return filter;
 }
 
-/** The filter as two are compared: category names that count as the same are the same. */
+/** The filter as two are compared: names that count as the same are the same. */
 export function comparedFilter(filter: TransactionFilter): TransactionFilter {
-  if (!filter.categories) return filter;
-  return { ...filter, categories: [...new Set(filter.categories.map(labelKey))].sort() };
+  const keys = (names: string[] | undefined): string[] | undefined => names && [...new Set(names.map(labelKey))].sort();
+  return { ...filter, categories: keys(filter.categories), merchants: keys(filter.merchants), tags: keys(filter.tags) };
 }
 
 /** At most 14 whole digits, so a bound in minor units always fits SQLite's integers. */

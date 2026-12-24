@@ -97,7 +97,7 @@ const SEEDED_STANDALONE_ROUTE_COUNTS = {
 const LEDGER_ROUTE_COUNTS = {
   refresh: 1,
   contacts: 1,
-  recent: 5,
+  recent: 10,
 } as const;
 
 // Pinned route-count expectations for the full-OAuth scenarios. Two full
@@ -311,7 +311,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         return (status.structuredContent as { sources: Array<{ transactions: unknown }> }).sources[0].transactions;
       };
 
-      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      expect(await counts()).toEqual({ open: 3, needs_review: 3, proposed_corrections: 0 });
       const first = readLedger();
       expect(first.transactions).toMatchObject([
         { seq: 1, amount: 10_000, currency: 'THB', base_amount: 10_000 },
@@ -322,10 +322,12 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(first.messages).toHaveLength(4);
       expect(first.messages[3]).toEqual({ message_id: 'ledger-4', transaction_id: null });
 
-      expect(await counts()).toEqual({ open: 3, needs_review: 3 });
+      expect(await counts()).toEqual({ open: 3, needs_review: 3, proposed_corrections: 0 });
       expect(readLedger()).toEqual(first);
 
-      const list = async (args: Record<string, unknown>): Promise<{ transactions: Array<{ id: string }>; next_cursor: string | null }> =>
+      const list = async (args: Record<string, unknown>): Promise<{
+        transactions: Array<{ id: string }>; next_cursor: string | null; ack_token?: string;
+      }> =>
         (await client.callTool({ name: 'list_transactions', arguments: args })).structuredContent as Awaited<ReturnType<typeof list>>;
       const firstPage = await list({ limit: 2 });
       const secondPage = await list({ limit: 2, cursor: firstPage.next_cursor });
@@ -347,6 +349,47 @@ describe.sequential('mock-backed LINE smoke', () => {
       });
       expect(await categories({ action: 'add_category', name: 'Food' })).toMatchObject({ category: { name: 'Food', built_in: false } });
       expect(await categories({ action: 'delete_category', name: 'Food' })).toEqual({ deleted: 'Food' });
+
+      // One merchant for every stored code: all open transactions get its category, and lose it with it.
+      const merchants = async (args: Record<string, unknown>): Promise<unknown> =>
+        (await client.callTool({ name: 'manage_merchants', arguments: args })).structuredContent;
+      const codes = (await list({})).transactions.map((row) => (row as unknown as { merchant_code: string | null }).merchant_code);
+      const known = codes.filter((code) => code !== null);
+      expect(known.length).toBeGreaterThan(0);
+      expect(await merchants({ action: 'add_merchant', name: 'Shops', patterns: known, categories: ['internal transfer'] })).toMatchObject({
+        merchant: { name: 'Shops', revision: 1 }, transactions: { changed: known.length, auto: known.length, suggested: 0, unidentified: 0 },
+      });
+      const shown = await list({ filter: { merchants: ['shops'], needs_review: true } });
+      expect(shown.transactions).toMatchObject(
+        known.map(() => ({ state: 'auto', merchant: 'Shops', category: 'internal transfer', counts_in_totals: false })),
+      );
+      expect(await merchants({ action: 'delete_merchant', name: 'Shops' })).toMatchObject({
+        deleted: 'Shops', transactions: { changed: known.length, unidentified: known.length },
+      });
+
+      // The page was read while the merchant existed, so its token accepts nothing now.
+      const stale = await client.callTool({ name: 'classify_transactions', arguments: { acknowledge: [shown.ack_token] } });
+      expect(stale.structuredContent).toMatchObject({
+        error: { code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[0]', ack_token: shown.ack_token }] } },
+      });
+
+      const answered = await client.callTool({
+        name: 'classify_transactions',
+        arguments: { answers: [{ transaction_id: stored[0].id, category: 'internal transfer' }, { transaction_id: stored[1].id, refunded: true }] },
+      });
+      expect(answered.structuredContent).toEqual({ checked: 2, changed: 0, open: 1, classification_revision: 2 });
+      expect(await categories({ action: 'add_tag', name: 'Trip' })).toMatchObject({ tag: { name: 'Trip', revision: 1 } });
+      const tagged = await client.callTool({
+        name: 'classify_transactions', arguments: { tags: [{ add: ['Trip'], filter: { state: 'checked' } }] },
+      });
+      expect(tagged.structuredContent).toEqual({
+        checked: 0, changed: 0, open: 1, tags: [{ matched: 2, changed: 2 }], classification_revision: 3,
+      });
+      expect((await list({ filter: { tags: ['trip'] } })).transactions)
+        .toMatchObject(stored.slice(0, 2).map(({ id }) => ({ id, state: 'checked', tags: ['Trip'] })));
+      expect((await list({ filter: { counts_in_totals: false } })).transactions)
+        .toMatchObject(stored.slice(0, 2).map(({ id }) => ({ id, state: 'checked', needs_review: false })));
+      expect(await counts()).toEqual({ open: 1, needs_review: 1, proposed_corrections: 0 });
       const db = new Database(bankDb, { readonly: true });
       try {
         expect(db.prepare('SELECT * FROM categories ORDER BY id').all()).toEqual(legacyRows);
@@ -485,6 +528,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       interface Listed {
         transactions: Array<{ id: string; merchant_code: string; amount: string; base_amount: string; changes?: unknown[] }>;
         incomplete?: unknown[];
+        summary?: unknown;
       }
       const list = async (args: Record<string, unknown> = {}): Promise<Listed> =>
         await call('list_transactions', args) as unknown as Listed;
@@ -565,7 +609,10 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect((await list()).transactions).toEqual(before.transactions);
       await call('manage_templates', { ...repair, confirm_token: shown.confirm_token });
 
-      const after = await list({ include_changes: true });
+      const after = await list({ include_changes: true, include_summary: true });
+      // 55.00 + 100.00 + 1234.50 + 1.51, the 7 JPY at the served rate
+      const all = { income: '0.00', outcome: '1391.01', net: '-1391.01', count: 4 };
+      expect(after.summary).toEqual({ total: all, groups: [{ category: 'uncategorised', ...all }], other: null, left_out: [] });
       expect(after.transactions.map((row) => row.id)).toEqual(before.transactions.map((row) => row.id));
       expect(amounts(after).map(([, amount]) => amount)).toEqual(['55.00', '100.00', '1234.50', '7']);
       expect(after.transactions[2]).toMatchObject({

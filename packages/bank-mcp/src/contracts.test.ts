@@ -199,10 +199,13 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
+    // Its arguments name a stored transaction, so the test fills them in.
+    classify_transactions: {},
     ledger_status: {},
     list_transactions: {},
     manage_accounts: { action: 'get_settings' },
     manage_categories: { action: 'list_categories' },
+    manage_merchants: { action: 'list_merchants' },
     manage_templates: { chatMid: BANK, action: 'list' },
     sample_messages: { chatMid: BANK },
   };
@@ -210,6 +213,8 @@ describe('contract: Tool envelope', () => {
   it('answers every bank tool with structured content, and an error with the typed form', async () => {
     await setUp();
     expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(TOOLS));
+    const [{ id }] = (await ok('list_transactions')).transactions;
+    TOOLS.classify_transactions = { answers: [{ transaction_id: id, refunded: true }] };
     for (const [name, args] of Object.entries(TOOLS)) {
       const good = await call(name, args);
       expect(good.isError, name).toBeFalsy();
@@ -237,7 +242,7 @@ describe('contract: Tool envelope', () => {
     expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
   });
 
-  /** Every action of the three tools that have them, by what the contract asks of it. */
+  /** Every action of the four tools that have them, by what the contract asks of it. */
   const ACTIONS = {
     manage_accounts: {
       reads: ['get_source', 'get_settings', 'request_range'],
@@ -246,8 +251,13 @@ describe('contract: Tool envelope', () => {
     },
     manage_categories: {
       reads: [],
-      lists: ['list_categories'],
-      writes: ['add_category', 'rename_category', 'delete_category'],
+      lists: ['list_categories', 'list_tags'],
+      writes: ['add_category', 'rename_category', 'delete_category', 'add_tag', 'rename_tag', 'delete_tag'],
+    },
+    manage_merchants: {
+      reads: [],
+      lists: ['list_merchants'],
+      writes: ['add_merchant', 'update_merchant', 'delete_merchant'],
     },
     manage_templates: {
       reads: [],
@@ -274,6 +284,10 @@ describe('contract: Tool envelope', () => {
     for (const alias of ['baht', 'dollar']) await saveTemplates({ chatMid: BANK, action: 'upsert_alias', alias, canonical: 'THB' });
     await saveTemplates({ chatMid: BANK, action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } });
     await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    for (const name of ['Cafe', 'Grab']) {
+      await ok('manage_merchants', { action: 'add_merchant', name, patterns: [`${name}*`], categories: ['Food'] });
+    }
+    for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
@@ -284,6 +298,8 @@ describe('contract: Tool envelope', () => {
       ['manage_accounts', { action: 'list_accounts' }, (body) => body, 'accounts'],
       ['manage_accounts', { action: 'list_cards' }, (body) => body, 'cards'],
       ['manage_categories', { action: 'list_categories' }, (body) => body, 'categories'],
+      ['manage_categories', { action: 'list_tags' }, (body) => body, 'tags'],
+      ['manage_merchants', { action: 'list_merchants' }, (body) => body, 'merchants'],
       ['manage_templates', { action: 'list', chatMid: BANK }, (body) => body, 'templates'],
       ['manage_templates', { action: 'list_aliases', chatMid: BANK }, (body) => body, 'aliases'],
       ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
@@ -336,6 +352,14 @@ describe('contract: Tool envelope', () => {
       { action: 'add_category', name: 'Food' },
       { action: 'rename_category', name: 'Food', new_name: 'Meals' },
       { action: 'delete_category', name: 'Meals' },
+      { action: 'add_tag', name: 'Trip' },
+      { action: 'rename_tag', name: 'Trip', new_name: 'Japan' },
+      { action: 'delete_tag', name: 'Japan' },
+    ];
+    const merchantWrites: Args[] = [
+      { action: 'add_merchant', name: 'Cafe', patterns: ['cafe*'], categories: ['internal transfer'] },
+      { action: 'update_merchant', name: 'Cafe', new_name: 'Bistro' },
+      { action: 'delete_merchant', name: 'Bistro' },
     ];
     const templateWrites: Args[] = [
       { action: 'upsert', template: { ...PAY, name: 'spare', pattern: `spare ${PAY.pattern}` } },
@@ -348,6 +372,7 @@ describe('contract: Tool envelope', () => {
     ].map((args) => ({ ...args, chatMid: BANK }));
     expect(accountWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_accounts.writes);
     expect(categoryWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_categories.writes);
+    expect(merchantWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_merchants.writes);
     expect(templateWrites.map(({ action }) => action)).toEqual(ACTIONS.manage_templates.writes);
 
     const check = async (name: string, args: Args, stale: unknown): Promise<void> => {
@@ -360,11 +385,15 @@ describe('contract: Tool envelope', () => {
     };
     for (const args of accountWrites) await check('manage_accounts', args, 999);
     for (const args of categoryWrites) await check('manage_categories', args, 999);
+    for (const args of merchantWrites) await check('manage_merchants', args, 999);
+    const [{ id }] = (await ok('list_transactions')).transactions;
+    await check('classify_transactions', { answers: [{ transaction_id: id, category: 'internal transfer' }] }, 999);
     for (const args of templateWrites) {
       const { confirm_token } = await ok('manage_templates', args);
       await check('manage_templates', { ...args, confirm_token }, 'another');
     }
     // Each repeated write was applied once.
+    expect((await ok('list_transactions')).classification_revision).toBe(2);
     expect((await accounts({ action: 'list_accounts' })).accounts).toMatchObject([{ revision: 2 }, { revision: 1 }]);
     expect((await accounts({ action: 'list_cards' })).cards).toMatchObject([{ revision: 2 }, { revision: 1 }]);
     expect((await accounts({ action: 'list_sources' })).sources).toMatchObject([{ revision: 2 }, { revision: 1 }, { revision: 1 }]);
@@ -435,9 +464,22 @@ describe('contract: Ledger data model', () => {
     ledger_messages: ['source', 'message_id', 'created_at_ms', 'text', 'imported', 'transaction_id'],
     ledger_accounts: ['source', 'parent', 'name', 'identifier'],
     ledger_categories: ['name', 'built_in', 'revision'],
+    ledger_merchants: ['name', 'revision'],
+    ledger_merchant_patterns: ['merchant_id', 'pattern'],
+    ledger_merchant_categories: ['merchant_id', 'category_id'],
+    ledger_tags: ['name', 'revision'],
+    ledger_transaction_tags: ['transaction_id', 'tag_id'],
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
-      'base_amount', 'fx_rate', 'state', 'category_id', 'reversal', 'refunded', 'duplicate_of',
+      'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of',
+    ],
+    ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
+    ledger_classification_trace: [
+      'transaction_id', 'set_by', 'at', 'state', 'merchant', 'category', 'reversal', 'refunded', 'duplicate_of',
+    ],
+    ledger_corrections: [
+      'id', 'transaction_id', 'proposed_at', 'amount', 'currency', 'direction', 'date', 'occurred_at', 'account_identifier', 'merchant_code',
+      'stated_base_amount', 'decision', 'decided_at',
     ],
     ledger_changes: ['transaction_id', 'kind', 'at', 'old_values', 'new_values'],
     ledger_fx_rates: ['date', 'from_currency', 'to_currency', 'rate'],

@@ -2,7 +2,7 @@
 
 This MCP server connects to LINE messenger and exposes tools for reading chats and importing chat history. It authenticates via OAuth (QR code scan) handled automatically by Claude Code.
 
-This is the standalone messenger server. It exposes only the five messenger tools below. Bank transaction and expense ledger tools (`ledger_status`, `manage_accounts`, `manage_categories`, `list_transactions`, `manage_templates`, `sample_messages`) live in a separate package and are only present in the composed server.
+This is the standalone messenger server. It exposes only the five messenger tools below. Bank transaction and expense ledger tools (`ledger_status`, `manage_accounts`, `manage_categories`, `manage_merchants`, `list_transactions`, `classify_transactions`, `manage_templates`, `sample_messages`) live in a separate package and are only present in the composed server.
 
 ## Workflow Map
 

@@ -130,7 +130,18 @@ describe('composed server — legacy categories table', () => {
     await ok('manage_categories', { action: 'add_category', name: 'Food' });
     await ok('manage_categories', { action: 'rename_category', name: 'Food', new_name: 'Rent' });
     expect(await categories()).toEqual(['internal transfer', 'Rent']);
+    const merchant = { name: 'Cafe', patterns: ['cafe*'], categories: ['Rent', 'internal transfer'] };
+    await ok('manage_merchants', { action: 'add_merchant', ...merchant });
+    await ok('manage_merchants', { action: 'update_merchant', name: 'Cafe', categories: ['internal transfer'] });
+    expect(await ok('list_transactions', { filter: { merchants: ['Cafe'] } })).toContain('"state":"auto"');
+    await ok('manage_merchants', { action: 'delete_merchant', name: 'Cafe' });
     await ok('manage_categories', { action: 'delete_category', name: 'Rent' });
+    await ok('manage_categories', { action: 'add_tag', name: 'Trip' });
+    await ok('classify_transactions', {
+      answers: [{ transaction_id: listed.transactions[0].id, category: 'internal transfer' }],
+      tags: [{ add: ['Trip'], filter: { categories: ['uncategorised'] } }],
+    });
+    expect(await ok('list_transactions', { filter: { tags: ['Trip'] } })).toContain('"tags":["Trip"]');
 
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());

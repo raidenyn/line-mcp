@@ -12,6 +12,15 @@ function match(captures: Record<string, string> = {}): TemplateMatch {
 const read = (captures?: Record<string, string>) =>
   readFacts(match(captures), { บาท: 'THB' }, Date.parse('2026-06-01T03:00:00Z'), 'Asia/Bangkok');
 
+describe('readFacts: reversal', () => {
+  // A template file edited by hand may hold anything; only `true` is the hint.
+  it.each([[true, true], [false, false], [undefined, false], ['yes', false]])('reads the hint %j as %j', (reversal, expected) => {
+    const { template, captures } = match();
+    const hinted = { template: { ...template, reversal: reversal as boolean | undefined }, captures };
+    expect(readFacts(hinted, {}, 0, 'Asia/Bangkok')?.reversal).toBe(expected);
+  });
+});
+
 describe('readFacts: account figures', () => {
   it('reads the amount, currency and balance of the account', () => {
     expect(read({ amount: '352.00', currency: 'บาท', balance: '10,000.00' })?.account)

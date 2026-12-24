@@ -21,7 +21,20 @@ interface Row extends Record<string, unknown> {
   id: string;
   merchant_code: string;
 }
+interface Figures {
+  income: string;
+  outcome: string;
+  net: string;
+  count: number;
+}
+interface Summary {
+  total: Figures;
+  groups: Array<Figures & { category: string }>;
+  other: (Figures & { categories: number }) | null;
+  left_out: Array<Figures & { reason: string }>;
+}
 interface Body {
+  summary?: Summary;
   unvalued: { count: number; totals: Array<Record<string, unknown>> };
   period: { from: string | null; to: string | null; timezone: string } | null;
   transactions: Row[];
@@ -54,10 +67,24 @@ async function call(tool: string, args?: Record<string, unknown>): Promise<CallT
   return client.callTool({ name: tool, arguments: args }) as Promise<CallToolResult>;
 }
 
-async function list(args?: Record<string, unknown>): Promise<Body> {
+async function answer(args?: Record<string, unknown>): Promise<Body> {
   const result = await call('list_transactions', args);
   expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
   return result.structuredContent as unknown as Body;
+}
+
+/** A call that must succeed. */
+async function list(args?: Record<string, unknown>): Promise<Body> {
+  const body = await answer(args);
+  expect(body.error, 'list_transactions returned an error').toBeUndefined();
+  return body;
+}
+
+/** A call that must fail: the error it returns. */
+async function refused(args?: Record<string, unknown>): Promise<NonNullable<Body['error']>> {
+  const { error } = await answer(args);
+  expect(error, `no error for ${JSON.stringify(args)}`).toBeDefined();
+  return error!;
 }
 
 const names = (body: Body): string[] => body.transactions.map((row) => row.merchant_code);
@@ -69,7 +96,7 @@ function pay(chat: string, text: string): void {
   held.push({ id: `${chat}-${held.length}`, createdAtMs: NOW - 1_000_000 + held.length, text: `PAY ${text}`, imported: false });
 }
 
-/** No tool sets states and marks yet, so the test writes them. */
+/** Writes a state or a mark past the tools. */
 function mark(shop: string, column: string, value: unknown): void {
   (store as unknown as { db: Database }).db
     .prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE merchant_code = ?`).run(value, shop);
@@ -91,7 +118,8 @@ beforeEach(async () => {
   asked = 0;
   messages = {};
   store = new LedgerStore(':memory:', { now: () => now });
-  regex = new RegexExecutor();
+  // These tests do not test the time limit, so load must not reach it.
+  regex = new RegexExecutor({ timeoutMs: 1000 });
   const templates = new TemplateStore(join(root, 'templates'));
   const context = {
     get principal(): Principal { return { subject: owner, scopes: [] }; },
@@ -205,10 +233,12 @@ describe('list_transactions paging', () => {
     pay(CARD, '-1.00 THB 2026-06-05 one');
     pay(CARD, '-1.00 THB 2026-06-05 two');
     const { next_cursor: cursor } = await list({ limit: 1 });
+    // A missing row would leave no cursor, which the loop below also sees refused.
+    expect(typeof cursor).toBe('string');
     const { next_cursor: sources } = (await call('ledger_status', { limit: 1 })).structuredContent as unknown as Body;
     expect(typeof sources).toBe('string');
     for (const args of [{ cursor, filter: { state: 'open' } }, { cursor, order: 'date' }, { cursor: sources }, { cursor: 'x' }]) {
-      expect((await list(args)).error, JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
+      expect(await refused(args), JSON.stringify(args)).toMatchObject({ code: 'invalid_argument', details: { field: 'cursor' } });
     }
     // The page size and the raw text may change between pages.
     expect(names(await list({ cursor, limit: 5, include_raw_text: true }))).toEqual(['two']);
@@ -329,7 +359,7 @@ describe('list_transactions filters', () => {
     expect((await list({ include_changes: true })).transactions)
       .toEqual(before.map((row) => (row.category === 'Food' ? { ...row, category: 'Meals' } : row)));
     expect(await shops({ categories: ['Meals'] })).toEqual(['lunch', 'snack']);
-    expect((await list({ filter: { categories: ['Food'] } })).error?.code).toBe('not_found');
+    expect((await refused({ filter: { categories: ['Food'] } })).code).toBe('not_found');
   });
 
   it('keeps a category that transactions are in, and deletes it once they are not', async () => {
@@ -349,9 +379,17 @@ describe('list_transactions filters', () => {
     expect(await shops({ counts_in_totals: false, currency: 'THB', sources: [CARD] })).toEqual(['lunch']);
   });
 
+  it('does not count an internal transfer in the totals, also in the remainder without a base amount', async () => {
+    for (const shop of ['lunch', 'book']) mark(shop, 'category_id', categoryId('internal transfer'));
+    // The rent is refunded already.
+    expect(await shops({ counts_in_totals: false })).toEqual(['lunch', 'book', 'rent']);
+    expect((await list({ filter: { counts_in_totals: false } })).unvalued.totals).toMatchObject([{ currency: 'USD', count: 1 }]);
+    expect((await list({ filter: { counts_in_totals: true } })).unvalued.totals).not.toContainEqual(expect.objectContaining({ currency: 'USD' }));
+  });
+
   it.each(['accounts', 'cards', 'categories', 'merchants', 'tags'])('answers a name in %s with not_found, without a fetch', async (field) => {
     fetches = 0;
-    const { error } = await list({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
+    const error = await refused({ filter: { [field]: field === 'categories' ? ['uncategorised', 'Food'] : ['Food'] } });
     expect(error).toMatchObject({ code: 'not_found', details: { field: `filter.${field}`, value: 'Food' } });
     expect(fetches).toBe(0);
   });
@@ -370,7 +408,7 @@ describe('list_transactions filters', () => {
     const { transactions } = await list();
     const ids = transactions.slice(0, 2).map((row) => row.id);
     expect((await list({ transaction_ids: ids })).transactions.map((row) => row.id)).toEqual(ids);
-    expect((await list({ transaction_ids: [ids[0], 'nope'] })).error)
+    expect(await refused({ transaction_ids: [ids[0], 'nope'] }))
       .toMatchObject({ code: 'not_found', details: { transaction_id: 'nope' } });
   });
 });
@@ -442,12 +480,12 @@ describe('list_transactions accounts and cards', () => {
     const account = addAccount('Savings', 'x1');
     const card = addCard(account, 'Visa', 'x2');
     fetches = 0;
-    expect((await list({ filter: { accounts: [card] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.accounts' } });
-    expect((await list({ filter: { cards: [account] } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.cards' } });
+    expect(await refused({ filter: { accounts: [card] } })).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.accounts' } });
+    expect(await refused({ filter: { cards: [account] } })).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.cards' } });
     owner = 'u-bob';
     store.addSource(owner, { provider: 'line', source_id: CARD, base_currency: 'USD', owner_timezone: 'UTC' }, {});
     for (const filter of [{ accounts: [account] }, { cards: [card] }, { accounts: [card] }, { cards: ['nobody'] }]) {
-      expect((await list({ filter })).error?.code).toBe('not_found');
+      expect((await refused({ filter })).code).toBe('not_found');
     }
     expect(fetches).toBe(0);
     // Both owners follow the chat; only the one with the account sees it on the row.
@@ -482,13 +520,30 @@ describe('list_transactions answer', () => {
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified', category: null,
-        needs_review: true, counts_in_totals: true, possible_duplicates: [],
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
+        merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [],
+        needs_review: true, counts_in_totals: true, possible_duplicates: [], correction: null,
       }],
+      classification_revision: 1,
       next_cursor: null,
       sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
     });
     expect((await list()).sources.map((source) => source.source_id)).toEqual([CARD, BANK]);
+  });
+
+  it('shows the merchant and its categories to choose from, and filters by merchant', async () => {
+    for (const name of ['Food', 'Taxi']) store.addCategory(owner, name, {});
+    store.addMerchant(owner, { name: 'Cafe', patterns: ['cafe*'], categories: ['Food'] }, {});
+    store.addMerchant(owner, { name: 'Grab', patterns: ['grab*'], categories: ['Taxi', 'Food'] }, {});
+    for (const shop of ['cafe_1', 'grab_1', 'other']) pay(CARD, `-1.00 THB 2026-06-01 ${shop}`);
+    expect((await list()).transactions).toMatchObject([
+      { state: 'auto', merchant: 'Cafe', category: 'Food', suggested_categories: [] },
+      { state: 'suggested', merchant: 'Grab', category: null, suggested_categories: ['Taxi', 'Food'] },
+      { state: 'unidentified', merchant: null, category: null, suggested_categories: [] },
+    ]);
+    expect(await shops({ merchants: ['GRAB'] })).toEqual(['grab_1']);
+    const first = await list({ limit: 1, filter: { merchants: ['Cafe', 'Grab'] } });
+    expect(names(await list({ limit: 1, cursor: first.next_cursor, filter: { merchants: ['grab', 'CAFE'] } }))).toEqual(['grab_1']);
   });
 
   it('returns message text only on request, shortened', async () => {
@@ -506,7 +561,7 @@ describe('list_transactions answer', () => {
     expect((await list()).transactions).toEqual([]);
     fetches = 0;
     owner = 'u-fresh';
-    expect((await list()).error?.code).toBe('setup_required');
+    expect((await refused()).code).toBe('setup_required');
     expect(fetches).toBe(0);
   });
 
@@ -540,8 +595,8 @@ describe('list_transactions answer', () => {
     store.addSource(owner, { provider: 'line', source_id: 'c-bob', base_currency: 'USD', owner_timezone: 'UTC' }, {});
     expect((await list()).transactions).toEqual([]);
     expect((await list({ cursor })).transactions).toEqual([]);
-    expect((await list({ filter: { sources: [CARD] } })).error?.code).toBe('not_found');
-    expect((await list({ transaction_ids: [mine.id] })).error?.code).toBe('not_found');
+    expect((await refused({ filter: { sources: [CARD] } })).code).toBe('not_found');
+    expect((await refused({ transaction_ids: [mine.id] })).code).toBe('not_found');
   });
 });
 
@@ -627,6 +682,166 @@ describe('list_transactions base amounts', () => {
   });
 });
 
+describe('list_transactions summary', () => {
+  const figures = (income: string, outcome: string, net: string, count: number): Figures => ({ income, outcome, net, count });
+  const NOTHING = figures('0.00', '0.00', '0.00', 0);
+
+  const summary = async (args: Record<string, unknown> = {}): Promise<Summary> => {
+    const body = await list({ ...args, include_summary: true });
+    expect(body.summary).toBeDefined();
+    return body.summary!;
+  };
+
+  /** Puts stored transactions into a category, which is created when the owner does not have it. */
+  function categorise(category: string, ...shopNames: string[]): void {
+    if (categoryId(category) === undefined) store.addCategory(owner, category, {});
+    for (const shop of shopNames) mark(shop, 'category_id', categoryId(category));
+  }
+
+  it('gives the figures by category over every page, open and checked, in and out', async () => {
+    pay(CARD, '-100.10 THB 2026-06-01 lunch');
+    pay(CARD, '-50.05 THB 2026-06-02 dinner');
+    pay(BANK, '+20.00 THB 2026-06-03 cashback');
+    pay(BANK, '+1000.00 THB 2026-06-03 salary');
+    pay(BANK, '-3.00 THB 2026-06-04 fee');
+    pay(CARD, '-7.00 THB 2026-06-05 kiosk');
+    pay(CARD, '+0.50 THB 2026-06-05 found');
+    await list();
+    categorise('Food', 'lunch', 'dinner', 'cashback');
+    categorise('Work', 'salary', 'fee');
+    mark('lunch', 'state', 'checked');
+    mark('salary', 'state', 'checked');
+    mark('dinner', 'state', 'auto');
+
+    const expected: Summary = {
+      total: figures('1020.50', '160.15', '860.35', 7),
+      groups: [
+        { category: 'Work', ...figures('1000.00', '3.00', '997.00', 2) },
+        { category: 'Food', ...figures('20.00', '150.15', '-130.15', 3) },
+        { category: 'uncategorised', ...figures('0.50', '7.00', '-6.50', 2) },
+      ],
+      other: null,
+      left_out: [],
+    };
+    const pages: Body[] = [];
+    let cursor: string | null | undefined;
+    do {
+      pages.push(await list({ limit: 3, include_summary: true, cursor: cursor ?? undefined }));
+      cursor = pages[pages.length - 1].next_cursor;
+    } while (cursor !== null);
+    expect(pages.map((page) => page.transactions.length)).toEqual([3, 3, 1]);
+    for (const page of pages) expect(page.summary).toEqual(expected);
+  });
+
+  it('follows the filter and transaction_ids, and is not there unless asked for', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    pay(CARD, '-2.00 THB 2026-06-05 book');
+    pay(BANK, '-4.00 THB 2026-05-05 rent');
+    const body = await list({ limit: 1 });
+    expect(body).not.toHaveProperty('summary');
+    expect((await summary({ filter: { sources: [CARD] } })).total).toEqual(figures('0.00', '3.00', '-3.00', 2));
+    expect((await summary({ transaction_ids: [body.transactions[0].id] })).total).toEqual(figures('0.00', '1.00', '-1.00', 1));
+    expect(await summary({ filter: { period: 'today', direction: 'in' } })).toEqual({ total: NOTHING, groups: [], other: null, left_out: [] });
+    // It may be asked for on a later page only.
+    expect((await summary({ limit: 1, cursor: body.next_cursor })).total.count).toBe(3);
+  });
+
+  it('leaves out what does not count in totals, each row once with its reason', async () => {
+    for (const [amount, shop] of [['-1.00', 'lunch'], ['-2.00', 'card-bill'], ['+4.00', 'cancelled'], ['-8.00', 'returned'], ['-16.00', 'copy']]) {
+      pay(CARD, `${amount} THB 2026-06-05 ${shop}`);
+    }
+    for (const shop of ['all', 'no-copy', 'refunded-transfer']) pay(CARD, `-32.00 THB 2026-06-05 ${shop}`);
+    const { transactions } = await list();
+    categorise('Food', 'lunch', 'returned', 'copy', 'cancelled');
+    categorise('internal transfer', 'card-bill', 'all', 'no-copy', 'refunded-transfer');
+    for (const shop of ['cancelled', 'all', 'no-copy']) mark(shop, 'reversal', 1);
+    for (const shop of ['returned', 'all', 'no-copy', 'refunded-transfer']) mark(shop, 'refunded', 1);
+    for (const shop of ['copy', 'all']) mark(shop, 'duplicate_of', transactions[0].id);
+
+    const all = await summary();
+    expect(all).toEqual({
+      total: figures('0.00', '1.00', '-1.00', 1),
+      groups: [{ category: 'Food', ...figures('0.00', '1.00', '-1.00', 1) }],
+      other: null,
+      left_out: [
+        { reason: 'duplicate', ...figures('0.00', '48.00', '-48.00', 2) },
+        { reason: 'reversal', ...figures('4.00', '32.00', '-28.00', 2) },
+        { reason: 'refunded', ...figures('0.00', '40.00', '-40.00', 2) },
+        { reason: 'internal_transfer', ...figures('0.00', '2.00', '-2.00', 1) },
+      ],
+    });
+    expect([all.total, ...all.left_out].reduce((sum, { count }) => sum + count, 0)).toBe(transactions.length);
+    expect(await summary({ filter: { counts_in_totals: true } })).toEqual({ ...all, left_out: [] });
+    expect(await summary({ filter: { counts_in_totals: false } })).toEqual({ ...all, total: NOTHING, groups: [] });
+  });
+
+  it('counts an unvalued transaction without its amount until its rate arrives', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 one');
+    pay(CARD, '-2.00 THB 2026-06-05 two');
+    pay(CARD, '-10.00 USD 2026-06-05 book');
+    await list();
+    categorise('Food', 'one', 'two', 'book');
+    const before = await list({ limit: 1, include_summary: true });
+    expect(names(before)).toEqual(['one']);
+    expect(before.unvalued).toEqual({ count: 1, totals: [{ currency: 'USD', count: 1, in: '0.00', out: '10.00' }] });
+    expect(before.summary!.groups).toEqual([{ category: 'Food', ...figures('0.00', '3.00', '-3.00', 3) }]);
+
+    rate = 33.835;
+    now += 30 * 60_000;
+    const after = await list({ limit: 1, include_summary: true });
+    expect(after.unvalued.count).toBe(0);
+    expect(after.summary!.groups).toEqual([{ category: 'Food', ...figures('0.00', '341.35', '-341.35', 3) }]);
+  });
+
+  it('names the 20 largest categories and uncategorised, and sums the rest as other', async () => {
+    // cat01 is the smallest; the size of cat00 is money moved both ways, its net is 0.
+    for (let index = 1; index <= 22; index += 1) pay(CARD, `-${index}.00 THB 2026-06-05 shop${index}`);
+    pay(CARD, '-50.00 THB 2026-06-05 paid');
+    pay(CARD, '+50.00 THB 2026-06-05 returned');
+    pay(CARD, '-0.01 THB 2026-06-05 unknown');
+    await list();
+    for (let index = 1; index <= 22; index += 1) categorise(`cat${String(index).padStart(2, '0')}`, `shop${index}`);
+    categorise('cat00', 'paid', 'returned');
+
+    const { total, groups, other } = await summary();
+    expect(groups.map(({ category }) => category)).toEqual([
+      'cat00', ...Array.from({ length: 19 }, (_, index) => `cat${String(22 - index).padStart(2, '0')}`), 'uncategorised',
+    ]);
+    // cat01, cat02 and cat03
+    expect(other).toEqual({ categories: 3, ...figures('0.00', '6.00', '-6.00', 3) });
+    // 1 + 2 + ... + 22 = 253
+    expect(total).toEqual(figures('50.00', '303.01', '-253.01', 25));
+
+    // cat00 and cat04 to cat22: exactly as many as are named.
+    const within = await summary({ filter: { amount_min: '4.00' } });
+    expect(within.groups).toHaveLength(20);
+    expect(within.other).toBeNull();
+  });
+
+  it('orders categories of the same size by count, then by name', async () => {
+    for (const [amount, shop] of [['-2.00', 'b'], ['-2.00', 'a'], ['-1.00', 'c'], ['+1.00', 'd']]) pay(CARD, `${amount} THB 2026-06-05 ${shop}`);
+    await list();
+    categorise('B', 'b');
+    categorise('A', 'a');
+    categorise('C', 'c', 'd');
+    expect((await summary()).groups.map(({ category }) => category)).toEqual(['C', 'A', 'B']);
+  });
+
+  it('sums only the rows of the owner', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    await list();
+    categorise('Food', 'lunch');
+    owner = 'u-bob';
+    store.addSource(owner, {
+      provider: 'line', source_id: CARD, base_currency: 'JPY', owner_timezone: 'Asia/Bangkok', review_from: '2026-05-01',
+    }, {});
+    messages[CARD] = [{ ...messages[CARD][0], text: 'PAY -5 JPY 2026-06-05 lunch' }];
+    expect(await summary()).toEqual({
+      total: figures('0', '5', '-5', 1), groups: [{ category: 'uncategorised', ...figures('0', '5', '-5', 1) }], other: null, left_out: [],
+    });
+  });
+});
+
 describe('list_transactions changes', () => {
   const change = (chat: string, index: number, text: string): void => {
     messages[chat][index] = { ...messages[chat][index], text };
@@ -639,7 +854,7 @@ describe('list_transactions changes', () => {
     now += 86_400_000;
     change(CARD, 0, 'PAY -7 JPY 2026-06-04 dinner');
     const body = await list({ filter: { changed_since: '2026-06-06' }, include_changes: true });
-    const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified' };
+    const same = { direction: 'out', occurred_at: null, account_identifier: null, state: 'unidentified', reversal: false };
     const before = {
       ...same, amount: '1234.50', currency: 'THB', date: '2026-06-05', merchant_code: 'lunch',
       base_amount: '1234.50', rate: null,
@@ -674,6 +889,14 @@ describe('list_transactions changes', () => {
       { kind: 'valued', old_values: { base_amount: null, rate: null }, new_values: { base_amount: '338.35', rate: '33.835' } },
     ]);
     expect((row.changes as Array<{ new_values: object }>)[1].new_values).not.toHaveProperty('fx_rate');
+  });
+
+  it('shows false for the reversal mark that an old entry lacks', async () => {
+    pay(CARD, '-10 THB 2026-06-05 book');
+    await list();
+    (store as unknown as { db: Database }).db.prepare(`UPDATE ledger_changes SET new_values = json_remove(new_values, '$.reversal')`).run();
+    const [row] = (await list({ include_changes: true })).transactions;
+    expect(row.changes).toMatchObject([{ kind: 'new', new_values: { reversal: false } }]);
   });
 
   it('keeps the row and shows unreadable when no template reads the new text', async () => {
@@ -744,6 +967,7 @@ describe('list_transactions arguments', () => {
     ['order', { order: 'newest' }],
     ['include_raw_text', { include_raw_text: 1 }],
     ['include_changes', { include_changes: 'yes' }],
+    ['include_summary', { include_summary: 'category' }],
     ['transaction_ids', { transaction_ids: [] }],
     ['cursor', { cursor: null }],
     ['filter', { filter: 'today' }],
@@ -751,7 +975,7 @@ describe('list_transactions arguments', () => {
     ['page', { page: 2 }],
   ])('refuses %s: %j, also before setup', async (field, args) => {
     owner = 'u-fresh';
-    expect((await list(args)).error).toMatchObject({ code: 'invalid_argument', details: { field } });
+    expect(await refused(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
   });
 
   it('advertises every filter field', async () => {

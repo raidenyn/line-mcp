@@ -443,11 +443,11 @@ describe('requestRange', () => {
     stored = [{ id: 'm1', createdAtMs: START - 200 * 86_400_000, text: 'PAY', imported: false }];
     calls[0].end();
     await caughtUp;
-    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 0 });
+    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 0, proposed_corrections: 0 });
     await tick();
     ranges[1].end();
     expect(await asked).toEqual({ ...DONE, transactionsAdded: 1 });
-    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 1 });
+    expect(store.transactionCounts(OWNER, sources()[0])).toEqual({ open: 1, needs_review: 1, proposed_corrections: 0 });
   });
 
   it('rejects when the port throws, and logs it when nobody waits', async () => {
