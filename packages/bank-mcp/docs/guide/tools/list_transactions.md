@@ -125,8 +125,8 @@ The facts of a checked transaction never change by themselves. When its bank mes
 
 - `old_values` are the facts of the row, `new_values` the proposed ones. `base_amount` and `rate` of `new_values` are what the proposed facts are worth now, `null` while their rate is not known. `at` is when they were proposed, epoch milliseconds.
 - Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. `filter: { "needs_review": true, "state": "checked" }` lists exactly these rows.
-- Show the owner both sets. Nothing accepts or rejects a proposal yet: it waits on the list, and neither an answer nor an `ack_token` decides it.
-- The latest read counts. Other facts replace the proposal under a new `id`. It goes away when the message gives the stored facts again or when no template reads it any more; a template that failed to run leaves it.
+- Show the owner both sets. `classify_transactions` takes their decision in `corrections`, with this `id` and `accept` or `reject`, any number in one call. Until then the proposal waits on the list; neither an answer nor an `ack_token` decides it.
+- The latest read counts. Other facts replace the proposal under a new `id`. It goes away when the message gives the stored facts again or when no template reads it any more; a template that failed to run leaves it. Facts the owner rejected are not proposed again until another correction of the row is accepted.
 - A changed `reversal` hint, merchant or category is never proposed.
 
 ## Summary
@@ -191,6 +191,8 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 | `revised` | The bank message or the chat's templates changed, and with it the facts, the reversal mark or the base amount of the transaction. A change of `state` alone, by a merchant or an answer, is not logged. | old and new |
 | `valued` | A rate was found later for a transaction without a base amount, also for a checked one. | old and new |
 | `correction_proposed` | The bank message or the chat's templates gave other facts for a checked transaction. The transaction kept the old ones; the new ones were only proposed. | old and new |
+| `correction_accepted` | The owner accepted the proposed facts; the transaction has the new values since then. | old and new |
+| `correction_rejected` | The owner rejected the proposed facts; the transaction kept the old values, and the new ones are those rejected. | old and new |
 | `unreadable` | The bank message or the chat's templates changed and no template reads it now. The row keeps its last facts: check the templates of the chat. | none |
 
 ## Paging

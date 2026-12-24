@@ -398,6 +398,22 @@ describe('manage_templates: the effect', () => {
       }
       expect((await confirm(upsert(SECOND))).status).toBe('saved');
     });
+
+    it.each(['accept', 'reject'])('refuses the confirmation after the owner decided (%s) a proposal of a transaction it lists', async (decision) => {
+      hold(ALICE, 'PAY 1 of 10 THB');
+      await confirm(upsert(FIRST));
+      await check((await transactions())[0].id);
+      await confirm(upsert(SECOND));
+      const [{ id, correction }] = await transactions();
+      const turned = { ...SECOND, amount_sign: 'debit' };
+      const { confirm_token, effect } = await body(upsert(turned));
+      expect(effect.changed_transactions).toMatchObject({ proposed_corrections: 1, items: [{ id, new_values: { direction: 'out' } }] });
+      const before = file();
+      const decided = await client.callTool({ name: 'classify_transactions', arguments: { corrections: [{ correction_id: correction.id, decision }] } });
+      expect(decided.isError).not.toBe(true);
+      expect((await body(upsert(turned, { confirm_token }))).error).toMatchObject({ code: 'conflict', details: { reason: 'effect_outdated' } });
+      expect(file()).toBe(before);
+    });
   });
 
   it('counts transactions that no template would read any more', async () => {

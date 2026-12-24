@@ -1,0 +1,358 @@
+diff --git a/packages/bank-mcp/src/ledger/answers.ts b/packages/bank-mcp/src/ledger/answers.ts
+index 6dc70f1..13d3e06 100644
+--- a/packages/bank-mcp/src/ledger/answers.ts
++++ b/packages/bank-mcp/src/ledger/answers.ts
+@@ -1,4 +1,5 @@
+ import type { Acknowledged } from './acknowledge';
++import type { CorrectionDecision, DecisionResult } from './corrections';
+ import { invalidArgument } from './errors';
+ import { UNCATEGORISED } from './filter';
+ import type { TagEntry, TagResult } from './tags';
+@@ -18,6 +19,8 @@ export interface ClassifyRequest {
+   tags?: readonly TagEntry[];
+   /** Pages the owner was shown, whose automatic categories they accept. */
+   acknowledge?: readonly Acknowledged[];
++  /** Decisions on proposed corrections. */
++  corrections?: readonly CorrectionDecision[];
+ }
+ 
+ export interface ClassifyResult {
+@@ -31,6 +34,8 @@ export interface ClassifyResult {
+   open_on_pages?: number;
+   /** One result per entry of `tags`, only when the call has them. */
+   tags?: TagResult[];
++  /** Only when the call has `corrections`. */
++  corrections?: DecisionResult;
+   classification_revision: number;
+ }
+ 
+diff --git a/packages/bank-mcp/src/ledger/corrections.ts b/packages/bank-mcp/src/ledger/corrections.ts
+index 44b7597..96a2f3f 100644
+--- a/packages/bank-mcp/src/ledger/corrections.ts
++++ b/packages/bank-mcp/src/ledger/corrections.ts
+@@ -1,4 +1,6 @@
++import { invalidArgument } from './errors';
+ import type { MessageRead, TransactionFacts } from './facts';
++import { parseText } from './validation';
+ import type { Valuation } from './valuation';
+ 
+ /** What the message of a checked transaction says, as a read of it is compared and proposed. */
+@@ -57,3 +59,55 @@ export function correctionStep(
+   if (wanted && pending && sameFacts(wanted, pending)) return { ended: null, proposed: null };
+   return { ended: pending && (wanted ? 'replaced' : 'withdrawn'), proposed: wanted };
+ }
++
++/** What the owner decided about one proposed correction. */
++export interface CorrectionDecision {
++  correction_id: string;
++  decision: 'accept' | 'reject';
++}
++
++/** How many proposals a call decided. */
++export interface DecisionResult {
++  accepted: number;
++  rejected: number;
++}
++
++/** The JSON Schema of the `corrections` argument, for `tools/list`. The checks are in `parseDecisions`. */
++export const CORRECTIONS_SCHEMA = {
++  type: 'array',
++  items: {
++    type: 'object',
++    additionalProperties: false,
++    required: ['correction_id', 'decision'],
++    properties: {
++      correction_id: { type: 'string', description: 'The id in the correction of a row of list_transactions, not the id of the row.' },
++      decision: { type: 'string', enum: ['accept', 'reject'], description: 'accept stores new_values, reject keeps old_values.' },
++    },
++  },
++};
++
++/** Checks the `corrections` argument: at least one decision, and no proposal twice. */
++export function parseDecisions(value: unknown): CorrectionDecision[] {
++  if (!Array.isArray(value) || value.length === 0) {
++    throw invalidArgument('corrections', 'corrections must be a list of at least one decision');
++  }
++  const seen = new Set<string>();
++  return value.map((entry: unknown, index) => {
++    const field = `corrections[${index}]`;
++    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) throw invalidArgument(field, `${field} must be an object`);
++    const input = entry as Record<string, unknown>;
++    for (const name of Object.keys(input)) {
++      if (!Object.hasOwn(CORRECTIONS_SCHEMA.items.properties, name)) {
++        throw invalidArgument(`${field}.${name}`, `a decision has no field ${JSON.stringify(name)}`);
++      }
++    }
++    const id = parseText(input.correction_id, `${field}.correction_id`);
++    if (seen.has(id)) throw invalidArgument(`${field}.correction_id`, `${field} names a correction that an entry before it names`);
++    seen.add(id);
++    const { decision } = input;
++    if (decision !== 'accept' && decision !== 'reject') {
++      throw invalidArgument(`${field}.decision`, `${field}.decision must be "accept" or "reject"`);
++    }
++    return { correction_id: id, decision };
++  });
++}
+diff --git a/packages/bank-mcp/src/ledger/ledger-store.ts b/packages/bank-mcp/src/ledger/ledger-store.ts
+index de5337e..a89171d 100644
+--- a/packages/bank-mcp/src/ledger/ledger-store.ts
++++ b/packages/bank-mcp/src/ledger/ledger-store.ts
+@@ -13,7 +13,8 @@ import {
+   type Reclassified,
+ } from './merchants';
+ import {
+-  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionHistory, type StatedFacts,
++  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionDecision,
++  type CorrectionHistory, type StatedFacts,
+ } from './corrections';
+ import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
+ import type { PlannedRead, RecordedMessage } from './compare';
+@@ -193,7 +194,7 @@ const fromValuesRow = <T extends ValuesRow>(row: T): Omit<T, 'reversal'> & { rev
+ 
+ /** One entry of a transaction's change log. */
+ export interface TransactionChange {
+-  /** `new`, `revised`, `valued`, `unreadable` or `correction_proposed`; later tasks add kinds. */
++  /** `new`, `revised`, `valued`, `unreadable`, `correction_proposed`, `correction_accepted` or `correction_rejected`. */
+   kind: string;
+   at: number;
+   old_values: LoggedValues | null;
+@@ -298,6 +299,15 @@ function toHistories(rows: readonly CorrectionRow[]): Map<string, CorrectionHist
+   return histories;
+ }
+ 
++/** A decision of the owner on a pending proposal, before it is written. */
++interface PlannedDecision {
++  id: string;
++  accept: boolean;
++  transaction: string;
++  before: LoggedValues;
++  proposed: LoggedValues;
++}
++
+ const SETTINGS_COLUMNS = 'base_currency, timezone, revision';
+ 
+ const SOURCE_COLUMNS = `
+@@ -1119,12 +1129,13 @@ export class LedgerStore {
+   }
+ 
+   /**
+-   * Stores the owner's answers, tags and acknowledgements, all or none. Each
+-   * answered transaction and each `auto` one of an acknowledged page becomes
+-   * `checked`: this is the only way into that state, and nothing leads out of
+-   * it. Tags change no classification.
++   * Stores the owner's answers, tags, acknowledgements and decisions on
++   * corrections, all or none. Each answered transaction and each `auto` one of
++   * an acknowledged page becomes `checked`: this is the only way into that
++   * state, and nothing leads out of it. Tags and corrections change no
++   * classification.
+    */
+-  classify(owner: string, { answers = [], tags, acknowledge }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
++  classify(owner: string, { answers = [], tags, acknowledge, corrections }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+     return this.write(owner, keys, () => {
+       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
+       // Every entry is checked on the state before the call, and only then is one written.
+@@ -1137,6 +1148,7 @@ export class LedgerStore {
+       }
+       const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
+       const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
++      const decisions = corrections && this.planDecisions(owner, corrections);
+       const now = this.now();
+       for (const { id, categoryId, refunded } of changes) {
+         this.prepared(`
+@@ -1149,7 +1161,8 @@ export class LedgerStore {
+       const accepted = (pages?.auto ?? []).filter((id) => accept.run(id).changes > 0);
+       for (const id of accepted) this.traceClassification(id, 'owner', now);
+       const tagged = planned && this.applyTags(owner, planned);
+-      if (changes.length + accepted.length > 0 || tagged?.some(({ changed }) => changed > 0)) {
++      for (const decision of decisions ?? []) this.applyDecision(owner, decision, now);
++      if (changes.length + accepted.length + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
+         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
+       }
+       const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL`;
+@@ -1162,11 +1175,56 @@ export class LedgerStore {
+             .pluck().get(owner, JSON.stringify(pages.shown)) as number,
+         } : {}),
+         ...(tagged ? { tags: tagged } : {}),
++        ...(decisions ? {
++          corrections: {
++            accepted: decisions.filter(({ accept }) => accept).length,
++            rejected: decisions.filter(({ accept }) => !accept).length,
++          },
++        } : {}),
+         classification_revision: this.classificationRevision(owner),
+       };
+     });
+   }
+ 
++  /**
++   * What each decision is about, as it is before the call: the values the
++   * transaction has, and those that its proposal has at the rates stored now.
++   * Throws when a proposal does not wait for the owner any more.
++   */
++  private planDecisions(owner: string, decisions: readonly CorrectionDecision[]): PlannedDecision[] {
++    const base = this.requireSettings(owner).base_currency;
++    const find = this.prepared(`
++      SELECT k.decision, k.transaction_id, ${STATED_FACTS} FROM ledger_corrections k WHERE k.owner = ? AND k.id = ?
++    `);
++    const found = decisions.map(({ correction_id: id, decision: wanted }) => {
++      const row = find.get(owner, id) as StatedFacts & { decision: string; transaction_id: string } | undefined;
++      if (!row) throw new LedgerError('not_found', 'No such correction.', { details: { correction_id: id } });
++      const { decision, transaction_id: transaction, ...facts } = row;
++      return { id, accept: wanted === 'accept', decision, transaction, facts };
++    });
++    const decided = found.flatMap(({ id, decision }, index) => (
++      decision === 'pending' ? [] : [{ field: `corrections[${index}]`, correction_id: id, decision }]
++    ));
++    if (decided.length > 0) {
++      throw new LedgerError('conflict', 'A correction does not wait for a decision any more, so nothing was stored.', {
++        action: 'Read the list with needs_review again, show the owner the corrections it has now, and repeat the call with their ids.',
++        details: { field: 'corrections', not_pending: decided },
++      });
++    }
++    return found.map(({ id, accept, transaction, facts }) => {
++      const before = this.loggedValues(transaction);
++      return { id, accept, transaction, before, proposed: { ...before, ...this.valuedFacts(owner, facts, base) } };
++    });
++  }
++
++  /** Ends a proposal as the owner decided; an accepted one replaces the facts and nothing else. */
++  private applyDecision(owner: string, { id, accept, transaction, before, proposed }: PlannedDecision, now: number): void {
++    const decision = accept ? 'accepted' : 'rejected';
++    this.prepared('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(decision, now, id);
++    if (accept) this.replaceFacts(transaction, proposed);
++    this.logChange(owner, transaction, `correction_${decision}`, now, before, proposed);
++  }
++
+   /**
+    * The transactions of acknowledged pages, as they are before the call: all of
+    * them, and the `auto` ones. Throws when a page would show other `auto` rows now.
+@@ -1872,11 +1930,7 @@ export class LedgerStore {
+    * checked transaction nothing is replaced: other facts become a proposal.
+    */
+   private applyReread(owner: string, id: string, read: MessageRead | null, base: string, rules: MerchantRules, now: number): void {
+-    const before = fromValuesRow(this.prepared(`
+-      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
+-             reversal, base_amount, fx_rate
+-      FROM ledger_transactions WHERE id = ?
+-    `).get(id) as ValuesRow);
++    const before = this.loggedValues(id);
+     if (before.state === 'checked') return this.applyCorrection(owner, id, before, read, base, now);
+     if (read === null) return;
+     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
+@@ -1885,6 +1939,22 @@ export class LedgerStore {
+       .run(read.account.balance, read.account.currency, id);
+     const after = this.rereadValues(owner, before, read, base, rules);
+     if (after === null) return;
++    this.replaceFacts(id, after);
++    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
++    this.logChange(owner, id, 'revised', now, before, after);
++  }
++
++  /** What the change log holds of a transaction as it is now. */
++  private loggedValues(id: string): LoggedValues {
++    return fromValuesRow(this.prepared(`
++      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
++             reversal, base_amount, fx_rate
++      FROM ledger_transactions WHERE id = ?
++    `).get(id) as ValuesRow);
++  }
++
++  /** Stores other facts with their base amount and rate; the classification stays. */
++  private replaceFacts(id: string, after: LoggedValues): void {
+     this.prepared(`
+       UPDATE ledger_transactions
+          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
+@@ -1892,8 +1962,6 @@ export class LedgerStore {
+              base_amount = @base_amount, fx_rate = @fx_rate
+        WHERE id = @id
+     `).run({ ...after, id });
+-    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
+-    this.logChange(owner, id, 'revised', now, before, after);
+   }
+ 
+   /** Ends the pending proposal of a checked transaction, or makes a new one, as its latest read says. */
+diff --git a/packages/bank-mcp/src/tools/classify-transactions.ts b/packages/bank-mcp/src/tools/classify-transactions.ts
+index 123b928..715bf2b 100644
+--- a/packages/bank-mcp/src/tools/classify-transactions.ts
++++ b/packages/bank-mcp/src/tools/classify-transactions.ts
+@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+ import { ACKNOWLEDGE_SCHEMA, parseAcknowledge } from '../ledger/acknowledge';
+ import { ANSWERS_SCHEMA, parseAnswers } from '../ledger/answers';
++import { CORRECTIONS_SCHEMA, parseDecisions } from '../ledger/corrections';
+ import { invalidArgument } from '../ledger/errors';
+ import { requestHash } from '../ledger/request-hash';
+ import { TAGS_MAX, TAGS_SCHEMA, parseTagEntries } from '../ledger/tags';
+@@ -14,23 +15,27 @@ import { runTool } from './envelope';
+ const TOOL = 'classify_transactions';
+ 
+ const DESCRIPTION =
+-  'Store the owner\'s answers for transactions of the expense ledger, and accept the automatic categories of the pages they saw, and put tags on transactions or take them off. ' +
+-  'A call has at least one of `answers`, `acknowledge` and `tags`. ' +
++  'Store the owner\'s answers for transactions of the expense ledger, accept the automatic categories of the pages they saw, accept or reject proposed corrections, and put tags on transactions or take them off. ' +
++  'A call has at least one of `answers`, `acknowledge`, `corrections` and `tags`. ' +
+   '`answers` has one entry per transaction, with its category of manage_categories, refunded: true for a purchase that was refunded in full or whose charge the bank cancelled, or both; ' +
+   'what an entry leaves out stays as it is. A row with reversal: true needs neither: its id alone checks it. Any number of transactions fits in one call, and either the whole call is stored or nothing of it. ' +
+-  'Send only what the owner decided: an answered transaction becomes checked, no longer needs review unless it has a proposed correction, which no argument decides, and never becomes open again. ' +
++  'Send only what the owner decided: an answered transaction becomes checked, no longer needs review unless it has a proposed correction, and never becomes open again. ' +
+   'The category "internal transfer" and the refunded mark leave a transaction out of income and spending; its amount stays. ' +
+   'A later answer replaces an earlier one, for one checked transaction per call. ' +
+   'The mark can be taken off with refunded: false; a transaction without a category that is no reversal then needs one in the same entry. ' +
+   '`acknowledge` has the ack_token of each page of list_transactions that the owner saw and accepts: every auto row of these pages becomes checked with its category, ' +
+   'the rows without a category stay open, and an answer for a row in the same call wins. ' +
+   'When an auto row of a page changed since, the whole call is refused with conflict and stale_tokens names the pages: read these again, show the owner what changed, and repeat the call. ' +
+-  'Write merchants first, then read the list again, then answer and acknowledge in one call. ' +
++  '`corrections` has the owner\'s decision for each correction of list_transactions they saw, by correction.id, any number in one call: ' +
++  'accept stores new_values as the facts, with the base amount they have at the stored rates, reject keeps old_values, and the same facts are not proposed again. ' +
++  'Category, marks, tags and state stay, and no token and no answer decides a correction. ' +
++  'When a correction was replaced, withdrawn or decided meanwhile, the whole call is refused with conflict and not_pending names it. ' +
++  'Write merchants first, then read the list again, then answer, acknowledge and decide in one call. ' +
+   '`tags` has entries that add or remove tags of manage_categories, on the given transaction_ids or on every stored transaction that a filter of list_transactions matches, whatever its number: ' +
+   'use one filter instead of many ids. Filters match the state before the call, and entries apply in their order. ' +
+   `Tags are labels only: they fit a transaction in any state, checked included, change no state, category or mark, and a transaction carries at most ${TAGS_MAX}. ` +
+   'The answer gives checked, the number of open transactions that became checked; changed, the number of checked ones with another answer; ' +
+-  'open, how many transactions of the owner are still open; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with tags, for each entry the numbers matched and changed; and classification_revision. ' +
++  'open, how many transactions of the owner are still open; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with corrections, the numbers accepted and rejected; with tags, for each entry the numbers matched and changed; and classification_revision. ' +
+   'It works on the stored ledger and fetches nothing. ' +
+   'Accepts idempotency_key and expected_revision, the classification_revision of list_transactions. ' +
+   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
+@@ -38,6 +43,7 @@ const DESCRIPTION =
+ const INPUT = {
+   answers: z.unknown().optional().meta({ ...ANSWERS_SCHEMA, description: 'The answers, each transaction at most once.' }),
+   acknowledge: z.unknown().optional().meta({ ...ACKNOWLEDGE_SCHEMA, description: 'The ack_token of each page the owner accepts, unchanged and each once.' }),
++  corrections: z.unknown().optional().meta({ ...CORRECTIONS_SCHEMA, description: 'The owner\'s decisions on proposed corrections, each correction at most once.' }),
+   tags: z.unknown().optional().meta({ ...TAGS_SCHEMA, description: 'Entries with add, remove or both, and with either transaction_ids or filter.' }),
+   idempotency_key: field('A write key of 1-200 characters. A repeat with the same arguments returns the stored answer.', 'string'),
+   expected_revision: field('Refuse the call with conflict when this is not the current classification_revision.', 'integer'),
+@@ -56,14 +62,15 @@ export function registerClassifyTransactions<P extends Principal>(
+       for (const name of Object.keys(input)) {
+         if (!Object.hasOwn(INPUT, name)) throw invalidArgument(name, `${TOOL} has no argument ${JSON.stringify(name)}`);
+       }
+-      if (input.answers === undefined && input.tags === undefined && input.acknowledge === undefined) {
+-        throw invalidArgument('answers', `${TOOL} needs answers, acknowledge or tags`);
++      if ([input.answers, input.tags, input.acknowledge, input.corrections].every((list) => list === undefined)) {
++        throw invalidArgument('answers', `${TOOL} needs answers, acknowledge, corrections or tags`);
+       }
+       const answers = input.answers === undefined ? undefined : parseAnswers(input.answers);
+       const tags = input.tags === undefined ? undefined : parseTagEntries(input.tags);
+       const acknowledge = input.acknowledge === undefined ? undefined : parseAcknowledge(input.acknowledge, owner);
++      const corrections = input.corrections === undefined ? undefined : parseDecisions(input.corrections);
+       const idempotencyKey = optionalIdempotencyKey(input.idempotency_key);
+-      return { ...deps.ledger.classify(owner, { answers, tags, acknowledge }, {
++      return { ...deps.ledger.classify(owner, { answers, tags, acknowledge, corrections }, {
+         tool: TOOL,
+         idempotencyKey,
+         requestHash: idempotencyKey === undefined ? undefined : requestHash(input),
+diff --git a/packages/bank-mcp/src/tools/list-transactions.ts b/packages/bank-mcp/src/tools/list-transactions.ts
+index 552266b..e965ee2 100644
+--- a/packages/bank-mcp/src/tools/list-transactions.ts
++++ b/packages/bank-mcp/src/tools/list-transactions.ts
+@@ -45,7 +45,7 @@ const DESCRIPTION =
+   'send it in acknowledge of classify_transactions. ' +
+   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
+   'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
+-  'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both. ' +
++  'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +
+   'include_changes adds the change log of each row, which explains a total that moved. ' +
+   'Bank message text is returned only with include_raw_text and is shortened.';
+ 

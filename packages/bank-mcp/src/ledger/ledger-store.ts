@@ -13,7 +13,8 @@ import {
   type Reclassified,
 } from './merchants';
 import {
-  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionHistory, type StatedFacts,
+  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionDecision,
+  type CorrectionHistory, type StatedFacts,
 } from './corrections';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
@@ -193,7 +194,7 @@ const fromValuesRow = <T extends ValuesRow>(row: T): Omit<T, 'reversal'> & { rev
 
 /** One entry of a transaction's change log. */
 export interface TransactionChange {
-  /** `new`, `revised`, `valued`, `unreadable` or `correction_proposed`; later tasks add kinds. */
+  /** `new`, `revised`, `valued`, `unreadable`, `correction_proposed`, `correction_accepted` or `correction_rejected`. */
   kind: string;
   at: number;
   old_values: LoggedValues | null;
@@ -296,6 +297,15 @@ function toHistories(rows: readonly CorrectionRow[]): Map<string, CorrectionHist
     histories.set(transaction, decision === 'pending' ? { pending: { ...facts, id }, rejected } : { pending, rejected: [...rejected, facts] });
   }
   return histories;
+}
+
+/** A decision of the owner on a pending proposal, before it is written. */
+interface PlannedDecision {
+  id: string;
+  accept: boolean;
+  transaction: string;
+  before: LoggedValues;
+  proposed: LoggedValues;
 }
 
 const SETTINGS_COLUMNS = 'base_currency, timezone, revision';
@@ -1119,12 +1129,13 @@ export class LedgerStore {
   }
 
   /**
-   * Stores the owner's answers, tags and acknowledgements, all or none. Each
-   * answered transaction and each `auto` one of an acknowledged page becomes
-   * `checked`: this is the only way into that state, and nothing leads out of
-   * it. Tags change no classification.
+   * Stores the owner's answers, tags, acknowledgements and decisions on
+   * corrections, all or none. Each answered transaction and each `auto` one of
+   * an acknowledged page becomes `checked`: this is the only way into that
+   * state, and nothing leads out of it. Tags and corrections change no
+   * classification.
    */
-  classify(owner: string, { answers = [], tags, acknowledge }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+  classify(owner: string, { answers = [], tags, acknowledge, corrections }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
       // Every entry is checked on the state before the call, and only then is one written.
@@ -1137,6 +1148,7 @@ export class LedgerStore {
       }
       const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
       const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
+      const decisions = corrections && this.planDecisions(owner, corrections);
       const now = this.now();
       for (const { id, categoryId, refunded } of changes) {
         this.prepared(`
@@ -1149,7 +1161,8 @@ export class LedgerStore {
       const accepted = (pages?.auto ?? []).filter((id) => accept.run(id).changes > 0);
       for (const id of accepted) this.traceClassification(id, 'owner', now);
       const tagged = planned && this.applyTags(owner, planned);
-      if (changes.length + accepted.length > 0 || tagged?.some(({ changed }) => changed > 0)) {
+      for (const decision of decisions ?? []) this.applyDecision(owner, decision, now);
+      if (changes.length + accepted.length + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
       const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL`;
@@ -1162,9 +1175,54 @@ export class LedgerStore {
             .pluck().get(owner, JSON.stringify(pages.shown)) as number,
         } : {}),
         ...(tagged ? { tags: tagged } : {}),
+        ...(decisions ? {
+          corrections: {
+            accepted: decisions.filter(({ accept }) => accept).length,
+            rejected: decisions.filter(({ accept }) => !accept).length,
+          },
+        } : {}),
         classification_revision: this.classificationRevision(owner),
       };
     });
+  }
+
+  /**
+   * What each decision is about, as it is before the call: the values the
+   * transaction has, and those that its proposal has at the rates stored now.
+   * Throws when a proposal does not wait for the owner any more.
+   */
+  private planDecisions(owner: string, decisions: readonly CorrectionDecision[]): PlannedDecision[] {
+    const base = this.requireSettings(owner).base_currency;
+    const find = this.prepared(`
+      SELECT k.decision, k.transaction_id, ${STATED_FACTS} FROM ledger_corrections k WHERE k.owner = ? AND k.id = ?
+    `);
+    const found = decisions.map(({ correction_id: id, decision: wanted }) => {
+      const row = find.get(owner, id) as StatedFacts & { decision: string; transaction_id: string } | undefined;
+      if (!row) throw new LedgerError('not_found', 'No such correction.', { details: { correction_id: id } });
+      const { decision, transaction_id: transaction, ...facts } = row;
+      return { id, accept: wanted === 'accept', decision, transaction, facts };
+    });
+    const decided = found.flatMap(({ id, decision }, index) => (
+      decision === 'pending' ? [] : [{ field: `corrections[${index}]`, correction_id: id, decision }]
+    ));
+    if (decided.length > 0) {
+      throw new LedgerError('conflict', 'A correction does not wait for a decision any more, so nothing was stored.', {
+        action: 'Read the list with needs_review again, show the owner the corrections it has now, and repeat the call with their ids.',
+        details: { field: 'corrections', not_pending: decided },
+      });
+    }
+    return found.map(({ id, accept, transaction, facts }) => {
+      const before = this.loggedValues(transaction);
+      return { id, accept, transaction, before, proposed: { ...before, ...this.valuedFacts(owner, facts, base) } };
+    });
+  }
+
+  /** Ends a proposal as the owner decided; an accepted one replaces the facts and nothing else. */
+  private applyDecision(owner: string, { id, accept, transaction, before, proposed }: PlannedDecision, now: number): void {
+    const decision = accept ? 'accepted' : 'rejected';
+    this.prepared('UPDATE ledger_corrections SET decision = ?, decided_at = ? WHERE id = ?').run(decision, now, id);
+    if (accept) this.replaceFacts(transaction, proposed);
+    this.logChange(owner, transaction, `correction_${decision}`, now, before, proposed);
   }
 
   /**
@@ -1872,11 +1930,7 @@ export class LedgerStore {
    * checked transaction nothing is replaced: other facts become a proposal.
    */
   private applyReread(owner: string, id: string, read: MessageRead | null, base: string, rules: MerchantRules, now: number): void {
-    const before = fromValuesRow(this.prepared(`
-      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
-             reversal, base_amount, fx_rate
-      FROM ledger_transactions WHERE id = ?
-    `).get(id) as ValuesRow);
+    const before = this.loggedValues(id);
     if (before.state === 'checked') return this.applyCorrection(owner, id, before, read, base, now);
     if (read === null) return;
     // What the message says about the account is no fact of the transaction: it is kept without a log entry.
@@ -1885,6 +1939,22 @@ export class LedgerStore {
       .run(read.account.balance, read.account.currency, id);
     const after = this.rereadValues(owner, before, read, base, rules);
     if (after === null) return;
+    this.replaceFacts(id, after);
+    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
+    this.logChange(owner, id, 'revised', now, before, after);
+  }
+
+  /** What the change log holds of a transaction as it is now. */
+  private loggedValues(id: string): LoggedValues {
+    return fromValuesRow(this.prepared(`
+      SELECT amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
+             reversal, base_amount, fx_rate
+      FROM ledger_transactions WHERE id = ?
+    `).get(id) as ValuesRow);
+  }
+
+  /** Stores other facts with their base amount and rate; the classification stays. */
+  private replaceFacts(id: string, after: LoggedValues): void {
     this.prepared(`
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
@@ -1892,8 +1962,6 @@ export class LedgerStore {
              base_amount = @base_amount, fx_rate = @fx_rate
        WHERE id = @id
     `).run({ ...after, id });
-    this.applyClassification(id, rules.classify(after.merchant_code), now, read.reversal);
-    this.logChange(owner, id, 'revised', now, before, after);
   }
 
   /** Ends the pending proposal of a checked transaction, or makes a new one, as its latest read says. */
