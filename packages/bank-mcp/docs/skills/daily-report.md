@@ -1,0 +1,114 @@
+# daily-report
+
+**When to use:** For the daily report, and whenever the owner wants to see or review what is new in the ledger: the payments since the last report, what still has no category, or what waits for their decision.
+
+The server lists and stores. You show the list, ask only about what is open, and store what the owner said in one call. The server keeps no position and no schedule: what nobody reviewed is on the next list again.
+
+## Order of work
+
+1. Read `line://guide/tools/list_transactions`, `line://guide/tools/classify_transactions` and the section "Report wording" of `line://skills/period-report`. They explain the fields that this skill names, and how to word figures.
+2. Read every page of what needs review, see [Read the list](#read-the-list).
+3. Show the list and ask about what is open, see [Show and ask](#show-and-ask). Settle unknown merchants first, see [Merchants first](#merchants-first).
+4. After the answer of the owner, store everything in one call, see [Store everything at once](#store-everything-at-once).
+5. Show the same days again, see [Final list](#final-list).
+
+## Read the list
+
+```json list_transactions
+{ "filter": { "needs_review": true }, "limit": 50, "include_summary": true }
+```
+
+Follow `next_cursor` to the last page, with the same `filter` and `limit`. Keep the `ack_token` of each page unchanged, and the `cursor` that you read the page with: you need it when the page changes.
+
+When the list is empty, say that nothing needs review, pass on `incomplete` when it is there, and stop.
+
+## Show and ask
+
+Put everything into one message:
+
+- **What may be missing.** When an answer has `incomplete`, say it first, as "Report wording" says.
+- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. One short line for each: its day, its merchant or `merchant_code`, its amount in its own currency, and its category. Say also when the money came in, when it is a `reversal` or `refunded`, and `base_amount` when it differs from the amount, as an estimate when the row is `converted`, or that it has no value yet when it is `null`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount. Never write "and 20 more".
+- **The summary**, copied from `summary`: income, outcome and net of `total`, each of `groups`, and `left_out` and `unvalued`, by "Report wording".
+- **The questions**, numbered, only about these rows:
+  - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
+  - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
+  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays.
+- **One question for all the rest:** is the list right as it is?
+
+Ask nothing about a row that has a category and none of these marks, not even when the category looks odd to you. When there are no questions, the list, the summary and the last question are the whole message, and one yes is enough.
+
+Wait for the answer. Silence, or an answer to something else, is no yes. When the owner answers only some questions, ask once more about the others. What they do not want to decide now waits for the next list:
+
+- A row without a category, and a `correction`: send no answer for it, and the token of its page does not touch it.
+- A row with a category, such as a possible duplicate that the owner is not sure about: the token of its page would check it, and no row becomes open again. So send no token for this page. Send an answer with the shown category for each other row of the page that the owner accepted, and say which row stays open. An answer does not notice a row that changed meanwhile, as a token does: read this page again just before the write, and when a row changed, show it and ask first.
+
+## Merchants first
+
+For the `unidentified` rows follow `line://skills/identify-merchant`, for all of them together. Do its search before you send your message, and put its questions into that message, so that the owner is asked once. It stores the merchants that the owner confirmed, and hands back the category of each row that needs an answer. Keep those for your one call.
+
+A new or changed merchant also changes other rows, and the pages that you read before are out of date. So read the whole list again, from the first page, and compare it with the one that you showed:
+
+- When only rows changed that the owner has just answered, and they changed as the owner said, their answers and their yes still hold. Say what changed, and go on.
+- When any other row changed, or one is new, show these rows and the new summary, and ask for the yes to the list as it is now. Answers for rows that did not change stay valid.
+
+When no merchant was stored, there is nothing to read again.
+
+## Store everything at once
+
+One call has all of it. Leave out the arguments that have nothing.
+
+```json classify_transactions
+{
+  "answers": [{ "transaction_id": "<transaction id>", "category": "<category>" }],
+  "corrections": [{ "correction_id": "<correction id>", "decision": "accept" }],
+  "duplicates": [{ "transaction_id": "<copy id>", "duplicate_of": "<transaction id>" }],
+  "acknowledge": ["<ack token>"],
+  "idempotency_key": "<new key>"
+}
+```
+
+- `acknowledge` has the token of every page that the owner saw and said yes to, without an exception as under [Show and ask](#show-and-ask). On a day without questions it is the only argument beside the key.
+- `answers` has only what the owner said: a category for a row without one, or another one for a row that they corrected. A row that stays as it is needs none: the token of its page checks it. A category that the owner names and does not have yet is added first, with `manage_categories`: a call with an unknown category stores nothing.
+- `corrections` has the decision on each proposal. No token accepts one.
+- `idempotency_key` is a new text of your own for each new call. When you do not know whether a call arrived, send the same call with the same key again: it is stored only once.
+
+What else the owner may say goes into the same call. Only one row that was `checked` before can change its answer in one call: send each further one in a call of its own, with its own key.
+
+- **"That was refunded", or "they cancelled that charge":** an answer with `refunded` for the payment itself. The message of the bank about a cancelled charge is a row of its own with `reversal`: when it has no category, an answer with only its id checks it. A refund of only a part cannot be stored: say so.
+- **A tag, such as a trip:** an entry of `tags` with `add` and the ids of the rows. A tag that does not exist yet is added first, with `manage_categories`.
+- **"That is always Food":** this holds for the merchant and not only for the row. Change it with `manage_merchants` before the call, and read the list again as after [Merchants first](#merchants-first).
+
+**When the call is refused with `conflict`,** nothing of it was stored. Never leave the page or the row out only to get the rest through.
+
+- `stale_tokens` names the pages that changed after you read them. Read each one again with the call of [Read the list](#read-the-list) and the `cursor` that you kept for it. The first page has none. When a page that you read again ends with another row than before, or has a `next_cursor` that it did not have, rows moved between the pages: read the whole list again.
+- `not_pending` names corrections that are gone or replaced. Read the whole list again.
+
+Compare the rows with those that you showed, a value in the base currency that arrived meanwhile included. Tell the owner that nothing was stored yet, show each row that changed as it was and as it is now, and each row that is new or gone, and ask again: about a row that lost its category, and for the yes to the rest. When the answer has `incomplete` now, say that too. Then send everything again, with the new tokens and a new key.
+
+## Final list
+
+Read the same days again, whatever the state of the rows, from the first page to the last. The first and the last day are those of the rows on the list. A single row can be much older than the rest, because it has a `correction` or was found when its days were requested again: leave it out of the days, and read it by its id with `transaction_ids`.
+
+```json list_transactions
+{ "filter": { "date_from": "<first day>", "date_to": "<last day>" }, "limit": 50, "include_summary": true }
+```
+
+Show the rows as before, and the summary, copied from this answer. Say what was stored: how many rows are checked now, which corrections were accepted or rejected, and which rows are still open.
+
+## When the owner asks
+
+- **"Why did the total change?"** The facts of a row can change after a report. List the rows that changed since then, within the days of that total, and ask the owner for the day of that report when this conversation does not have it. Read `changes` of each row: which amount it had, and when it changed. Only `new`, `revised`, `valued` and `correction_accepted` move a total; a correction that is only proposed or was rejected does not. What counts now is the `base_amount` of the row. When these rows do not explain it, repeat the call without the days: a row may have moved to another day.
+
+  ```json list_transactions
+  { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "limit": 50 }
+  ```
+
+  A category, a refund or a duplicate that the owner set is not in `changes`: say that this can be the reason too.
+
+- **"A payment is missing."** First look for it by its amount or day, because it may be stored already. When it is not there, ask LINE for those days again, as `line://guide/tools/manage_accounts` describes:
+
+  ```json manage_accounts
+  { "action": "request_range", "provider": "line", "source_id": "<source id>", "date_from": "<first day>", "date_to": "<last day>" }
+  ```
+
+  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` as the start of the first day and `until` as the end of the last day, each with a time and the UTC offset of the owner, such as 2026-12-20T00:00:00+07:00 and 2026-12-20T23:59:59.999+07:00: a day alone is a day in UTC. Follow `next_cursor` to the end. Then tell the owner what you found. Never add a payment by hand, because there is no way to.

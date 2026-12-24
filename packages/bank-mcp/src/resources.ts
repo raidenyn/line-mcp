@@ -45,6 +45,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
  */
 const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
+  { name: 'daily-report', description: 'How to run the daily report and review: reading what needs review, what to show and ask, storing everything in one call, a refused write, the final list' },
   { name: 'identify-merchant', description: 'How to identify a payment without a known merchant: what a web search may contain, what to ask the owner, what to store and with which pattern' },
   { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
 ];

@@ -52,6 +52,8 @@ An entry of `answers`:
 
 ## The daily report
 
+`line://skills/daily-report` says how to do these steps with the owner.
+
 1. Read the list: `list_transactions` with `needs_review: true` in `filter` and `include_summary`, every page. Keep the `ack_token` of each page. Show the owner the rows with their categories, and the summary with `unvalued`.
 2. Talk with the owner only about the rows without a category (`suggested` and `unidentified`), about the rows with a `correction`, whose old and new values you show, about the rows with `possible_duplicates` ([Duplicates](#duplicates)), and about what they want to change.
 3. Write everything in one call: `answers` for the rows without a category, in `corrections` the decision on each correction, in `duplicates` the rows the owner called duplicates, and in `acknowledge` the token of every page the owner saw. When every row is `auto`, the tokens alone are enough.
