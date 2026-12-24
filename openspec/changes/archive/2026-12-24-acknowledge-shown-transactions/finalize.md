@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/195-acknowledge-the-shown-transactions-with`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/208`
+- **Archive**: `openspec/changes/archive/2026-12-24-acknowledge-shown-transactions/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-195-acknowledge-th-88014408a3466c2f`
