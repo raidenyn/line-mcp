@@ -3,12 +3,12 @@
 ## Change
 
 - Change id: `on-board-owner-by-skill`
-- Change folder: `openspec/changes/on-board-owner-by-skill/`
+- Change folder: `openspec/changes/archive/2026-12-24-on-board-owner-by-skill/` (archived, specs synced)
 
 ## State
 
-- Current task: none; the apply reviews, verify and finalize remain
-- Head commit: `2c7e9ab` plus this file, on `feat/235-on-board-an-owner-by-a-skill`
+- Current task: none; pull request #242 is open
+- Branch: `feat/235-on-board-an-owner-by-a-skill`
 - Tasks: `5` of `5` complete
 
 ## Verified
@@ -21,7 +21,7 @@
 
 ## Remaining
 
-- The apply reviews, verify and finalize
+- Ready and merge of pull request #242
 
 ## Risks
 
