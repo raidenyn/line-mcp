@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/231-answer-period-questions-with-a-skill-the`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/238`
+- **Archive**: `openspec/changes/archive/2026-12-24-serve-period-report-skill/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-231-answer-period--d47651b705ca4198`
