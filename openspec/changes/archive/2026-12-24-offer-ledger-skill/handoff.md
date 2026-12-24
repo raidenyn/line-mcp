@@ -20,7 +20,7 @@
 
 ## Remaining
 
-- Whole-branch review, receipt, verify, finalize
+- Draft pull request, head review, ready, merge
 
 ## Risks
 
