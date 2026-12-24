@@ -2,7 +2,7 @@
 
 - [x] 1.1 Let the host of `mcp-runtime` send optional `instructions` to a client that connects, and none without them (spec Offer to install the skill). (evidence: host.test.ts 9 passed, verify fast passed at 5a2cca0)
   Verify: `pnpm run build && pnpm exec vitest run packages/mcp-runtime/src/host.test.ts`
-- [ ] 1.2 Serve `line://skills/expense-ledger`, send the instructions from the composed server only, and name the offer in the description of `ledger_status`; hold the skill to its limits beside the Skill check, and prove all of it on the compiled servers (specs Installed skill, Offer to install the skill, Install only after a yes, Index of the skills, Skills only in the composed server; acceptance criteria 1 and 2).
+- [x] 1.2 Serve `line://skills/expense-ledger`, send the instructions from the composed server only, and name the offer in the description of `ledger_status`; hold the skill to its limits beside the Skill check, and prove all of it on the compiled servers (specs Installed skill, Offer to install the skill, Install only after a yes, Index of the skills, Skills only in the composed server; acceptance criteria 1 and 2). (evidence: composition, skills, standalone, register-tools 67 passed, test:smoke 97 passed, broken wiring and a tool name in the skill fail, at b719f9c)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts packages/server/src/skills.test.ts packages/line-mcp/src/standalone.test.ts packages/bank-mcp/src/register-tools.test.ts && pnpm run test:smoke`
 
 ## 2. Skill trial
