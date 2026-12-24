@@ -7,6 +7,10 @@ const DAY_MS = 86_400_000;
 
 /** Appendix A of the RFC, over a transaction `t` and its source `s`. */
 export const OPEN = `t.state <> 'checked'`;
+/** The owner marked it as a duplicate of another transaction. */
+const MARKED_DUPLICATE = 't.duplicate_of IS NOT NULL';
+/** What counts as open for the owner: a list of open transactions shows no marked duplicate. */
+export const OPEN_UNMARKED = `(${OPEN} AND NOT ${MARKED_DUPLICATE})`;
 /** The transaction was made from a message that a re-request of a time range found. */
 const FOUND = `EXISTS (
   SELECT 1 FROM ledger_messages m
@@ -16,14 +20,14 @@ const FOUND = `EXISTS (
 export const HAS_CORRECTION = `EXISTS (
   SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
 /** A proposed correction needs review whatever the date, also on a marked duplicate. */
-export const NEEDS_REVIEW = `((${OPEN} AND (t.date >= s.review_from OR ${FOUND}) AND t.duplicate_of IS NULL) OR ${HAS_CORRECTION})`;
+export const NEEDS_REVIEW = `((${OPEN_UNMARKED} AND (t.date >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION})`;
 /** False for each mark and for the built-in category, internal transfer, whatever the state. */
-export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
+export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
 /** Why a transaction is in no total, as one of `LEFT_OUT_REASONS`; null exactly when it counts. */
 export const LEFT_OUT_REASON = `CASE
   WHEN ${COUNTS_IN_TOTALS} THEN NULL
-  WHEN t.duplicate_of IS NOT NULL THEN 'duplicate'
+  WHEN ${MARKED_DUPLICATE} THEN 'duplicate'
   WHEN t.reversal = 1 THEN 'reversal'
   WHEN t.refunded = 1 THEN 'refunded'
   ELSE 'internal_transfer' END`;
@@ -77,11 +81,13 @@ export interface SqlConditions {
  * The conditions of a filter whose names were already resolved, over a
  * transaction `t`, its source `s` and `ACCOUNT_JOIN`. A transaction
  * belongs to the day of its instant in the owner's timezone; one that states
- * only a day belongs to that day.
+ * only a day belongs to that day. Marked duplicates are hidden unless the filter
+ * asks for them, `named` says that the query names its transactions by id, or a
+ * proposed correction puts them on the review list.
  */
 export function filterConditions(
   filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null, tags: readonly number[] | null,
-  period: Period, timezone: string,
+  period: Period, timezone: string, named: boolean,
 ): SqlConditions {
   const where: string[] = [];
   const params: SqlConditions['params'] = {};
@@ -131,6 +137,11 @@ export function filterConditions(
   }
   if (filter.needs_review !== undefined) where.push(filter.needs_review ? NEEDS_REVIEW : `NOT ${NEEDS_REVIEW}`);
   if (filter.counts_in_totals !== undefined) where.push(filter.counts_in_totals ? COUNTS_IN_TOTALS : `NOT ${COUNTS_IN_TOTALS}`);
+  if (filter.marked_duplicate !== undefined) {
+    where.push(filter.marked_duplicate ? MARKED_DUPLICATE : `NOT ${MARKED_DUPLICATE}`);
+  } else if (!named && filter.needs_review !== true) {
+    where.push(`NOT ${MARKED_DUPLICATE}`);
+  }
   if (filter.changed_since !== undefined) {
     where.push('EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)');
     params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));
