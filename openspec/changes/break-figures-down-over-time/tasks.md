@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add `dayFinder` to `ledger/dates.ts`, the day on which the period filter puts an instant, and share the start of a week in `ledger/period.ts`: unit tests that compare it with `startOfDay` every 15 minutes around clock changes that skip or repeat midnight, a skipped day and the timezones furthest from UTC (design § Days; spec "Time buckets"). (evidence: lint, build, dates and period tests 185 passed at b180f04)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp/src/ledger/dates.test.ts packages/bank-mcp/src/ledger/period.test.ts && grep -q 'America/St_Johns' packages/bank-mcp/src/ledger/dates.test.ts`
-- [ ] 1.2 Let `LedgerStore.figures` read two breakdowns and `summarise` group by one or two: unit tests for inner groups chosen by each outer group, the same inner groups in fixed outer ones, and fixed inner ones; the existing tests of `ledger/figures.test.ts` and of the summary of the list stay as they are and pass (design § From rows to groups, Which groups are named).
+- [x] 1.2 Let `LedgerStore.figures` read two breakdowns and `summarise` group by one or two: unit tests for inner groups chosen by each outer group, the same inner groups in fixed outer ones, and fixed inner ones; the existing tests of `ledger/figures.test.ts` and of the summary of the list stay as they are and pass (design § From rows to groups, Which groups are named). (evidence: lint, build, bank-mcp 1262 tests, list tests unchanged at 56aff4d)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp && git diff --quiet origin/main -- packages/bank-mcp/src/tools/list-transactions.test.ts && grep -q 'summarise by two breakdowns' packages/bank-mcp/src/ledger/figures.test.ts`
 
 ## 2. The tool
