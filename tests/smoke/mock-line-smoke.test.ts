@@ -199,6 +199,19 @@ const baht = (minor: number): string => (minor / 100).toFixed(2);
 const bangkokDay = (at: number): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(at);
 const within = ({ from, to }: Span) => ({ at }: Said): boolean => bangkokDay(at) >= from && bangkokDay(at) <= to;
 
+/** The week of `today` from Saturday to Friday, the week before it, and its days up to `today`. */
+function runningWeek(today: string): { period: Span; previous: Span; passed: number } {
+  const day = 24 * 60 * 60 * 1000;
+  const passed = ((new Date(today).getUTCDay() + 1) % 7) + 1;
+  const first = Date.parse(today) - (passed - 1) * day;
+  const span = (from: number): Span => ({ from: bangkokDay(from), to: bangkokDay(from + 6 * day) });
+  return { period: span(first), previous: span(first - 7 * day), passed };
+}
+
+/** An answer without the times of the catch-up, which a restart changes. */
+const uncaught = (answer: { sources: Array<Record<string, unknown>> }): unknown =>
+  ({ ...answer, sources: answer.sources.map((source) => ({ ...source, last_caught_up_at: undefined })) });
+
 /** The figures of messages, added up here and not by the server. */
 function addUp(messages: Said[]): Sum {
   const of = (sign: number): number => messages.reduce((sum, { minor }) => sum + Math.max(minor * sign, 0), 0);
@@ -1038,10 +1051,13 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(trip.total).toEqual({ ...shownFigure(onTrip, days), ...compared });
       expect(trip.groups).toEqual(shownCategories(onTrip, days).map((group) => ({ ...group, ...compared })));
 
-      // The running week beside as many days of the week before. The days come from the answer, so midnight may pass meanwhile.
+      // The running week beside as many days of the week before. Its days are those of the clock before or after the call.
+      const asked = bangkokDay(Date.now());
       const running = await call('analyze_transactions', { filter: { period: 'this_week' } });
       const span = running.previous_same_span as Span & { total: unknown };
       const passed = running.total.daily_average.days as number;
+      const [period, previous] = [running.period, running.previous_period].map((days) => ({ from: (days as Span).from, to: (days as Span).to }));
+      expect([asked, bangkokDay(Date.now())].map(runningWeek)).toContainEqual({ period, previous, passed });
       expect([span.from, span.to].map((day) => Date.parse(day))).toEqual([0, passed - 1].map((ahead) => Date.parse(running.previous_period.from as string) + ahead * DAY));
       expect(running.total).toEqual(shownFigure(counted.filter(within(running.period as Span)), passed, counted.filter(within(running.previous_period as Span))));
       expect(span.total).toEqual(shownSum(addUp(counted.filter(within(span)))));
@@ -1060,10 +1076,10 @@ describe.sequential('mock-backed LINE smoke', () => {
       await expect.poll(() => app!.process.stderr, { timeout: 20_000 }).toContain('1 chats synced');
       for (const [request, answer] of [[REPORT, report], [BY_MONTH, byMonth]]) {
         const again = await call('analyze_transactions', request);
-        expect(again).toEqual({ ...answer, sources: again.sources });
+        expect(uncaught(again)).toEqual(uncaught(answer));
       }
       const tripAgain = await call('analyze_transactions', TRIP);
-      if (tripAgain.total.daily_average.days === days) expect(tripAgain).toEqual({ ...trip, sources: tripAgain.sources });
+      if (tripAgain.total.daily_average.days === days) expect(uncaught(tripAgain)).toEqual(uncaught(trip));
 
       const finalReport = await mock.report();
       expect(finalReport.verificationErrors).toEqual([]);
