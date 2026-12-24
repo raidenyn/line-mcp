@@ -4,6 +4,7 @@ import { createMcpHost } from '@raidenyn/mcp-runtime';
 import { LineAuthProvider, FileCredentialStore, publicEndpointConfig, type LinePrincipal } from '@raidenyn/line-mcp';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { LEDGER_INSTRUCTIONS } from '@raidenyn/bank-mcp';
 import * as fs from 'fs';
 import { buildComposedFixture, mkdtemp, type ComposedFixture } from './test-support';
 import { buildRegistrations } from './registrations';
@@ -44,6 +45,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     const host = createMcpHost<LinePrincipal>({
       name: 'test-composed',
       version: '0.0.0',
+      instructions: LEDGER_INSTRUCTIONS,
       basePath: '',
       authProvider,
       registrations: buildRegistrations(fixture.deps),
@@ -79,6 +81,19 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'manage_merchants', 'analyze_transactions', 'classify_transactions',
       ].sort(),
     );
+  });
+
+  it('offers the skill to install when a client connects, and in the description of ledger_status', async () => {
+    const instructions = client.getInstructions() ?? '';
+    for (const part of ['line://skills and', 'line://skills/expense-ledger', 'offer the owner to install it', 'only after a yes', 'do not offer it again']) {
+      expect(instructions).toContain(part);
+    }
+    // Clients cut long instructions, Claude Code at 4096 characters by default; this leaves room for a stricter one.
+    expect(instructions.length).toBeLessThan(2048);
+    const { tools } = await client.listTools();
+    const offering = tools.filter(({ description }) => description?.includes('line://skills/expense-ledger'));
+    expect(offering.map(({ name }) => name)).toEqual(['ledger_status']);
+    expect(offering[0].description).toMatch(/no skill named expense-ledger, offer the owner .* only after a yes\.$/);
   });
 
   it('tells the agent to add a template for a new message format', async () => {

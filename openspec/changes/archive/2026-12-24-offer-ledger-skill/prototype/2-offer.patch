@@ -1,0 +1,275 @@
+diff --git a/packages/bank-mcp/docs/skills/expense-ledger.md b/packages/bank-mcp/docs/skills/expense-ledger.md
+new file mode 100644
+index 0000000..38264dc
+--- /dev/null
++++ b/packages/bank-mcp/docs/skills/expense-ledger.md
+@@ -0,0 +1,11 @@
++---
++name: expense-ledger
++description: Use when the user asks about their own money or bank messages - what they spent or earned, a daily, weekly or monthly report, a category, a trip, a shop or an unknown payment - or wants to set up or correct their expense ledger. Finds the instructions for the job on the LINE MCP server that keeps the ledger.
++---
++
++The LINE MCP server keeps the ledger of the user, and also the skills that say how to work with it.
++
++1. Read the resource `line://skills` of that server before anything else. It says which skill fits which request.
++2. Read the skill that fits at its address, and follow it. When none fits, read `line://guide`.
++
++When the server is not connected or refuses the sign-in, tell the user that the ledger cannot be reached until the LINE MCP server is connected and signed in. Give no figures from memory.
+diff --git a/packages/bank-mcp/src/index.ts b/packages/bank-mcp/src/index.ts
+index e0654b1..576f138 100644
+--- a/packages/bank-mcp/src/index.ts
++++ b/packages/bank-mcp/src/index.ts
+@@ -72,3 +72,4 @@ export {
+ // ─── MCP tool + resource registrations ──────────────────────────────────────
+ export { type BankToolDeps, registerBankTools } from './tools';
+ export { type RegisterBankResourcesOptions, registerBankResources } from './resources';
++export { LEDGER_INSTRUCTIONS } from './skill-offer';
+diff --git a/packages/bank-mcp/src/register-tools.test.ts b/packages/bank-mcp/src/register-tools.test.ts
+index 99635cd..e356ad1 100644
+--- a/packages/bank-mcp/src/register-tools.test.ts
++++ b/packages/bank-mcp/src/register-tools.test.ts
+@@ -347,7 +347,7 @@ describe('registerBankResources', () => {
+     const server = new FakeServer();
+     registerBankResources(server as unknown as McpServer);
+     expect(besideSkills(server)).toHaveLength(10);
+-    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report']));
++    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/expense-ledger']));
+   });
+ 
+   it('omits the shared overview URI when includeOverview is false', () => {
+diff --git a/packages/bank-mcp/src/resources.ts b/packages/bank-mcp/src/resources.ts
+index 049746e..a6f1085 100644
+--- a/packages/bank-mcp/src/resources.ts
++++ b/packages/bank-mcp/src/resources.ts
+@@ -39,9 +39,13 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
+   { name: 'classify_transactions', description: 'When to use classify_transactions, the daily report, the owner answers, category and refunded mark, acknowledging shown pages, changing an answer, tags by id or by filter, write keys' },
+ ];
+ 
+-/** Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md. */
++/**
++ * Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md, but `expense-ledger`: that is the file
++ * an agent installs (skill-offer.ts), which only leads to the index and so is not in it.
++ */
+ const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
+   { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
++  { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
+ ];
+ 
+ /** Registers the bank overview (optional), the nine bank tool guides, and the skills with their index. */
+diff --git a/packages/bank-mcp/src/skill-offer.ts b/packages/bank-mcp/src/skill-offer.ts
+new file mode 100644
+index 0000000..06f13f0
+--- /dev/null
++++ b/packages/bank-mcp/src/skill-offer.ts
+@@ -0,0 +1,19 @@
++/**
++ * The offer to install the skill `expense-ledger`, which finds the other skills in later sessions. Only the agent can
++ * see whether it is installed, so the server says this to every client and stores nothing about it.
++ */
++
++/** For the clients that do not show the instructions of a server: one sentence of the description of `ledger_status`. */
++export const SKILL_OFFER =
++  'If you have no skill named expense-ledger, offer the owner once to install it from line://skills/expense-ledger, and write it only after a yes.';
++
++/** What the composed server says when a client connects. Clients cut long instructions, so they stay short. */
++export const LEDGER_INSTRUCTIONS = [
++  'This server keeps the expense ledger of its owner, and skills that say how to work with it. ' +
++    'Before you answer a question about spending or set the ledger up, read the resource line://skills and follow the skill that fits.',
++  'If you have no skill named expense-ledger, offer the owner to install it the first time you use the ledger in a conversation: ' +
++    'do what they asked, and end the same reply with the offer. ' +
++    'Say that it is a small text file that lets you find these skills by yourself in later sessions.',
++  'Install it only after a yes: write the text of line://skills/expense-ledger, unchanged, to expense-ledger/SKILL.md in the folder of your personal skills, and say where it is. ' +
++    'After a no, or no answer, go on and do not offer it again in this conversation.',
++].join('\n\n');
+diff --git a/packages/bank-mcp/src/tools/ledger-status.ts b/packages/bank-mcp/src/tools/ledger-status.ts
+index a9d3bee..d4b9d7d 100644
+--- a/packages/bank-mcp/src/tools/ledger-status.ts
++++ b/packages/bank-mcp/src/tools/ledger-status.ts
+@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+ import type { BankToolDeps } from './deps';
+ import { runTool } from './envelope';
++import { SKILL_OFFER } from '../skill-offer';
+ import { PAGING_FIELDS, planSourcePage } from './paging';
+ 
+ const DESCRIPTION =
+@@ -12,7 +13,8 @@ const DESCRIPTION =
+   'says why: line_session_expired (the owner signs in to LINE again) or unavailable (try later; a long first catch-up goes on). ' +
+   'Before any source exists the answer is the structured error setup_required with an action that names manage_accounts add_source, ' +
+   'a base_currency and an owner_timezone. ' +
+-  'Sources come in pages: follow next_cursor until it is null.';
++  'Sources come in pages: follow next_cursor until it is null. ' +
++  SKILL_OFFER;
+ 
+ export function registerLedgerStatus<P extends Principal>(
+   server: McpServer,
+diff --git a/packages/line-mcp/src/standalone.test.ts b/packages/line-mcp/src/standalone.test.ts
+index 148a87b..7d8eb91 100644
+--- a/packages/line-mcp/src/standalone.test.ts
++++ b/packages/line-mcp/src/standalone.test.ts
+@@ -4,7 +4,9 @@ import * as path from 'path';
+ import * as os from 'os';
+ import { execFileSync, spawn } from 'child_process';
+ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+-import type { RequestContext } from '@raidenyn/mcp-runtime';
++import { Client } from '@modelcontextprotocol/sdk/client';
++import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
++import { createTokenCodec, type RequestContext } from '@raidenyn/mcp-runtime';
+ import { registerLineTools, type LineToolDeps } from './tools';
+ import { registerLineResources } from './resources';
+ import { ImportService } from './import-service';
+@@ -175,6 +177,28 @@ describe('createStandaloneServer — in-process start/stop', () => {
+     }
+   });
+ 
++  it('sends no instructions and names no skill, since it has no ledger', async () => {
++    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'line-mcp-instructions-'));
++    const server = createStandaloneServer({ dataRoot: tmpDataDir, port: 0 });
++    const client = new Client({ name: 'standalone-test', version: '0.0.0' });
++    try {
++      const { port } = await server.start();
++      const token = createTokenCodec({
++        secret: fs.readFileSync(path.join(tmpDataDir, 'secret'), 'utf8').trim(),
++        issuer: 'http://localhost:0', audience: 'http://localhost:0/mcp',
++      }).issueAccessToken({ subject: 'u1', scopes: ['line'], ttlSeconds: 60 });
++      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
++        requestInit: { headers: { Authorization: `Bearer ${token}` } },
++      }));
++      expect(client.getInstructions()).toBeUndefined();
++      expect(JSON.stringify([await client.listTools(), await client.listResources()])).not.toContain('line://skills');
++    } finally {
++      await client.close();
++      await server.stop();
++      fs.rmSync(tmpDataDir, { recursive: true, force: true });
++    }
++  });
++
+   it('refuses to start against a legacy-only database (no persistence-current.json pointer)', async () => {
+     const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'line-mcp-legacy-'));
+     try {
+diff --git a/packages/server/src/composition.test.ts b/packages/server/src/composition.test.ts
+index cf15cbc..8071dbd 100644
+--- a/packages/server/src/composition.test.ts
++++ b/packages/server/src/composition.test.ts
+@@ -4,6 +4,7 @@ import { createMcpHost } from '@raidenyn/mcp-runtime';
+ import { LineAuthProvider, FileCredentialStore, publicEndpointConfig, type LinePrincipal } from '@raidenyn/line-mcp';
+ import { Client } from '@modelcontextprotocol/sdk/client';
+ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
++import { LEDGER_INSTRUCTIONS } from '@raidenyn/bank-mcp';
+ import * as fs from 'fs';
+ import { buildComposedFixture, mkdtemp, type ComposedFixture } from './test-support';
+ import { buildRegistrations } from './registrations';
+@@ -44,6 +45,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     const host = createMcpHost<LinePrincipal>({
+       name: 'test-composed',
+       version: '0.0.0',
++      instructions: LEDGER_INSTRUCTIONS,
+       basePath: '',
+       authProvider,
+       registrations: buildRegistrations(fixture.deps),
+@@ -81,6 +83,19 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     );
+   });
+ 
++  it('offers the skill to install when a client connects, and in the description of ledger_status', async () => {
++    const instructions = client.getInstructions() ?? '';
++    for (const part of ['line://skills and', 'line://skills/expense-ledger', 'offer the owner to install it', 'only after a yes', 'do not offer it again']) {
++      expect(instructions).toContain(part);
++    }
++    // Clients cut long instructions, Claude Code at 4096 characters by default; this leaves room for a stricter one.
++    expect(instructions.length).toBeLessThan(2048);
++    const { tools } = await client.listTools();
++    const offering = tools.filter(({ description }) => description?.includes('line://skills/expense-ledger'));
++    expect(offering.map(({ name }) => name)).toEqual(['ledger_status']);
++    expect(offering[0].description).toMatch(/no skill named expense-ledger, offer the owner .* only after a yes\.$/);
++  });
++
+   it('tells the agent to add a template for a new message format', async () => {
+     const { tools } = await client.listTools();
+     const description = tools.find((tool) => tool.name === 'manage_templates')?.description;
+diff --git a/packages/server/src/server.ts b/packages/server/src/server.ts
+index 2443205..93b8683 100644
+--- a/packages/server/src/server.ts
++++ b/packages/server/src/server.ts
+@@ -24,6 +24,7 @@ import {
+   normalizeRefreshIntervalMs,
+   createLineSourcePort,
+   getHistoricalRate,
++  LEDGER_INSTRUCTIONS,
+   type BankToolDeps,
+ } from '@raidenyn/bank-mcp';
+ import { resolveDataLayout } from './data-layout';
+@@ -220,6 +221,7 @@ export function createServer(options: ServerOptions): ComposedServer {
+       const host: McpHost = createMcpHost<LinePrincipal>({
+         name: 'line-mcp',
+         version: SERVER_VERSION,
++        instructions: LEDGER_INSTRUCTIONS,
+         basePath,
+         authProvider,
+         trustProxy: oauth.trustProxy,
+diff --git a/packages/server/src/skills.test.ts b/packages/server/src/skills.test.ts
+index 743da7d..4a86663 100644
+--- a/packages/server/src/skills.test.ts
++++ b/packages/server/src/skills.test.ts
+@@ -231,14 +231,34 @@ describe('skills', () => {
+     await fixture.cleanup();
+   });
+ 
+-  it('lists every skill once in the index, with when to use it and its address', async () => {
+-    const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/'));
++  /** What an agent installs. It only leads to the index, so it is not in it. */
++  const INSTALLED = 'line://skills/expense-ledger';
++
++  it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
++    const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
+     expect(skills).toContain('line://skills/period-report');
+     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
+     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
+     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
+   });
+ 
++  it('serves a SKILL.md to install that is short and names nothing that can go out of date', async () => {
++    const [, name, description, body] = /^---\nname: (.+)\ndescription: (.+)\n---\n\n([\s\S]+)\n$/.exec(await read(INSTALLED)) ?? [];
++    expect(name).toBe('expense-ledger');
++    expect(description).toMatch(/^Use when /);
++    expect(description.length).toBeLessThanOrEqual(1024);
++    // Either would end a plain YAML value, and the skill would not load.
++    expect(description).not.toMatch(/: | #/);
++    expect(body.split('\n').length).toBeLessThanOrEqual(10);
++    expect(body).toContain('`line://skills`');
++    expect(body).toMatch(/not connected.* tell the user/);
++    const { tools } = await client.listTools();
++    expect(tools.filter((tool) => `${description}\n${body}`.includes(tool.name))).toEqual([]);
++    // No argument, field or call either: all it shows as code is an address.
++    expect(spansOf(body).filter((span) => !/^line:\/\/[\w/-]+$/.test(span))).toEqual([]);
++    expect(body).not.toContain('```');
++  });
++
+   it('serves no skill that contradicts the tools', async () => {
+     const texts = (await addresses()).filter((uri) => uri.startsWith('line://skills'));
+     for (const uri of texts) {
+diff --git a/tests/support/smoke-helpers.ts b/tests/support/smoke-helpers.ts
+index 7ba693c..4e169f9 100644
+--- a/tests/support/smoke-helpers.ts
++++ b/tests/support/smoke-helpers.ts
+@@ -24,7 +24,7 @@ const BANK_TOOLS = [
+ ];
+ const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
+ /** Every skill that the composed server serves; the standalone server has none. */
+-const SKILLS = ['period-report'];
++const SKILLS = ['period-report', 'expense-ledger'];
+ const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
+   BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
+ );
+@@ -49,6 +49,11 @@ export async function assertTargetSurface(client: Client, target: AppTarget): Pr
+   const expectedTools = (target === 'composed' ? MESSENGER_TOOLS.concat(BANK_TOOLS) : MESSENGER_TOOLS).slice().sort();
+   expect(toolNames).toEqual(expectedTools);
+ 
++  const offer = ['line://skills', 'line://skills/expense-ledger', 'offer the owner to install it'];
++  const instructions = client.getInstructions();
++  if (target === 'composed') for (const part of offer) expect(instructions).toContain(part);
++  else expect(instructions).toBeUndefined();
++
+   const resourcesResult = await client.listResources();
+   const uris = resourcesResult.resources.map((r) => r.uri).sort();
+   const expectedUris = (target === 'composed' ? COMPOSED_RESOURCES : MESSENGER_RESOURCES).slice().sort();

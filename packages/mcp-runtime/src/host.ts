@@ -72,6 +72,8 @@ export interface HostTransport {
 export interface McpHostOptions<P extends Principal> {
   readonly name: string;
   readonly version: string;
+  /** What a client tells its agent about this server when it connects. None are sent when it is absent. */
+  readonly instructions?: string;
   readonly basePath: string;
   readonly authProvider: AuthProvider<P>;
   readonly registrations: readonly Registration<P>[];
@@ -85,7 +87,7 @@ export interface McpHostOptions<P extends Principal> {
    * Test seam — defaults to the real `McpServer` constructor. NOT for injecting
    * auth secrets/credentials; those belong entirely to the `AuthProvider`.
    */
-  readonly serverFactory?: (info: { name: string; version: string }) => McpServer;
+  readonly serverFactory?: (info: { name: string; version: string }, options: { instructions?: string }) => McpServer;
   /** Test seam — defaults to the real streamable-HTTP transport constructor. */
   readonly transportFactory?: () => HostTransport;
 }
@@ -95,8 +97,8 @@ export interface McpHost {
   readonly app: Express;
 }
 
-function defaultServerFactory(info: { name: string; version: string }): McpServer {
-  return new McpServer(info);
+function defaultServerFactory(info: { name: string; version: string }, options: { instructions?: string }): McpServer {
+  return new McpServer(info, options);
 }
 
 function defaultTransportFactory(): HostTransport {
@@ -107,6 +109,7 @@ export function createMcpHost<P extends Principal>(options: McpHostOptions<P>): 
   const {
     name,
     version,
+    instructions,
     basePath,
     authProvider,
     registrations,
@@ -141,7 +144,7 @@ export function createMcpHost<P extends Principal>(options: McpHostOptions<P>): 
     }
 
     // 2. Only on success: a fresh server + transport for THIS request.
-    const server = serverFactory({ name, version });
+    const server = serverFactory({ name, version }, { instructions });
     const transport = transportFactory();
     const context: RequestContext<P> = { principal, request: req };
     for (const register of registrations) {

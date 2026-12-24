@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import {
   createMcpHost,
@@ -238,6 +240,23 @@ describe('createMcpHost — per-request lifecycle', () => {
     expect(transportFactory).not.toHaveBeenCalled();
     expect(registration).not.toHaveBeenCalled();
 
+    await close();
+  });
+
+  it.each([undefined, 'Read the index first.'])('sends the instructions of the server to a client: %s', async (instructions) => {
+    const host = createMcpHost<TestPrincipal>({
+      name: 'test',
+      version: '0.0.0',
+      instructions,
+      basePath: '',
+      authProvider: { mountRoutes: () => {}, authenticate: async () => ({ subject: 'x', scopes: [] }), challenge: () => 'Bearer' },
+      registrations: [],
+    });
+    const { url, close } = await startHost(host);
+    const client = new Client({ name: 'host-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+    expect(client.getInstructions()).toBe(instructions);
+    await client.close();
     await close();
   });
 

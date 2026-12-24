@@ -72,3 +72,4 @@ export {
 // ─── MCP tool + resource registrations ──────────────────────────────────────
 export { type BankToolDeps, registerBankTools } from './tools';
 export { type RegisterBankResourcesOptions, registerBankResources } from './resources';
+export { LEDGER_INSTRUCTIONS } from './skill-offer';

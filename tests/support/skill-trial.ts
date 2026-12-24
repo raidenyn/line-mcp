@@ -76,10 +76,21 @@ async function reportScenario({ client, mock, line }: Trial): Promise<void> {
   line.down();
 }
 
-/** What the server holds when the agent comes, and the tools the agent may use. A later skill adds its scenario here. */
-const SCENARIOS: Record<string, { prepare(trial: Trial): Promise<void>; tools: string[] }> = {
+interface Scenario {
+  prepare(trial: Trial): Promise<void>;
+  /** The tools of the server that the agent may use. */
+  tools: string[];
+  /** The agent has no skill `expense-ledger`, and may write files: a trial of the offer. */
+  offer?: true;
+}
+
+const REPORT_TOOLS = ['analyze_transactions', 'list_transactions', 'ledger_status'];
+
+/** What the server holds when the agent comes, and what the agent has. A later skill adds its scenario here. */
+const SCENARIOS: Record<string, Scenario> = {
   empty: { prepare: async () => {}, tools: ['ledger_status', 'sample_messages', 'manage_accounts', 'manage_templates', 'list_transactions'] },
-  'period-report': { prepare: reportScenario, tools: ['analyze_transactions', 'list_transactions', 'ledger_status'] },
+  'period-report': { prepare: reportScenario, tools: REPORT_TOOLS },
+  offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
 };
 
 /**
@@ -92,15 +103,25 @@ function writeSignIn(config: string, signIn: string): void {
   fs.writeFileSync(path.join(config, '.credentials.json'), JSON.stringify({ claudeAiOauth: copy }), { mode: 0o600 });
 }
 
+/** The skill as an agent installs it, from the server and not from the checkout. */
+async function installSkill(client: Client, config: string): Promise<void> {
+  const [item] = (await client.readResource({ uri: 'line://skills/expense-ledger' })).contents;
+  const folder = path.join(config, 'skills', 'expense-ledger');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'SKILL.md'), 'text' in item ? item.text : '');
+}
+
 /** Asks "$REQUEST" in a session that knows this server and nothing else; `--resume <session id>` goes on with it. */
-async function agentCommand(client: Client, tools: string[], { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
-  const RESOURCES = ['ListMcpResourcesTool', 'ReadMcpResourceTool'];
+async function agentCommand(client: Client, { tools, offer }: Scenario, { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
+  const own = ['ListMcpResourcesTool', 'ReadMcpResourceTool', 'Skill'];
+  // Only the folder of its skills: `claude -p` cannot ask the owner for a permission, and refuses every other write.
+  const [write, writable] = offer ? [',Write', `,"Edit(/${config}/skills/**)"`] : ['', ''];
   const named = (names: string[]): string => names.map((name) => `mcp__line__${name}`).join(',');
   const others = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !tools.includes(name));
   return [
     `cd ${work} && env -i PATH="$PATH" LANG=C.UTF-8 HOME=${config} CLAUDE_CONFIG_DIR=${config} claude -p "$REQUEST" --model "$MODEL"`,
-    `--mcp-config ${settings} --strict-mcp-config --settings '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false}'`,
-    `--tools ${RESOURCES.join(',')} --allowedTools ${RESOURCES.join(',')},${named(tools)} --disallowedTools ${named(others)}`,
+    `--mcp-config ${settings} --strict-mcp-config --settings '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false,"disableBundledSkills":true}'`,
+    `--tools ${own.join(',')}${write} --allowedTools ${own.join(',')}${writable},${named(tools)} --disallowedTools ${named(others)}`,
     '--output-format stream-json --verbose </dev/null',
   ].join(' ');
 }
@@ -123,7 +144,7 @@ async function main([scenario, signIn]: string[]): Promise<void> {
   if (!signIn || !Object.hasOwn(SCENARIOS, scenario)) {
     throw new Error(`usage: skill-trial.ts <${Object.keys(SCENARIOS).join(' | ')}> <sign-in file>`);
   }
-  const { prepare, tools } = SCENARIOS[scenario];
+  const chosen = SCENARIOS[scenario];
   // Before anything is there to clean up: an ignored signal would leave the folders and the mock.
   const stop = stopped();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-trial-'));
@@ -145,12 +166,13 @@ async function main([scenario, signIn]: string[]): Promise<void> {
     extraEnv: { NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'offline-rates.cjs'))}`, OFFLINE_RATES_WITHOUT: NO_RATE },
   });
   const { client } = await connectMcp(app.mcpUrl, bearer);
-  await prepare({ client, mock, line });
+  await chosen.prepare({ client, mock, line });
 
   const servers = { mcpServers: { line: { type: 'http', url: app.mcpUrl, headers: { Authorization: `Bearer ${bearer}` } } } };
   fs.writeFileSync(folders.settings, JSON.stringify(servers, null, 2), { mode: 0o600 });
+  if (!chosen.offer) await installSkill(client, folders.config);
   writeSignIn(folders.config, signIn);
-  console.log(JSON.stringify({ event: 'skill-trial-ready', scenario, pid: process.pid, ...servers, command: await agentCommand(client, tools, folders) }, null, 2));
+  console.log(JSON.stringify({ event: 'skill-trial-ready', scenario, pid: process.pid, ...servers, command: await agentCommand(client, chosen, folders) }, null, 2));
 
   await stop;
   console.log(JSON.stringify({ event: 'skill-trial-ledger', state: await ledgerState(client) }, null, 2));

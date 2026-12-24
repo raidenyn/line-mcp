@@ -1,0 +1,87 @@
+diff --git a/packages/mcp-runtime/src/host.test.ts b/packages/mcp-runtime/src/host.test.ts
+index 0c0061a..ed124be 100644
+--- a/packages/mcp-runtime/src/host.test.ts
++++ b/packages/mcp-runtime/src/host.test.ts
+@@ -1,6 +1,8 @@
+ import { describe, it, expect, vi } from 'vitest';
+ import * as http from 'http';
+ import type { AddressInfo } from 'net';
++import { Client } from '@modelcontextprotocol/sdk/client';
++import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+ import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
+ import {
+   createMcpHost,
+@@ -241,6 +243,23 @@ describe('createMcpHost — per-request lifecycle', () => {
+     await close();
+   });
+ 
++  it.each([undefined, 'Read the index first.'])('sends the instructions of the server to a client: %s', async (instructions) => {
++    const host = createMcpHost<TestPrincipal>({
++      name: 'test',
++      version: '0.0.0',
++      instructions,
++      basePath: '',
++      authProvider: { mountRoutes: () => {}, authenticate: async () => ({ subject: 'x', scopes: [] }), challenge: () => 'Bearer' },
++      registrations: [],
++    });
++    const { url, close } = await startHost(host);
++    const client = new Client({ name: 'host-test', version: '0.0.0' });
++    await client.connect(new StreamableHTTPClientTransport(new URL(url)));
++    expect(client.getInstructions()).toBe(instructions);
++    await client.close();
++    await close();
++  });
++
+   it('lets the AuthProvider mount its own routes alongside the /mcp route', async () => {
+     const authProvider: AuthProvider<TestPrincipal> = {
+       mountRoutes: (app) => {
+diff --git a/packages/mcp-runtime/src/host.ts b/packages/mcp-runtime/src/host.ts
+index ef9d9a8..be576e5 100644
+--- a/packages/mcp-runtime/src/host.ts
++++ b/packages/mcp-runtime/src/host.ts
+@@ -72,6 +72,8 @@ export interface HostTransport {
+ export interface McpHostOptions<P extends Principal> {
+   readonly name: string;
+   readonly version: string;
++  /** What a client tells its agent about this server when it connects. None are sent when it is absent. */
++  readonly instructions?: string;
+   readonly basePath: string;
+   readonly authProvider: AuthProvider<P>;
+   readonly registrations: readonly Registration<P>[];
+@@ -85,7 +87,7 @@ export interface McpHostOptions<P extends Principal> {
+    * Test seam — defaults to the real `McpServer` constructor. NOT for injecting
+    * auth secrets/credentials; those belong entirely to the `AuthProvider`.
+    */
+-  readonly serverFactory?: (info: { name: string; version: string }) => McpServer;
++  readonly serverFactory?: (info: { name: string; version: string }, options: { instructions?: string }) => McpServer;
+   /** Test seam — defaults to the real streamable-HTTP transport constructor. */
+   readonly transportFactory?: () => HostTransport;
+ }
+@@ -95,8 +97,8 @@ export interface McpHost {
+   readonly app: Express;
+ }
+ 
+-function defaultServerFactory(info: { name: string; version: string }): McpServer {
+-  return new McpServer(info);
++function defaultServerFactory(info: { name: string; version: string }, options: { instructions?: string }): McpServer {
++  return new McpServer(info, options);
+ }
+ 
+ function defaultTransportFactory(): HostTransport {
+@@ -107,6 +109,7 @@ export function createMcpHost<P extends Principal>(options: McpHostOptions<P>):
+   const {
+     name,
+     version,
++    instructions,
+     basePath,
+     authProvider,
+     registrations,
+@@ -141,7 +144,7 @@ export function createMcpHost<P extends Principal>(options: McpHostOptions<P>):
+     }
+ 
+     // 2. Only on success: a fresh server + transport for THIS request.
+-    const server = serverFactory({ name, version });
++    const server = serverFactory({ name, version }, { instructions });
+     const transport = transportFactory();
+     const context: RequestContext<P> = { principal, request: req };
+     for (const register of registrations) {

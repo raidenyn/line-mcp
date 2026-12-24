@@ -89,6 +89,26 @@ ledger feature:
     Transactions it adds need review whatever their date; stored ones keep their id. A long range answers `running`,
     and repeating the call takes the result.
 
+#### Install the skill
+
+The server also serves skills: texts that tell an agent how to answer a period question or word a report. A small skill,
+`expense-ledger`, lets the agent find them by itself. The first time an agent without it uses the ledger, it offers to
+install it, and writes the file only after your yes. The server keeps no record of the offer.
+
+To install it by hand, or when your agent cannot write files:
+
+```bash
+mkdir -p ~/.claude/skills/expense-ledger
+curl -fsSL https://raw.githubusercontent.com/raidenyn/line-mcp/main/packages/bank-mcp/docs/skills/expense-ledger.md \
+  -o ~/.claude/skills/expense-ledger/SKILL.md
+```
+
+Claude Code and OpenCode both read `~/.claude/skills`; `~/.config/opencode/skills/expense-ledger/SKILL.md` is for OpenCode
+alone. New sessions have the skill. It holds no rule of the ledger, so it stays valid when the server is updated; delete
+the folder to remove it.
+
+#### Amounts, writes and answers
+
 Every transaction also gets a base amount in the base currency: its own amount, the amount the bank message
 states in that currency, or a conversion at the rate of its date. Those rates come from `api.frankfurter.dev`,
 which receives the date and the two currency codes and nothing else. A transaction for which there is no rate
