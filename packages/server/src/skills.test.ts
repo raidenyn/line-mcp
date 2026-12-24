@@ -32,6 +32,7 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
   return {
     'first day': '2026-06-01',
     'last day': '2026-06-30',
+    'day of the last report': '2026-06-20',
     category: CATEGORY,
     'new category': 'Household',
     merchant: MERCHANT,
@@ -42,6 +43,11 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'transaction id': page.transactions[0].id,
     'ack token': page.ack_token,
     'classification revision': page.classification_revision,
+    // The ledger of the check has neither: the tool reads the whole call before it answers `not_found`.
+    'correction id': '00000000-0000-4000-8000-000000000001',
+    'copy id': '00000000-0000-4000-8000-000000000002',
+    'new key': 'skill-check',
+    'source id': CHAT,
   };
 }
 
@@ -243,7 +249,7 @@ describe('skills', () => {
 
   it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
     const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
-    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/identify-merchant']));
+    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant']));
     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
