@@ -4,7 +4,7 @@
 
 **Prerequisites:** `list_chats` to get the `chatMid`.
 
-**Next steps:** If `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
+**Next steps:** Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet: only then does the effect of a template write check the patterns on the recorded messages. Then, if `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 
 **Key parameters:**
 - `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC. `until` includes the whole day, month or year it names.
