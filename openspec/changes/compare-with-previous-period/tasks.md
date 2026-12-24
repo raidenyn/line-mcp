@@ -7,7 +7,7 @@
 
 ## 2. The tool
 
-- [ ] 2.1 Give `previous`, `previous_period`, `previous_same_span` and `daily_average` in `analyze_transactions` (`tools/analyze-transactions.ts`, `tools/envelope.ts`, `ledger/ledger-store.ts`): tool tests with a fixed clock and sums made by hand for the five finished periods with none, one and two breakdowns, time breakdowns, open ends, the 10th and the 31st, unvalued transactions of the previous period only, and averages of finished, unfinished, open and future periods, of buckets and in JPY; the exact answers in existing tests get the new fields (design § Answer; spec, all requirements).
+- [x] 2.1 Give `previous`, `previous_period`, `previous_same_span` and `daily_average` in `analyze_transactions` (`tools/analyze-transactions.ts`, `tools/envelope.ts`, `ledger/ledger-store.ts`): tool tests with a fixed clock and sums made by hand for the five finished periods with none, one and two breakdowns, time breakdowns, open ends, the 10th and the 31st, unvalued transactions of the previous period only, and averages of finished, unfinished, open and future periods, of buckets and in JPY; the exact answers in existing tests get the new fields (design § Answer; spec, all requirements). (evidence: lint, build, bank-mcp 1346, server 108 and mock smoke 8 tests at 97201b6)
   Verify: `pnpm run lint && pnpm run build && pnpm exec vitest run packages/bank-mcp packages/server tests/smoke/mock-line-smoke.test.ts && grep -q 'analyze_transactions beside the previous period' packages/bank-mcp/src/tools/analyze-transactions.test.ts && grep -q 'analyze_transactions per day' packages/bank-mcp/src/tools/analyze-transactions.test.ts`
 
 ## 3. Documents and gate
