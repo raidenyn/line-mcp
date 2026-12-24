@@ -78,12 +78,14 @@ Source: criteria
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
 Re-check: holds
 Batched review: 1 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
 - Review mode: `batch`.
 - Re-check: holds
 - Batched review: 1 rounds, clean
+- Re-check: holds (apply)
 - Batched review, one low finding, fixed: the spec says that a group only in the previous period appears without a time bucket only, and a test asserts it.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
