@@ -76,15 +76,16 @@ Source: criteria
 - Downstream cost: holds — the task and the RFC settle the rules, and the approach ran as a working prototype before the proposal was written.
 - Reversible: holds — no schema step, no migration, no removed or renamed requirement; every mark can be taken off.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`, because every criterion holds.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - Several entries of one call are judged by their joint result; a refusal names every bad entry in `details.marked` and `details.pointed_to`.
 - The result gives the numbers `marked` and `unmarked`; marks are in the trace and not in the change log.
