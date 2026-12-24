@@ -84,6 +84,7 @@ Source: criteria
 - No staged review required: holds — no row of the policy asks or stops for the planned work, and no owner instruction asks for a staged review.
 - Re-check: holds
 - Batched review: 3 rounds, clean
+- Re-check: holds (apply)
 
 ## Decided without you
 
@@ -97,6 +98,7 @@ Source: criteria
 - Round 1 of the Batched review found 2 high findings, both in the text of the skill (an export that fills a gap moved the review start; a form of messages that comes seldom was never seen) and 5 low ones (accounts and templates left open at a stop, templates that a chat has already, a long month, answers for single payments). Round 2 found 1 high finding (the look before the export used a day in UTC and found the first messages of the export itself) and 3 low ones. Round 3 found no critical or high finding and 4 low ones (the limit of three months could move the review start forward, templates that nobody had confirmed counted as confirmed, the result of the last trial was missing, a very long month). All are fixed.
 - Batched review: 3 rounds, clean
 - The text, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
+- Re-check: holds (apply)
 
 ## Open Questions
 

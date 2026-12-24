@@ -48,6 +48,25 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'copy id': '00000000-0000-4000-8000-000000000002',
     'new key': 'skill-check',
     'source id': CHAT,
+    'start of the review': '2026-06-01T00:00:00+07:00',
+    'just before the first message of the file': '2026-06-09T17:29:59Z',
+    'name of the bank': 'Skill Bank',
+    'base currency': 'THB',
+    'owner timezone': 'Asia/Bangkok',
+    'timezone of the export': 'Asia/Tokyo',
+    'file reference': 'skill-check',
+    preset: 'cardx',
+    template: 'moved',
+    'new template': 'moved since June',
+    'template pattern': 'MOVED (?<original_amount>\\S+) (?<original_currency>\\S+)',
+    'time of the first new message': '2026-06-20T09:00:00+07:00',
+    // A token of another effect: the tool reads the whole call before it answers `conflict`.
+    'confirm token': 'skill-check',
+    'account name': 'Savings',
+    'account identifier': 'x1234',
+    'account id': '00000000-0000-4000-8000-000000000003',
+    'card name': 'Visa',
+    'card identifier': 'x5678',
   };
 }
 
@@ -249,7 +268,7 @@ describe('skills', () => {
 
   it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
     const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
-    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant']));
+    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner']));
     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);

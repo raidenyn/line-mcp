@@ -1,6 +1,6 @@
 ## 1. The skill
 
-- [ ] 1.1 Serve `line://skills/on-board-owner` with its row in the index and its name in both overviews, in `period-report` and in `daily-report`, describe the answer of `complete_import` in its guide, and hold the text with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Questions before the set-up, Start of the review, Import with the timezone of the owner, Templates shown before they are saved, New form of the messages of a bank, Frequent merchants first, First review, On-boarding that goes on later; acceptance criterion 1).
+- [x] 1.1 Serve `line://skills/on-board-owner` with its row in the index and its name in both overviews, in `period-report` and in `daily-report`, describe the answer of `complete_import` in its guide, and hold the text with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Questions before the set-up, Start of the review, Import with the timezone of the owner, Templates shown before they are saved, New form of the messages of a bank, Frequent merchants first, First review, On-boarding that goes on later; acceptance criterion 1). (evidence: skills, composition, register-tools tests 59/59 and test:smoke 97/97 at 4649af7 plus this commit)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/skills.test.ts packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts && pnpm run test:smoke`
 
 ## 2. Skill trial
