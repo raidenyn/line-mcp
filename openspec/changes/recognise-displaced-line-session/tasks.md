@@ -1,6 +1,6 @@
 ## 1. Make LINE's numbers visible
 
-- [ ] 1.1 Log LINE's code and nested code of every failed answer in `packages/line-client/src/client.ts` (design D1), for non-2xx answers, for HTTP 200 with a non-zero code and for the token refresh; no text of the answer reaches the log. Verify: `pnpm exec vitest run packages/line-client/src/client.test.ts`
+- [x] 1.1 Log LINE's code and nested code of every failed answer in `packages/line-client/src/client.ts` (design D1), for non-2xx answers, for HTTP 200 with a non-zero code and for the token refresh; no text of the answer reaches the log. Verify: `pnpm exec vitest run packages/line-client/src/client.test.ts` (evidence: client.test.ts 191 passed, ./verify at e8499e6)
 
 ## 2. Observe on the owner's account
 
