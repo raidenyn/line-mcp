@@ -1004,6 +1004,6 @@ describe('list_transactions arguments', () => {
     const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
     expect(filter.type).toBe('object');
     expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(Object.keys(filter.properties)).toHaveLength(18);
+    expect(Object.keys(filter.properties)).toHaveLength(22);
   });
 });

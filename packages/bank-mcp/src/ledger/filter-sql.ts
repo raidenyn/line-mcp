@@ -62,6 +62,21 @@ export const TAG_NAMES = `(
   JOIN ledger_tags l ON l.id = x.tag_id
   WHERE x.transaction_id = t.id)`;
 
+/** What the `has_*` fields of a filter ask for, over `t` and `ACCOUNT_JOIN`. */
+const HAS = {
+  has_account: 'a.id IS NOT NULL',
+  has_card: 'a.parent IS NOT NULL',
+  has_merchant: 't.merchant_id IS NOT NULL',
+  has_tag: 'EXISTS (SELECT 1 FROM ledger_transaction_tags x WHERE x.transaction_id = t.id)',
+} as const;
+
+function presenceConditions(filter: TransactionFilter): string[] {
+  return (Object.keys(HAS) as Array<keyof typeof HAS>).flatMap((field) => {
+    if (filter[field] === undefined) return [];
+    return [filter[field] ? HAS[field] : `NOT (${HAS[field]})`];
+  });
+}
+
 /** One value of a transaction as a JSON list of `[id, name]`, empty when `id` is null. */
 const oneValue = (id: string, name: string): string => `CASE WHEN ${id} IS NULL THEN '[]' ELSE json_array(json_array(${id}, ${name})) END`;
 
@@ -166,6 +181,7 @@ export function filterConditions(
   } else if (!named && filter.needs_review !== true) {
     where.push(`NOT ${MARKED_DUPLICATE}`);
   }
+  where.push(...presenceConditions(filter));
   if (filter.changed_since !== undefined) {
     where.push('EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)');
     params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));

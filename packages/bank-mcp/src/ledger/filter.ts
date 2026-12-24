@@ -38,6 +38,11 @@ export interface TransactionFilter {
   counts_in_totals?: boolean;
   /** Without it marked duplicates are hidden, see `filterConditions`. */
   marked_duplicate?: boolean;
+  /** `false`: without an account, a card, a merchant or a tag; a card transaction has an account too. */
+  has_account?: boolean;
+  has_card?: boolean;
+  has_merchant?: boolean;
+  has_tag?: boolean;
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -66,6 +71,10 @@ export const FILTER_SCHEMA = {
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
     counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates.' },
     marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are hidden, except with needs_review: true when one has a proposed correction, and those named in transaction_ids.' },
+    has_account: { type: 'boolean', description: 'false: only transactions that no account or card of manage_accounts holds. true: only the others.' },
+    has_card: { type: 'boolean', description: 'false: only transactions made with no card of manage_accounts, those of an account itself included. true: only the others.' },
+    has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
+    has_tag: { type: 'boolean', description: 'false: only transactions without a tag. true: only the others.' },
   },
 };
 
@@ -107,6 +116,10 @@ export function parseFilter(value: unknown): TransactionFilter {
     amount_max: parseDecimal(input.amount_max, 'filter.amount_max'),
     counts_in_totals: optionalBoolean(input.counts_in_totals, 'filter.counts_in_totals'),
     marked_duplicate: optionalBoolean(input.marked_duplicate, 'filter.marked_duplicate'),
+    has_account: optionalBoolean(input.has_account, 'filter.has_account'),
+    has_card: optionalBoolean(input.has_card, 'filter.has_card'),
+    has_merchant: optionalBoolean(input.has_merchant, 'filter.has_merchant'),
+    has_tag: optionalBoolean(input.has_tag, 'filter.has_tag'),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');

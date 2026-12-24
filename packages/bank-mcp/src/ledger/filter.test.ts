@@ -5,7 +5,7 @@ describe('parseFilter', () => {
   it('declares every field of the filter set', () => {
     expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
-      'date_from', 'date_to', 'direction', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
+      'date_from', 'date_to', 'direction', 'has_account', 'has_card', 'has_merchant', 'has_tag', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
     ]);
   });
 
@@ -46,6 +46,10 @@ describe('parseFilter', () => {
     ['filter.needs_review', { needs_review: 'true' }],
     ['filter.counts_in_totals', { counts_in_totals: null }],
     ['filter.currency', { currency: ' ' }],
+    ['filter.has_account', { has_account: 'false' }],
+    ['filter.has_card', { has_card: null }],
+    ['filter.has_merchant', { has_merchant: 0 }],
+    ['filter.has_tag', { has_tag: [] }],
     ['filter.direction', { direction: 'debit' }],
     ['filter.amount_min', { amount_min: -1 }],
     ['filter.amount_min', { amount_min: '1,000' }],
