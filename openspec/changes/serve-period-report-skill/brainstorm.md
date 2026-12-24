@@ -92,7 +92,7 @@ Source: criteria
 - Re-check: holds
 - Batched review: 2 rounds, clean
 - Round 1 of that review found 5 high findings: a trip answer has no period, three gaps in the Skill check, and a stop during the start of the helper. Round 2 found 4 low ones. All are fixed.
-- Apply, whole-branch review: 1 round, 0 critical, 0 high, 4 low; three low findings deferred and listed in the pull request text of `handoff.md`, the fourth (the trial record) fixed.
+- Apply, whole-branch review: 1 round, 0 critical, 0 high, 4 low; one low finding fixed at verify, two deferred and listed in the pull request text of `handoff.md`, the fourth (the trial record) fixed.
 
 ## Open Questions
 

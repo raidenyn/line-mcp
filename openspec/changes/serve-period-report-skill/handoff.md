@@ -8,7 +8,7 @@
 ## State
 
 - Current task: `none — all tasks complete`
-- Head commit: `3e81fed` on `feat/231-answer-period-questions-with-a-skill-the` holds the implementation
+- Head commit: `9665de6` on `feat/231-answer-period-questions-with-a-skill-the` holds the implementation
 - Tasks: `7` of `7` complete
 
 ## Verified
@@ -39,7 +39,7 @@ question about a period from `analyze_transactions` without calculating. No tool
 
 1. Resources on the composed server only: met. `composition.test.ts`, `register-tools.test.ts`, the smoke test, and `docker-smoke.test.ts` for the
    image.
-2. A wrong call, name or address fails with the skill and the word: met. `packages/server/src/skills.test.ts`, 24 tests, one broken text per kind;
+2. A wrong call, name or address fails with the skill and the word: met. `packages/server/src/skills.test.ts`, 27 tests, one broken text per kind;
    the texts as delivered pass.
 3. A fresh agent with an outage and an unvalued amount copies every figure and follows Report wording: met, by the Skill trial below.
 4. `./verify task-end` and `pnpm run verify:all`: met.
@@ -56,7 +56,6 @@ question about a period from `analyze_transactions` without calculating. No tool
 
 **Deferred from the whole-branch review (low)**
 
-- The Skill check skips addresses and names inside `text` blocks, and does not see a call in a block indented by four spaces.
 - "Name what has no value" says unvalued transactions are counted, but `unvalued` also holds left-out ones.
 - The trial helper reads the sign-in file only after the servers run, and a parse error of a broken file could quote its content.
 
