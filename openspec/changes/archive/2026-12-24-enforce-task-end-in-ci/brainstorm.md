@@ -37,7 +37,7 @@ Name the existing required checks as the enforced form of the gate, and test tha
 
 ## Work decisions
 
-Design: inline — one job with a fixed name, command and checkout; nothing is left that two implementers would do incompatibly.
+Design: inline — one test table and one rule text; nothing is left that two implementers would do incompatibly.
 Planning: detailed — `openspec/decision-policy.md` has no row that allows tasks-only planning.
 Execution: direct — three small tasks that share files and depend on each other.
 
@@ -45,8 +45,8 @@ Execution: direct — three small tasks that share files and depend on each othe
 
 Mode: batch
 Source: criteria
-- Downstream cost: holds — the approach is proven by probes, and the change is one job, its tests and texts.
-- Reversible: holds — no removed or renamed requirement and no migration; the job can be removed again. The ruleset is changed by the owner, outside this change.
+- Downstream cost: holds — the approach is proven by probes, and the change is one test, one rule and texts.
+- Reversible: holds — no removed or renamed requirement and no migration; the test and the rule can be removed again. The ruleset does not change.
 - No staged review required: holds — no planned work falls under an Ask or Stop row, and the owner asked for no staged review.
 
 Re-check: holds
@@ -62,10 +62,11 @@ Re-check: holds (apply)
 - Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The branch is the conductor's `fix/218-…`, not a fresh `ci/<topic>` branch.
-- Apply, whole-branch review: clean in 2 rounds (0 critical, 0 high; round 1 had 3 low). Fixed: the contract test now allows only the job's two keys. Deferred: `gate-breaks.sh` reads `ci.yml` from the working tree but clones `HEAD`; the timing of this pull request understates a dependency bump.
+- Apply, whole-branch review of the first version (its job and script are gone): clean in 2 rounds (0 critical, 0 high; round 1 had 3 low). Fixed: the contract test now allows only the job's two keys. Deferred: `gate-breaks.sh` reads `ci.yml` from the working tree but clones `HEAD`; the timing of this pull request understates a dependency bump.
 - The rule also covers `verify:all`, which the owner did not ask for.
 - The archived files of this change were rewritten in place for the owner's decision, not put in a second change. `plan.md`, `apply.md`, `verify.md` and `retrospective.md` keep the first version, with a note.
 - Head review of the first version, round 1: 0 critical, 0 high, 1 low (`handoff.md` was out of date), fixed.
+- Head review of the current version, round 1: 0 critical, 1 high, 2 low, all fixed. High: the test did not compare the `verify` script, so `verify:all` could drift.
 
 ## Open Questions
 

@@ -3,7 +3,9 @@ import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 // Plain ESM without declarations: the inner-loop helper is a script, not part
 // of the TypeScript build.
-import { hasChangedFiles, resolveBase, selectLintTargets, selectPackageSources } from '../../scripts/verify-changed.mjs';
+import {
+  hasChangedFiles, resolveBase, selectLintTargets, selectPackageSources, UNIT_PATHS,
+} from '../../scripts/verify-changed.mjs';
 
 type PackageJson = {
   engines?: Record<string, string>;
@@ -123,6 +125,10 @@ describe('verification entrypoints', () => {
     expect(Object.fromEntries(commands.map(({ id, command }) => [id, command.join(' ')]))).toEqual(
       Object.fromEntries(Object.entries(CI_COUNTERPARTS).map(([id, { gate }]) => [id, gate])),
     );
+    // `verify`, and so `verify:all`, holds nothing beyond the gate.
+    expect(scripts.verify).toBe(
+      [CI_COUNTERPARTS.lint.gate, 'pnpm run build', CI_COUNTERPARTS.openspec.gate, scripts['verify:tests'].replace('pnpm run build && ', '')].join(' && '),
+    );
     expect(scripts['verify:all'].replaceAll('--reporter=dot ', '').split(' && ')).toEqual([
       'pnpm run verify',
       ...Object.values(VERIFY_ALL_CI).flat(),
@@ -162,6 +168,8 @@ describe('verification entrypoints', () => {
       expect(script.startsWith(prefix), script).toBe(true);
       return script.slice(prefix.length).split(' ');
     };
+    // The fast level (`changed`) picks its tests from these folders.
+    expect(paths(scripts['test:unit'], 'vitest run ')).toEqual(UNIT_PATHS);
     expect(
       [
         ...paths(scripts['test:unit'], 'vitest run '),
