@@ -108,6 +108,7 @@ describe('verification entrypoints', () => {
       expect(guide).toContain(command);
     }
     expect(guide).toContain('Measured');
+    expect(guide.replace(/\s+/g, ' ')).toContain('The CI check `verify-task-end` is the CI form of `./verify task-end`');
   });
 });
 

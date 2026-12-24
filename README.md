@@ -328,9 +328,10 @@ The repository ships four distinct test surfaces:
 
 ## CI
 
-`.github/workflows/ci.yml` runs a commit-policy job and four parallel gate jobs on pull requests and pushes to `main`:
+`.github/workflows/ci.yml` runs a commit-policy job and five parallel gate jobs on pull requests and pushes to `main`:
 
 - **check** — `pnpm install --frozen-lockfile` → lint → `tsc -b` → unit/contract/migration tests → `openspec validate --all --strict` → import-boundary test → peer-dependency check (`scripts/check-peers.mjs`).
+- **verify-task-end** — `pnpm install --frozen-lockfile` → `tsc -b` → `./verify task-end`: the documented pre-PR gate itself, with the commands of `.agents/harness.json`. It repeats steps of `check` and `smoke`, so that CI cannot drift from the gate.
 - **smoke** — `pnpm install --frozen-lockfile` → `pnpm run test:smoke`: builds the workspace once, then runs both compiled CLI targets against the strict local LINE mock. No credentials, no Docker.
 - **pack-line-client** — real `npm pack` → clean offline install outside the checkout → JS load + real WASM HMAC → TS compile → asserts no `better-sqlite3`.
 - **docker** — build both targets → smoke each container over a real MCP `tools/list` roundtrip → check each image's layout (no dangling links, no dev-only packages, no `bank-mcp`/`server` in the standalone image).
