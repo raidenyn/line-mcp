@@ -93,6 +93,12 @@ Re-check: holds (apply)
 - A comparison that would start before 0000-01-01 is `null`.
 - Existing tests that state the exact fields of an answer get the new fields, or compare without them; one line of `tests/smoke/mock-line-smoke.test.ts` too, which the task does not name.
 
+- Reviewer: claude-opus-5-6 at medium for apply reviews and head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Whole-branch review, round 1: 0 critical, 0 high, 1 low. Deferred: no test has a day-only transaction that is earlier than the first one with an instant, so only `firstDay`'s current code covers that case.
+- Ruling: transactions dated after today in a running or open period are in the figures and add no days to the average, as "Days of an average" says.
+- Ruling: groups of the previous period count towards the 1,000 groups, as the design says.
+- Ruling: the speed of the extra reads was not measured, as the design says.
+
 ## Open Questions
 
 None.
