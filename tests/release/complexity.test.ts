@@ -104,6 +104,17 @@ describe('complexity check', () => {
     expect(result.output).toContain('scripts/a.mjs:1');
   });
 
+  it('finds a suppression in a tracked file that git ignores', () => {
+    const root = repo({
+      '.gitignore': 'out\n',
+      'scripts/out/a.mjs': `// ${IGNORE} lint: x\n${source(16)}`,
+    });
+    spawnSync('git', ['add', '--force', 'scripts/out/a.mjs'], { cwd: root });
+    const result = check(root);
+    expect(result.status).toBe(1);
+    expect(result.output.match(/suppression comment: scripts\/out\/a\.mjs:1/g)).toHaveLength(1);
+  });
+
   it('rejects an option it does not know', () => {
     const result = run(repo({ 'scripts/a.mjs': source(1) }), ['--chek']);
     expect(result.status).toBe(1);

@@ -107,11 +107,16 @@ function git(args) {
   return { status: result.status, out: result.stdout ?? '', err: result.stderr || result.error?.message };
 }
 
+// `--untracked` leaves out every ignored file, a tracked one too, so both searches are needed.
 function suppressions() {
-  const found = git(['grep', '--untracked', '-n', '-a', '-F', '-e', SUPPRESSION, '--', ...FOLDERS]);
-  if (found.status === 1) return [];
-  if (found.status !== 0) return [`git grep failed: ${found.err}`];
-  return found.out.trim().split('\n').map((line) => `suppression comment: ${line}`);
+  const found = new Set();
+  for (const scope of [[], ['--untracked']]) {
+    const result = git(['grep', ...scope, '-n', '-a', '-F', '-e', SUPPRESSION, '--', ...FOLDERS]);
+    if (result.status === 1) continue;
+    if (result.status !== 0) return [`git grep failed: ${result.err}`];
+    for (const line of result.out.trim().split('\n')) found.add(`suppression comment: ${line}`);
+  }
+  return [...found];
 }
 
 function otherConfigs() {
