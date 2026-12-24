@@ -126,10 +126,20 @@ async function callProblems(tool: string, body: string, surface: Surface): Promi
 }
 
 /** Everything in the text of a skill that the server does not have, each with the name of the skill. */
-async function checkSkill(skill: string, text: string, surface: Surface): Promise<string[]> {
+/** An indented code block, which is no call that the check could send. A list item and its continuation are not one. */
+const INDENTED = /\n[ \t]*\n(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) )/;
+
+/** The problems of code that no call is made of: names in prose and `text` blocks, and blocks that the check does not see. */
+function textProblems(text: string, surface: Surface): string[] {
   const prose = text.replace(FENCE, '');
-  const problems = unknownNames(prose, surface);
+  const problems = unknownNames(text.replace(FENCE, (block, info: string, body: string) => (info.trim() === 'text' ? body : '')), surface);
   if (/```|~~~/.test(prose)) problems.push('a code block is not closed or stands in a quote, so that its calls are not checked');
+  if (INDENTED.test(prose)) problems.push('a code block is indented, so that its calls are not checked: use a fence with an info string');
+  return problems;
+}
+
+async function checkSkill(skill: string, text: string, surface: Surface): Promise<string[]> {
+  const problems = textProblems(text, surface);
   for (const [, info, body] of text.matchAll(FENCE)) {
     if (info.trim() === 'text') continue;
     const [, tool] = /^json (\w+)$/.exec(info.trim()) ?? [];
@@ -247,6 +257,9 @@ describe('skills', () => {
     ['a type of a messenger tool', block('get_messages', { chatMid: 7 }), 'chatMid'],
     ['a call that is not JSON', '```json list_transactions\n{ "filter": }\n```', 'list_transactions'],
     ['a word of JSON Schema that is no field', 'Report `additionalProperties`.', 'additionalProperties'],
+    ['an address that is not registered in a text block', '```text\nSee line://guide/tools/nothing\n```', 'line://guide/tools/nothing'],
+    ['a name that does not exist in a text block', '```text\nReport same_span.\n```', 'same_span'],
+    ['a call in a block indented by four spaces', 'Call this:\n\n    { "breakdown": 1 }\n', 'indented'],
     ['a call without its tool', '```json\n{}\n```', 'json'],
     ['a call in a block of another language', '```JSON list_transactions\n{}\n```', 'JSON'],
     ['a wrong call in a step of a list', `1. Call\n\n   ${block('analyze_transactions', { breakdown: 1 }).replaceAll('\n', '\n   ')}`, 'breakdown'],
