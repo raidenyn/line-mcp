@@ -95,6 +95,7 @@ Source: criteria
 - Batched review: 2 rounds, clean
 - Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: 3 rounds, no critical or high finding; three low findings fixed in the text of the skill, one low finding left: the example `until` of a missing payment (23:59:59) does not cover the last 999 ms of the day.
 
 ## Open Questions
 
