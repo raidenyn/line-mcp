@@ -98,8 +98,8 @@ them when a rate appears. A converted amount is an estimate, not what the bank c
 A source without its own timezone follows the owner's, also after later changes. Writes accept an
 `idempotency_key` (retry-safe for 24 hours) and an `expected_revision` (optimistic concurrency).
 Every answer is structured: a result or `{ error: { code, message, action?, details? } }` with one of
-the six contract codes. The ledger refreshes itself every hour, and `list_transactions` says with
-`incomplete` when a source could not be caught up; chat exports imported while LINE is down are
+the six contract codes. The ledger refreshes itself every hour, and `list_transactions` and
+`analyze_transactions` say with `incomplete` when a source could not be caught up; chat exports imported while LINE is down are
 ingested all the same. Sources, accounts and cards are owner-scoped: another account on the same data root never sees them.
 
 ### Transaction workflow
