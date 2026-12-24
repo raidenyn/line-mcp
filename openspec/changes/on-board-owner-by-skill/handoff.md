@@ -27,7 +27,6 @@
 
 - The first run of `on-board-owner` split a confirmed merchant; the text now forbids it and the
   second run kept it (`trial.md`).
-
 - The scenario `on-board-export` lets the agent run `curl`, and its folder holds the export.
 
 ## Text for the pull request
