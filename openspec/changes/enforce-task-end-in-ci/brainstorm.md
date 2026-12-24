@@ -51,6 +51,7 @@ Source: criteria
 
 Re-check: holds
 Batched review: 2 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
@@ -58,6 +59,8 @@ Batched review: 2 rounds, clean
 - Re-check: holds
 - Batched review: 2 rounds, clean. Round 1 found that the job must build before the gate (critical, reproduced and fixed).
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The check is named `verify-task-end`.
 - The branch is the conductor's `fix/218-…`, not a fresh `ci/<topic>` branch.
 
