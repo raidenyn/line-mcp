@@ -16,7 +16,7 @@
 
 - [x] 3.1 Say in `README.md` how to install the skill by hand for Claude Code and OpenCode, and describe the installed skill, the offer and the changed trial in `docs/ARCHITECTURE.md`. (evidence: tests/release and openspec validate --all --strict passed at 934cb6f)
   Verify: `grep -q 'skills/expense-ledger/SKILL.md' README.md && grep -q 'Installed skill' docs/ARCHITECTURE.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
-- [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5).
+- [x] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5). (evidence: ./verify task-end passed at acaf37a)
   Verify: `test -s openspec/changes/offer-ledger-skill/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
