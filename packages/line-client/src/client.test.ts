@@ -377,7 +377,7 @@ describe('LineClient.getMessages', () => {
 // ───────────────────────────────────────────────────────────
 
 describe('LineClient — JWT expiry', () => {
-  it('refreshes token when JWT exp is within 24 hours', async () => {
+  it('refreshes token without an issue time when JWT exp is within 24 hours', async () => {
     const soonExp = Math.floor(Date.now() / 1000) + 3600; // 1h from now
     const soonJwt = `hdr.${Buffer.from(JSON.stringify({ exp: soonExp })).toString('base64url')}.sig`;
 
@@ -407,7 +407,7 @@ describe('LineClient — JWT expiry', () => {
     expect(auth.accessToken).toBe(soonJwt);
   });
 
-  it('does not refresh when JWT exp is more than 24 hours away', async () => {
+  it('does not refresh a token without an issue time when JWT exp is more than 24 hours away', async () => {
     const mockFetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes('getAllChatMids')) return Promise.resolve(apiOk({ memberChatMids: [], invitedChatMids: [] }));
       if (url.includes('getAllContactIds')) return Promise.resolve(apiOk([]));
@@ -1361,6 +1361,26 @@ describe('LineClient — token refresh', () => {
       expect(onTokenRefreshed).toHaveBeenCalledExactlyOnceWith({
         ...auth, accessToken: 'new-access', refreshToken: 'new-refresh',
       });
+    });
+
+    // [case, hours since issue, hours left, refreshes]
+    it.each<[string, number, number, boolean]>([
+      ['a new 24 h token', 0, 24, false],
+      ['a 24 h token with 13 h left', 11, 13, false],
+      ['a 24 h token with 11 h left', 13, 11, true],
+      ['a 40 h token at the next daily sync', 24, 16, true],
+      ['a 7 day token with 25 h left', 143, 25, false],
+      ['a 7 day token with 23 h left', 145, 23, true],
+      ['a token issued after it expires', -48, 23, true],
+    ])('waits for the second half of the lifetime, at most 24 h: %s', async (label, age, left, refreshes) => {
+      const now = Math.floor(Date.now() / 1000);
+      const payload = Buffer.from(JSON.stringify({ iat: now - age * 3600, exp: now + left * 3600 })).toString('base64url');
+      const auth = { ...baseAuth, mid: `refresh-lead-${label}`, accessToken: `header.${payload}.sig` };
+      const fetchFn = makeFetch({ refresh: () => apiOk({ accessToken: 'new-access' }) });
+
+      await new LineClient(auth, fetchFn).getMessages('g1');
+
+      expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(refreshes ? 1 : 0);
     });
 
     it('keeps the refresh token when LINE returns none', async () => {

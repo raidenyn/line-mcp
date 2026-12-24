@@ -57,6 +57,17 @@ vi.mock('@raidenyn/line-client', async importOriginal => {
 
 const TEST_SECRET = 'oauth-router-test-secret';
 
+// Saves started by logins that a case did not wait for (see beforeEach).
+const startedSaves: Array<Promise<void>> = [];
+
+class TrackedCredentialStore extends FileCredentialStore {
+  saveAtomic(...args: Parameters<FileCredentialStore['saveAtomic']>): Promise<void> {
+    const save = super.saveAtomic(...args);
+    startedSaves.push(save);
+    return save;
+  }
+}
+
 function providerFor(
   port: number,
   basePath: string,
@@ -67,7 +78,7 @@ function providerFor(
   return new LineAuthProvider({
     secret: TEST_SECRET,
     endpoints: publicEndpointConfig(port, basePath, undefined, extra?.publicUrl),
-    credentialStore: new FileCredentialStore(authStoreDir),
+    credentialStore: new TrackedCredentialStore(authStoreDir),
     authStoreDir,
     redirectPolicy: extra?.redirectPolicy,
     lineApiBaseUrl,
@@ -206,11 +217,12 @@ function sessionIdFromQrPage(html: string): string {
 }
 
 async function waitForTerminalLogin(serverBase: string, sid: string) {
-  for (let attempt = 0; attempt < 20; attempt++) {
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
     const response = await req(`${serverBase}/authorize/poll?sid=${encodeURIComponent(sid)}`);
     const body = response.body as { phase: string; code?: string; error?: string };
     if (body.phase === 'complete' || body.phase === 'failed') return body;
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 5));
   }
   throw new Error('Login session did not reach a terminal phase');
 }
@@ -262,6 +274,10 @@ afterAll(() => Promise.all([
 }));
 
 beforeEach(async () => {
+  // A login of the previous case may still be saving its account; written after
+  // the cleanup, it would be a second saved account for this case.
+  await Promise.allSettled(startedSaves.splice(0));
+  await new Promise(resolve => setImmediate(resolve));
   removeStoreDir(authStoreDir);
   fs.mkdirSync(authStoreDir, { recursive: true });
   removeStoreDir(authStoreDir2);
