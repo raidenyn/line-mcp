@@ -11,7 +11,8 @@ type PackageJson = {
 };
 
 type Workflow = {
-  jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }>;
+  on?: unknown;
+  jobs: Record<string, { steps?: Array<{ uses?: string; run?: string; with?: Record<string, unknown> }> }>;
 };
 
 const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as PackageJson;
@@ -73,6 +74,30 @@ describe('verification entrypoints', () => {
         expect(step.with?.['node-version'], file).toBeUndefined();
       }
     }
+  });
+
+  it('runs the full gate as its own CI check that cannot be skipped', () => {
+    const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
+    expect(ci.on).toEqual({ pull_request: { branches: ['main'] }, push: { branches: ['main'] } });
+
+    const job = ci.jobs['verify-task-end'];
+    expect(job).toBeDefined();
+    // The ruleset of `main` knows the check by the job id; a skipped job would count as passed.
+    for (const key of ['name', 'if', 'needs', 'continue-on-error']) expect(job, key).not.toHaveProperty(key);
+    const steps = job.steps ?? [];
+    for (const step of steps) {
+      expect(step).not.toHaveProperty('if');
+      expect(step).not.toHaveProperty('continue-on-error');
+    }
+    // The gate compares with origin/main.
+    expect(steps[0].uses).toBe('actions/checkout@v7');
+    expect(steps[0].with).toEqual({ 'fetch-depth': 0 });
+    // `changed` loads packages from dist before the gate builds them.
+    expect(steps.slice(-3).map((step) => step.run)).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm run build',
+      './verify task-end',
+    ]);
   });
 
   it('documents the verification ladder and its measured rungs', () => {

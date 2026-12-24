@@ -162,6 +162,35 @@ jobs:
       - name: Peer dependency check
         run: node scripts/check-peers.mjs
 
+  # The documented pre-PR gate itself, so that the ruleset of `main` can require
+  # it and CI cannot drift from it. The commands are in .agents/harness.json
+  # (verify-gate.gates.task-end). The job id is the name of the check: keep it,
+  # and add no condition, because a skipped job counts as passed.
+  verify-task-end:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The gate compares with origin/main.
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The gate's first step runs tests that load packages from dist, and
+      # builds only when package sources changed.
+      - name: Build
+        run: pnpm run build
+
+      - name: Pre-PR gate
+        run: ./verify task-end
+
   # Artifact gate for @raidenyn/line-client: a real `npm pack`, a clean offline
   # install into a directory outside the checkout, a TypeScript compile against
   # the installed package, a real (non-mocked) WASM HMAC operation, and proof
