@@ -108,6 +108,8 @@ Batched review: 1 rounds, clean
 - The number of open rows on the acknowledged pages is `open_on_pages`.
 - `acknowledge` leaves the list of refused arguments in `classify-transactions.test.ts`, the rule this task replaces.
 - The code and tests were prototyped during planning, outside the worktree, and the plan holds the tested diffs, as in #190 to #194.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Whole-branch review: 1 round, 0 critical, 0 high; 3 low deferred: the guide's advice for reading a stale page again (period "today" after midnight, a renamed filter name), the place of the token bullet in `docs/ARCHITECTURE.md`, the first sentence of the `classify_transactions` description.
 
 ## Open Questions
 
