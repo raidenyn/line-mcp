@@ -8,18 +8,28 @@
 
 ## State
 
-- Current task: `1.1` (planning is complete, nothing is implemented)
+- Current task: `none — tasks complete`
 - Head commit: see the branch `feat/225-compare-a-period-with-the-previous-one-a` (base `68987de`)
-- Tasks: `0` of `5` complete
+- Tasks: `5` of `5` complete
 
 ## Verified
 
-- `pnpm exec openspec validate compare-with-previous-period --strict` — passed
-- A throwaway prototype of the whole change — see `brainstorm.md`, Outcome
+- `./verify task-end` — passed at `69a3e80`
+
+## Change size
+
+- Outside `openspec/changes/`: 17 files, 582 insertions, 73 deletions (estimate about 800 lines in 10 files)
+
+## Changed existing assertions
+
+In `tools/analyze-transactions.test.ts`, existing tests state the new fields (the first totals test) or compare without them
+(`alone`); the tag total and the capped total compare with `toMatchObject` or with the unlimited total; the description test
+also requires the three new field names. In `tests/smoke/mock-line-smoke.test.ts` one `toEqual` of a total became
+`toMatchObject`, because the total now also carries the new fields.
 
 ## Remaining
 
-- Tasks 1.1 to 3.2 by `plan.md`
+- Whole-branch review, receipt, verify and the pull request
 
 ## Risks
 
