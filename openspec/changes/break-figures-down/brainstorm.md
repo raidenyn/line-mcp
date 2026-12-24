@@ -87,13 +87,15 @@ Source: criteria
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
 Re-check: holds
 Batched review: 1 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 at medium for apply reviews and head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
 - With `tag`, `other` holds every transaction of an unnamed tag once, also when a named tag has it too.
 - The number of groups in `other` is `group_count`; a source is shown as `{ source_id, label }`, an account or card as `{ id, name }`.
