@@ -800,6 +800,12 @@ describe('analyze_transactions per day', () => {
     expect((await analyze()).total.daily_average!.days).toBe(5);
   });
 
+  it('starts an open period with a day without an instant that is earlier than every instant', async () => {
+    pay(CARD, '-1.00 THB 2026-05-20 day');
+    pay(CARD, '-1.00 THB 2026-05-26T17:30:00Z instant');
+    expect((await analyze()).total.daily_average!.days).toBe(17);
+  });
+
   it('rounds to a base currency without decimals', async () => {
     owner = 'u-bob';
     addSource(CARD, 'JPY');

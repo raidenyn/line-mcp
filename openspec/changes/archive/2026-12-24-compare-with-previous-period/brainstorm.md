@@ -98,6 +98,7 @@ Re-check: holds (apply)
 - Ruling: transactions dated after today in a running or open period are in the figures and add no days to the average, as "Days of an average" says.
 - Ruling: groups of the previous period count towards the 1,000 groups, as the design says.
 - Ruling: the speed of the extra reads was not measured, as the design says.
+- Head review, round 1: 0 critical, 0 high, 1 low, fixed: a test now has a day-only transaction earlier than every instant.
 
 ## Open Questions
 
