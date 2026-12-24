@@ -1,0 +1,287 @@
+diff --git a/packages/server/src/skills.test.ts b/packages/server/src/skills.test.ts
+new file mode 100644
+index 0000000..f11caaa
+--- /dev/null
++++ b/packages/server/src/skills.test.ts
+@@ -0,0 +1,281 @@
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
++import { Client } from '@modelcontextprotocol/sdk/client';
++import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
++import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
++import type { Tool } from '@modelcontextprotocol/sdk/types.js';
++import type { RequestContext } from '@raidenyn/mcp-runtime';
++import type { LinePrincipal } from '@raidenyn/line-mcp';
++import { buildComposedFixture, buildRegistrations, type ComposedFixture } from './test-support';
++
++/**
++ * The Skill check: every text under line://skills is held against the server
++ * that serves it, so a tool change that makes a skill wrong fails here. A new
++ * skill needs no change of this file, except values for its placeholders.
++ */
++
++const MESSENGER_TOOLS = ['list_chats', 'get_messages', 'get_image', 'initiate_import', 'complete_import'];
++const CHAT = 'c-skill-bank';
++
++const CATEGORY = 'Food';
++const TAG = 'Japan';
++
++/** Calls a tool of the filled ledger that must succeed, and returns its answer. */
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Ask = (tool: string, args: Record<string, unknown>) => Promise<any>;
++
++/** What a `<placeholder>` of a call stands for: a value of the ledger of the check, of any type. A new skill adds its own. */
++async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
++  const page = await ask('list_transactions', { filter: { needs_review: true } });
++  return {
++    'first day': '2026-06-01',
++    'last day': '2026-06-30',
++    category: CATEGORY,
++    tag: TAG,
++    'transaction id': page.transactions[0].id,
++    'ack token': page.ack_token,
++    'classification revision': page.classification_revision,
++  };
++}
++
++interface Call { tool: string; args: Record<string, unknown> }
++/** Sends a call to the real tools; the answer is the error, or `null` when there is none. */
++type Send = (call: Call) => Promise<{ code: string; message: string } | null>;
++interface Surface { tools: Tool[]; addresses: Set<string>; words: Set<string>; values: Record<string, unknown>; send: Send }
++
++const FENCE = /^[ \t]*```([^\n]*)\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
++const CODE_SPAN = /`([^`\n]+)`/g;
++const ADDRESS = /line:\/\/[\w/-]*\w/g;
++const WORD = /[A-Za-z_]\w*/g;
++
++const wordsOf = (text: string): string[] => text.match(WORD) ?? [];
++const spansOf = (text: string): string[] => [...text.matchAll(CODE_SPAN)].map(([, span]) => span);
++
++/** The names in the tool definitions: tools, arguments, fields and values, not the words of a description or of JSON Schema. */
++function declaredNames(tools: Tool[]): string[] {
++  const names = tools.map(({ name }) => name);
++  JSON.stringify(tools, (key, value: unknown) => {
++    if (key === 'properties') names.push(...Object.keys(value as object));
++    if (key === 'enum' || key === 'const') names.push(...[value].flat().map(String));
++    return value;
++  });
++  return names;
++}
++
++/** The names of the tool definitions, and every word that a guide shows as code. */
++function knownWords(tools: Tool[], guides: string[]): Set<string> {
++  const shown = guides.flatMap((guide) => [
++    ...[...guide.matchAll(FENCE)].map(([, , body]) => body),
++    ...spansOf(guide.replace(FENCE, '')),
++  ]);
++  return new Set([...declaredNames(tools), ...shown].flatMap(wordsOf));
++}
++
++/** A name is every word in backticks, and every word with an underscore outside them. */
++function unknownNames(prose: string, { words, addresses }: Surface): string[] {
++  const named = new Set(prose.match(ADDRESS) ?? []);
++  // The name of a skill is a name too.
++  const spans = spansOf(prose).filter((span) => !addresses.has(`line://skills/${span}`));
++  const snake = wordsOf(prose.replace(ADDRESS, '')).filter((word) => /[a-z]_[a-z]/.test(word));
++  const names = new Set([...spans.flatMap((span) => wordsOf(span.replace(ADDRESS, ''))), ...snake]);
++  return [
++    ...[...named].filter((address) => !addresses.has(address)).map((address) => `the address ${address} is not registered`),
++    ...[...names].filter((name) => !words.has(name)).map((name) => `the name ${name} is in no tool definition and no tool guide`),
++  ];
++}
++
++/** The arguments with every placeholder replaced, or the placeholders that have no value here. */
++function fillIn(body: string, values: Record<string, unknown>): { args: Record<string, unknown>; missing: string[] } {
++  const missing: string[] = [];
++  const args = JSON.parse(body, (_key, value: unknown) => {
++    const name = typeof value === 'string' ? /^<([^<>]+)>$/.exec(value)?.[1] : undefined;
++    if (name === undefined) return value;
++    if (!Object.hasOwn(values, name)) missing.push(`<${name}>`);
++    return values[name];
++  }) as Record<string, unknown>;
++  return { args, missing };
++}
++
++/** What the declared input of a messenger tool says against a call. It would call LINE, so it is not sent. */
++function againstInput({ inputSchema }: Tool, args: Record<string, unknown>): string | null {
++  const schema = { ...inputSchema, additionalProperties: false };
++  const unknown = Object.keys(args).find((name) => !Object.hasOwn(inputSchema.properties ?? {}, name));
++  if (unknown) return `it has no argument ${unknown}`;
++  return new AjvJsonSchemaValidator().getValidator(schema)(args).errorMessage ?? null;
++}
++
++/** An error that only the state of the ledger causes is no fault of the text. */
++const STATE_ERRORS = ['not_found', 'conflict', 'line_session_expired'];
++
++async function callProblems(tool: string, body: string, surface: Surface): Promise<string[]> {
++  const declared = surface.tools.find(({ name }) => name === tool);
++  if (!declared) return [`the tool ${tool} does not exist`];
++  let call: ReturnType<typeof fillIn>;
++  try {
++    call = fillIn(body, surface.values);
++  } catch {
++    return [`the call of ${tool} is not JSON: ${body.trim()}`];
++  }
++  if (call.missing.length > 0) return call.missing.map((name) => `the check has no value for ${name}`);
++  if (MESSENGER_TOOLS.includes(tool)) {
++    const problem = againstInput(declared, call.args);
++    return problem ? [`${tool} refuses ${JSON.stringify(call.args)}: ${problem}`] : [];
++  }
++  const error = await surface.send({ tool, args: call.args });
++  return error && !STATE_ERRORS.includes(error.code) ? [`${tool} refuses ${JSON.stringify(call.args)}: ${error.code}, ${error.message}`] : [];
++}
++
++/** Everything in the text of a skill that the server does not have, each with the name of the skill. */
++async function checkSkill(skill: string, text: string, surface: Surface): Promise<string[]> {
++  const prose = text.replace(FENCE, '');
++  const problems = unknownNames(prose, surface);
++  if (/```|~~~/.test(prose)) problems.push('a code block is not closed or stands in a quote, so that its calls are not checked');
++  for (const [, info, body] of text.matchAll(FENCE)) {
++    if (info.trim() === 'text') continue;
++    const [, tool] = /^json (\w+)$/.exec(info.trim()) ?? [];
++    problems.push(...(tool ? await callProblems(tool, body, surface) : [`the block "${info.trim()}" is neither text nor json with the name of a tool`]));
++  }
++  return problems.map((problem) => `${skill}: ${problem}`);
++}
++
++describe('skills', () => {
++  let fixture: ComposedFixture;
++  let client: Client;
++  let owners = 0;
++  const open: Array<() => Promise<void>> = [];
++
++  /** An MCP client of the composed server, signed in as `owner`. */
++  async function connect(owner: string): Promise<Client> {
++    const server = new McpServer({ name: 'skills', version: '0.0.0' });
++    const context = { principal: { subject: owner, mid: owner, scopes: [] }, request: {} } as unknown as RequestContext<LinePrincipal>;
++    for (const register of buildRegistrations(fixture.deps)) await register(server, context);
++    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
++    await server.connect(serverSide);
++    const connected = new Client({ name: 'skills', version: '0.0.0' });
++    await connected.connect(clientSide);
++    open.push(() => connected.close());
++    return connected;
++  }
++
++  async function send(to: Client, { tool, args }: Call): ReturnType<Send> {
++    const result = await to.callTool({ name: tool, arguments: args });
++    if (!result.isError) return null;
++    const { error } = (result.structuredContent ?? {}) as { error?: { code: string; message: string } };
++    return error ?? { code: 'an error', message: JSON.stringify(result.content) };
++  }
++
++  /** The tools on a ledger of its own, with one tagged transaction. A call that sets a ledger up gets an empty one. */
++  async function ledger(): Promise<Pick<Surface, 'send' | 'values'>> {
++    const owner = `u-skill-${owners++}`;
++    fixture.cache.upsertMessages(owner, CHAT, [{
++      id: 'm-1', from: 'bank', to: CHAT, toType: 2, createdTime: String(Date.UTC(2026, 5, 3, 5)),
++      contentType: 0, hasContent: false, text: 'PAID 120.00 THB at Shop A',
++    }]);
++    const filled = await connect(owner);
++    const ask: Ask = async (tool, args) => {
++      const result = await filled.callTool({ name: tool, arguments: args });
++      expect(result.isError, `${tool}: ${JSON.stringify(result.content)}`).toBeFalsy();
++      return result.structuredContent;
++    };
++    await ask('manage_accounts', {
++      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-06-01',
++    });
++    await ask('manage_categories', { action: 'add_category', name: CATEGORY });
++    await ask('manage_categories', { action: 'add_tag', name: TAG });
++    await ask('manage_merchants', { action: 'add_merchant', name: 'Shop A', patterns: ['shop a'], categories: [CATEGORY] });
++    await ask('list_transactions', {});
++    await ask('classify_transactions', { tags: [{ add: [TAG], filter: { merchants: ['Shop A'] } }] });
++    return {
++      values: await placeholders(ask),
++      send: async (call) => {
++        const setsUp = call.tool === 'manage_accounts' && call.args.action === 'add_source';
++        return send(setsUp ? await connect(`u-skill-${owners++}`) : filled, call);
++      },
++    };
++  }
++
++  const read = async (uri: string): Promise<string> => {
++    const [item] = (await client.readResource({ uri })).contents;
++    return 'text' in item ? item.text : '';
++  };
++  const addresses = async (): Promise<string[]> => (await client.listResources()).resources.map(({ uri }) => uri);
++
++  async function surface(): Promise<Surface> {
++    const uris = await addresses();
++    const { tools } = await client.listTools();
++    const guides = await Promise.all(uris.filter((uri) => uri.startsWith('line://guide/tools/')).map(read));
++    return { tools, addresses: new Set(uris), words: knownWords(tools, guides), ...await ledger() };
++  }
++
++  beforeAll(async () => {
++    fixture = buildComposedFixture(`${__dirname}/../docs/guide`);
++    fixture.templates.upsert(CHAT, { name: 'paid', pattern: 'PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+)' });
++    client = await connect('u-reader');
++  });
++
++  afterAll(async () => {
++    for (const close of open) await close();
++    await fixture.cleanup();
++  });
++
++  it('lists every skill once in the index, with when to use it and its address', async () => {
++    const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/'));
++    expect(skills).toContain('line://skills/period-report');
++    const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
++    expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
++    for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
++  });
++
++  it('serves no skill that contradicts the tools', async () => {
++    const texts = (await addresses()).filter((uri) => uri.startsWith('line://skills'));
++    for (const uri of texts) {
++      const text = await read(uri);
++      expect(text.length).toBeGreaterThan(200);
++      expect(await checkSkill(uri, text, await surface())).toEqual([]);
++    }
++  });
++
++  const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;
++  it.each([
++    ['a tool in a call', block('sum_transactions', {}), 'sum_transactions'],
++    ['an argument', block('analyze_transactions', { breakdown: ['category'] }), 'breakdown'],
++    ['a filter field', block('list_transactions', { filter: { shop: ['Shop A'] } }), 'shop'],
++    ['a value of a filter field', block('analyze_transactions', { filter: { period: 'last_week' } }), 'last_week'],
++    ['a breakdown', block('analyze_transactions', { group_by: ['shop'] }), 'shop'],
++    ['an action', block('manage_categories', { action: 'drop_category', name: 'Food' }), 'drop_category'],
++    ['an argument of a messenger tool', block('list_chats', { page: 2 }), 'page'],
++    ['a type of a messenger tool', block('get_messages', { chatMid: 7 }), 'chatMid'],
++    ['a call that is not JSON', '```json list_transactions\n{ "filter": }\n```', 'list_transactions'],
++    ['a word of JSON Schema that is no field', 'Report `additionalProperties`.', 'additionalProperties'],
++    ['a call without its tool', '```json\n{}\n```', 'json'],
++    ['a call in a block of another language', '```JSON list_transactions\n{}\n```', 'JSON'],
++    ['a wrong call in a step of a list', `1. Call\n\n   ${block('analyze_transactions', { breakdown: 1 }).replaceAll('\n', '\n   ')}`, 'breakdown'],
++    ['a call in a block that is not closed', '```json list_transactions\n{}', 'not closed'],
++    ['a call in a quote', '> ```json list_transactions\n> {}\n> ```', 'quote'],
++    ['a placeholder without a value', block('list_transactions', { filter: { tags: ['<city>'] } }), '<city>'],
++    ['a tool in the text', 'Then call `sum_transactions`.', 'sum_transactions'],
++    ['a tool in the text without backticks', 'Then call sum_transactions.', 'sum_transactions'],
++    ['a field in the text', 'Report `grand_total` first.', 'grand_total'],
++    ['an address', 'Read `line://guide/tools/sum_transactions`.', 'line://guide/tools/sum_transactions'],
++    ['the address of a skill', 'Read `line://skills/yearly-report`.', 'line://skills/yearly-report'],
++  ])('finds %s that the server does not have', async (_kind, text, word) => {
++    const problems = await checkSkill('broken', `# broken\n\n${text}\n`, await surface());
++    expect(problems).toHaveLength(1);
++    expect(problems[0]).toMatch(/^broken: /);
++    expect(problems[0]).toContain(word);
++  });
++
++  it('accepts a text that shows what the server has, also the call that sets a ledger up', async () => {
++    const text = [
++      'Read `line://skills/period-report` and `line://guide`, then copy `total` and `next_cursor`.',
++      block('manage_accounts', { action: 'add_source', provider: 'line', source_id: 'c-new', base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }),
++      block('list_transactions', { filter: { tags: ['<tag>'], date_from: '<first day>' } }),
++      block('get_messages', { chatMid: 'c-new', count: 5 }),
++      '```text\nYou spent 120.00 THB.\n```',
++      // The values of the ledger: an unknown token or a revision that is no number would be refused.
++      block('classify_transactions', { answers: [{ transaction_id: '<transaction id>', category: '<category>' }], expected_revision: '<classification revision>' }),
++      block('classify_transactions', { acknowledge: ['<ack token>'] }),
++    ].join('\n\n');
++    expect(await checkSkill('good', text, await surface())).toEqual([]);
++  });
++});

@@ -2,12 +2,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-// docs/guide sits alongside dist/ as a sibling of package.json (not inside
+// docs/ sits alongside dist/ as a sibling of package.json (not inside
 // src/, so it needs no compile step) — `__dirname` resolves the same way
 // whether this file is running via ts-node from src/ or as compiled dist/.
-const DOCS_DIR = path.join(__dirname, '..', 'docs', 'guide');
+const DOCS_DIR = path.join(__dirname, '..', 'docs');
 
-async function readGuideFile(relPath: string, uri: string) {
+async function readDocsFile(relPath: string, uri: string) {
   try {
     const text = await fs.promises.readFile(path.join(DOCS_DIR, relPath), 'utf8');
     return { contents: [{ uri, mimeType: 'text/markdown' as const, text }] };
@@ -39,7 +39,12 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'classify_transactions', description: 'When to use classify_transactions, the daily report, the owner answers, category and refunded mark, acknowledging shown pages, changing an answer, tags by id or by filter, write keys' },
 ];
 
-/** Registers the bank overview (optional) plus the nine bank tool guides. */
+/** Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md. */
+const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
+  { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
+];
+
+/** Registers the bank overview (optional), the nine bank tool guides, and the skills with their index. */
 export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
   const { includeOverview = true } = options;
 
@@ -48,7 +53,7 @@ export function registerBankResources(server: McpServer, options: RegisterBankRe
       'guide-overview',
       'line://guide',
       { description: 'Usage overview: workflow map, tool index, key facts about caching and auth', mimeType: 'text/markdown' },
-      (_uri) => readGuideFile('overview.md', 'line://guide'),
+      (_uri) => readDocsFile('guide/overview.md', 'line://guide'),
     );
   }
 
@@ -57,7 +62,22 @@ export function registerBankResources(server: McpServer, options: RegisterBankRe
       `guide-${name}`,
       `line://guide/tools/${name}`,
       { description, mimeType: 'text/markdown' },
-      (_uri) => readGuideFile(`tools/${name}.md`, `line://guide/tools/${name}`),
+      (_uri) => readDocsFile(`guide/tools/${name}.md`, `line://guide/tools/${name}`),
+    );
+  }
+
+  server.registerResource(
+    'skills',
+    'line://skills',
+    { description: 'Index of the skills: how to do a job for the owner with these tools. Read it before a report or a question about spending', mimeType: 'text/markdown' },
+    (_uri) => readDocsFile('skills/index.md', 'line://skills'),
+  );
+  for (const { name, description } of SKILLS) {
+    server.registerResource(
+      `skill-${name}`,
+      `line://skills/${name}`,
+      { description, mimeType: 'text/markdown' },
+      (_uri) => readDocsFile(`skills/${name}.md`, `line://skills/${name}`),
     );
   }
 }

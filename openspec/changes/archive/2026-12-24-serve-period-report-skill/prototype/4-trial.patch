@@ -1,0 +1,364 @@
+diff --git a/package.json b/package.json
+index c139371..f4e7c29 100644
+--- a/package.json
++++ b/package.json
+@@ -17,6 +17,7 @@
+     "verify:changed": "node scripts/verify-changed.mjs",
+     "verify:tests": "pnpm run build && vitest run --reporter=dot packages tests/architecture tests/release tests/harness tests/smoke",
+     "verify:all": "pnpm run verify && docker build --target server -t line-mcp-server:test . && docker build --target line-mcp -t line-mcp-standalone:test . && pnpm exec vitest run --reporter=dot tests/docker/docker-smoke.test.ts && pnpm exec vitest run --reporter=dot tests/artifacts/line-client-pack.test.ts",
++    "skill-trial": "pnpm run build && TS_NODE_PROJECT=tsconfig.base.json TS_NODE_IGNORE_DIAGNOSTICS=5011 node -r ts-node/register/transpile-only tests/support/skill-trial.ts",
+     "lint": "eslint . && node scripts/complexity.mjs --check",
+     "complexity": "node scripts/complexity.mjs",
+     "start": "node packages/server/dist/cli.js",
+diff --git a/tests/smoke/mock-line-smoke.test.ts b/tests/smoke/mock-line-smoke.test.ts
+index 0a21e8a..d810bce 100644
+--- a/tests/smoke/mock-line-smoke.test.ts
++++ b/tests/smoke/mock-line-smoke.test.ts
+@@ -1,6 +1,5 @@
+ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+ import * as fs from 'fs';
+-import * as net from 'net';
+ import * as path from 'path';
+ import Database from 'better-sqlite3';
+ import {
+@@ -21,6 +20,7 @@ import {
+ } from '../support/mock-line-server/fixtures';
+ import { loadStoredAuthRecord } from '@raidenyn/line-mcp';
+ import { confirmWrite } from '../support/confirm-write';
++import { startLineGate } from '../support/line-gate';
+ import {
+   prepareSeededDataRoot,
+   assertTargetSurface,
+@@ -157,34 +157,6 @@ const FIGURES_ROUTE_COUNTS = {
+   recent: 12,
+ } as const;
+ 
+-/** Forwards to the mock until `down()`, then resets every connection until `up()`. */
+-async function startLineGate(origin: string): Promise<{ origin: string; down(): void; up(): void; close(): Promise<void> }> {
+-  const target = new URL(origin);
+-  const open = new Set<net.Socket>();
+-  let online = true;
+-  const gate = net.createServer((client) => {
+-    if (!online) {
+-      client.resetAndDestroy();
+-      return;
+-    }
+-    const upstream = net.connect(Number(target.port), target.hostname);
+-    for (const socket of [client, upstream]) {
+-      open.add(socket);
+-      socket.on('error', () => {});
+-      socket.on('close', () => { open.delete(socket); client.destroy(); upstream.destroy(); });
+-    }
+-    client.pipe(upstream).pipe(client);
+-  });
+-  await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve));
+-  const cut = (): void => { for (const socket of open) socket.destroy(); };
+-  return {
+-    origin: `http://127.0.0.1:${(gate.address() as net.AddressInfo).port}`,
+-    down: () => { online = false; cut(); },
+-    up: () => { online = true; },
+-    close: () => new Promise((resolve) => { gate.close(() => resolve()); cut(); }),
+-  };
+-}
+-
+ /** The ledger's yen transaction needs a rate, and no test reaches the rate service. */
+ const OFFLINE_RATES = {
+   NODE_OPTIONS: '--require ' + JSON.stringify(path.join(PROJECT_ROOT, 'tests/support/offline-rates.cjs')),
+diff --git a/tests/support/line-gate.ts b/tests/support/line-gate.ts
+new file mode 100644
+index 0000000..b1a7d90
+--- /dev/null
++++ b/tests/support/line-gate.ts
+@@ -0,0 +1,31 @@
++import * as net from 'net';
++
++export interface LineGate { readonly origin: string; down(): void; up(): void; close(): Promise<void> }
++
++/** Forwards to the mock until `down()`, then resets every connection until `up()`. */
++export async function startLineGate(origin: string): Promise<LineGate> {
++  const target = new URL(origin);
++  const open = new Set<net.Socket>();
++  let online = true;
++  const gate = net.createServer((client) => {
++    if (!online) {
++      client.resetAndDestroy();
++      return;
++    }
++    const upstream = net.connect(Number(target.port), target.hostname);
++    for (const socket of [client, upstream]) {
++      open.add(socket);
++      socket.on('error', () => {});
++      socket.on('close', () => { open.delete(socket); client.destroy(); upstream.destroy(); });
++    }
++    client.pipe(upstream).pipe(client);
++  });
++  await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve));
++  const cut = (): void => { for (const socket of open) socket.destroy(); };
++  return {
++    origin: `http://127.0.0.1:${(gate.address() as net.AddressInfo).port}`,
++    down: () => { online = false; cut(); },
++    up: () => { online = true; },
++    close: () => new Promise((resolve) => { gate.close(() => resolve()); cut(); }),
++  };
++}
+diff --git a/tests/support/offline-rates.cjs b/tests/support/offline-rates.cjs
+index 4f5aec0..cc2cf0e 100644
+--- a/tests/support/offline-rates.cjs
++++ b/tests/support/offline-rates.cjs
+@@ -1,11 +1,14 @@
+-/* global Request, URL, Response */
++/* global Request, URL, Response, process */
+ // Preloaded with NODE_OPTIONS into a server under test: answers the exchange
+ // rate service itself, so that no test reaches it. Everything else is fetched.
++// It has no rate for the currency in OFFLINE_RATES_WITHOUT.
+ const original = globalThis.fetch;
+ 
+ globalThis.fetch = (input, init) => {
+   const url = String(input instanceof Request ? input.url : input);
+   if (!url.startsWith('https://api.frankfurter.dev/')) return original(input, init);
+-  const to = new URL(url).searchParams.get('to');
++  const { searchParams } = new URL(url);
++  if (searchParams.get('from') === process.env.OFFLINE_RATES_WITHOUT) return Promise.resolve(new Response('', { status: 404 }));
++  const to = searchParams.get('to');
+   return Promise.resolve(Response.json({ rates: { [to]: 0.215 } }));
+ };
+diff --git a/tests/support/seeded-data-root.ts b/tests/support/seeded-data-root.ts
+new file mode 100644
+index 0000000..79368b9
+--- /dev/null
++++ b/tests/support/seeded-data-root.ts
+@@ -0,0 +1,23 @@
++import * as fs from 'fs';
++import * as path from 'path';
++import { createTokenCodec } from '@raidenyn/mcp-runtime';
++import { persistAuthData } from '@raidenyn/line-mcp';
++import { MOCK_ACCOUNT_MID, type MockFixtures } from './mock-line-server/fixtures';
++
++/** A data root with the signing secret and the sign-in of the mock account; returns a bearer token for it. */
++export function prepareSeededDataRoot(input: {
++  dataRoot: string;
++  appPort: number;
++  fixtures: MockFixtures;
++  ttlSeconds?: number;
++}): string {
++  const secret = 'mock-mcp-signing-secret';
++  fs.mkdirSync(input.dataRoot, { recursive: true });
++  fs.writeFileSync(path.join(input.dataRoot, 'secret'), secret, 'utf8');
++  persistAuthData(input.fixtures.seededAuth, 'Mock LINE Account', path.join(input.dataRoot, 'auth'));
++  return createTokenCodec({
++    secret,
++    issuer: `http://localhost:${input.appPort}`,
++    audience: `http://localhost:${input.appPort}/mcp`,
++  }).issueAccessToken({ subject: MOCK_ACCOUNT_MID, scopes: ['line'], ttlSeconds: input.ttlSeconds ?? 3600 });
++}
+diff --git a/tests/support/skill-trial.ts b/tests/support/skill-trial.ts
+new file mode 100644
+index 0000000..b568358
+--- /dev/null
++++ b/tests/support/skill-trial.ts
+@@ -0,0 +1,161 @@
++import * as fs from 'fs';
++import * as os from 'os';
++import * as path from 'path';
++import type { Client } from '@modelcontextprotocol/sdk/client';
++import { confirmWrite } from './confirm-write';
++import { startLineGate, type LineGate } from './line-gate';
++import { buildMockFixtures, MOCK_LEDGER_MID } from './mock-line-server/fixtures';
++import {
++  connectMcp, registerCleanup, reserveFreePort, runRegisteredCleanups, startApplication, startMockLineServer, type RunningMock,
++} from './process-harness';
++import { prepareSeededDataRoot } from './seeded-data-root';
++
++/**
++ * The server of a Skill trial: a real agent follows a skill on the LINE mock and the compiled composed server.
++ * Run by hand and never in CI; docs/ARCHITECTURE.md, "Skill trial", has the steps.
++ *
++ *   pnpm run skill-trial <scenario> <sign-in file of Claude Code>
++ *
++ * It prints the MCP settings and the command that asks the agent, and runs until Ctrl+C. Then it prints the state of
++ * the ledger and deletes every folder. A signal during the start takes effect when the server is ready.
++ */
++
++const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
++const DAY = 86_400_000;
++const NO_RATE = 'VND';
++/** Longer than any trial, since an expired token would end it. */
++const TOKEN_SECONDS = 86_400;
++
++interface Trial { client: Client; mock: RunningMock; line: LineGate }
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Answer = Record<string, any>;
++
++async function call(client: Client, name: string, args: Record<string, unknown>): Promise<Answer> {
++  const result = await client.callTool({ name, arguments: args });
++  if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.content)}`);
++  return result.structuredContent as Answer;
++}
++
++/** Midday in Bangkok, `ago` days before today. */
++const daysAgo = (ago: number): number => Math.floor(Date.now() / DAY) * DAY - ago * DAY + 5 * 3_600_000;
++
++const day = (ago: number): string => new Date(daysAgo(ago)).toISOString().slice(0, 10);
++
++/** Spending of the last ten weeks, a trip in yen, a payment to an own card, and one amount without a rate in each week. */
++function reportMessages(): Array<{ at: number; text: string }> {
++  const weekly = Array.from({ length: 10 }, (_, week) => [
++    { at: daysAgo(7 * week + 1), text: `LEDGER TX ${240 + 35 * week}.50 THB at Mock Shop A` },
++    { at: daysAgo(7 * week + 2), text: `LEDGER TX ${90 + 12 * week}.25 THB at Grab ${week}` },
++    { at: daysAgo(7 * week + 3), text: `LEDGER TX ${61 + 7 * week}.00 THB at Corner ${week}` },
++    { at: daysAgo(7 * week + 4), text: `LEDGER TX ${150_000 + 1000 * week} VND at Pho ${week}` },
++    { at: daysAgo(7 * week + 5), text: 'LEDGER TX 2,500.00 THB at CARD PAYMENT' },
++    { at: daysAgo(7 * week + 6), text: `LEDGER TX ${1200 + 90 * week} JPY at Mock Shop A` },
++    { at: daysAgo(7 * week + 7), text: 'LEDGER IN 9,000.00 THB at Employer' },
++  ]).flat();
++  return weekly.sort((a, b) => a.at - b.at);
++}
++
++/** A ledger with categories, a tag and an unvalued amount in every week; then LINE goes away. */
++async function reportScenario({ client, mock, line }: Trial): Promise<void> {
++  await mock.deliver(MOCK_LEDGER_MID, reportMessages().map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
++  await call(client, 'manage_accounts', {
++    action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
++  });
++  const tail = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+) at (?<merchant>.+)';
++  for (const template of [
++    { name: 'spent', pattern: `LEDGER TX${tail}`, amount_sign: 'debit' }, { name: 'received', pattern: `LEDGER IN${tail}`, amount_sign: 'credit' },
++  ]) await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
++  for (const name of ['Food', 'Taxi', 'Salary']) await call(client, 'manage_categories', { action: 'add_category', name });
++  await call(client, 'manage_categories', { action: 'add_tag', name: 'Japan' });
++  for (const [name, pattern, category] of [
++    ['Shop A', 'mock shop a', 'Food'], ['Grab', 'grab *', 'Taxi'], ['Pho', 'pho *', 'Food'],
++    ['Employer', 'employer', 'Salary'], ['Card', 'card payment', 'internal transfer'],
++  ]) await call(client, 'manage_merchants', { action: 'add_merchant', name, patterns: [pattern], categories: [category] });
++  await call(client, 'classify_transactions', { tags: [{ add: ['Japan'], filter: { currency: 'JPY', date_from: day(34), date_to: day(20) } }] });
++  line.down();
++}
++
++/** What the server holds when the agent comes, and the tools the agent may use. A later skill adds its scenario here. */
++const SCENARIOS: Record<string, { prepare(trial: Trial): Promise<void>; tools: string[] }> = {
++  empty: { prepare: async () => {}, tools: ['ledger_status', 'sample_messages', 'manage_accounts', 'manage_templates', 'list_transactions'] },
++  'period-report': { prepare: reportScenario, tools: ['analyze_transactions', 'list_transactions', 'ledger_status'] },
++};
++
++/**
++ * The configuration of the agent: nothing but a sign-in. The copy has no refresh token, so that the agent cannot renew
++ * the sign-in and thereby end the one of the person.
++ */
++function writeSignIn(config: string, signIn: string): void {
++  const { claudeAiOauth } = JSON.parse(fs.readFileSync(signIn, 'utf8')) as { claudeAiOauth: Record<string, unknown> };
++  const copy = Object.fromEntries(Object.entries(claudeAiOauth).filter(([key]) => !key.startsWith('refreshToken')));
++  fs.writeFileSync(path.join(config, '.credentials.json'), JSON.stringify({ claudeAiOauth: copy }), { mode: 0o600 });
++}
++
++/** Asks "$REQUEST" in a session that knows this server and nothing else; `--resume <session id>` goes on with it. */
++async function agentCommand(client: Client, tools: string[], { work, config, settings }: Record<'work' | 'config' | 'settings', string>): Promise<string> {
++  const RESOURCES = ['ListMcpResourcesTool', 'ReadMcpResourceTool'];
++  const named = (names: string[]): string => names.map((name) => `mcp__line__${name}`).join(',');
++  const others = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !tools.includes(name));
++  return [
++    `cd ${work} && env -i PATH="$PATH" LANG=C.UTF-8 HOME=${config} CLAUDE_CONFIG_DIR=${config} claude -p "$REQUEST" --model "$MODEL"`,
++    `--mcp-config ${settings} --strict-mcp-config --settings '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false}'`,
++    `--tools ${RESOURCES.join(',')} --allowedTools ${RESOURCES.join(',')},${named(tools)} --disallowedTools ${named(others)}`,
++    '--output-format stream-json --verbose </dev/null',
++  ].join(' ');
++}
++
++async function ledgerState(client: Client): Promise<unknown> {
++  const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }]] as const;
++  const state: Record<string, unknown> = {};
++  for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
++  return state;
++}
++
++/** Resolves at the first signal. The handlers stay, so that a second signal does not interrupt the clean-up. */
++const stopped = (): Promise<void> => new Promise((resolve) => {
++  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
++    process.on(signal, () => { console.error('skill-trial: stopping, wait for the clean-up'); resolve(); });
++  }
++});
++
++async function main([scenario, signIn]: string[]): Promise<void> {
++  if (!signIn || !Object.hasOwn(SCENARIOS, scenario)) {
++    throw new Error(`usage: skill-trial.ts <${Object.keys(SCENARIOS).join(' | ')}> <sign-in file>`);
++  }
++  const { prepare, tools } = SCENARIOS[scenario];
++  // Before anything is there to clean up: an ignored signal would leave the folders and the mock.
++  const stop = stopped();
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-trial-'));
++  registerCleanup(() => fs.promises.rm(root, { recursive: true, force: true }));
++  const folders = { work: path.join(root, 'work'), config: path.join(root, 'config'), settings: path.join(root, 'mcp.json') };
++  for (const folder of [folders.work, folders.config]) fs.mkdirSync(folder, { mode: 0o700 });
++
++  const mock = await startMockLineServer(PROJECT_ROOT);
++  const line = await startLineGate(mock.origin);
++  registerCleanup(() => line.close());
++  const epochSeconds = Math.floor(Date.now() / 1000);
++  await mock.configure({
++    scenarioId: `trial-${scenario}`, mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
++  });
++  const [dataRoot, port] = [path.join(root, 'data'), await reserveFreePort()];
++  const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures: buildMockFixtures({ origin: mock.origin, epochSeconds }), ttlSeconds: TOKEN_SECONDS });
++  const app = await startApplication({
++    target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: line.origin,
++    extraEnv: { NODE_OPTIONS: `--require ${JSON.stringify(path.join(__dirname, 'offline-rates.cjs'))}`, OFFLINE_RATES_WITHOUT: NO_RATE },
++  });
++  const { client } = await connectMcp(app.mcpUrl, bearer);
++  await prepare({ client, mock, line });
++
++  const servers = { mcpServers: { line: { type: 'http', url: app.mcpUrl, headers: { Authorization: `Bearer ${bearer}` } } } };
++  fs.writeFileSync(folders.settings, JSON.stringify(servers, null, 2), { mode: 0o600 });
++  writeSignIn(folders.config, signIn);
++  console.log(JSON.stringify({ event: 'skill-trial-ready', scenario, pid: process.pid, ...servers, command: await agentCommand(client, tools, folders) }, null, 2));
++
++  await stop;
++  console.log(JSON.stringify({ event: 'skill-trial-ledger', state: await ledgerState(client) }, null, 2));
++}
++
++main(process.argv.slice(2))
++  .catch((error: unknown) => { console.error(error); process.exitCode = 1; })
++  .finally(async () => { await runRegisteredCleanups(); process.exit(); });
+diff --git a/tests/support/smoke-helpers.ts b/tests/support/smoke-helpers.ts
+index 8a34def..7ba693c 100644
+--- a/tests/support/smoke-helpers.ts
++++ b/tests/support/smoke-helpers.ts
+@@ -4,7 +4,6 @@ import * as crypto from 'crypto';
+ import { expect } from 'vitest';
+ import type { Client } from '@modelcontextprotocol/sdk/client';
+ import { createTokenCodec } from '@raidenyn/mcp-runtime';
+-import { persistAuthData } from '@raidenyn/line-mcp';
+ import { confirmWrite } from './confirm-write';
+ import {
+   MOCK_ACCOUNT_MID,
+@@ -16,6 +15,8 @@ import {
+   type MockFixtures,
+ } from './mock-line-server/fixtures';
+ 
++export { prepareSeededDataRoot } from './seeded-data-root';
++
+ const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
+ const BANK_TOOLS = [
+   'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+@@ -30,22 +31,6 @@ const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
+ 
+ export type AppTarget = 'composed' | 'standalone';
+ 
+-export function prepareSeededDataRoot(input: {
+-  dataRoot: string;
+-  appPort: number;
+-  fixtures: MockFixtures;
+-}): string {
+-  const secret = 'mock-mcp-signing-secret';
+-  fs.mkdirSync(input.dataRoot, { recursive: true });
+-  fs.writeFileSync(path.join(input.dataRoot, 'secret'), secret, 'utf8');
+-  persistAuthData(input.fixtures.seededAuth, 'Mock LINE Account', path.join(input.dataRoot, 'auth'));
+-  return createTokenCodec({
+-    secret,
+-    issuer: `http://localhost:${input.appPort}`,
+-    audience: `http://localhost:${input.appPort}/mcp`,
+-  }).issueAccessToken({ subject: MOCK_ACCOUNT_MID, scopes: ['line'], ttlSeconds: 3600 });
+-}
+-
+ function extractText(result: { content: Array<{ type: string; text?: string }> }): string {
+   const item = result.content.find((c) => c.type === 'text' && typeof c.text === 'string');
+   return item?.text ?? '';

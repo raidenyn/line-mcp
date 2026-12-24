@@ -2,6 +2,10 @@
 
 This MCP server connects to LINE messenger and exposes tools for reading chats, keeping an expense ledger of bank transaction notifications, and importing chat history. It authenticates via OAuth (QR code scan) handled automatically by Claude Code.
 
+## Skills
+
+Read `line://skills` before you report to the owner or answer a question about their spending. It lists the skills: texts that say in which order to work for one job, what to ask the owner and how to word the answer. The map below only names the tools of each workflow.
+
 ## Workflow Map
 
 | Workflow | Tool sequence |
@@ -9,7 +13,7 @@ This MCP server connects to LINE messenger and exposes tools for reading chats, 
 | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
 | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
 | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
-| Report the figures of a period | `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
+| Report the figures of a period | `line://skills/period-report` has the steps: `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
 | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
 | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
 | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |

@@ -1,0 +1,78 @@
+diff --git a/tests/docker/docker-smoke.test.ts b/tests/docker/docker-smoke.test.ts
+index 39a44ae..cddb30c 100644
+--- a/tests/docker/docker-smoke.test.ts
++++ b/tests/docker/docker-smoke.test.ts
+@@ -126,7 +126,8 @@ async function waitForHealthz(hostPort: string, id: string): Promise<void> {
+   throw new Error(`healthz never became ready for container ${id}. Logs:\n${logs.stdout}\n${logs.stderr}`);
+ }
+ 
+-async function listTools(hostPort: string): Promise<string[]> {
++/** What a container serves: the names of its tools, and the text of each resource by its address. */
++async function readSurface(hostPort: string): Promise<{ tools: string[]; texts: Map<string, string> }> {
+   const token = mintToken();
+   const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${hostPort}/mcp`), {
+     requestInit: { headers: { Authorization: `Bearer ${token}` } },
+@@ -134,8 +135,13 @@ async function listTools(hostPort: string): Promise<string[]> {
+   const client = new Client({ name: 'docker-smoke', version: '0.0.0' });
+   await client.connect(transport);
+   try {
+-    const result = await client.listTools();
+-    return result.tools.map((t) => t.name).sort();
++    const { tools } = await client.listTools();
++    const texts = new Map<string, string>();
++    for (const { uri } of (await client.listResources()).resources) {
++      const [item] = (await client.readResource({ uri })).contents;
++      texts.set(uri, 'text' in item ? item.text : '');
++    }
++    return { tools: tools.map((t) => t.name).sort(), texts };
+   } finally {
+     await transport.close().catch(() => {});
+   }
+@@ -157,23 +163,26 @@ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/l
+     buildIfMissing('line-mcp', STANDALONE_IMAGE);
+   }, 900_000);
+ 
+-  it('composed `server` target exposes exactly the fourteen composed tools', async () => {
++  it('composed `server` target exposes exactly the fourteen composed tools, and the skills', async () => {
+     const c = startContainer(SERVER_IMAGE);
+     try {
+       await waitForHealthz(c.hostPort, c.id);
+-      const tools = await listTools(c.hostPort);
++      const { tools, texts } = await readSurface(c.hostPort);
+       expect(tools).toEqual(COMPOSED_TOOLS);
++      expect(texts.get('line://skills')).toContain('`line://skills/period-report`');
++      expect(texts.get('line://skills/period-report')).toContain('## Report wording');
+     } finally {
+       stopContainer(c);
+     }
+   }, 120_000);
+ 
+-  it('standalone `line-mcp` target exposes only the five messenger tools', async () => {
++  it('standalone `line-mcp` target exposes only the five messenger tools, and no skill', async () => {
+     const c = startContainer(STANDALONE_IMAGE);
+     try {
+       await waitForHealthz(c.hostPort, c.id);
+-      const tools = await listTools(c.hostPort);
++      const { tools, texts } = await readSurface(c.hostPort);
+       expect(tools).toEqual(MESSENGER_TOOLS);
++      expect([...texts.keys()].filter((uri) => uri.startsWith('line://skills'))).toEqual([]);
+     } finally {
+       stopContainer(c);
+     }
+diff --git a/tests/support/smoke-helpers.ts b/tests/support/smoke-helpers.ts
+index 4e6504a..8a34def 100644
+--- a/tests/support/smoke-helpers.ts
++++ b/tests/support/smoke-helpers.ts
+@@ -22,7 +22,11 @@ const BANK_TOOLS = [
+   'manage_merchants', 'analyze_transactions', 'classify_transactions',
+ ];
+ const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
+-const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(BANK_TOOLS.map((name) => `line://guide/tools/${name}`));
++/** Every skill that the composed server serves; the standalone server has none. */
++const SKILLS = ['period-report'];
++const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
++  BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
++);
+ 
+ export type AppTarget = 'composed' | 'standalone';
+ 
