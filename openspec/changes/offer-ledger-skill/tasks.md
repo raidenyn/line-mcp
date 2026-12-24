@@ -14,7 +14,7 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Say in `README.md` how to install the skill by hand for Claude Code and OpenCode, and describe the installed skill, the offer and the changed trial in `docs/ARCHITECTURE.md`.
+- [x] 3.1 Say in `README.md` how to install the skill by hand for Claude Code and OpenCode, and describe the installed skill, the offer and the changed trial in `docs/ARCHITECTURE.md`. (evidence: tests/release and openspec validate --all --strict passed at 934cb6f)
   Verify: `grep -q 'skills/expense-ledger/SKILL.md' README.md && grep -q 'Installed skill' docs/ARCHITECTURE.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5).
   Verify: `test -s openspec/changes/offer-ledger-skill/handoff.md && ./verify task-end`
