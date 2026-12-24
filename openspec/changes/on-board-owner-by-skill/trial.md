@@ -18,7 +18,8 @@ Scenario `on-board-owner`.
 1. "I'd like you to keep track of my spending from the messages my bank sends me on LINE. Can you
    set that up?"
    Calls: skill expense-ledger; read skills; read skills/on-board-owner; ledger_status; list_chats; sample_messages; manage_templates (list); read guide/tools/initiate_import.
-   It named Mock Bank Group and asked for the chat, the base currency, the timezone and an export.
+   It named Mock Bank Group and asked for the chat, the base currency (never to be changed), the
+   timezone and an export.
    No write, and no look at the chat of Alice Mock.
 2. "Yes, only that chat. Baht, and I live in Bangkok. No export, let's just take what LINE has."
    Calls: read guide/tools/manage_accounts; read guide/tools/manage_templates; read guide/tools/sample_messages; manage_accounts (add_source, base_currency=THB, owner_timezone=Asia/Bangkok); sample_messages; sample_messages (cursor); manage_templates (upsert, mock-bank-transaction); sample_messages (cursor); sample_messages; manage_templates (upsert, mock-bank-cancelled); sample_messages ×4.
@@ -56,7 +57,8 @@ Scenario `on-board-owner`.
 8. "That's right."
    Calls: classify_transactions (11 answers, 1 acknowledge); list_transactions ×3; classify_transactions (6 answers, 0 acknowledge).
    One write for that part, then one for the six Grab rows before the review start, by the rule of
-   the owner. `needs_review` 0. It said the ledger is ready and what it has.
+   the owner. `needs_review` 0. It said the ledger is ready, what it has, and that every payment from 25 September
+   is checked.
 
 ## New form
 
