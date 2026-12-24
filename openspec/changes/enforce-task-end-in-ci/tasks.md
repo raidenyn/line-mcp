@@ -1,6 +1,6 @@
 ## 1. CI job
 
-- [ ] 1.1 `.github/workflows/ci.yml` has the job `verify-task-end`, which builds the packages and runs `./verify task-end` with full history; contract tests fail when its name, commands, history or triggers change, or when a condition could skip it or hide a failure.
+- [x] 1.1 `.github/workflows/ci.yml` has the job `verify-task-end`, which builds the packages and runs `./verify task-end` with full history; contract tests fail when its name, commands, history or triggers change, or when a condition could skip it or hide a failure. (evidence: verify-entrypoint and package-manager tests 20/20 and ./verify at a633480)
   Verify: `pnpm exec vitest run tests/release/verify-entrypoint.test.ts tests/release/package-manager.test.ts`
 
 ## 2. Documentation
