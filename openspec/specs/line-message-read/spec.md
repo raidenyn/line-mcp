@@ -29,7 +29,7 @@ The `message` of a `LineReadError` SHALL be chosen from fixed texts, with only r
 - **THEN** classification returns `unavailable` without throwing
 
 ### Requirement: Session failures are session_expired
-An HTTP 401 from LINE (except a 401 that follows a token refresh failing with HTTP 5xx or 429 in the same read, which is `unavailable`), missing authentication, a login still in progress, and a failed login (whatever its cause: a failed login leaves no session, so only a new login helps) SHALL be classified as `session_expired`. The range fetch SHALL NOT wait for a login in progress and SHALL send no history request in that case.
+An HTTP 401 from LINE (except after a momentary refresh failure, which "Transient failures are unavailable" covers), missing authentication, a login still in progress, and a failed login (whatever its cause: a failed login leaves no session, so only a new login helps) SHALL be classified as `session_expired`. The range fetch SHALL NOT wait for a login in progress and SHALL send no history request in that case.
 
 #### Scenario: Authentication failure from LINE
 - **WHEN** the LINE mock answers a message fetch with HTTP 401 for the access token in use
@@ -52,7 +52,7 @@ An HTTP 401 from LINE (except a 401 that follows a token refresh failing with HT
 - **THEN** it resolves to `{ ok: false }` with `error.kind` `session_expired`
 
 ### Requirement: Transient failures are unavailable
-A network failure, an abort, an HTTP 5xx or 429, any other non-2xx answer except 401, a LINE business error and any other unexpected failure SHALL be classified as `unavailable`. A 401 that follows a token refresh failing with HTTP 5xx or 429 in the same read SHALL also be `unavailable`. The refresh outcome SHALL be attributed per read, so an overlapping read on the same client cannot change another read's classification.
+A network failure, an abort, an HTTP 5xx or 429, any other non-2xx answer except 401 or a demanded refresh, a LINE business error and any other unexpected failure SHALL be classified as `unavailable`. A 401 after a token refresh failing in the same read with HTTP 5xx, 429, code 10202 or an answer without a usable token SHALL also be `unavailable`. The refresh outcome SHALL be attributed per read, so an overlapping read cannot change another read's classification.
 
 #### Scenario: Network failure
 - **WHEN** the LINE endpoint cannot be reached (the connection is refused)
@@ -135,7 +135,7 @@ The range fetch SHALL reject with a `RangeError`, before any request to LINE, wh
 - **THEN** the failure is returned and `upsertMessages` is not called
 
 ### Requirement: Cancelled fetches write nothing
-When the caller's `signal` is aborted before the range fetch returns, the call SHALL settle promptly with `unavailable` and message `LINE unavailable: aborted`, whatever the abort reason and whatever other failure occurred. It SHALL issue no further LINE request afterwards, and `fetchMessageRange` SHALL NOT write to the cache, even if LINE already answered. This SHALL hold during signing, body reads, page and contact requests, and token-refresh waits.
+When the caller's `signal` is aborted before the range fetch returns, the call SHALL settle promptly with `unavailable` and message `LINE unavailable: aborted`, whatever the abort reason and whatever other failure occurred. It SHALL issue no further LINE request except a token refresh already begun, and `fetchMessageRange` SHALL NOT write to the cache, even if LINE already answered. This SHALL hold during signing, body reads, page and contact requests, and token-refresh waits.
 
 #### Scenario: Abort after LINE answered
 - **WHEN** the signal is aborted after `getMessagesBetween` resolved successfully but before the write
@@ -149,6 +149,10 @@ When the caller's `signal` is aborted before the range fetch returns, the call S
 - **WHEN** the signal is aborted with a custom reason while a 401 response body is being read
 - **THEN** the result is `LINE unavailable: aborted`, not `session_expired`
 
+#### Scenario: Abort during a shared refresh
+- **WHEN** the signal is aborted after the token refresh began, its signing included
+- **THEN** the call settles at once, the refresh finishes for other calls that wait for it, and no history request is sent
+
 ### Requirement: Truncated walks can be refused before writing
 When `fetchMessageRange` is called with `rejectTruncated: true` and the walk's coverage is `truncated`, it SHALL return `unavailable` with message `LINE unavailable: history walk truncated` and SHALL NOT write to the cache. Without the flag, a truncated result SHALL be written and returned unchanged.
 
@@ -157,8 +161,23 @@ When `fetchMessageRange` is called with `rejectTruncated: true` and the walk's c
 - **THEN** the result is `unavailable` and `upsertMessages` is not called
 
 ### Requirement: Existing reads unchanged
-The existing `getMessages`, `getMessagesInRange`, `withMessageCache`, login and token-refresh behaviour SHALL remain unchanged, and the errors they throw SHALL keep their message text.
+The existing `getMessages`, `getMessagesInRange`, `withMessageCache` and login behaviour SHALL remain unchanged, and the errors they throw SHALL keep their message text. Token refresh follows `line-session-refresh`; a call that fails because LINE refuses a demanded refresh SHALL throw `LINE session expired; log in again`.
 
 #### Scenario: Existing suites
 - **WHEN** the existing unit, smoke and packed-artifact suites run
-- **THEN** they pass without modification
+- **THEN** they pass, with changes only where they described the token refresh
+
+#### Scenario: Demanded refresh refused on an existing read
+- **WHEN** LINE demands a refresh during `getMessages` and refuses it
+- **THEN** the call rejects with the message `LINE session expired; log in again`
+
+### Requirement: Demanded refresh decides the failure class
+When LINE rejects a message fetch by demanding a token refresh (nested code 119), the failure SHALL be classified by that refresh: `unavailable` when it fails with HTTP 5xx, 429, code 10202, a network failure or an answer without a usable token, and `session_expired` when LINE refuses it in any other way, because only a new login helps.
+
+#### Scenario: Demanded refresh refused
+- **WHEN** LINE rejects a message fetch with nested code 119 and refuses the refresh with HTTP 400
+- **THEN** the range fetch resolves to `{ ok: false }` with `error.kind` `session_expired`
+
+#### Scenario: Demanded refresh fails for a moment
+- **WHEN** LINE rejects a message fetch with nested code 119 and answers the refresh with HTTP 500
+- **THEN** the range fetch resolves to `{ ok: false }` with `error.kind` `unavailable`

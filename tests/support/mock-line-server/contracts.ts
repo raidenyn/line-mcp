@@ -44,7 +44,6 @@ export const PRE_AUTH_ROUTES: ReadonlySet<string> = new Set<string>([
   LINE_ROUTES.createPin,
   LINE_ROUTES.checkPin,
   LINE_ROUTES.login,
-  LINE_ROUTES.refresh,
 ]);
 
 export const LONG_POLL_ROUTES: ReadonlySet<string> = new Set<string>([
@@ -77,6 +76,7 @@ export function lineApiError(code: number, message: string, data: unknown = null
 export function lineHttpStatus(rejection: ExpectedRejectionKind): number {
   switch (rejection) {
     case 'unknown_route': return 404;
+    case 'need_login':
     case 'unknown_access_token':
     case 'expired_access_token':
     case 'superseded_access_token': return 401;
@@ -90,6 +90,8 @@ export function lineApiCode(rejection: ExpectedRejectionKind): { code: number; m
     case 'invalid_hmac': return { code: 10005, message: 'REQUEST_INVALID_HMAC' };
     case 'invalid_body': return { code: 10002, message: 'REQUEST_INVALID_BODY' };
     case 'missing_auth_header': return { code: 10003, message: 'REQUEST_MISSING_AUTH' };
+    // The real gateway's answer to a token refresh without x-line-access.
+    case 'need_login': return { code: 10004, message: 'REQUEST_NEED_LOGIN' };
     case 'unknown_access_token': return { code: 10006, message: 'REQUEST_UNKNOWN_ACCESS_TOKEN' };
     case 'expired_access_token': return { code: 10007, message: 'REQUEST_EXPIRED_ACCESS_TOKEN' };
     case 'superseded_access_token': return { code: 10008, message: 'REQUEST_SUPERSEDED_ACCESS_TOKEN' };
@@ -188,6 +190,10 @@ export function validateHeaders(req: MockRawRequest): HeaderValidationResult {
   // an absent header, since the header was still supplied.
   if (preAuth && accessPresent) {
     return { ok: false, rejection: 'invalid_body', accessToken: '', longPoll: false, diagnostic: { forbiddenHeader: 'x-line-access' } };
+  }
+  // The gateway checks a refresh for the access token before the signature.
+  if (req.pathname === LINE_ROUTES.refresh && !access) {
+    return { ok: false, rejection: 'need_login', accessToken: '', longPoll: false };
   }
   const hmacHeader = singleString(h['x-hmac']);
   if (hmacHeader == null) {
