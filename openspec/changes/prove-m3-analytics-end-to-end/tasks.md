@@ -9,7 +9,7 @@
 
 - [x] 2.1 Correct both overviews, the guide of `manage_categories` and the README, and describe the new tests in `docs/ARCHITECTURE.md`. (evidence: composition and release tests 278 passed, at 87b1db6)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && grep -q 'complete M3 shape' docs/ARCHITECTURE.md && grep -q 'such as a trip by' packages/server/docs/guide/overview.md && grep -q 'such as a trip by' packages/bank-mcp/docs/guide/overview.md`
-- [ ] 2.2 Run the test on real data once more on the code of this branch by the steps in `plan.md`, and propose its result as a clarification in the RFC under `## Amendments` (acceptance criterion 3).
+- [x] 2.2 Run the test on real data once more on the code of this branch by the steps in `plan.md`, and propose its result as a clarification in the RFC under `## Amendments` (acceptance criterion 3). (evidence: real-data test PASS, 1551 answers, openspec validate 13/13, at 8d2d48a)
   Verify: `git diff origin/main -- openspec/archived/design/expense-ledger/rfc-expense-ledger.md | grep -q '^+.*Filter set on real data' && pnpm exec openspec validate --all --strict`
 - [ ] 2.3 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criteria 4 and 5).
   Verify: `./verify task-end && pnpm run verify:all`
