@@ -331,8 +331,11 @@ export class LineClient {
       if (!canRenew || !isRefreshDemand(err)) throw err;
       if (auth.accessToken === sentToken) {
         opts.read?.signal?.throwIfAborted();
-        const { failedStatus } = await this.renewAccessToken(auth);
-        // A login started meanwhile: never repeat with another session.
+        // A login started meanwhile: never repeat with another session, and
+        // report this request's own error, also when the refresh got no answer.
+        const { failedStatus } = await this.renewAccessToken(auth).catch((refreshErr: unknown) => {
+          throw auth === this.auth ? refreshErr : err;
+        });
         if (auth !== this.auth) throw err;
         if (failedStatus !== null) {
           if (isTransientStatus(failedStatus)) throw new LineHttpError(failedStatus, TOKEN_REFRESH_PATH);

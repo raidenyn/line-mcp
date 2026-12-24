@@ -1546,20 +1546,25 @@ describe('LineClient — token refresh', () => {
       expect(callsTo(fetchFn, REFRESH_PATH)).toHaveLength(0);
     });
 
-    it('does not repeat the request when a login starts during the refresh', async () => {
-      let answer!: (r: Response) => void;
+    it.each<[string, Route]>([
+      ['succeeds', refreshOk],
+      ['is refused', () => httpErr(400)],
+      ['fails for a moment', () => httpErr(500)],
+      ['gets no answer', () => Promise.reject(new TypeError('fetch failed'))],
+    ])('reports the original error, unrepeated, when a login starts and the refresh %s', async (label, refresh) => {
+      let answer!: (r: Response | Promise<Response>) => void;
       const fetchFn = makeFetch({
         refresh: () => new Promise<Response>(resolve => { answer = resolve; }),
         recent: () => demand(),
         other: () => httpErr(500),
       });
-      const client = new LineClient({ ...baseAuth, mid: 'demand-new-login' }, fetchFn);
+      const client = new LineClient({ ...baseAuth, mid: `demand-new-login-${label}` }, fetchFn);
 
       const read = client.getMessages('g1');
       const outcome = expect(read).rejects.toMatchObject({ lineNestedCode: 119 });
       await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
       await expect(client.login()).rejects.toBeInstanceOf(LineHttpError);
-      answer(refreshOk());
+      answer(refresh('', undefined));
 
       await outcome;
       expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(1);
