@@ -94,6 +94,8 @@ Re-check: holds (apply)
 - A time bucket is shown as `{ from, to }`.
 - Within time buckets the group without a value and `other`, with one `group_count`, stand in every bucket, also with zeros.
 - Two existing test rows that state the replaced rule (`["category", "tag"]` and `["month"]` are refused) are replaced.
+- Reviewer: claude-opus-5-6 at medium for apply reviews and head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Whole-branch review, two low findings, deferred: the first time breakdown after a start works out the start of each day, about 0.7 s per 1,000 days; no test has a transaction with several tags under `tag` as the second breakdown.
 
 ## Open Questions
 
