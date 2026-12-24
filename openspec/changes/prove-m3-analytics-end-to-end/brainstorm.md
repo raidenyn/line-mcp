@@ -82,6 +82,7 @@ Source: criteria
 - Review mode: `batch`, because every criterion holds.
 - Reviewer: claude-opus-5-6 at medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The kept data root of #199 was gone; a new one was built from the same export and is kept in a persistent private folder.
 - The smoke scenario is one test, for a finished week given by its days.
 - The test on real data uses invented exchange rates and, for the comparison, no catch-up before each answer.
