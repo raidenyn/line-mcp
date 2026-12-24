@@ -1,6 +1,6 @@
 ## 1. The skill
 
-- [ ] 1.1 Serve `line://skills/identify-merchant` with its row in the index and its place in both overviews, and hold it with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Unknown merchant, Content of a merchant search, Merchant stored after the owner confirmed, Answer for the asked row; acceptance criterion 1).
+- [x] 1.1 Serve `line://skills/identify-merchant` with its row in the index and its place in both overviews, and hold it with the Skill check, whose ledger gets values for the new placeholders; the compiled server lists it (specs Unknown merchant, Content of a merchant search, Merchant stored after the owner confirmed, Answer for the asked row; acceptance criterion 1). (evidence: skills, composition, register-tools 55 passed, test:smoke 97 passed, a wrong field in the skill fails the check, at c1a5059)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/skills.test.ts packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts && pnpm run test:smoke`
 
 ## 2. Skill trial
