@@ -153,6 +153,25 @@ describe('agent harness', () => {
     expect(gate.testFiles).toEqual([...DEFAULT_TEST_FILES, 'biome.json']);
   });
 
+  it('tells the complexity limit at the planning and apply skills, and denies nothing', () => {
+    const file = '.agents/hooked-rules/repo-complexity-limit.md';
+    const rule = readFileSync(file, 'utf8');
+    const { skills, gates } = parseRule('repo-complexity-limit.md', rule) as { skills: string[]; gates: Pattern[] };
+    expect(skills).toEqual(
+      expect.arrayContaining(
+        ['new-change', 'continue-change', 'ff-change', 'propose', 'update-change', 'apply-change'].map(
+          (name) => `openspec-${name}`,
+        ),
+      ),
+    );
+    expect(gates).toEqual([]);
+    for (const text of [rule, readFileSync('AGENTS.md', 'utf8')]) {
+      for (const part of [/cognitive complexity/i, /\b15\b/, /biome\.json/, /pnpm run complexity/]) {
+        expect(text).toMatch(part);
+      }
+    }
+  });
+
   it('gates push and pull requests, and protects the LTSM assets', () => {
     const { rules } = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['rule-engine'];
     expect(rules).toEqual(expect.arrayContaining(['commit-types', 'push-verified', 'search-first', 'harness-read-only']));

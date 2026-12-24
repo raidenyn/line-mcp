@@ -5,7 +5,7 @@
 
 ## 2. The verification levels
 
-- [ ] 2.1 Run the check as its own `turn-end` command and in `pnpm run lint`, and guard `biome.json`. Outcome: the turn-end level, `lint` and the CI job `check` all run it, and the release tests hold that.
+- [x] 2.1 Run the check as its own `turn-end` command and in `pnpm run lint`, and guard `biome.json`. Outcome: the turn-end level, `lint` and the CI job `check` all run it, and the release tests hold that. (evidence: verify-entrypoint and agent-policy tests, verify-gate check and lint at 893c7ff)
   Verify: `pnpm exec vitest run tests/release/verify-entrypoint.test.ts tests/release/agent-policy.test.ts && node .agents/harness/verify-gate/cli.mjs check && pnpm run lint`
 
 ## 3. Guidance and documentation
