@@ -80,3 +80,5 @@ No `skill-trial-*` folder was left.
 Nothing that changes a criterion. In run 1 the agent listed the asked row by its amount before it read the skill, which only reads, and it
 narrowed Grab in turn 5 without asking, since the question had named the ride codes; run 2 asked first. In turn 6 of run 2 it wrote the four patterns after the owner named the ride codes and said which codes would no longer be
 Taxi only in the reply after the write, and not before it as the skill says.
+
+After both runs the head review added one exception to step 3 of "Store the merchant" (no rollback for a loss the owner agreed to); no run covers it.

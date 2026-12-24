@@ -98,7 +98,7 @@ Always store a confirmed merchant here, also when another skill sent you.
 
    To make a pattern narrower, send the narrower one in place of the broad one, and keep the other patterns of that merchant.
 
-3. Read `transactions` of the answer. When `unidentified` is not zero after a new pattern, codes now match two merchants: propose a narrower pattern, as [Ask](#ask) says. After a pattern was made narrower, it means that the merchant lost payments of its own: put the old pattern back, leave both merchants as they are, and store only the answer for the row. A count of zero does not prove that the pattern fits: read the row that you work on again.
+3. Read `transactions` of the answer. When `unidentified` is not zero after a new pattern, codes now match two merchants: propose a narrower pattern, as [Ask](#ask) says. After a pattern was made narrower, it means that the merchant lost payments of its own: unless they are only payments that the owner agreed to lose under [Ask](#ask), put the old pattern back, leave both merchants as they are, and store only the answer for the row. A count of zero does not prove that the pattern fits: read the row that you work on again.
 
    ```json list_transactions
    { "transaction_ids": ["<transaction id>"] }
