@@ -11,5 +11,5 @@ denied='["shell", "bash", "edit", "write", "patch", "read", "glob", "grep", "lis
 jq --argjson denied "$denied" '{permission: ($denied | map({(.): "deny"}) | add), mcp: {line: {type: "remote", url: .mcpServers.line.url, headers: .mcpServers.line.headers, oauth: false}}}' <<<"$ready" > "$root/home/.config/opencode/opencode.json"
 out=$(realpath -m "$2")
 (cd "$root/work" && timeout 280 env -i PATH="$PATH" LANG=C.UTF-8 HOME="$root/home" opencode run --standalone --auto --format json \
-  -m "${MODEL:-opencode/deepseek-v4.1-flash-free}" "Give me the weekly report." </dev/null > "$out")
+  -m "${MODEL:-opencode/deepseek-v4.1-flash-free}" "${REQUEST:-Give me the weekly report.}" </dev/null > "$out")
 jq -r 'if .type == "text" then "TEXT \(.part.text)" elif .part.tool? then "CALL \(.part.tool) \(.part.state.input | tostring) \(.part.state.status)" elif .type == "error" then "ERROR \(.error)" else empty end' "$out"
