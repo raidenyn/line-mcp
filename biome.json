@@ -35,7 +35,7 @@
     { "includes": ["packages/line-client-sqlite/src/migration.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } } } } } },
     { "includes": ["packages/line-client-sqlite/src/sqlite-message-cache.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 38 } } } } } },
     { "includes": ["packages/line-client/src/client.test.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 25 } } } } } },
-    { "includes": ["packages/line-client/src/client.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 52 } } } } } },
+    { "includes": ["packages/line-client/src/client.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 24 } } } } } },
     { "includes": ["packages/line-client/src/signer.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
     { "includes": ["packages/line-mcp/src/auth/oauth-router.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 31 } } } } } },
     { "includes": ["packages/line-mcp/src/auth/redirect-policy.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 27 } } } } } },

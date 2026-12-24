@@ -126,6 +126,20 @@ export class LineNotAuthenticatedError extends Error {
   }
 }
 
+// Internal: one login() call. `generation` tells whether a newer call replaced it.
+interface LoginAttempt {
+  generation: number;
+  authSessionId: string;
+  signal: AbortSignal;
+}
+
+function isCertificateRejection(err: unknown): boolean {
+  return (err instanceof LineApiError && err.code === 10051 && err.nestedCode === 2) ||
+    // Real LINE reports the same rejection as HTTP 400 with the business
+    // envelope intact, so it surfaces as a LineHttpError carrying the codes.
+    (err instanceof LineHttpError && err.lineCode === 10051 && err.lineNestedCode === 2);
+}
+
 const TOKEN_REFRESH_PATH = '/api/auth/tokenRefresh';
 const TALK_SERVICE_PREFIX = '/api/talk/thrift/Talk/';
 // Gateway code: the refresh could not be done now, try again.
@@ -617,11 +631,9 @@ export class LineClient {
     // completeLogin() blocks on checkQrCodeVerified — must be running before scan.
     this.pendingLoginError = null;
     const completionPromise = this.completeLogin(
-      generation,
-      authSessionId,
+      { generation, authSessionId, signal: abortController.signal },
       this.pendingCertificate,
       this.pendingLongPollingMaxCount,
-      abortController,
     ).catch((err: Error) => {
       if (generation !== this.loginGeneration) return;
       this.pendingLoginError = err;
@@ -638,113 +650,124 @@ export class LineClient {
     return { qrUrl };
   }
 
-  private async completeLogin(
-    generation: number,
-    authSessionId: string,
-    certificate: string | null,
-    longPollingMaxCount: number,
-    abortController: AbortController,
-  ): Promise<void> {
+  // Runs the login to its end. A newer login() supersedes this one: after every
+  // await the attempt is checked again, right before the next request or change of state.
+  private async completeLogin(attempt: LoginAttempt, certificate: string | null, longPollingMaxCount: number): Promise<void> {
+    await this.waitForQrScan(attempt, longPollingMaxCount);
+    if (this.isSuperseded(attempt)) return;
 
-    // Long-poll until QR is scanned. A 400 means the session may already be confirmed
-    // (race: mobile confirmed before our poll registered) — treat as success and proceed.
+    const certificateAccepted = await this.verifyCertificate(attempt, certificate);
+    if (this.isSuperseded(attempt)) return;
+
+    if (certificateAccepted) {
+      this.loginPinResolve?.(null);
+      this.loginPinResolve = null;
+    } else {
+      await this.confirmPin(attempt);
+      if (this.isSuperseded(attempt)) return;
+    }
+
+    await this.establishSession(attempt);
+  }
+
+  private isSuperseded(attempt: LoginAttempt): boolean {
+    return attempt.generation !== this.loginGeneration;
+  }
+
+  // Long-poll until QR is scanned. A 400 means the session may already be confirmed
+  // (race: mobile confirmed before our poll registered) — treat as success and proceed.
+  private async waitForQrScan(attempt: LoginAttempt, longPollingMaxCount: number): Promise<void> {
+    const { authSessionId, signal } = attempt;
     for (let i = 0; i < longPollingMaxCount; i++) {
       try {
         process.stderr.write(`[LINE] checkQrCodeVerified attempt ${i + 1}/${longPollingMaxCount}\n`);
         await this.request(
           '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginPermitNoticeService/checkQrCodeVerified',
           [{ authSessionId }],
-          { longPoll: true, sessionId: authSessionId, signal: abortController.signal },
+          { longPoll: true, sessionId: authSessionId, signal },
         );
-        if (generation !== this.loginGeneration) return;
-        break;
+        return;
       } catch (err) {
         process.stderr.write('[LINE] checkQrCodeVerified failed\n');
-        if (generation !== this.loginGeneration) return;
-        if (err instanceof LineHttpError && (err.status === 400 || err.status === 403)) {
-          // 400/403 may mean the scan already completed before our poll arrived — proceed anyway
-          break;
-        }
+        if (this.isSuperseded(attempt)) return;
+        // 400/403 may mean the scan already completed before our poll arrived — proceed anyway
+        if (err instanceof LineHttpError && (err.status === 400 || err.status === 403)) return;
         if (i === longPollingMaxCount - 1) throw err;
       }
     }
+  }
 
-    // verifyCertificate is always required as a state-machine transition on the server.
-    // With a valid saved certificate it skips PIN; with no/invalid certificate the server
-    // returns an error and we proceed to PIN flow.
-    let pinRequired = true;
+  // verifyCertificate is always required as a state-machine transition on the server.
+  // With a valid saved certificate it skips PIN; with no/invalid certificate the server
+  // returns an error and we proceed to PIN flow. Returns whether the certificate was accepted.
+  private async verifyCertificate(attempt: LoginAttempt, certificate: string | null): Promise<boolean> {
     try {
       await this.request(
         '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/verifyCertificate',
-        [{ authSessionId, certificate: certificate ?? '' }],
+        [{ authSessionId: attempt.authSessionId, certificate: certificate ?? '' }],
       );
-      if (generation !== this.loginGeneration) return;
-      pinRequired = false; // Certificate accepted — skip PIN
+      return true;
     } catch (err) {
-      if (generation !== this.loginGeneration) return;
-      const isCertificateRejection =
-        (err instanceof LineApiError && err.code === 10051 && err.nestedCode === 2) ||
-        // Real LINE reports the same rejection as HTTP 400 with the business
-        // envelope intact, so it surfaces as a LineHttpError carrying the codes.
-        (err instanceof LineHttpError && err.lineCode === 10051 && err.lineNestedCode === 2);
-      if (!isCertificateRejection) {
-        throw err; // Transient network or 5xx — don't silently swallow
-      }
+      if (this.isSuperseded(attempt)) return false;
+      if (!isCertificateRejection(err)) throw err; // Transient network or 5xx — don't silently swallow
       process.stderr.write('[LINE] verifyCertificate: certificate rejected, proceeding with PIN\n');
+      return false;
     }
+  }
 
-    if (pinRequired) {
-      // Get PIN from server and signal it to any waiting list_chats call
-      const pinData = await this.request<{ pinCode: string }>(
-        '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/createPinCode',
-        [{ authSessionId }],
-      );
-      if (generation !== this.loginGeneration) return;
-      const pinCode = pinData.pinCode;
-      this.loginPinResolve?.(pinCode);
-      this.loginPinResolve = null;
+  // Gets a PIN from the server, signals it to any waiting list_chats call and
+  // waits until the user entered it.
+  private async confirmPin(attempt: LoginAttempt): Promise<void> {
+    const { pinCode } = await this.request<{ pinCode: string }>(
+      '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/createPinCode',
+      [{ authSessionId: attempt.authSessionId }],
+    );
+    if (this.isSuperseded(attempt)) return;
+    this.loginPinResolve?.(pinCode);
+    this.loginPinResolve = null;
 
-      // Long-poll until user enters PIN in LINE mobile app. LINE may return 410
-      // when the long-poll window expires without a response — retry in that case.
-      process.stderr.write(`[LINE] Waiting for PIN entry...\n`);
-      for (let attempt = 0; attempt < 10; attempt++) {
-        try {
-          await this.request(
-            '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginPermitNoticeService/checkPinCodeVerified',
-            [{ authSessionId }],
-            { longPoll: true, sessionId: authSessionId, signal: abortController.signal },
-          );
-          if (generation !== this.loginGeneration) return;
-          break; // confirmed
-        } catch (err) {
-          if (generation !== this.loginGeneration) return;
-          // 410 = long-poll window expired but session is still alive — retry
-          if (err instanceof LineHttpError && err.status === 400 && err.apiStatus === 410) {
-            process.stderr.write(`[LINE] checkPinCodeVerified poll expired (attempt ${attempt + 1}), retrying...\n`);
-            continue;
-          }
-          throw err;
-        }
+    process.stderr.write(`[LINE] Waiting for PIN entry...\n`);
+    await this.waitForPinEntry(attempt);
+    if (this.isSuperseded(attempt)) return;
+    process.stderr.write(`[LINE] PIN confirmed\n`);
+  }
+
+  // Long-poll until user enters PIN in LINE mobile app. LINE may return 410
+  // when the long-poll window expires without a response — retry in that case.
+  private async waitForPinEntry(attempt: LoginAttempt): Promise<void> {
+    const { authSessionId, signal } = attempt;
+    for (let poll = 1; poll <= 10; poll++) {
+      try {
+        await this.request(
+          '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginPermitNoticeService/checkPinCodeVerified',
+          [{ authSessionId }],
+          { longPoll: true, sessionId: authSessionId, signal },
+        );
+        return; // confirmed
+      } catch (err) {
+        if (this.isSuperseded(attempt)) return;
+        // 410 = long-poll window expired but session is still alive — retry
+        const expired = err instanceof LineHttpError && err.status === 400 && err.apiStatus === 410;
+        if (!expired) throw err;
+        process.stderr.write(`[LINE] checkPinCodeVerified poll expired (attempt ${poll}), retrying...\n`);
       }
-      process.stderr.write(`[LINE] PIN confirmed\n`);
-    } else {
-      if (generation !== this.loginGeneration) return;
-      this.loginPinResolve?.(null);
-      this.loginPinResolve = null;
     }
+  }
 
+  // Exchanges the confirmed QR session for tokens and the account's identity keys.
+  private async establishSession(attempt: LoginAttempt): Promise<void> {
     const loginData = await this.request<{
       certificate: string;
       tokenV3IssueResult: { accessToken: string; refreshToken: string };
       mid: string;
     }>(
       '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/qrCodeLoginV2',
-      [{ systemName: 'CHROMEOS', modelName: 'CHROME', autoLoginIsRequired: false, authSessionId }],
+      [{ systemName: 'CHROMEOS', modelName: 'CHROME', autoLoginIsRequired: false, authSessionId: attempt.authSessionId }],
     );
 
     const { accessToken, refreshToken } = loginData.tokenV3IssueResult;
 
-    if (generation !== this.loginGeneration) return;
+    if (this.isSuperseded(attempt)) return;
 
     // Set auth so HMAC uses accessToken for the identity fetch below
     this.auth = {
@@ -763,7 +786,7 @@ export class LineClient {
       kdfParameter2: string;
     }>('/api/talk/thrift/Talk/TalkService/getEncryptedIdentityV3', []);
 
-    if (generation !== this.loginGeneration) return;
+    if (this.isSuperseded(attempt)) return;
 
     await initStorageKey({
       mid: loginData.mid,
@@ -772,7 +795,7 @@ export class LineClient {
       kdfParameter2: identityData.kdfParameter2,
     });
 
-    if (generation !== this.loginGeneration) return;
+    if (this.isSuperseded(attempt)) return;
 
     this.completedAuth = {
       accessToken,
