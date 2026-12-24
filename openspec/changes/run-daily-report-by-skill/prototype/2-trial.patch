@@ -1,0 +1,144 @@
+diff --git a/tests/support/skill-trial.ts b/tests/support/skill-trial.ts
+index fac15ad..c7c06e8 100644
+--- a/tests/support/skill-trial.ts
++++ b/tests/support/skill-trial.ts
+@@ -18,6 +18,8 @@ import { prepareSeededDataRoot } from './seeded-data-root';
+  *
+  * It prints the MCP settings and the command that asks the agent, and runs until Ctrl+C. Then it prints the state of
+  * the ledger and deletes every folder. A signal during the start takes effect when the server is ready.
++ *
++ * SIGUSR2 to the printed `pid` runs the next step of a scenario that has steps, and prints its name.
+  */
+ 
+ const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+@@ -58,14 +60,16 @@ function reportMessages(): Array<{ at: number; text: string }> {
+ 
+ const AMOUNT = ' (?<original_amount>[\\d,.]+) (?<original_currency>[A-Z]+)';
+ 
++async function saveTemplate(client: Client, template: Record<string, unknown>): Promise<void> {
++  await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
++}
++
+ /** The chat of the bank as the source of a new ledger, with its templates. */
+ async function addLedger(client: Client, templates: Array<Record<string, unknown>>): Promise<void> {
+   await call(client, 'manage_accounts', {
+     action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+   });
+-  for (const template of templates) {
+-    await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template });
+-  }
++  for (const template of templates) await saveTemplate(client, template);
+ }
+ 
+ /** A ledger with categories, a tag and an unvalued amount in every week; then LINE goes away. */
+@@ -104,8 +108,71 @@ async function merchantScenario({ client, mock }: Trial): Promise<void> {
+   }
+ }
+ 
++/** The bank writes to its chat now, and the ledger reads it. */
++async function bankWrites({ client, mock }: Trial, step: string, texts: string[]): Promise<void> {
++  const now = Date.now();
++  await mock.deliver(MOCK_LEDGER_MID, texts.map((text, index) => ({ id: `trial-${step}-${index}`, createdAtMs: now + index, text })));
++  await call(client, 'list_transactions', { limit: 1 });
++}
++
++/**
++ * More than one page to review: rows with a category, one that a merchant with two categories leaves open, and a
++ * correction of a checked row: the first template reads the 1,234.50 of the fixture of the mock only up to the comma.
++ */
++async function reviewScenario({ client, mock }: Trial): Promise<void> {
++  const messages = [
++    ...Array.from({ length: 54 }, (_, index) => ({
++      at: daysAgo(3 - Math.floor(index / 18)) + index * 60_000,
++      text: `LEDGER TX ${40 + 3 * index}.25 THB at ${['Mock Shop A', 'Corner 7', 'Metro 12'][index % 3]}`,
++    })),
++    { at: daysAgo(2) + 7_200_000, text: 'LEDGER TX 215.00 THB at GRAB 5521' },
++    { at: daysAgo(1) + 7_200_000, text: 'LEDGER TX 900 JPY at Mock Shop A' },
++    { at: daysAgo(1) + 7_260_000, text: 'LEDGER TX 2500.00 THB at CARD PAYMENT' },
++  ].sort((a, b) => a.at - b.at);
++  await mock.deliver(MOCK_LEDGER_MID, messages.map(({ at, text }, index) => ({ id: `trial-${index}`, createdAtMs: at, text })));
++  const tail = ' (?<original_currency>[A-Z]+) at (?<merchant>.+)';
++  const spent = { name: 'spent', pattern: `LEDGER TX (?<original_amount>\\d+(?:\\.\\d+)?)[\\d,.]*${tail}`, amount_sign: 'debit' };
++  await addLedger(client, [spent]);
++  for (const name of ['Food', 'Household', 'Transport']) await call(client, 'manage_categories', { action: 'add_category', name });
++  for (const [name, pattern, categories] of [
++    ['Shop A', 'mock shop a', ['Food']], ['Corner', 'corner *', ['Household']], ['Metro', 'metro *', ['Transport']],
++    ['Grab', 'grab *', ['Transport', 'Food']], ['Card', 'card payment', ['internal transfer']],
++  ] as const) await call(client, 'manage_merchants', { action: 'add_merchant', name, patterns: [pattern], categories });
++  const { transactions } = await call(client, 'list_transactions', { filter: { date_to: day(4) }, limit: 200 });
++  await call(client, 'classify_transactions', { answers: (transactions as Answer[]).map(({ id }) => ({ transaction_id: id, category: 'Food' })) });
++  await saveTemplate(client, { ...spent, pattern: `LEDGER TX${AMOUNT} at (?<merchant>.+)` });
++  await call(client, 'list_transactions', { limit: 1 });
++}
++
++/** What happens between the reports of a trial of daily-report. */
++const REVIEW_STEPS: Step[] = [
++  {
++    name: 'a day on which every row has a category',
++    run: (trial) => bankWrites(trial, 'good', ['LEDGER TX 61.00 THB at Mock Shop A', 'LEDGER TX 44.00 THB at Metro 12', 'LEDGER TX 129.00 THB at Corner 7']),
++  },
++  {
++    name: 'a day with an unknown merchant',
++    run: (trial) => bankWrites(trial, 'unknown', [`LEDGER TX 389.00 THB at ${CODES.real[0]}`, 'LEDGER TX 52.00 THB at Metro 12', 'LEDGER TX 310.00 THB at Mock Shop A']),
++  },
++  {
++    name: 'a day before a refused write',
++    run: (trial) => bankWrites(trial, 'refused', ['LEDGER TX 77.00 THB at Mock Shop A', 'LEDGER TX 199.00 THB at Corner 7', 'LEDGER TX 38.00 THB at Metro 12']),
++  },
++  {
++    name: 'a shown row lost its category, and LINE cannot be read',
++    run: async ({ client, line }) => {
++      line.down();
++      await call(client, 'manage_merchants', { action: 'update_merchant', name: 'Corner', categories: ['Household', 'Food'] });
++    },
++  },
++];
++
++interface Step { name: string; run(trial: Trial): Promise<void> }
++
+ interface Scenario {
+   prepare(trial: Trial): Promise<void>;
++  /** What happens at each SIGUSR2, in this order. */
++  steps?: Step[];
+   /** The tools of the server that the agent may use. */
+   tools: string[];
+   /** The agent has no skill `expense-ledger`, and may write files: a trial of the offer. */
+@@ -124,6 +191,10 @@ const SCENARIOS: Record<string, Scenario> = {
+     prepare: merchantScenario, search: true,
+     tools: ['ledger_status', 'list_transactions', 'manage_categories', 'manage_merchants', 'classify_transactions'],
+   },
++  'daily-report': {
++    prepare: reviewScenario, steps: REVIEW_STEPS, search: true,
++    tools: ['ledger_status', 'list_transactions', 'manage_accounts', 'manage_categories', 'manage_merchants', 'classify_transactions', 'sample_messages'],
++  },
+   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
+ };
+ 
+@@ -176,6 +247,19 @@ const stopped = (): Promise<void> => new Promise((resolve) => {
+   }
+ });
+ 
++/** Runs the next step at each SIGUSR2, one after the other. A step that fails is printed and does not end the trial. */
++function followSteps(steps: Step[], trial: Trial): void {
++  const left = [...steps];
++  let running = Promise.resolve();
++  process.on('SIGUSR2', () => {
++    const step = left.shift();
++    running = running.then(async () => {
++      await step?.run(trial);
++      console.log(JSON.stringify({ event: 'skill-trial-step', name: step?.name ?? 'no step is left' }));
++    }).catch((error: unknown) => console.error(error));
++  });
++}
++
+ async function main([scenario, signIn]: string[]): Promise<void> {
+   if (!signIn || !Object.hasOwn(SCENARIOS, scenario)) {
+     throw new Error(`usage: skill-trial.ts <${Object.keys(SCENARIOS).join(' | ')}> <sign-in file>`);
+@@ -203,6 +287,7 @@ async function main([scenario, signIn]: string[]): Promise<void> {
+   });
+   const { client } = await connectMcp(app.mcpUrl, bearer);
+   await chosen.prepare({ client, mock, line });
++  followSteps(chosen.steps ?? [], { client, mock, line });
+ 
+   const servers = { mcpServers: { line: { type: 'http', url: app.mcpUrl, headers: { Authorization: `Bearer ${bearer}` } } } };
+   fs.writeFileSync(folders.settings, JSON.stringify(servers, null, 2), { mode: 0o600 });

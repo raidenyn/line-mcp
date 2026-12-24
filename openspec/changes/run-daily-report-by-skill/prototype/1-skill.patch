@@ -1,0 +1,263 @@
+diff --git a/packages/bank-mcp/docs/guide/overview.md b/packages/bank-mcp/docs/guide/overview.md
+index b2f5733..82bea4f 100644
+--- a/packages/bank-mcp/docs/guide/overview.md
++++ b/packages/bank-mcp/docs/guide/overview.md
+@@ -19,7 +19,7 @@ Read `line://skills` before you report to the owner or answer a question about t
+ | Categorise by merchant | `list_transactions` (read `merchant_code`) → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant` with `patterns` + `categories`) → `list_transactions` with `merchants` in `filter` |
+ | Identify an unknown merchant | `line://skills/identify-merchant` has the steps: `list_transactions` with `state: "unidentified"` in `filter`, and `manage_merchants` (`list_merchants`) → search the web for the code → ask the owner → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant`, or `update_merchant` for another code of a known one) → `classify_transactions` (`answers`) |
+ | Record the owner's answers | `list_transactions` with `needs_review` in `filter` → ask the owner → `classify_transactions` (`answers` with a `category`, `refunded` or both) |
+-| Daily report | `list_transactions` with `needs_review` in `filter` and `include_summary`, every page → ask about the rows without a category, and show both sets of facts of a row with a `correction` → `manage_merchants` for what holds for a whole merchant, then read the list again → `classify_transactions` once (`answers`, `corrections` with the owner's decision on each, `duplicates` for the rows the owner called copies, and `acknowledge` with the `ack_token` of each page shown) → `list_transactions` for the same days |
++| Daily report | `line://skills/daily-report` has the steps: `list_transactions` with `needs_review` in `filter` and `include_summary`, every page → ask about the rows without a category, and show both sets of facts of a row with a `correction` → `manage_merchants` for what holds for a whole merchant, then read the list again → `classify_transactions` once (`answers`, `corrections` with the owner's decision on each, `duplicates` for the rows the owner called copies, and `acknowledge` with the `ack_token` of each page shown) → `list_transactions` for the same days |
+ | Settle duplicates | `list_transactions` (read `possible_duplicates`), then with `transaction_ids` for the others → ask the owner which row stays → `classify_transactions` (`duplicates` with `transaction_id` and `duplicate_of`) → `list_transactions` with `marked_duplicate` in `filter` to see the marked ones |
+ | Tag transactions | `manage_categories` (`add_tag`) → `list_transactions` with the `filter` that fits → `classify_transactions` (`tags` with `add` and the same `filter`) → `list_transactions` with `tags` in `filter` for the rows, `analyze_transactions` with it for what they add up to, such as a trip by `category` |
+ | Write templates for a chat | `sample_messages` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `manage_templates` → `list_transactions` |
+diff --git a/packages/bank-mcp/docs/guide/tools/classify_transactions.md b/packages/bank-mcp/docs/guide/tools/classify_transactions.md
+index c716eaf..09fc1e2 100644
+--- a/packages/bank-mcp/docs/guide/tools/classify_transactions.md
++++ b/packages/bank-mcp/docs/guide/tools/classify_transactions.md
+@@ -52,6 +52,8 @@ An entry of `answers`:
+ 
+ ## The daily report
+ 
++`line://skills/daily-report` says how to do these steps with the owner.
++
+ 1. Read the list: `list_transactions` with `needs_review: true` in `filter` and `include_summary`, every page. Keep the `ack_token` of each page. Show the owner the rows with their categories, and the summary with `unvalued`.
+ 2. Talk with the owner only about the rows without a category (`suggested` and `unidentified`), about the rows with a `correction`, whose old and new values you show, about the rows with `possible_duplicates` ([Duplicates](#duplicates)), and about what they want to change.
+ 3. Write everything in one call: `answers` for the rows without a category, in `corrections` the decision on each correction, in `duplicates` the rows the owner called duplicates, and in `acknowledge` the token of every page the owner saw. When every row is `auto`, the tokens alone are enough.
+diff --git a/packages/bank-mcp/docs/skills/daily-report.md b/packages/bank-mcp/docs/skills/daily-report.md
+new file mode 100644
+index 0000000..58f01eb
+--- /dev/null
++++ b/packages/bank-mcp/docs/skills/daily-report.md
+@@ -0,0 +1,114 @@
++# daily-report
++
++**When to use:** For the daily report, and whenever the owner wants to see or review what is new in the ledger: the payments since the last report, what still has no category, or what waits for their decision.
++
++The server lists and stores. You show the list, ask only about what is open, and store what the owner said in one call. The server keeps no position and no schedule: what nobody reviewed is on the next list again.
++
++## Order of work
++
++1. Read `line://guide/tools/list_transactions`, `line://guide/tools/classify_transactions` and the section "Report wording" of `line://skills/period-report`. They explain the fields that this skill names, and how to word figures.
++2. Read every page of what needs review, see [Read the list](#read-the-list).
++3. Show the list and ask about what is open, see [Show and ask](#show-and-ask). Settle unknown merchants first, see [Merchants first](#merchants-first).
++4. After the answer of the owner, store everything in one call, see [Store everything at once](#store-everything-at-once).
++5. Show the same days again, see [Final list](#final-list).
++
++## Read the list
++
++```json list_transactions
++{ "filter": { "needs_review": true }, "limit": 50, "include_summary": true }
++```
++
++Follow `next_cursor` to the last page, with the same `filter` and `limit`. Keep the `ack_token` of each page unchanged, and the `cursor` that you read the page with: you need it when the page changes.
++
++When the list is empty, say that nothing needs review, pass on `incomplete` when it is there, and stop.
++
++## Show and ask
++
++Put everything into one message:
++
++- **What may be missing.** When an answer has `incomplete`, say it first, as "Report wording" says.
++- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. One short line for each: its day, its merchant or `merchant_code`, its amount in its own currency, and its category. Say also when the money came in, when it is a `reversal` or `refunded`, and `base_amount` when it differs from the amount, as an estimate when the row is `converted`, or that it has no value yet when it is `null`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount. Never write "and 20 more".
++- **The summary**, copied from `summary`: income, outcome and net of `total`, each of `groups`, and `left_out` and `unvalued`, by "Report wording".
++- **The questions**, numbered, only about these rows:
++  - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
++  - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
++  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays.
++- **One question for all the rest:** is the list right as it is?
++
++Ask nothing about a row that has a category and none of these marks, not even when the category looks odd to you. When there are no questions, the list, the summary and the last question are the whole message, and one yes is enough.
++
++Wait for the answer. Silence, or an answer to something else, is no yes. When the owner answers only some questions, ask once more about the others. What they do not want to decide now waits for the next list:
++
++- A row without a category, and a `correction`: send no answer for it, and the token of its page does not touch it.
++- A row with a category, such as a possible duplicate that the owner is not sure about: the token of its page would check it, and no row becomes open again. So send no token for this page. Send an answer with the shown category for each other row of the page that the owner accepted, and say which row stays open. An answer does not notice a row that changed meanwhile, as a token does: read this page again just before the write, and when a row changed, show it and ask first.
++
++## Merchants first
++
++For the `unidentified` rows follow `line://skills/identify-merchant`, for all of them together. Do its search before you send your message, and put its questions into that message, so that the owner is asked once. It stores the merchants that the owner confirmed, and hands back the category of each row that needs an answer. Keep those for your one call.
++
++A new or changed merchant also changes other rows, and the pages that you read before are out of date. So read the whole list again, from the first page, and compare it with the one that you showed:
++
++- When only rows changed that the owner has just answered, and they changed as the owner said, their answers and their yes still hold. Say what changed, and go on.
++- When any other row changed, or one is new, show these rows and the new summary, and ask for the yes to the list as it is now. Answers for rows that did not change stay valid.
++
++When no merchant was stored, there is nothing to read again.
++
++## Store everything at once
++
++One call has all of it. Leave out the arguments that have nothing.
++
++```json classify_transactions
++{
++  "answers": [{ "transaction_id": "<transaction id>", "category": "<category>" }],
++  "corrections": [{ "correction_id": "<correction id>", "decision": "accept" }],
++  "duplicates": [{ "transaction_id": "<copy id>", "duplicate_of": "<transaction id>" }],
++  "acknowledge": ["<ack token>"],
++  "idempotency_key": "<new key>"
++}
++```
++
++- `acknowledge` has the token of every page that the owner saw and said yes to, without an exception as under [Show and ask](#show-and-ask). On a day without questions it is the only argument beside the key.
++- `answers` has only what the owner said: a category for a row without one, or another one for a row that they corrected. A row that stays as it is needs none: the token of its page checks it.
++- `corrections` has the decision on each proposal. No token accepts one.
++- `idempotency_key` is a new text of your own for each new call. When you do not know whether a call arrived, send the same call with the same key again: it is stored only once.
++
++What else the owner may say goes into the same call. Only one row that was `checked` before can change its answer in one call: send each further one in a call of its own, with its own key.
++
++- **"That was refunded", or "they cancelled that charge":** an answer with `refunded` for the payment itself. The message of the bank about a cancelled charge is a row of its own with `reversal`: when it has no category, an answer with only its id checks it. A refund of only a part cannot be stored: say so.
++- **A tag, such as a trip:** an entry of `tags` with `add` and the ids of the rows. A tag that does not exist yet is added first, with `manage_categories`.
++- **"That is always Food":** this holds for the merchant and not only for the row. Change it with `manage_merchants` before the call, and read the list again as after [Merchants first](#merchants-first).
++
++**When the call is refused with `conflict`,** nothing of it was stored. Never leave the page or the row out only to get the rest through.
++
++- `stale_tokens` names the pages that changed after you read them. Read each one again with the call of [Read the list](#read-the-list) and the `cursor` that you kept for it. The first page has none.
++- `not_pending` names corrections that are gone or replaced. Read the whole list again.
++
++Compare the rows with those that you showed, a value in the base currency that arrived meanwhile included. Tell the owner that nothing was stored yet, show each row that changed as it was and as it is now, and each row that is new or gone, and ask again: about a row that lost its category, and for the yes to the rest. When the answer has `incomplete` now, say that too. Then send everything again, with the new tokens and a new key.
++
++## Final list
++
++Read the same days again, whatever the state of the rows, from the first page to the last. The first and the last day are those of the rows on the list. A single row can be much older than the rest, because it has a `correction` or was found when its days were requested again: leave it out of the days, and read it by its id with `transaction_ids`.
++
++```json list_transactions
++{ "filter": { "date_from": "<first day>", "date_to": "<last day>" }, "limit": 50, "include_summary": true }
++```
++
++Show the rows as before, and the summary, copied from this answer. Say what was stored: how many rows are checked now, which corrections were accepted or rejected, and which rows are still open.
++
++## When the owner asks
++
++- **"Why did the total change?"** The facts of a row can change after a report. List the rows that changed since then, within the days of that total, and ask the owner for the day of that report when this conversation does not have it. Read `changes` of each row: which amount it had, and when it changed. Only `new`, `revised`, `valued` and `correction_accepted` move a total; a correction that is only proposed or was rejected does not. What counts now is the `base_amount` of the row. When these rows do not explain it, repeat the call without the days: a row may have moved to another day.
++
++  ```json list_transactions
++  { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "limit": 50 }
++  ```
++
++  A category, a refund or a duplicate that the owner set is not in `changes`: say that this can be the reason too.
++
++- **"A payment is missing."** First look for it by its amount or day, because it may be stored already. When it is not there, ask LINE for those days again, as `line://guide/tools/manage_accounts` describes:
++
++  ```json manage_accounts
++  { "action": "request_range", "provider": "line", "source_id": "<source id>", "date_from": "<first day>", "date_to": "<last day>" }
++  ```
++
++  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of that day with `sample_messages`, and tell the owner what you found. Never add a payment by hand, because there is no way to.
+diff --git a/packages/bank-mcp/docs/skills/index.md b/packages/bank-mcp/docs/skills/index.md
+index a442540..7ec6daf 100644
+--- a/packages/bank-mcp/docs/skills/index.md
++++ b/packages/bank-mcp/docs/skills/index.md
+@@ -5,6 +5,7 @@ A skill says how to do one job for the owner with these tools: in which order to
+ | Skill | When to use it | Address |
+ |---|---|---|
+ | `period-report` | The weekly report, and every question about a period: what was spent and on what, a category over time, a trip, a comparison with the time before, or a figure that looks wrong. | `line://skills/period-report` |
++| `daily-report` | The daily report and the review: what is new, what has no category yet, a proposed correction, a possible duplicate, a refund, a payment that is missing, or a total that changed since the last report. | `line://skills/daily-report` |
+ | `identify-merchant` | A payment or a merchant code that the ledger does not know: what it is, which merchant it belongs to, and which categories it has. | `line://skills/identify-merchant` |
+ 
+ The arguments and the fields of the tools are in their guides, which `line://guide` lists.
+diff --git a/packages/bank-mcp/src/register-tools.test.ts b/packages/bank-mcp/src/register-tools.test.ts
+index 50ca8d6..df76c42 100644
+--- a/packages/bank-mcp/src/register-tools.test.ts
++++ b/packages/bank-mcp/src/register-tools.test.ts
+@@ -347,7 +347,7 @@ describe('registerBankResources', () => {
+     const server = new FakeServer();
+     registerBankResources(server as unknown as McpServer);
+     expect(besideSkills(server)).toHaveLength(10);
+-    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/identify-merchant', 'line://skills/expense-ledger']));
++    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/expense-ledger']));
+   });
+ 
+   it('omits the shared overview URI when includeOverview is false', () => {
+diff --git a/packages/bank-mcp/src/resources.ts b/packages/bank-mcp/src/resources.ts
+index b458578..11c9c1a 100644
+--- a/packages/bank-mcp/src/resources.ts
++++ b/packages/bank-mcp/src/resources.ts
+@@ -45,6 +45,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
+  */
+ const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
+   { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
++  { name: 'daily-report', description: 'How to run the daily report and review: reading what needs review, what to show and ask, storing everything in one call, a refused write, the final list' },
+   { name: 'identify-merchant', description: 'How to identify a payment without a known merchant: what a web search may contain, what to ask the owner, what to store and with which pattern' },
+   { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
+ ];
+diff --git a/packages/server/docs/guide/overview.md b/packages/server/docs/guide/overview.md
+index adf0d44..32fe7a0 100644
+--- a/packages/server/docs/guide/overview.md
++++ b/packages/server/docs/guide/overview.md
+@@ -20,7 +20,7 @@ Read `line://skills` before you report to the owner or answer a question about t
+ | Categorise by merchant | `list_transactions` (read `merchant_code`) → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant` with `patterns` + `categories`) → `list_transactions` with `merchants` in `filter` |
+ | Identify an unknown merchant | `line://skills/identify-merchant` has the steps: `list_transactions` with `state: "unidentified"` in `filter`, and `manage_merchants` (`list_merchants`) → search the web for the code → ask the owner → `manage_categories` (`add_category`) → `manage_merchants` (`add_merchant`, or `update_merchant` for another code of a known one) → `classify_transactions` (`answers`) |
+ | Record the owner's answers | `list_transactions` with `needs_review` in `filter` → ask the owner → `classify_transactions` (`answers` with a `category`, `refunded` or both) |
+-| Daily report | `list_transactions` with `needs_review` in `filter` and `include_summary`, every page → ask about the rows without a category, and show both sets of facts of a row with a `correction` → `manage_merchants` for what holds for a whole merchant, then read the list again → `classify_transactions` once (`answers`, `corrections` with the owner's decision on each, `duplicates` for the rows the owner called copies, and `acknowledge` with the `ack_token` of each page shown) → `list_transactions` for the same days |
++| Daily report | `line://skills/daily-report` has the steps: `list_transactions` with `needs_review` in `filter` and `include_summary`, every page → ask about the rows without a category, and show both sets of facts of a row with a `correction` → `manage_merchants` for what holds for a whole merchant, then read the list again → `classify_transactions` once (`answers`, `corrections` with the owner's decision on each, `duplicates` for the rows the owner called copies, and `acknowledge` with the `ack_token` of each page shown) → `list_transactions` for the same days |
+ | Settle duplicates | `list_transactions` (read `possible_duplicates`), then with `transaction_ids` for the others → ask the owner which row stays → `classify_transactions` (`duplicates` with `transaction_id` and `duplicate_of`) → `list_transactions` with `marked_duplicate` in `filter` to see the marked ones |
+ | Tag transactions | `manage_categories` (`add_tag`) → `list_transactions` with the `filter` that fits → `classify_transactions` (`tags` with `add` and the same `filter`) → `list_transactions` with `tags` in `filter` for the rows, `analyze_transactions` with it for what they add up to, such as a trip by `category` |
+ | Write templates for a chat | `sample_messages` → `manage_accounts` (`add_source`, if the chat is not a source yet) → `manage_templates` → `list_transactions` |
+diff --git a/packages/server/src/composition.test.ts b/packages/server/src/composition.test.ts
+index c37f40a..f696d06 100644
+--- a/packages/server/src/composition.test.ts
++++ b/packages/server/src/composition.test.ts
+@@ -111,7 +111,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
+     // skills.test.ts holds the skills against the index, so that a new one changes no list here.
+     const skills = uris.filter((uri) => uri.startsWith('line://skills'));
+-    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report', 'line://skills/identify-merchant']));
++    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant']));
+     expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
+       [
+         'line://guide',
+@@ -150,6 +150,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+ 
+   it.each([
+     ['line://skills', '`line://skills/period-report`'], ['line://skills', '`line://skills/identify-merchant`'],
++    ['line://skills', '`line://skills/daily-report`'], ['line://skills/daily-report', '# daily-report'],
+     ['line://skills/period-report', '# period-report'], ['line://skills/identify-merchant', '# identify-merchant'],
+   ])('reads %s with %s', async (uri, part) => {
+     const [item] = (await client.readResource({ uri })).contents;
+diff --git a/packages/server/src/skills.test.ts b/packages/server/src/skills.test.ts
+index 97d964b..efb8e73 100644
+--- a/packages/server/src/skills.test.ts
++++ b/packages/server/src/skills.test.ts
+@@ -32,6 +32,7 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
+   return {
+     'first day': '2026-06-01',
+     'last day': '2026-06-30',
++    'day of the last report': '2026-06-20',
+     category: CATEGORY,
+     'new category': 'Household',
+     merchant: MERCHANT,
+@@ -42,6 +43,11 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
+     'transaction id': page.transactions[0].id,
+     'ack token': page.ack_token,
+     'classification revision': page.classification_revision,
++    // The ledger of the check has neither: the tool reads the whole call before it answers `not_found`.
++    'correction id': '00000000-0000-4000-8000-000000000001',
++    'copy id': '00000000-0000-4000-8000-000000000002',
++    'new key': 'skill-check',
++    'source id': CHAT,
+   };
+ }
+ 
+@@ -243,7 +249,7 @@ describe('skills', () => {
+ 
+   it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
+     const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
+-    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/identify-merchant']));
++    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant']));
+     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
+     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
+     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
+diff --git a/tests/support/smoke-helpers.ts b/tests/support/smoke-helpers.ts
+index e7977c7..0f08dbb 100644
+--- a/tests/support/smoke-helpers.ts
++++ b/tests/support/smoke-helpers.ts
+@@ -24,7 +24,7 @@ const BANK_TOOLS = [
+ ];
+ const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
+ /** Every skill that the composed server serves; the standalone server has none. */
+-const SKILLS = ['period-report', 'identify-merchant', 'expense-ledger'];
++const SKILLS = ['period-report', 'daily-report', 'identify-merchant', 'expense-ledger'];
+ const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
+   BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
+ );
