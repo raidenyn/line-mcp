@@ -16,7 +16,7 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Describe the skills, the Skill check and the Skill trial in `docs/ARCHITECTURE.md`, and name the skills in `README.md`.
+- [x] 3.1 Describe the skills, the Skill check and the Skill trial in `docs/ARCHITECTURE.md`, and name the skills in `README.md`. (evidence: tests/release passed, openspec validate --all --strict passed at 862ae5d)
   Verify: `grep -q 'Skill trial' docs/ARCHITECTURE.md && grep -q 'line://skills' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
 - [ ] 3.2 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criterion 4).
   Verify: `test -s openspec/changes/serve-period-report-skill/handoff.md && ./verify task-end && pnpm run verify:all`
