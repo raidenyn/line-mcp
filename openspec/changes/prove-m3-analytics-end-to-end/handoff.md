@@ -7,20 +7,20 @@
 
 ## State
 
-- Current task: `none — all tasks complete; next are the branch review, the receipt and verify`
-- Head commit: `648034f` on `fix/226-prove-m3-end-to-end-and-test-the-filters`
+- Current task: `none — all tasks complete; verify passed`
+- Head commit: the head of `fix/226-prove-m3-end-to-end-and-test-the-filters`; the last commit that changes tests is `a6815b1`
 - Tasks: `5` of `5` complete
 
 ## Verified
 
-- `./verify task-end` — passed at `648034f`
-- `pnpm run verify:all` — passed at `648034f`: 2,428 tests in 105 files, Docker smoke 8, packed client 7;
+- `./verify task-end` — passed at `b043c44`
+- `pnpm run verify:all` — passed at `b043c44`: 2,428 tests in 105 files, Docker smoke 8, packed client 7;
   `packages/server/src/ledger-rollback.test.ts` is among them
 - `real-data.mjs test` on a copy — `PASS: no difference`
 
 ## Remaining
 
-- Ship flow: apply receipt, verify, finalize and the pull request.
+- Finalize: archive, pull request, head review, merge.
 
 ## Risks
 
@@ -53,5 +53,5 @@
   added to `expense-ledger`.
 - The branch is `fix/226-…`, given by the conductor. The data root kept from #199 was gone (it was in memory-backed
   storage) and was built again from the same export. No temporary scaffolding of M3 was found.
-- Size: 380 insertions and 10 deletions in 7 files outside `openspec/`, against an estimate of about 600 lines and 10 files.
+- Size: 396 insertions and 10 deletions in 7 files outside `openspec/`, against an estimate of about 600 lines and 10 files.
 - For M4: a new filter field or breakdown must join the matrix of `contracts.test.ts`.
