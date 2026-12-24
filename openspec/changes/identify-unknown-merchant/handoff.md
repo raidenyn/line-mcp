@@ -16,6 +16,7 @@
 - `pnpm run test:smoke` — 97 passed (task 1.1)
 - `pnpm exec vitest run tests/release` — 271 passed; `pnpm exec openspec validate --all --strict` — passed (task 3.1)
 - Skill trial on Claude Code — `trial.md`
+- `./verify task-end` — passed on the clean checkout at `40da876`
 
 ## Remaining
 
@@ -40,7 +41,7 @@ owner confirmed. No tool changes, no new dependency, fourteen tools.
    `CJ MORE *`, Food and Household, the row `checked` with Household, nothing stored before the answer).
 3. A code that no search explains and a row without a code: met, turns 3 and 4. Searches sent: `CJ MORE Thailand`, `"QZVTK PLRNX"`,
    `QZVTK Thailand`.
-4. `./verify task-end`: result below.
+4. `./verify task-end`: met, passed at `40da876`.
 
 **Skill trial** (`trial.md` in the change folder): Claude Code 2.1.355, `claude -p`, `claude-opus-5-6`, one session of five turns, mock data
 only; requests, calls, searches, the state of the ledger and what went wrong are there.
