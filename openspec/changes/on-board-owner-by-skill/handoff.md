@@ -25,8 +25,9 @@
 
 ## Risks
 
-- A trial agent split a confirmed merchant into two without asking (`trial.md`, What went wrong); no
-  payment was stored wrongly, and no criterion names it.
+- The first run of `on-board-owner` split a confirmed merchant; the text now forbids it and the
+  second run kept it (`trial.md`).
+
 - The scenario `on-board-export` lets the agent run `curl`, and its folder holds the export.
 
 ## Text for the pull request
@@ -54,5 +55,5 @@ the Skill trial helper (two scenarios, one with an export and `curl`); tests; `d
 
 **Differs from the task:** the guide of `complete_import` also changed, which the task does not list.
 **Trials:** Claude Code 2.1.355 with claude-opus-5-6; requests, calls, state of the ledger and what went
-wrong are in `trial.md`. Not tried: a preset, several bank chats, an export of another chat.
+wrong are in `trial.md`. A first run of `on-board-owner` failed (the agent split a confirmed merchant without asking); the skill was changed and the run repeated. Not tried: a preset, several bank chats, an export of another chat.
 **Effects on later tasks:** none known. **Proposed new task:** none.
