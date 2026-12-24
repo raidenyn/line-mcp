@@ -7,19 +7,20 @@
 
 ## State
 
-- Current task: `3.2`, the gate
+- Current task: `none — all tasks complete`
 - Branch: `feat/232-offer-to-install-the-small-skill-that-fi`
-- Tasks: `5` of `6` complete
+- Tasks: `6` of `6` complete
 
 ## Verified
 
 - `pnpm run test:smoke` — 97 passed (task 1.2)
 - `pnpm exec vitest run tests/release` — 271 passed; `pnpm exec openspec validate --all --strict` — passed (task 3.1)
 - Skill trials on Claude Code and OpenCode — `trial.md`
+- `./verify task-end` — passed on the clean checkout at `acaf37a`
 
 ## Remaining
 
-- Task 3.2, the whole-branch review, receipt, verify, finalize
+- Whole-branch review, receipt, verify, finalize
 
 ## Risks
 
@@ -41,7 +42,7 @@ and the skill is served as `line://skills/expense-ledger`. No new tool or depend
 3. Offer, write only after a yes, no second offer after a no: met, two Skill trials on Claude Code.
 4. With the skill, the weekly report follows `period-report`: met on Claude Code. OpenCode loads the skill and reads the resources; with a
    free model it did not use the skill in two report runs, and once offered the install anyway.
-5. `./verify task-end`: see above.
+5. `./verify task-end`: met, passed at `acaf37a`.
 
 **Skill trials** (`trial.md` in the change folder): Claude Code 2.1.355 with `claude-opus-5-6`, OpenCode 2.6.6 with
 `opencode/deepseek-v4.1-flash-free`; requests, tool calls, state of the ledger (unchanged) and what went wrong are there.
