@@ -12,7 +12,7 @@ export type LoginBranch = 'pin' | 'certificate';
 export type ExpectedRejectionKind =
   | 'missing_hmac' | 'invalid_hmac' | 'expired_access_token'
   | 'superseded_access_token' | 'unknown_access_token' | 'unknown_refresh_token'
-  | 'missing_auth_header' | 'invalid_body' | 'invalid_session'
+  | 'missing_auth_header' | 'need_login' | 'invalid_body' | 'invalid_session'
   | 'illegal_transition' | 'unknown_boundary' | 'unknown_route';
 
 export interface MockScenarioConfig {

@@ -82,6 +82,11 @@ async function signedPostLongPollWithHeaders(
   });
 }
 
+// A refresh as LINE's gateway requires it: authorized and signed.
+function signedRefresh(body: unknown, accessToken: string, headerOverrides: Record<string, string> = {}): Promise<Response> {
+  return signedPostWithHeaders('/api/auth/tokenRefresh', JSON.stringify(body), headerOverrides, accessToken);
+}
+
 function controlHeaders(): Record<string, string> {
   return { 'x-mock-control-token': 'contract-control-token' };
 }
@@ -286,13 +291,9 @@ describe('mock LINE HTTP contract', () => {
     });
     const oldRefresh = mock.state.fixtures.seededAuth.refreshToken;
     const oldAccess = mock.state.fixtures.seededAuth.accessToken;
-    const refreshResponse = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: oldRefresh }),
-    });
+    const refreshResponse = await signedRefresh({ refreshToken: oldRefresh }, mock.state.fixtures.seededAuth.accessToken);
     expect(refreshResponse.status).toBe(200);
-    const refreshData = await refreshResponse.json() as { accessToken: string; refreshToken: string };
+    const refreshData = (await refreshResponse.json() as { data: { accessToken: string; refreshToken: string } }).data;
     expect(refreshData.accessToken).not.toBe(oldAccess);
 
     const response = await signedPost(
@@ -310,11 +311,7 @@ describe('mock LINE HTTP contract', () => {
       scenarioId: 'unknown-refresh', mode: 'contract', epochSeconds,
       expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: { unknown_refresh_token: 1 },
     });
-    const response = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: 'not-a-known-refresh' }),
-    });
+    const response = await signedRefresh({ refreshToken: 'not-a-known-refresh' }, mock.state.fixtures.seededAuth.accessToken);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 10009, message: 'REQUEST_UNKNOWN_REFRESH_TOKEN' });
     expect(mock.state.report().ok).toBe(true);
@@ -502,15 +499,53 @@ describe('mock LINE HTTP contract', () => {
       expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
     });
     const oldRefresh = mock.state.fixtures.seededAuth.refreshToken;
-    const response = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: oldRefresh }),
-    });
+    const response = await signedRefresh({ refreshToken: oldRefresh }, mock.state.fixtures.seededAuth.accessToken);
     expect(response.status).toBe(200);
-    const data = await response.json() as { accessToken: string; refreshToken: string };
+    const { code, message, data } = await response.json() as {
+      code: number; message: string; data: { accessToken: string; refreshToken: string };
+    };
+    expect({ code, message }).toEqual({ code: 0, message: 'OK' });
     expect(data.accessToken).toBe(mock.state.fixtures.tokenFixtures.rotatedAccessToken);
     expect(data.refreshToken).toBe(mock.state.fixtures.tokenFixtures.rotatedRefreshToken);
+    expect(mock.state.report().ok).toBe(true);
+  });
+
+  it('accepts an expired access token on a refresh', async () => {
+    mock.state.configure({
+      scenarioId: 'refresh-expired-access', mode: 'seeded', epochSeconds: epochSeconds - 7 * 86400,
+      expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+    });
+    const { accessToken, refreshToken } = mock.state.fixtures.seededAuth;
+    const response = await signedRefresh({ refreshToken }, accessToken);
+    expect(response.status).toBe(200);
+    expect(mock.state.report().ok).toBe(true);
+  });
+
+  // The same answers as the real gateway, probed on 2026-12-23.
+  it('rejects a refresh without an access token, then one without a valid signature', async () => {
+    mock.state.configure({
+      scenarioId: 'refresh-unauthorized', mode: 'seeded', epochSeconds,
+      expectedRefreshCount: 0, expectedLoginBranches: [],
+      expectedRejections: { need_login: 2, missing_hmac: 1, invalid_hmac: 1 },
+    });
+    const { accessToken, refreshToken } = mock.state.fixtures.seededAuth;
+    const post = (headers: Record<string, string>) => fetch(origin + '/api/auth/tokenRefresh', {
+      method: 'POST',
+      headers: { ...REQUIRED_LINE_HEADERS, ...headers },
+      body: JSON.stringify({ refreshToken }),
+    });
+
+    for (const response of [await post({}), await signedRefresh({ refreshToken }, '')]) {
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ code: 10004, message: 'REQUEST_NEED_LOGIN' });
+    }
+    for (const response of [
+      await post({ 'x-line-access': accessToken }),
+      await post({ 'x-line-access': accessToken, 'x-hmac': 'AAAA' }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 10005 });
+    }
     expect(mock.state.report().ok).toBe(true);
   });
 
@@ -825,11 +860,7 @@ describe('mock LINE strict body key validation', () => {
       expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: { invalid_body: 1 },
     });
     const oldRefresh = mock.state.fixtures.seededAuth.refreshToken;
-    const response = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: oldRefresh, extra: 'nope' }),
-    });
+    const response = await signedRefresh({ refreshToken: oldRefresh, extra: 'nope' }, mock.state.fixtures.seededAuth.accessToken);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 10002, message: 'REQUEST_INVALID_BODY' });
     expect(mock.state.report().ok).toBe(true);
@@ -1063,11 +1094,11 @@ describe('mock LINE forbidden-header enforcement', () => {
       expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: { invalid_body: 1 },
     });
     const oldRefresh = mock.state.fixtures.seededAuth.refreshToken;
-    const response = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: { ...REQUIRED_LINE_HEADERS, 'content-type': 'text/plain' },
-      body: JSON.stringify({ refreshToken: oldRefresh }),
-    });
+    const response = await signedRefresh(
+      { refreshToken: oldRefresh },
+      mock.state.fixtures.seededAuth.accessToken,
+      { 'content-type': 'text/plain' },
+    );
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 10002, message: 'REQUEST_INVALID_BODY' });
     expect(mock.state.report().ok).toBe(true);
@@ -1359,22 +1390,14 @@ describe('mock LINE review-finding regression probes', () => {
     const second = await runPinLogin();
 
     // The first login's refresh token must be rejected.
-    const staleRefreshResponse = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: first.refreshToken }),
-    });
+    const staleRefreshResponse = await signedRefresh({ refreshToken: first.refreshToken }, first.accessToken);
     expect(staleRefreshResponse.status).toBe(400);
     expect(await staleRefreshResponse.json()).toMatchObject({ code: 10009, message: 'REQUEST_UNKNOWN_REFRESH_TOKEN' });
 
     // The second (current) login's refresh token must still rotate.
-    const okRefreshResponse = await fetch(origin + '/api/auth/tokenRefresh', {
-      method: 'POST',
-      headers: REQUIRED_LINE_HEADERS,
-      body: JSON.stringify({ refreshToken: second.refreshToken }),
-    });
+    const okRefreshResponse = await signedRefresh({ refreshToken: second.refreshToken }, second.accessToken);
     expect(okRefreshResponse.status).toBe(200);
-    const okRefresh = await okRefreshResponse.json() as { accessToken: string; refreshToken: string };
+    const okRefresh = (await okRefreshResponse.json() as { data: { accessToken: string; refreshToken: string } }).data;
     expect(okRefresh.accessToken).not.toBe(second.accessToken);
 
     // The first login's original access token must still be rejected as

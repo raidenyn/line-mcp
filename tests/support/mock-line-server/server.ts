@@ -21,7 +21,6 @@ import {
   lineApiCode,
   readRawBody,
   validateHeaders,
-  validateCommonChromeHeaders,
   validateHmac,
   parseJsonBody,
   redact,
@@ -207,35 +206,6 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
         return;
       }
 
-      if (pathname === LINE_ROUTES.refresh) {
-        // Refresh must carry the same 7 Chrome headers as every other route,
-        // but explicitly forbids authorization/long-poll/HMAC control headers.
-        const rawReq: MockRawRequest = {
-          pathname,
-          method: req.method ?? 'POST',
-          headers: req.headers,
-          rawBody,
-        };
-        const common = validateCommonChromeHeaders(rawReq);
-        if (!common.ok) {
-          rejectLine(res, common.rejection!, pathname, common.diagnostic);
-          return;
-        }
-        const h = lowerHeadersOnce(req.headers);
-        if (h['x-line-access'] != null || h['x-hmac'] != null ||
-            h['x-lst'] != null || h['x-line-session-id'] != null) {
-          rejectLine(res, 'invalid_body', pathname, { reason: 'auth/hmac/long-poll headers forbidden on refresh' });
-          return;
-        }
-        const parsed = parseJsonBody(rawBody);
-        if (!parsed.ok) {
-          rejectLine(res, parsed.rejection!, pathname);
-          return;
-        }
-        handleRefresh(res, parsed.value);
-        return;
-      }
-
       const rawReq: MockRawRequest = {
         pathname,
         method: req.method ?? 'POST',
@@ -280,12 +250,6 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
     }
   }
 
-  function lowerHeadersOnce(headers: Record<string, string | string[] | undefined>): Record<string, string | string[] | undefined> {
-    const out: Record<string, string | string[] | undefined> = {};
-    for (const [k, v] of Object.entries(headers)) out[k.toLowerCase()] = v;
-    return out;
-  }
-
   async function dispatchLine(
     res: http.ServerResponse,
     pathname: string,
@@ -293,6 +257,10 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
     body: unknown,
     _headerResult: { longPoll: boolean; sessionId?: string },
   ): Promise<void> {
+    if (pathname === LINE_ROUTES.refresh) {
+      handleRefresh(res, body);
+      return;
+    }
     if (pathname === LINE_ROUTES.createSession) {
       handleCreateSession(res, body);
       return;
@@ -796,7 +764,7 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
       rejectLine(res, 'unknown_refresh_token', LINE_ROUTES.refresh, {});
       return;
     }
-    json(res, 200, { accessToken: auth.accessToken, refreshToken: auth.refreshToken });
+    json(res, 200, lineOk({ accessToken: auth.accessToken, refreshToken: auth.refreshToken }));
   }
 
   function extractRejectionFromError(err: Error): Parameters<typeof lineApiCode>[0] {
