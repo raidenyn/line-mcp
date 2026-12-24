@@ -10,8 +10,8 @@ function monthStart(year: number, month: number): number {
   return new Date(0).setUTCFullYear(year, month, 1);
 }
 
-/** The first day of the bucket that holds `day`, or of the one `ahead` buckets later. */
-function bucketStart(unit: TimeBucket, day: number, ahead = 0): number {
+/** The first day of the bucket that holds `day`, or of the one `ahead` buckets later; a negative number goes back. */
+export function bucketStart(unit: TimeBucket, day: number, ahead = 0): number {
   const date = new Date(day);
   const year = date.getUTCFullYear();
   const month = date.getUTCMonth();

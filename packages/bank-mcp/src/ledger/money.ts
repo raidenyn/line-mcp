@@ -47,6 +47,13 @@ export function formatAmount(amount: number | bigint, digits: number): string {
   return `${text.slice(0, -digits)}.${text.slice(-digits)}`;
 }
 
+/** `amount` divided by a positive number of days, exact and rounded half away from zero. */
+export function perDay(amount: bigint, days: number): bigint {
+  if (amount < 0n) return -perDay(-amount, days);
+  const divisor = BigInt(days);
+  return (2n * amount + divisor) / (2n * divisor);
+}
+
 /** A captured number as plain decimal text (`-1234.50`), `null` when the text does not start with a number. */
 export function readDecimal(captured: string): string | null {
   const match = /^([+\-−])?(?:(\d+)(?:\.(\d*))?|\.(\d+))/.exec(captured.replace(/[\s,]/g, ''));
