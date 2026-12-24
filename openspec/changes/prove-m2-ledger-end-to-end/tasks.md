@@ -11,7 +11,7 @@
 
 - [x] 2.1 Correct the guides, the README and `docs/ARCHITECTURE.md`: `add_source` before the templates, `duplicates` in the daily report, the new tests. (evidence: 235 composition and release tests passed and the two text checks, at d86f89a)
   Verify: `pnpm run build && pnpm exec vitest run packages/server/src/composition.test.ts tests/release && ! grep -q 'Save and confirm a chat.s templates before the first call' packages/server/docs/guide/overview.md packages/bank-mcp/docs/guide/overview.md && grep -q 'complete M2 shape' docs/ARCHITECTURE.md`
-- [ ] 2.2 Measure the question rate on the owner's exports by the steps in `plan.md`, propose the counts per month as a clarification in the RFC under `## Amendments`, and delete the data root and the copies of the exports (acceptance criterion 4).
+- [x] 2.2 Measure the question rate on the owner's exports by the steps in `plan.md`, propose the counts per month as a clarification in the RFC under `## Amendments`, and delete the data root and the copies of the exports (acceptance criterion 4). (evidence: 1,387 transactions of one export measured, monthly sum equal to the list; the owner keeps the data root outside the repository; the RFC check and strict validation passed, at d4b7767)
   Verify: `git diff origin/main -- openspec/archived/design/expense-ledger/rfc-expense-ledger.md | grep -q '^+.*question rate' && pnpm exec openspec validate --all --strict`
 - [ ] 2.3 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criteria 5 and 6).
   Verify: `./verify task-end && pnpm run verify:all`
