@@ -112,3 +112,15 @@ Answer: "What could be the data root for you? I can auth my line account on your
 Question: exports with a LINE sign-in, or exports only. The thread also said: the data root is temporary and outside the repository; text of bank messages may enter the session; the pull request and the RFC get only counts per month; the data root and the copies of the exports are deleted afterwards, unless the owner wants to keep them.
 
 Answer: "Exports only (Recommended)".
+
+### 2026-12-24: The exports for the measurement
+
+Question: exports of the bank chats, best three months or more, the timezone of the device and the base currency; options: files attached or path given, later, or defer the measurement.
+
+Answer: "Files attached/path given", with one export of a bank chat.
+
+### 2026-12-24: The owner's round of answers
+
+Question: is the proposal of merchants and categories (shown in the thread, not recorded here) right; were the device on Bangkok time and the base currency THB; what happens to the data root and the working copy afterwards.
+
+Answer: "Right as proposed (Recommended)"; "Yes, Bangkok and THB"; "Keep them". The data root stays outside the repository.
