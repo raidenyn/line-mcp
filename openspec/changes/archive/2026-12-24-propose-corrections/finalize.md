@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `feat/196-propose-a-correction-when-a-checked-tran`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/209`
+- **Archive**: `openspec/changes/archive/2026-12-24-propose-corrections/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-196-propose-a-corr-01821a78604a83f6`
