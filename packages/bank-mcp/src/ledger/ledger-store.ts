@@ -21,12 +21,12 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import type { DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
-import type { FigureGroup } from './figures';
+import type { Breakdown, FigureRow } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
+  ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
   OPEN_UNMARKED, POSSIBLE_DUPLICATES, TAG_NAMES,
-  filterConditions, type CategoryChoice,
+  filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
@@ -309,6 +309,12 @@ interface PlannedDecision {
   transaction: string;
   before: LoggedValues;
   proposed: LoggedValues;
+}
+
+/** The SQL of a transaction's values in a breakdown, `null` being none. */
+function breakdownValues(breakdown: Breakdown | null, { tags }: ResolvedFilter): string {
+  if (breakdown === null) return `'[]'`;
+  return breakdown === 'tag' ? tagValues(tags !== null) : BREAKDOWN_VALUES[breakdown];
 }
 
 const SETTINGS_COLUMNS = 'base_currency, timezone, revision';
@@ -1688,26 +1694,36 @@ export class LedgerStore {
 
   /**
    * The one calculation of figures: income, outcome and count of all that a
-   * query matches, whatever its page, per category for the transactions that
-   * count in totals and per reason for the others.
+   * query matches, whatever its page. Transactions that count in totals come per
+   * set of values of the breakdown (one value, several tags, or none), so each is
+   * in one row; the others come per reason. A breakdown by tag of a query that
+   * names tags knows only these.
    */
-  figures(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): FigureGroup[] {
+  figures(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>, breakdown: Breakdown | null): FigureRow[] {
     const { conditions, params } = this.matching(owner, resolved, ids);
     const rows = this.database.prepare(`
-      SELECT found.left_out, CASE WHEN found.left_out IS NULL THEN found.category END AS category, COUNT(*) AS count,
+      SELECT found.left_out, CASE WHEN found.left_out IS NULL THEN found.group_values ELSE '[]' END AS group_values, COUNT(*) AS count,
              CAST(SUM(CASE found.direction WHEN 'in' THEN found.base_amount ELSE 0 END) AS TEXT) AS income,
              CAST(SUM(CASE found.direction WHEN 'out' THEN found.base_amount ELSE 0 END) AS TEXT) AS outcome
       FROM (
-        SELECT ${LEFT_OUT_REASON} AS left_out, g.name AS category, t.direction, COALESCE(t.base_amount, 0) AS base_amount
+        SELECT ${LEFT_OUT_REASON} AS left_out, ${breakdownValues(breakdown, resolved)} AS group_values,
+               t.direction, COALESCE(t.base_amount, 0) AS base_amount
         FROM ledger_transactions t
         JOIN ledger_sources s ON s.id = t.source
         ${ACCOUNT_JOIN}
         ${CATEGORY_JOIN}
+        ${MERCHANT_JOIN}
         WHERE ${conditions.join(' AND ')}
       ) found
       GROUP BY 1, 2
-    `).all(params) as Array<Pick<FigureGroup, 'left_out' | 'category' | 'count'> & { income: string; outcome: string }>;
-    return rows.map(({ income, outcome, ...group }) => ({ ...group, income: BigInt(income), outcome: BigInt(outcome) }));
+    `).all(params) as Array<Pick<FigureRow, 'left_out' | 'count'> & { group_values: string; income: string; outcome: string }>;
+    return rows.map(({ group_values: values, left_out, count, income, outcome }) => ({
+      left_out,
+      values: (JSON.parse(values) as Array<[string, string | null]>).map(([id, name]) => ({ id, name })),
+      count,
+      income: BigInt(income),
+      outcome: BigInt(outcome),
+    }));
   }
 
   /** The ids of every transaction that a filter matches, whatever the pages of its list. */
