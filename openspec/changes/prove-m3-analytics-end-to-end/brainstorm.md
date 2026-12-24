@@ -74,6 +74,7 @@ Source: criteria
 - Reversible: holds — tests, documents and one added requirement; no product code, no schema step, no migration.
 - No staged review required: holds — the one point the task gives to the owner, the data and the consent, is answered; no owner instruction asks for a staged review.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 
 ## Decided without you
@@ -86,6 +87,7 @@ Source: criteria
 - The test on real data uses invented exchange rates and, for the comparison, no catch-up before each answer.
 - The tests and documents were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - First round of the batched review: two high findings (the script named the currencies of the owner's data; the clean-up of the copy could do nothing without a sign) and five low ones, all fixed.
 
