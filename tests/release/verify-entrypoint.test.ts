@@ -29,6 +29,7 @@ const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[
     gate: 'node scripts/verify-changed.mjs',
     ci: { check: ['pnpm run lint', 'pnpm run build', 'pnpm run test:unit'] },
   },
+  complexity: { gate: 'node scripts/complexity.mjs --check', ci: { check: ['pnpm run lint'] } },
   lint: { gate: 'pnpm run lint', ci: { check: ['pnpm run lint'] } },
   openspec: {
     gate: 'pnpm exec openspec validate --all --strict',
@@ -125,6 +126,8 @@ describe('verification entrypoints', () => {
     expect(Object.fromEntries(commands.map(({ id, command }) => [id, command.join(' ')]))).toEqual(
       Object.fromEntries(Object.entries(CI_COUNTERPARTS).map(([id, { gate }]) => [id, gate])),
     );
+    // CI and the gate reach the complexity check through `lint`.
+    expect(scripts.lint).toBe(`eslint . && ${CI_COUNTERPARTS.complexity.gate}`);
     // `verify`, and so `verify:all`, holds nothing beyond the gate.
     expect(scripts.verify).toBe(
       [CI_COUNTERPARTS.lint.gate, 'pnpm run build', CI_COUNTERPARTS.openspec.gate, scripts['verify:tests'].replace('pnpm run build && ', '')].join(' && '),

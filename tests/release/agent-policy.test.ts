@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-// The copied rule engine is plain ESM without declarations.
+// The copied tools are plain ESM without declarations.
+import { DEFAULT_TEST_FILES } from '../../.agents/harness/verify-gate/lib/guard.mjs';
 import { maskCommand } from '../../.agents/harness/rule-engine/lib/mask.mjs';
 import { parseRule } from '../../.agents/harness/rule-engine/lib/rules.mjs';
 
@@ -136,6 +137,7 @@ describe('agent harness', () => {
     expect(gate.command).toBeUndefined();
     expect(gate.gates['turn-end'].commands.map((entry: { command: string[] }) => entry.command)).toEqual([
       ['node', 'scripts/verify-changed.mjs'],
+      ['node', 'scripts/complexity.mjs', '--check'],
     ]);
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
     const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n')
@@ -143,6 +145,12 @@ describe('agent harness', () => {
     for (const part of ['pnpm run lint', 'pnpm run build', 'openspec validate --all --strict', 'packages', 'tests/architecture', 'tests/release', 'tests/harness', 'tests/smoke']) {
       expect(full).toContain(part);
     }
+  });
+
+  it('guards biome.json next to the default test files', () => {
+    const gate = JSON.parse(readFileSync('.agents/harness.json', 'utf8'))['verify-gate'];
+    // A tool update that extends the defaults must reach this copy of them.
+    expect(gate.testFiles).toEqual([...DEFAULT_TEST_FILES, 'biome.json']);
   });
 
   it('gates push and pull requests, and protects the LTSM assets', () => {

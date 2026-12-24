@@ -1,6 +1,6 @@
 ## 1. The check
 
-- [ ] 1.1 Add Biome 2.6.12, `biome.json` with the limit of 15 and the frozen files, and `scripts/complexity.mjs` with `--check` and the score listing. Outcome: the current code passes with no change to production code, a function that scores 16 fails and one that scores 15 passes, a listed file cannot grow, suppressions and nested configs fail, and `pnpm run complexity <path>` prints the scores of that path.
+- [x] 1.1 Add Biome 2.6.12, `biome.json` with the limit of 15 and the frozen files, and `scripts/complexity.mjs` with `--check` and the score listing. Outcome: the current code passes with no change to production code, a function that scores 16 fails and one that scores 15 passes, a listed file cannot grow, suppressions and nested configs fail, and `pnpm run complexity <path>` prints the scores of that path. (evidence: tests/release/complexity.test.ts and node scripts/complexity.mjs --check at 344f058)
   Verify: `pnpm exec vitest run tests/release/complexity.test.ts && node scripts/complexity.mjs --check`
 
 ## 2. The verification levels

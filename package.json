@@ -17,7 +17,7 @@
     "verify:changed": "node scripts/verify-changed.mjs",
     "verify:tests": "pnpm run build && vitest run --reporter=dot packages tests/architecture tests/release tests/harness tests/smoke",
     "verify:all": "pnpm run verify && docker build --target server -t line-mcp-server:test . && docker build --target line-mcp -t line-mcp-standalone:test . && pnpm exec vitest run --reporter=dot tests/docker/docker-smoke.test.ts && pnpm exec vitest run --reporter=dot tests/artifacts/line-client-pack.test.ts",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/complexity.mjs --check",
     "complexity": "node scripts/complexity.mjs",
     "start": "node packages/server/dist/cli.js",
     "prepare": "git config core.hooksPath .githooks || exit 0",
