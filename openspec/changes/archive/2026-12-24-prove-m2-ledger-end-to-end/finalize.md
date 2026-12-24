@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `fix/199-prove-m2-end-to-end-and-measure-the-ques`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/215`
+- **Archive**: `openspec/changes/archive/2026-12-24-prove-m2-ledger-end-to-end/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/fix-199-prove-m2-end-to-65c5a392b80e4411`
