@@ -5,7 +5,7 @@
 
 ## 2. Documentation
 
-- [ ] 2.1 `AGENTS.md` names the check as the CI form of `./verify task-end` within its 200 lines, and `README.md` and `docs/ARCHITECTURE.md` describe the job.
+- [x] 2.1 `AGENTS.md` names the check as the CI form of `./verify task-end` within its 200 lines, and `README.md` and `docs/ARCHITECTURE.md` describe the job. (evidence: release tests 229/229, instruction-files lint and ./verify at 043ebb4)
   Verify: `pnpm exec vitest run tests/release/verify-entrypoint.test.ts && node .agents/harness/instruction-files/cli.mjs lint`
 
 ## 3. Proof
