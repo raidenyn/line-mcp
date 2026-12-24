@@ -21,10 +21,11 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import type { DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
-import type { Breakdown, FigureRow, GroupValue } from './figures';
+import { dayAt, dayFinder } from './dates';
+import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
-  ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
+  ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
   OPEN_UNMARKED, POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
@@ -163,6 +164,8 @@ export interface ResolvedFilter {
   tags: number[] | null;
   period: Period;
   timezone: string;
+  /** The day in that timezone on which the filter was resolved. */
+  today: string;
 }
 
 export type ListOrder = 'ingest' | 'date';
@@ -314,6 +317,7 @@ interface PlannedDecision {
 /** The SQL of a transaction's values in a breakdown, `undefined` being none. */
 function breakdownValues(breakdown: Breakdown | undefined, { tags }: ResolvedFilter): string {
   if (breakdown === undefined) return `'[]'`;
+  if (isTimeBucket(breakdown)) return DAY_VALUE;
   return breakdown === 'tag' ? tagValues(tags !== null) : BREAKDOWN_VALUES[breakdown];
 }
 
@@ -392,6 +396,8 @@ export class LedgerStore {
     try {
       db.pragma('busy_timeout = 5000');
       db.function(MINOR_DIGITS_FUNCTION, { deterministic: true }, (currency) => minorDigits(String(currency)));
+      const dayOf = dayFinder();
+      db.function(DAY_FUNCTION, { deterministic: true }, (timezone, instant) => dayOf(String(timezone), Number(instant)));
       applySchemaSteps(db, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
       this.db = db;
     } catch (error) {
@@ -1557,6 +1563,7 @@ export class LedgerStore {
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
+    const now = this.now();
     return {
       filter,
       sources,
@@ -1572,9 +1579,10 @@ export class LedgerStore {
         return row.id;
       }) ?? null,
       period: period ?? (filter.period
-        ? presetPeriod(filter.period, settings.timezone, this.now())
+        ? presetPeriod(filter.period, settings.timezone, now)
         : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
       timezone: settings.timezone,
+      today: dayAt(settings.timezone, now),
     };
   }
 
@@ -1697,7 +1705,7 @@ export class LedgerStore {
    * query matches, whatever its page. Transactions that count in totals come per
    * set of values of each breakdown (one value, several tags, or none), so each is
    * in one row; the others come per reason. A breakdown by tag of a query that
-   * names tags knows only these.
+   * names tags knows only these, and a time bucket comes as the days in it.
    */
   figures(
     owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>, [outer, inner]: readonly Breakdown[],
@@ -1721,7 +1729,7 @@ export class LedgerStore {
         WHERE ${conditions.join(' AND ')}
       ) found
       GROUP BY 1, 2, 3
-    `).all(params) as Array<
+    `).all({ ...params, timezone: resolved.timezone }) as Array<
       Pick<FigureRow, 'left_out' | 'count'> & { outer_values: string; inner_values: string; income: string; outcome: string }
     >;
     const values = (text: string): GroupValue[] => (JSON.parse(text) as Array<[string, string | null]>).map(([id, name]) => ({ id, name }));

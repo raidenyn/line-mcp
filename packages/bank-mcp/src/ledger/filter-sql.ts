@@ -1,5 +1,5 @@
 import { dayMs, startOfDay } from './dates';
-import type { Breakdown } from './figures';
+import type { Breakdown, TimeBucket } from './figures';
 import type { TransactionFilter } from './filter';
 import { amountBound } from './money';
 import type { Period } from './period';
@@ -84,7 +84,7 @@ const oneValue = (id: string, name: string): string => `CASE WHEN ${id} IS NULL 
  * The values of a transaction `t` in a breakdown, as a JSON list of `[id, name]`, over its source `s`,
  * `ACCOUNT_JOIN`, `CATEGORY_JOIN` and `MERCHANT_JOIN`. An expression gives the same text for the same values.
  */
-export const BREAKDOWN_VALUES: Record<Exclude<Breakdown, 'tag'>, string> = {
+export const BREAKDOWN_VALUES: Record<Exclude<Breakdown, 'tag' | TimeBucket>, string> = {
   category: oneValue('g.name', 'g.name'),
   source: oneValue('s.source_id', 's.label'),
   account: oneValue('COALESCE(p.id, a.id)', 'COALESCE(p.name, a.name)'),
@@ -92,6 +92,13 @@ export const BREAKDOWN_VALUES: Record<Exclude<Breakdown, 'tag'>, string> = {
   merchant: oneValue('h.name', 'h.name'),
   currency: oneValue('t.currency', 't.currency'),
 };
+
+/** The name under which the store registers `dayFinder` of `dates.ts` for SQL. */
+export const DAY_FUNCTION = 'ledger_day';
+
+/** The same for a time bucket: the day of a transaction in the timezone `@timezone`, as `filterConditions` places it. */
+export const DAY_VALUE = `json_array(json_array(
+  CASE WHEN t.occurred_at IS NULL THEN t.date ELSE ${DAY_FUNCTION}(@timezone, t.occurred_at) END, NULL))`;
 
 /** The same for the tags; `only` keeps those that the parameter `@tag_ids` names. */
 export const tagValues = (only: boolean): string => `(

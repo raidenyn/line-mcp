@@ -2,13 +2,23 @@
 export const LEFT_OUT_REASONS = ['duplicate', 'reversal', 'refunded', 'internal_transfer'] as const;
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
 
+/** The breakdowns over time, shortest first. */
+export const TIME_BUCKETS = ['day', 'week', 'month', 'quarter', 'year'] as const;
+export type TimeBucket = (typeof TIME_BUCKETS)[number];
+
 /** What figures can be broken down by. */
-export const BREAKDOWNS = ['category', 'source', 'account', 'card', 'merchant', 'currency', 'tag'] as const;
+export const BREAKDOWNS = ['category', 'source', 'account', 'card', 'merchant', 'currency', 'tag', ...TIME_BUCKETS] as const;
 export type Breakdown = (typeof BREAKDOWNS)[number];
+
+export function isTimeBucket(breakdown: Breakdown): breakdown is TimeBucket {
+  return (TIME_BUCKETS as readonly Breakdown[]).includes(breakdown);
+}
 
 /** How many groups an answer names unless it is asked for another number; `other` sums the rest. */
 export const GROUPS_DEFAULT = 20;
 export const GROUPS_MAX = 100;
+/** The most groups of an answer, those inside other groups included. */
+export const ANSWER_GROUPS_MAX = 1000;
 
 /** Sums in minor units of the base currency. An unvalued transaction adds to the count only. */
 export interface Figures {
@@ -21,6 +31,8 @@ export interface Figures {
 export interface GroupValue {
   id: string;
   name: string | null;
+  /** The first and the last day of a time bucket. */
+  days?: { from: string; to: string };
 }
 
 /** Transactions that count and share the same values of a breakdown (several tags, or none), or those left out for one reason. */
