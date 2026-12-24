@@ -512,6 +512,15 @@ describe('list_transactions period', () => {
   });
 });
 
+describe('list_transactions period with one bound', () => {
+  it.each([
+    [{ date_from: '2026-06-01' }, { from: '2026-06-01', to: null }],
+    [{ date_to: '2026-06-01' }, { from: null, to: '2026-06-01' }],
+  ])('shows the period of %j', async (filter, period) => {
+    expect((await list({ filter })).period).toEqual({ ...period, timezone: 'Asia/Bangkok' });
+  });
+});
+
 describe('list_transactions answer', () => {
   it('shows both times, the exact amount and the last catch-up of each source in the query', async () => {
     pay(CARD, '-1234.50 THB 2026-06-05T14:05 lunch');
@@ -983,6 +992,11 @@ describe('list_transactions arguments', () => {
   ])('refuses %s: %j, also before setup', async (field, args) => {
     owner = 'u-fresh';
     expect(await refused(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
+  });
+
+  it('tells where a filter field belongs, and that another argument does not exist', async () => {
+    expect((await refused({ period: 'today' })).message).toBe('period belongs inside filter');
+    expect((await refused({ page: 2 })).message).toBe('list_transactions has no argument "page"');
   });
 
   it('advertises every filter field', async () => {

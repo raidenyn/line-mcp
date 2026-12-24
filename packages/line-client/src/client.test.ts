@@ -18,7 +18,7 @@ import {
   LineReadResult,
 } from './client';
 import { createLineClient } from './index';
-import { getHmac, signForAccount } from './signer';
+import { getHmac, initStorageKey, signForAccount } from './signer';
 
 // JWT with exp 10 days from now so refreshIfExpired never triggers
 function makeFakeJwt(expOffsetSec = 86400 * 10): string {
@@ -1919,6 +1919,216 @@ describe('LineClient QR login', () => {
       .filter(([input]) => input.path.includes('createSession') || input.path.includes('createQrCode'))
       .slice(-2);
     expect(secondBootstrapHmacs.every(([input]) => input.accessToken === '')).toBe(true);
+  });
+
+  type LoginFetch = (url: string, init?: RequestInit) => Promise<Response>;
+  const EXPIRED_POLL = (): Response => httpErr(400, JSON.stringify({ statusCode: 410 }));
+
+  /** The login fetch with other answers for one route, given in order; after the last one, the usual answer. */
+  function loginFetchWith(route: string, answers: Array<() => Response>, verifyResponse = apiOk({}), pollCount = 1) {
+    const { fetchFn: base, calls } = makeLoginFetch(verifyResponse);
+    const fetchFn = vi.fn<LoginFetch>(async (url, init) => {
+      const answer = url.includes(route) ? answers.shift() : undefined;
+      const usual = await base(url, init);
+      if (answer) return answer();
+      if (!url.includes('createQrCode')) return usual;
+      return apiOk({ callbackUrl: 'https://line.me/R/nv/QRLogin?sid=session-1', longPollingMaxCount: pollCount });
+    });
+    const callsTo = (part: string) => calls.filter(call => call.url.includes(part));
+    return { fetchFn, callsTo };
+  }
+
+  /** Collects what is written to stderr from now on, also when an earlier test left its spy. */
+  function captureLogs(): () => string {
+    const stderr = vi.spyOn(process.stderr, 'write').mockClear().mockImplementation(() => true);
+    return () => {
+      const logs = stderr.mock.calls.map(([message]) => String(message)).join('');
+      stderr.mockRestore();
+      return logs;
+    };
+  }
+
+  it('sends an empty certificate when none is given', async () => {
+    const { fetchFn, callsTo } = loginFetchWith('none', []);
+    const client = new LineClient(null, fetchFn);
+
+    await client.login();
+    await client.waitForCompletion();
+
+    expect(callsTo('verifyCertificate')[0].body).toEqual([{ authSessionId: 'session-1', certificate: '' }]);
+  });
+
+  it.each([400, 403])('goes on after HTTP %i on the QR poll', async (status) => {
+    const { fetchFn, callsTo } = loginFetchWith('checkQrCodeVerified', [() => httpErr(status)], apiOk({}), 2);
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('saved-cert');
+    await client.waitForCompletion();
+
+    expect(callsTo('checkQrCodeVerified')).toHaveLength(1);
+    expect(client.getCompletedAuth()?.certificate).toBe('replacement-cert');
+  });
+
+  it('repeats a failed QR poll', async () => {
+    const { fetchFn, callsTo } = loginFetchWith('checkQrCodeVerified', [() => httpErr(500)], apiOk({}), 2);
+    const client = new LineClient(null, fetchFn);
+    const logs = captureLogs();
+
+    await client.login('saved-cert');
+    await client.waitForCompletion();
+
+    expect(callsTo('checkQrCodeVerified')).toHaveLength(2);
+    expect(logs().split('\n').filter(line => line.includes('] checkQr'))).toEqual([
+      '[LINE] checkQrCodeVerified attempt 1/2',
+      '[LINE] checkQrCodeVerified failed',
+      '[LINE] checkQrCodeVerified attempt 2/2',
+    ]);
+  });
+
+  it('fails login when the last QR poll fails', async () => {
+    const failed = () => httpErr(500);
+    const { fetchFn, callsTo } = loginFetchWith('checkQrCodeVerified', [failed, failed, failed], apiOk({}), 2);
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('saved-cert');
+    await expect(client.waitForCompletion()).rejects.toThrow('HTTP 500');
+
+    expect(callsTo('checkQrCodeVerified')).toHaveLength(2);
+    expect(callsTo('verifyCertificate')).toHaveLength(0);
+  });
+
+  it.each([[1, 2], [10, 10]])('after %i expired PIN polls goes on with %i polls in all', async (expired, polls) => {
+    const rejected = apiErr(10051, 'rejected', { code: 2 });
+    const answers = Array.from({ length: expired }, () => EXPIRED_POLL);
+    const { fetchFn, callsTo } = loginFetchWith('checkPinCodeVerified', answers, rejected);
+    const client = new LineClient(null, fetchFn);
+    const logs = captureLogs();
+
+    await client.login('stale-cert');
+    await client.waitForCompletion();
+
+    expect(callsTo('checkPinCodeVerified')).toHaveLength(polls);
+    expect(logs().split('\n').filter(line => line.includes('PIN') || line.includes('poll expired'))).toEqual([
+      '[LINE] verifyCertificate: certificate rejected, proceeding with PIN',
+      '[LINE] Waiting for PIN entry...',
+      ...Array.from({ length: expired }, (_, i) =>
+        `[LINE] checkPinCodeVerified poll expired (attempt ${i + 1}), retrying...`),
+      '[LINE] PIN confirmed',
+    ]);
+    expect(client.getCompletedAuth()?.certificate).toBe('replacement-cert');
+  });
+
+  it('fails login on another error of the PIN poll', async () => {
+    const rejected = apiErr(10051, 'rejected', { code: 2 });
+    const { fetchFn, callsTo } = loginFetchWith('checkPinCodeVerified', [() => httpErr(400)], rejected);
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('stale-cert');
+    await expect(client.waitForCompletion()).rejects.toThrow('HTTP 400');
+
+    expect(callsTo('checkPinCodeVerified')).toHaveLength(1);
+    expect(callsTo('qrCodeLoginV2')).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response]>([
+    ['code 10051 with another nested code', () => apiErr(10051, 'x', { code: 3 })],
+    ['another code with nested code 2', () => apiErr(10052, 'x', { code: 2 })],
+    ['HTTP 400, code 10051 with another nested code', () => httpErr(400, JSON.stringify({ code: 10051, data: { code: 3 } }))],
+    ['HTTP 400, another code with nested code 2', () => httpErr(400, JSON.stringify({ code: 10052, data: { code: 2 } }))],
+  ])('fails login instead of entering PIN on %s', async (_name, answer) => {
+    const { fetchFn, callsTo } = loginFetchWith('none', [], answer());
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('saved-cert');
+    await expect(client.waitForCompletion()).rejects.toThrow();
+
+    expect(callsTo('createPinCode')).toHaveLength(0);
+  });
+
+  it.each([
+    ['checkQrCodeVerified', apiOk({})],
+    ['checkPinCodeVerified', apiErr(10051, 'rejected', { code: 2 })],
+  ])('a new login aborts the running %s poll', async (route, verifyResponse) => {
+    const { fetchFn: base } = makeLoginFetch(verifyResponse);
+    let signal: AbortSignal | null | undefined;
+    const fetchFn = vi.fn<LoginFetch>((url, init) => {
+      if (!url.includes(route)) return base(url, init);
+      signal ??= init?.signal;
+      return new Promise<Response>(() => {});
+    });
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('certificate-a');
+    await vi.waitFor(() => expect(signal).toBeInstanceOf(AbortSignal));
+    expect(signal!.aborted).toBe(false);
+    void client.login('certificate-b');
+    expect(signal!.aborted).toBe(true);
+  });
+
+  // The first login waits for `route`, a second login starts, then the answer arrives.
+  it.each<[string, string, (() => Response) | null]>([
+    ['a QR poll that fails', 'checkQrCodeVerified', () => httpErr(500)],
+    ['a QR poll that counts as scanned', 'checkQrCodeVerified', () => httpErr(400)],
+    ['an accepted certificate', 'verifyCertificate', () => apiOk({})],
+    ['a rejected certificate', 'verifyCertificate', null],
+    ['a created PIN', 'createPinCode', null],
+    ['an entered PIN', 'checkPinCodeVerified', null],
+    ['an expired PIN poll', 'checkPinCodeVerified', EXPIRED_POLL],
+    ['the issued tokens', 'qrCodeLoginV2', null],
+    ['the identity keys', 'getEncryptedIdentityV3', null],
+  ])('a superseded login does nothing more after %s', async (_name, route, answer) => {
+    const { fetchFn: base, calls } = makeLoginFetch(apiErr(10051, 'rejected', { code: 2 }));
+    let release: (() => void) | undefined;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let superseded = false;
+    const fetchFn = vi.fn<LoginFetch>(async (url, init) => {
+      if (superseded) return new Promise<Response>(() => {});
+      const usual = await base(url, init);
+      if (url.includes('createQrCode')) {
+        return apiOk({ callbackUrl: 'https://line.me/R/nv/QRLogin?sid=session-1', longPollingMaxCount: 2 });
+      }
+      if (!url.includes(route)) return usual;
+      await held;
+      return answer ? answer() : usual;
+    });
+    vi.mocked(initStorageKey).mockClear();
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('certificate-a');
+    await vi.waitFor(() => expect(calls.some(call => call.url.includes(route))).toBe(true));
+    superseded = true;
+    void client.login('certificate-b');
+    const pin = client.waitForPin();
+    await vi.waitFor(() => expect(fetchFn.mock.lastCall![0]).toContain('createSession'));
+    const requests = fetchFn.mock.calls.length;
+    const logs = captureLogs();
+    release!();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(fetchFn.mock.calls).toHaveLength(requests);
+    expect(logs()).not.toContain('PIN');
+    expect(initStorageKey).not.toHaveBeenCalled();
+    expect(client.isAuthenticated()).toBe(false);
+    expect(client.getCompletedAuth()).toBeNull();
+    if (route === 'createPinCode') await expect(Promise.race([pin, Promise.resolve('waiting')])).resolves.toBe('waiting');
+  });
+
+  it('a superseded login does not complete after the storage key is ready', async () => {
+    const { fetchFn } = makeLoginFetch(apiOk({}));
+    let release: (() => void) | undefined;
+    vi.mocked(initStorageKey).mockClear();
+    vi.mocked(initStorageKey).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(undefined as never); }));
+    const client = new LineClient(null, fetchFn);
+
+    await client.login('certificate-a');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    fetchFn.mockImplementation(() => new Promise<Response>(() => {}));
+    void client.login('certificate-b');
+    release!();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(client.isAuthenticated()).toBe(false);
+    expect(client.getCompletedAuth()).toBeNull();
   });
 });
 

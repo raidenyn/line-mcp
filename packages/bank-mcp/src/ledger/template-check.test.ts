@@ -114,6 +114,20 @@ describe('template check: overlaps and newly read', () => {
     expect(effect.overlaps.messages).toBe(1);
   });
 
+  it('counts a message once in the pair of two written templates, and ignores one that no template reads', async () => {
+    messages('PAY 1 THB', 'nothing');
+    const effect = await check(set(), set(PAY, ANY), ['pay', 'any']);
+    expect(effect.overlaps.pairs).toMatchObject([{ template: 'pay', other: 'any', messages: 1 }]);
+    expect(effect).toMatchObject({ notChecked: 0, newlyRead: { count: 1 }, noLongerRead: 0 });
+  });
+
+  it('lists the pair with the most messages first', async () => {
+    messages('GET 1 THB', 'PAY 2 THB', 'PAY 3 THB');
+    const effect = await check(set(PAY, GET), set(PAY, GET, ANY), ['any']);
+    expect(effect.overlaps.pairs.map((pair) => [pair.other, pair.messages])).toEqual([['pay', 2], ['get', 1]]);
+    expect(effect.overlaps.messages).toBe(3);
+  });
+
   it('ignores a deactivated template, one outside its validity and pairs the write does not touch', async () => {
     messages('PAY 1 THB');
     const off = { ...PAY, active: false as const };
@@ -263,6 +277,15 @@ describe('template check: unknown readings and limits', () => {
     regex.failing.set(PAY.pattern, 'timeout');
     const effect = await refresher.templateEffect(OWNER, snapshot({ before: set(), after: set(PAY, ANY), written: ['any'] }));
     expect(effect.newlyRead.count).toBe(0);
+    expect(effect.notChecked).toBe(1);
+  });
+
+  it('keeps what an earlier template read when a later one fails', async () => {
+    messages('PAY 1 THB');
+    await ingest(set());
+    regex.failing.set(ANY.pattern, 'timeout');
+    const effect = await refresher.templateEffect(OWNER, snapshot({ before: set(), after: set(PAY, ANY), written: ['pay'] }));
+    expect(effect.newlyRead.count).toBe(1);
     expect(effect.notChecked).toBe(1);
   });
 

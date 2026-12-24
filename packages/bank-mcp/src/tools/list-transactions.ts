@@ -5,8 +5,8 @@ import { encodeAckToken, fingerprint, isReviewList } from '../ledger/acknowledge
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { fetchError, invalidArgument } from '../ledger/errors';
 import { summarise, type CategorySummary, type Figures } from '../ledger/figures';
-import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter } from '../ledger/filter';
-import type { LedgerTransaction, ListPosition } from '../ledger/ledger-store';
+import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter, type TransactionFilter } from '../ledger/filter';
+import type { LedgerStore, LedgerTransaction, ListPosition, ResolvedFilter } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
@@ -162,6 +162,81 @@ function incompleteEntries(refreshed: readonly SourceRefresh[]): Array<Record<st
     : []);
 }
 
+/** The checked arguments of one call. */
+interface ListRequest {
+  filter: TransactionFilter;
+  ids: string[] | undefined;
+  order: (typeof ORDERS)[number];
+  withText: boolean;
+  withChanges: boolean;
+  withSummary: boolean;
+  limit: number;
+  query: string;
+  cursor: ReturnType<typeof readCursor>;
+}
+
+function refuseUnknownArguments(input: Record<string, unknown>): void {
+  for (const name of Object.keys(input)) {
+    if (!Object.hasOwn(INPUT, name)) {
+      throw invalidArgument(name, Object.hasOwn(FILTER_SCHEMA.properties, name)
+        ? `${name} belongs inside filter`
+        : `list_transactions has no argument ${JSON.stringify(name)}`);
+    }
+  }
+}
+
+function parseRequest(input: Record<string, unknown>): ListRequest {
+  refuseUnknownArguments(input);
+  const filter = parseFilter(input.filter);
+  const ids = optionalTexts(input.transaction_ids, 'transaction_ids');
+  const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
+  const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
+  const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
+  const withSummary = optionalBoolean(input.include_summary, 'include_summary') ?? false;
+  const limit = parseLimit(input.limit);
+  const query = queryHash({ filter: comparedFilter(filter), ids, order });
+  const cursor = readCursor(input.cursor, query, order);
+  return { filter, ids, order, withText, withChanges, withSummary, limit, query, cursor };
+}
+
+type ListedPage = ReturnType<LedgerStore['listTransactions']>;
+
+/** The token that accepts the page, `null` when the list is not one to review in ingest order. */
+function pageAckToken(
+  owner: string, { filter, ids, order }: ListRequest, period: ResolvedFilter['period'], { rows, range }: ListedPage,
+): string | null {
+  return range && !ids && order === 'ingest' && isReviewList(filter)
+    ? encodeAckToken(owner, { filter, period, ...range, fingerprint: fingerprint(rows) })
+    : null;
+}
+
+/** Reads the page and its figures with no await in between, so all show one state. */
+function readAnswer(
+  store: LedgerStore, owner: string, request: ListRequest, resolved: ResolvedFilter, refreshed: readonly SourceRefresh[],
+): Record<string, unknown> {
+  const { ids, order, limit, cursor, query, withText, withChanges, withSummary } = request;
+  const page = store.listTransactions(owner, {
+    resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
+  });
+  const unvalued = store.unvalued(owner, { resolved, ids });
+  const summary = withSummary ? summarise(store.figures(owner, { resolved, ids })) : undefined;
+  const classificationRevision = store.classificationRevision(owner);
+  const { from, to } = resolved.period;
+  const incomplete = incompleteEntries(refreshed);
+  const base = store.getSettings(owner).base_currency;
+  const ackToken = pageAckToken(owner, request, resolved.period, page);
+  return transactionsResult(base, unvalued, {
+    period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
+    ...(summary ? { summary: toSummary(summary, base) } : {}),
+    transactions: page.rows.map((row) => toRow(row, base, withText, withChanges)),
+    classification_revision: classificationRevision,
+    next_cursor: page.last === null ? null : encodeCursor('transactions', query, [from, to, ...page.last]),
+    ...(ackToken === null ? {} : { ack_token: ackToken }),
+    sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
+    ...(incomplete.length > 0 ? { incomplete } : {}),
+  });
+}
+
 export function registerListTransactions<P extends Principal>(
   server: McpServer,
   context: RequestContext<P>,
@@ -174,50 +249,12 @@ export function registerListTransactions<P extends Principal>(
     const owner = principal.subject;
     const store = deps.ledger;
     return runTool(async () => {
-      for (const name of Object.keys(input)) {
-        if (!Object.hasOwn(INPUT, name)) {
-          throw invalidArgument(name, Object.hasOwn(FILTER_SCHEMA.properties, name)
-            ? `${name} belongs inside filter`
-            : `list_transactions has no argument ${JSON.stringify(name)}`);
-        }
-      }
-      const filter = parseFilter(input.filter);
-      const ids = optionalTexts(input.transaction_ids, 'transaction_ids');
-      const order = optionalChoice(input.order, 'order', ORDERS) ?? 'ingest';
-      const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
-      const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
-      const withSummary = optionalBoolean(input.include_summary, 'include_summary') ?? false;
-      const limit = parseLimit(input.limit);
-      const query = queryHash({ filter: comparedFilter(filter), ids, order });
-      const cursor = readCursor(input.cursor, query, order);
-
+      const request = parseRequest(input);
+      const { filter, ids, cursor } = request;
       const resolved = store.resolveFilter(owner, filter, cursor && { from: cursor.period[0], to: cursor.period[1] });
       if (ids) store.requireTransactions(owner, ids);
       const refreshed = await deps.refresher.refresh(owner, resolved.sources);
-
-      const { rows, last, range } = store.listTransactions(owner, {
-        resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
-      });
-      // Read with no await after the page, so all show one state.
-      const unvalued = store.unvalued(owner, { resolved, ids });
-      const summary = withSummary ? summarise(store.figures(owner, { resolved, ids })) : undefined;
-      const classificationRevision = store.classificationRevision(owner);
-      const { from, to } = resolved.period;
-      const incomplete = incompleteEntries(refreshed);
-      const base = store.getSettings(owner).base_currency;
-      const ackToken = range && !ids && order === 'ingest' && isReviewList(filter)
-        ? encodeAckToken(owner, { filter, period: resolved.period, ...range, fingerprint: fingerprint(rows) })
-        : null;
-      return transactionsResult(base, unvalued, {
-        period: from === null && to === null ? null : { from, to, timezone: resolved.timezone },
-        ...(summary ? { summary: toSummary(summary, base) } : {}),
-        transactions: rows.map((row) => toRow(row, base, withText, withChanges)),
-        classification_revision: classificationRevision,
-        next_cursor: last === null ? null : encodeCursor('transactions', query, [from, to, ...last]),
-        ...(ackToken === null ? {} : { ack_token: ackToken }),
-        sources: refreshed.map(({ provider, source_id, last_caught_up_at }) => ({ provider, source_id, last_caught_up_at })),
-        ...(incomplete.length > 0 ? { incomplete } : {}),
-      });
+      return readAnswer(store, owner, request, resolved, refreshed);
     });
   });
 }
