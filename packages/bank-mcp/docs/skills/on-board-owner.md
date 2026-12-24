@@ -91,9 +91,9 @@ A template reads the messages of one form. Read `line://guide/tools/sample_messa
 { "action": "list", "chatMid": "<source id>" }
 ```
 
-When a chat that you have just added has some, call `ledger_status`, show the owner a few rows of `list_transactions` with `include_raw_text`, and ask whether they are read correctly. In a later session the owner has said yes to them already: do not ask about them again. Only when the ledger has no merchant and no checked row yet, show a few rows with their text all the same, as information and without a question, because the owner may have stopped before they saw any. Either way write templates only for the forms that none of them reads. For each chat:
+When a chat that you have just added has some, call `ledger_status`, show the owner a few rows of `list_transactions` with `include_raw_text`, and ask whether they are read correctly. In a later session the owner has said yes to them already: do not ask about them again. Only when the ledger has no merchant and no checked row yet, show a few rows with their text all the same, as information and without a question, because the owner may have stopped before they saw any. When the owner says that one reads wrongly, correct that one by steps 3 to 5 below. Otherwise write templates only for the forms that none of them reads. For each chat:
 
-1. Look at all messages from the review start on, with `since` as midnight of that day and the offset of the owner, and follow `next_cursor` to the last page. A salary, a card bill or a cancelled charge comes seldom, and the bank may have changed its form on the way:
+1. Look at all messages from the review start on, with `since` as midnight of that day and the offset of the owner. When an imported file begins earlier, start with its first day, so that older forms are seen too. Follow `next_cursor` to the last page. A salary, a card bill or a cancelled charge comes seldom, and the bank may have changed its form on the way:
 
    ```json sample_messages
    { "chatMid": "<source id>", "since": "<start of the review>", "count": 50 }
@@ -163,6 +163,8 @@ Go on with the next ten until every merchant with more than two payments is sett
 
 Now do the steps of `line://skills/daily-report` over everything that needs review.
 
+The owner may say that some payments of a merchant with several categories always have one of them, such as all of one amount. Answer those rows in the write and keep the merchant as it is. Never split, rename or change the patterns of a confirmed merchant for this: when you think a change would help, show the merchants and patterns that it makes, and wait for the yes.
+
 When more than 100 rows need review, a single list is too long to check. Then take one month after the other, the newest first, each as a report of its own with its own questions and its own write: put the days of the month into the filter of every call that reads the list. When a month alone has more than 100 rows, split it by days until no part has more than 100.
 
 ```json list_transactions
@@ -183,6 +185,10 @@ Ask for nothing that is stored. Read it instead:
 
   ```json manage_accounts
   { "action": "list_accounts" }
+  ```
+
+  ```json manage_accounts
+  { "action": "list_cards" }
   ```
 
   ```json manage_categories
