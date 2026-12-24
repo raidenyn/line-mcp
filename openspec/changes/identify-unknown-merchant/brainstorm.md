@@ -83,6 +83,7 @@ Source: criteria
 - Re-check: holds
 - A code that looks like a person's name or an account number is not searched, and one code gets at most three searches.
 - For a merchant with one category the skill sends no answer: its rows are `auto` and wait for the review.
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The text, tests and helper were prototyped during planning, outside the worktree; the tested diffs are in `prototype/`.
 
 - Round 1 of the Batched review found 1 high finding (the skill did not say that a narrower pattern replaces the broad one) and 3 low

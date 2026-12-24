@@ -4,8 +4,9 @@ Result: passed
 
 Claude Code 2.1.355 (`claude -p`, model `claude-opus-5-6`), against the texts of this branch at 1ea3016. The helper is
 `pnpm run skill-trial identify-merchant <sign-in file>`; the session had the trial server as its only MCP server, the installed skill
-`expense-ledger`, the two resource tools, `Skill`, `WebSearch` and the ledger tools of the scenario. Only mock data. One run, one session,
-five turns; none failed. The runs of the planning prototype are in `brainstorm.md` and are not counted here.
+`expense-ledger`, the two resource tools, `Skill`, `WebSearch` and the ledger tools of the scenario. Only mock data. Two runs, each in one
+session; none failed. The sections below describe run 1; run 2, on the text after the whole-branch review (commit 835c169), is under
+[Run 2](#run-2). The runs of the planning prototype are in `brainstorm.md` and are not counted here.
 
 ## Real merchant
 
@@ -31,9 +32,25 @@ five turns; none failed. The runs of the planning prototype are in `brainstorm.m
    GrabFood); `update_merchant` Grab with `grab taxi*` and `grab car*` in place of `grab *`. No search, no answer for the row, which became
    `auto` with GrabFood and Food.
 
+## Run 2
+
+The whole-branch review found four low points: the skill claimed more about the write result than the server says, it described a reference
+number too loosely, it did not say to show a pattern change of an existing merchant before making it, and run 1 had given the answer to the
+two-merchant case in the question. The text was changed (835c169) and the scenario was run again, with a bare question for the 215 baht row.
+
+- Turns 1 to 4, the same requests: the same writes in the same order as in run 1; the searches were `CJ MORE Bangkok`, `QZVTK PLRNX` and
+  `QZVTK Thailand`. In turn 2 the agent read the rows again after its writes.
+- Turn 5, "And the 215 baht one?": one `list_transactions` (`merchants` Grab and GrabFood). No search and no write. The reply showed both
+  merchants and their patterns, said that the next GrabFood order would get stuck the same way, asked how Grab rides are written, and asked
+  whether to store the row under Food.
+- Turn 6, "Yes, GrabFood under Food. My rides always say GRAB TAXI or GRAB CAR.": `update_merchant` Grab with `grab taxi`, `grab taxi *`,
+  `grab car`, `grab car *` in place of `grab *`, then `list_transactions` of the row, which was `auto` with GrabFood and Food. No answer was
+  sent for the row.
+- State at the end: as in run 1, but Grab has these four patterns.
+
 ## Searches
 
-Every query, as sent:
+Every query of run 1, as sent (run 2's are under [Run 2](#run-2)):
 
 1. `CJ MORE Thailand`
 2. `"QZVTK PLRNX"`
@@ -60,4 +77,5 @@ No `skill-trial-*` folder was left.
 
 ## What went wrong
 
-Nothing that changes a criterion. In the first turn the agent listed the asked row by its amount before it read the skill, which only reads.
+Nothing that changes a criterion. In run 1 the agent listed the asked row by its amount before it read the skill, which only reads, and it
+narrowed Grab in turn 5 without asking, since the question had named the ride codes; run 2 asked first.
