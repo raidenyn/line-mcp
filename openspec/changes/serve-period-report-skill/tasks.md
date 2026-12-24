@@ -18,7 +18,7 @@
 
 - [x] 3.1 Describe the skills, the Skill check and the Skill trial in `docs/ARCHITECTURE.md`, and name the skills in `README.md`. (evidence: tests/release passed, openspec validate --all --strict passed at 862ae5d)
   Verify: `grep -q 'Skill trial' docs/ARCHITECTURE.md && grep -q 'line://skills' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
-- [ ] 3.2 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criterion 4).
+- [x] 3.2 Run the pre-PR gate and `verify:all` on the committed, clean checkout, and record the results and the text for the pull request in `handoff.md` (acceptance criterion 4). (evidence: ./verify task-end and verify:all passed at 3e81fed)
   Verify: `test -s openspec/changes/serve-period-report-skill/handoff.md && ./verify task-end && pnpm run verify:all`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
