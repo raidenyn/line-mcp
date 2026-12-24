@@ -43,7 +43,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
 | `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages, without marked duplicates unless asked for; a summary by category over everything the query matches, the change log and the bank message text only on request |
-| `analyze_transactions` | Total the ledger's transactions by the same filter: income, outcome, net and count in the base currency, with up to two breakdowns by category, source, account, card, merchant, currency, tag, day, week, month, quarter or year, the share of each group, and the filter that lists the rows behind it |
+| `analyze_transactions` | Total the ledger's transactions by the same filter: income, outcome, net and count in the base currency, with up to two breakdowns by category, source, account, card, merchant, currency, tag, day, week, month, quarter or year, the share of each group, the figures of the period before, the average per day, and the filter that lists the rows behind it |
 | `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. One call also accepts the automatic categories of all pages the owner saw, and accepts or rejects any number of proposed corrections. It marks a transaction as a duplicate of another one, or unmarks it. Also puts tags on transactions or takes them off, by id or for everything a filter matches |
 
 > **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). Figures come from `analyze_transactions`. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
@@ -65,7 +65,7 @@ ledger feature:
 5. `list_transactions` — returns the stored transactions, all or by a `filter`, in pages (`next_cursor`). It names
    possible duplicates, and `include_changes` shows how a row changed after the bank message or a template did.
    `include_summary` adds income, outcome, net and count by category over the whole filter, and names what was left out.
-   `analyze_transactions` takes the same `filter` and answers how much: totals and up to two breakdowns, also over time, without rows.
+   `analyze_transactions` takes the same `filter` and answers how much: totals and up to two breakdowns, also over time, beside the period before and per day, without rows.
 6. `manage_accounts` (`add_account`, `add_card`) — optional: name the accounts of a chat and the cards under them by the
    identifier their messages carry. Transactions stored before and after are then listed under them, and the filter
    takes `accounts` and `cards`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shareTenths, summarise, type FigureRow, type Level } from './figures';
+import { shareTenths, summarise, withPrevious, type FigureRow, type Level } from './figures';
 
 const row = (names: string[], outcome: bigint, ids = names): FigureRow => (
   { values: names.map((name, index) => ({ id: ids[index], name })), left_out: null, income: 0n, outcome, count: 1 }
@@ -27,6 +27,20 @@ describe('summarise', () => {
     ]);
     expect(other).toEqual({ groups: 2, income: 0n, outcome: 5n, count: 2 });
     expect(total).toEqual({ income: 0n, outcome: 17n, count: 4 });
+  });
+});
+
+describe('withPrevious', () => {
+  const NOW = [row(['A'], 5n), row(['B'], 5n), row(['C'], 5n), { ...row([], 9n), left_out: 'refunded' as const }];
+  const BEFORE = [row(['B'], 1n), row(['C'], 2n), row(['D'], 99n), row(['D', 'E'], 1n), { ...row([], 7n), left_out: 'refunded' as const }];
+
+  it('orders by the period, then by the previous one, then by name, and keeps the figures apart', () => {
+    const { total, groups, other, left_out: leftOut } = summarise(withPrevious(NOW, BEFORE), 3);
+    expect(groups.map(({ value, outcome, previous }) => [value!.name, outcome, previous?.outcome])).toEqual([['C', 5n, 2n], ['B', 5n, 1n], ['A', 5n, undefined]]);
+    // The transaction with both D and E is in it once.
+    expect(other).toEqual({ groups: 2, income: 0n, outcome: 0n, count: 0, previous: { income: 0n, outcome: 100n, count: 2 } });
+    expect(total).toEqual({ income: 0n, outcome: 15n, count: 3, previous: { income: 0n, outcome: 103n, count: 4 } });
+    expect(leftOut).toEqual([{ reason: 'refunded', income: 0n, outcome: 9n, count: 1 }]);
   });
 });
 

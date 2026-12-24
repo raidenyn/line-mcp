@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountBound, convertAmount, formatAmount, minorDigits, parseAmount, rateText, readDecimal } from './money';
+import { amountBound, convertAmount, formatAmount, minorDigits, parseAmount, perDay, rateText, readDecimal } from './money';
 
 describe('parseAmount', () => {
   it.each([
@@ -90,5 +90,13 @@ describe('readDecimal', () => {
     ['1,234.50', '1234.50'], [' −20 ', '-20'], ['.5', '0.5'], ['+7.', '7'], ['N/A', null], ['', null],
   ])('reads %j as %j', (captured, text) => {
     expect(readDecimal(captured)).toBe(text);
+  });
+});
+
+describe('perDay', () => {
+  it.each([
+    [10n, 4, 3n], [-10n, 4, -3n], [9n, 4, 2n], [-9n, 4, -2n], [0n, 7, 0n], [5n, 1, 5n], [2n ** 70n + 1n, 2, 2n ** 69n + 1n],
+  ])('%s over %s days is %s, a half away from zero', (amount, days, expected) => {
+    expect(perDay(amount, days)).toBe(expected);
   });
 });

@@ -27,6 +27,11 @@ export interface Figures {
   count: number;
 }
 
+/** Figures with those of the previous period; these are absent when no transaction of it is among them. */
+export interface ComparedFigures extends Figures {
+  previous?: Figures;
+}
+
 /** One value of a breakdown. What has no id of its own is known by its name; `name` is `null` for a source without a label. */
 export interface GroupValue {
   id: string;
@@ -36,7 +41,7 @@ export interface GroupValue {
 }
 
 /** Transactions that count and share the same values of a breakdown (several tags, or none), or those left out for one reason. */
-export interface FigureRow extends Figures {
+export interface FigureRow extends ComparedFigures {
   values: readonly GroupValue[];
   /** The values of the second breakdown. */
   within?: readonly GroupValue[];
@@ -44,7 +49,7 @@ export interface FigureRow extends Figures {
 }
 
 /** The transactions with one value, `null` for those without any. */
-export interface FigureGroup extends Figures {
+export interface FigureGroup extends ComparedFigures {
   value: GroupValue | null;
   /** The same transactions by the second breakdown. */
   inner?: Grouping;
@@ -54,26 +59,39 @@ export interface Grouping {
   /** The groups by size, largest first; `null`, the transactions without a value, comes last. Time buckets stand in time order. */
   groups: FigureGroup[];
   /** The groups beyond the limit, each of their transactions once; `null` when all are named. */
-  other: (Figures & { groups: number }) | null;
+  other: (ComparedFigures & { groups: number }) | null;
 }
 
 export interface FigureSummary extends Grouping {
   /** Every transaction that counts, once. */
-  total: Figures;
+  total: ComparedFigures;
   left_out: Array<Figures & { reason: LeftOutReason }>;
 }
 
 /** The groups of one breakdown: these time buckets, or `null` for the largest values. */
 export type Level = readonly GroupValue[] | null;
 
-function sum(figures: readonly Figures[]): Figures {
-  const total: Figures = { income: 0n, outcome: 0n, count: 0 };
-  for (const { income, outcome, count } of figures) {
-    total.income += income;
-    total.outcome += outcome;
-    total.count += count;
+export const NO_FIGURES: Readonly<Figures> = { income: 0n, outcome: 0n, count: 0 };
+
+function add(total: Figures, { income, outcome, count }: Figures): void {
+  total.income += income;
+  total.outcome += outcome;
+  total.count += count;
+}
+
+function sum(figures: readonly ComparedFigures[]): ComparedFigures {
+  const total: ComparedFigures = { ...NO_FIGURES };
+  for (const each of figures) {
+    add(total, each);
+    if (each.previous) add(total.previous ??= { ...NO_FIGURES }, each.previous);
   }
   return total;
+}
+
+/** The rows of a period with those of the previous one, which add to no figure but `previous`; what they leave out is dropped. */
+export function withPrevious(rows: readonly FigureRow[], previous: readonly FigureRow[]): FigureRow[] {
+  const before = previous.filter((row) => row.left_out === null);
+  return [...rows, ...before.map(({ income, outcome, count, ...row }) => ({ ...row, ...NO_FIGURES, previous: { income, outcome, count } }))];
 }
 
 function byText(a: string, b: string): number {
@@ -81,11 +99,17 @@ function byText(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-/** By the money moved in and out, then by the count; name and id make the order repeatable. */
-function largestFirst(a: Figures & { value: GroupValue }, b: Figures & { value: GroupValue }): number {
+/** By the money moved in and out, then by the count. */
+function bySize(a: Figures, b: Figures): number {
   const [sizeA, sizeB] = [a.income + a.outcome, b.income + b.outcome];
   if (sizeA !== sizeB) return sizeA > sizeB ? -1 : 1;
-  return b.count - a.count || byText(a.value.name ?? a.value.id, b.value.name ?? b.value.id) || byText(a.value.id, b.value.id);
+  return b.count - a.count;
+}
+
+/** By size, then by that in the previous period; name and id make the order repeatable. */
+function largestFirst(a: ComparedFigures & { value: GroupValue }, b: ComparedFigures & { value: GroupValue }): number {
+  return bySize(a, b) || bySize(a.previous ?? NO_FIGURES, b.previous ?? NO_FIGURES)
+    || byText(a.value.name ?? a.value.id, b.value.name ?? b.value.id) || byText(a.value.id, b.value.id);
 }
 
 type ValuesOf = (row: FigureRow) => readonly GroupValue[];
