@@ -8,20 +8,29 @@
 
 ## State
 
-- Current task: `1.1 Generalise the figures from categories to any breakdown`
+- Current task: `none — tasks complete`
 - Head commit: see the branch `feat/223-break-the-figures-of-a-period-down-with` (base `9353e3a`)
-- Tasks: `0` of `5` complete; the planning files are complete, no code is changed
+- Tasks: `5` of `5` complete
 
 ## Verified
 
+- `./verify task-end` — passed at `c89c6e2`
+- `pnpm run verify:all` — passed at `c89c6e2`: 2,291 tests, 8 Docker smoke tests, 7 pack check tests
 - `pnpm exec openspec validate --all --strict` — passed
-- The diffs of `plan.md`, applied in order to `9353e3a`, give the prototype whose tests are named there
+
+## Change size
+
+- Outside `openspec/changes/`: 36 files, 1,043 insertions, 149 deletions (estimate about 1,200 lines in 28 files)
+
+## Changed existing assertions
+
+- Counts and lists of tools, guides and filter fields, and the LINE requests of the daily report, include the new ones
+- `figures.test.ts` follows the new signature of `summarise`
 
 ## Remaining
 
-- Tasks 1.1 to 3.2, then receipt, verify, archive and the pull request
+- Receipt, verify, archive, pull request
 
 ## Risks
 
-- Six tests named in the issue can fail on a busy machine: run their file alone, do not weaken them
-- The Docker smoke did not run on the prototype: task 3.2 runs it with `pnpm run verify:all`
+- Tests named in the issue can fail on a busy machine: run their file alone, do not weaken them
