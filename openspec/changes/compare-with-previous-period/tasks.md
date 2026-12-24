@@ -12,9 +12,9 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Describe the comparison, the same span and the daily average in the guide of the tool, both overviews, `README.md` and `docs/ARCHITECTURE.md`.
+- [x] 3.1 Describe the comparison, the same span and the daily average in the guide of the tool, both overviews, `README.md` and `docs/ARCHITECTURE.md`. (evidence: register, composition and release tests 291, text checks at 69a3e80)
   Verify: `pnpm exec vitest run packages/bank-mcp/src/register-tools.test.ts packages/server/src/composition.test.ts tests/release && grep -q '^## Beside the period before' packages/bank-mcp/docs/guide/tools/analyze_transactions.md && grep -q '^## Per day' packages/bank-mcp/docs/guide/tools/analyze_transactions.md && grep -q 'comparison.ts' docs/ARCHITECTURE.md && grep -q 'previous_same_span' packages/bank-mcp/docs/guide/overview.md && grep -q 'previous_same_span' packages/server/docs/guide/overview.md && grep -q 'average per day' README.md`
-- [ ] 3.2 Commit, run the pre-PR gate on the clean checkout, and record the results, the change size and the changed existing assertions in `handoff.md` (template: `openspec/templates/handoff.md`); commit that and run the gate again before the push. When one of the tests named in the task fails, run its file alone first and do not weaken it.
+- [x] 3.2 Commit, run the pre-PR gate on the clean checkout, and record the results, the change size and the changed existing assertions in `handoff.md` (template: `openspec/templates/handoff.md`); commit that and run the gate again before the push. When one of the tests named in the task fails, run its file alone first and do not weaken it. (evidence: ./verify task-end passed at 69a3e80 and 0a41c01)
   Verify: `./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
