@@ -34,7 +34,7 @@ export function isReviewList(filter: TransactionFilter): boolean {
 export function fingerprint(rows: readonly LedgerTransaction[]): string {
   return queryHash(rows.filter(({ state }) => state === 'auto').map((row) => [
     row.id, row.amount, row.currency, row.direction, row.date, row.occurred_at, row.account_identifier, row.merchant_code,
-    row.base_amount, row.fx_rate, row.merchant, row.category, row.reversal, row.refunded,
+    row.base_amount, row.fx_rate, row.merchant, row.category, row.reversal, row.refunded, row.duplicate_of,
   ]));
 }
 
