@@ -2330,3 +2330,59 @@ describe('classifyLineReadError', () => {
     expect(Object.keys(result)).not.toContain('cause');
   });
 });
+
+describe('LineClient — log of a failed answer', () => {
+  const ROUTE = '/api/talk/thrift/Talk/TalkService/getRecentMessagesV2';
+  const envelope = (code: unknown, data: unknown = null) =>
+    JSON.stringify({ code, message: 'secret-text', data });
+  const business = envelope(10051, { code: 8, reason: 'secret-reason' });
+
+  async function logOfRead(answer: () => Response): Promise<string[]> {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      lines.push(String(chunk));
+      return true;
+    });
+    const fetchFn = vi.fn((url: string) =>
+      Promise.resolve(url.includes('getRecentMessagesV2') ? answer() : apiOk([])));
+    try {
+      await expect(new LineClient(baseAuth, fetchFn).getMessages('g1')).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines.join('')).not.toContain('secret');
+    expect(lines.join('')).not.toContain(baseAuth.accessToken);
+    return lines.filter(line => line.startsWith('[LINE] HTTP'));
+  }
+
+  it.each<[string, number, string, string]>([
+    ['business error', 400, business, ': code 10051, nested code 8'],
+    ['business error with HTTP 200', 200, business, ': code 10051, nested code 8'],
+    ['no nested code', 401, envelope(10004), ': code 10004'],
+    ['no JSON', 500, 'secret-text', ''],
+    ['string code', 400, envelope('secret-text', { code: 8 }), ''],
+    ['string code with HTTP 200', 200, envelope('secret-text', { code: 8 }), ''],
+    ['unsafe integer', 400, '{"code":1e300}', ''],
+  ])('%s', async (_name, status, body, suffix) => {
+    const lines = await logOfRead(() => new Response(body, { status }));
+    expect(lines).toEqual([`[LINE] HTTP ${status} on ${ROUTE}${suffix}\n`]);
+  });
+
+  it('names the codes of a refused token refresh before its status', async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      lines.push(String(chunk));
+      return true;
+    });
+    const fetchFn = vi.fn((url: string) => Promise.resolve(
+      url.includes('tokenRefresh') ? httpErr(400, envelope(10201)) : apiOk([])));
+    try {
+      await new LineClient(soonAuth('refresh-log-codes'), fetchFn).getMessages('g1');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines).toContain('[LINE] HTTP 400 on /api/auth/tokenRefresh: code 10201\n');
+    expect(lines.indexOf('[LINE] HTTP 400 on /api/auth/tokenRefresh: code 10201\n'))
+      .toBeLessThan(lines.indexOf('[LINE] Token refresh failed: status 400\n'));
+  });
+});

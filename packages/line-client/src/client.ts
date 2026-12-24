@@ -249,6 +249,36 @@ export function classifyLineReadError(
   return lineReadError('unavailable', 'LINE unavailable: unexpected error', err);
 }
 
+// One line per failed answer of LINE. Only integers of the answer are written,
+// never its text; the nested code appears only beside a usable code.
+function logFailedAnswer(status: number, path: string, code: unknown, nestedCode: unknown): void {
+  let numbers = '';
+  if (Number.isSafeInteger(code)) {
+    numbers = `: code ${code as number}`;
+    if (Number.isSafeInteger(nestedCode)) numbers += `, nested code ${nestedCode as number}`;
+  }
+  process.stderr.write(`[LINE] HTTP ${status} on ${path}${numbers}\n`);
+}
+
+// A non-2xx answer as an error, with the codes of its envelope when it has one.
+function lineHttpError(status: number, path: string, body: string): LineHttpError {
+  let apiStatus: number | undefined;
+  let lineCode: number | undefined;
+  let lineNestedCode: number | undefined;
+  try {
+    const parsed = JSON.parse(body) as { statusCode?: unknown; code?: unknown; data?: unknown };
+    if (typeof parsed.statusCode === 'number') apiStatus = parsed.statusCode;
+    if (typeof parsed.code === 'number') {
+      lineCode = parsed.code;
+      const nested = (parsed.data as { code?: unknown } | null)?.code;
+      if (typeof nested === 'number') lineNestedCode = nested;
+    }
+  } catch {
+    // Non-JSON error responses have no status metadata beyond HTTP status.
+  }
+  return new LineHttpError(status, path, apiStatus, lineCode, lineNestedCode);
+}
+
 function abortedReadResult(): LineReadResult {
   return { ok: false, error: lineReadError('unavailable', 'LINE unavailable: aborted') };
 }
@@ -415,23 +445,9 @@ export class LineClient {
     });
 
     if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      let apiStatus: number | undefined;
-      let lineCode: number | undefined;
-      let lineNestedCode: number | undefined;
-      try {
-        const parsed = JSON.parse(errBody) as { statusCode?: unknown; code?: unknown; data?: unknown };
-        if (typeof parsed.statusCode === 'number') apiStatus = parsed.statusCode;
-        if (typeof parsed.code === 'number') {
-          lineCode = parsed.code;
-          const nested = (parsed.data as { code?: unknown } | null)?.code;
-          if (typeof nested === 'number') lineNestedCode = nested;
-        }
-      } catch {
-        // Non-JSON error responses have no status metadata beyond HTTP status.
-      }
-      process.stderr.write(`[LINE] HTTP ${response.status} on ${path}\n`);
-      throw new LineHttpError(response.status, path, apiStatus, lineCode, lineNestedCode);
+      const error = lineHttpError(response.status, path, await response.text().catch(() => ''));
+      logFailedAnswer(response.status, path, error.lineCode, error.lineNestedCode);
+      throw error;
     }
     const rawText = await response.text();
     const json = JSON.parse(rawText) as { code: number; message: string; data: T } | null;
@@ -440,6 +456,7 @@ export class LineClient {
       const nestedCode = typeof (json.data as { code?: unknown } | null)?.code === 'number'
         ? (json.data as { code: number }).code
         : undefined;
+      logFailedAnswer(response.status, path, json.code, nestedCode);
       throw new LineApiError(json.code, path, nestedCode);
     }
     return json.data;
