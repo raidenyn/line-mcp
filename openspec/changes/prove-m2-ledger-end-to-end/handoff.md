@@ -22,7 +22,7 @@ Acceptance criteria:
 
 1. Daily report end to end — the smoke scenario "walks the daily report of M2, from on-boarding to the next day". The expected sums are added up in the test from the texts of the messages.
 2. Contracts — `packages/bank-mcp/src/contracts.test.ts`, 28 tests: one call with every argument, one bad part of each kind, every filter field with real names for the list, the summary and tagging.
-3. Rollback — "keeps every M2 decision while v0.2.0 uses the root in between" in `packages/server/src/ledger-rollback.test.ts`. The real v0.2.0, built from its tag, was also run once by hand on a data root with M2 decisions, during planning.
+3. Rollback — "keeps every M2 decision while v0.2.0 uses the root in between" in `packages/server/src/ledger-rollback.test.ts`. The real v0.2.0, built from its tag, was also run once by hand during planning, on a data root with a category, an answer, a duplicate mark and a template with the reversal hint; the suite test covers the other decisions.
 4. Question rate — 1,387 transactions of one bank chat in 19 months: 214 `suggested` and 433 `unidentified` just before the owner's answer, or still, 47 % together. The counts per month are in the RFC's Amendments.
 5. Messenger tools, OAuth and cache as before — `pnpm run verify:all`.
 6. Standard checks — both commands above. None of the tests named as unstable failed.
