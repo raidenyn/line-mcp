@@ -91,8 +91,8 @@ ledger feature:
 
 #### Install the skill
 
-The server also serves skills: texts that tell an agent how to run the daily report, answer a period question or
-identify an unknown merchant by a web search. A small skill, `expense-ledger`, lets the agent find them by itself. The first time
+The server also serves skills: texts that tell an agent how to set the ledger up with you, run the daily report, answer
+a period question or identify an unknown merchant by a web search. A small skill, `expense-ledger`, lets the agent find them by itself. The first time
 an agent without it uses the ledger, it offers to install it, and writes the file only after your yes. The server
 keeps no record of the offer.
 

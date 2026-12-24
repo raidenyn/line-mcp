@@ -12,7 +12,7 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Describe the skill and the two scenarios in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`.
+- [x] 3.1 Describe the skill and the two scenarios in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`. (evidence: greps, tests/release 271/271, openspec validate 14/14 on this commit)
   Verify: `grep -q 'identify-merchant,on-board-owner,expense-ledger' docs/ARCHITECTURE.md && grep -q 'line-export.txt' docs/ARCHITECTURE.md && grep -q 'set the ledger up with you' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 5).
   Verify: `test -s openspec/changes/on-board-owner-by-skill/handoff.md && ./verify task-end`
