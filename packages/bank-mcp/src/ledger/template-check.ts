@@ -92,6 +92,124 @@ function hasValidTimezone({ timezone }: NamedTemplate): boolean {
   }
 }
 
+/** What the active templates make of one message. */
+interface MessageReading {
+  reads: Array<TemplateMatch<NamedTemplate>>;
+  /** A template that had to run failed or was stopped. */
+  unchecked: boolean;
+  /** That happened before any template read the message, so what the ledger would take is not known. */
+  unknown: boolean;
+}
+
+/** Runs one template on one message. Answers `failed` when it fails, and without a run once it is stopped. */
+async function runTemplate(
+  regex: RegexExecutorPort, template: NamedTemplate, tally: Tally, text: string,
+): Promise<TemplateMatch<NamedTemplate> | null | 'failed'> {
+  if (!tally.stopped) {
+    try {
+      return await matchTemplate(regex, text, [template]);
+    } catch (error) {
+      if (!(error instanceof RegexExecutionError) || NOT_THE_TEMPLATES_FAULT.includes(error.code)) throw error;
+      tally.failures += 1;
+      tally.stopped = tally.failures >= FAILURE_LIMIT;
+    }
+  }
+  tally.messages += 1;
+  return 'failed';
+}
+
+async function readMessage(
+  regex: RegexExecutorPort, templates: readonly NamedTemplate[], tallies: ReadonlyMap<NamedTemplate, Tally>,
+  text: string, firstReadOnly: boolean,
+): Promise<MessageReading> {
+  const reading: MessageReading = { reads: [], unchecked: false, unknown: false };
+  for (const template of templates) {
+    const match = await runTemplate(regex, template, tallies.get(template)!, text);
+    if (match === 'failed') {
+      reading.unchecked = true;
+      if (reading.reads.length === 0) reading.unknown = true;
+    } else if (match) {
+      reading.reads.push(match);
+      if (firstReadOnly) break;
+    }
+  }
+  return reading;
+}
+
+type OverlapPairs = Map<string, TemplateEffect['overlaps']['pairs'][number]>;
+
+/** Adds the pairs of templates that both read the message, one of them written. Answers whether there is any. */
+function addOverlaps(
+  pairs: OverlapPairs, written: ReadonlySet<string>, message: SourceMessage, reads: MessageReading['reads'],
+): boolean {
+  const seen = new Set<string>();
+  for (const { template } of reads) {
+    if (!written.has(template.name)) continue;
+    for (const { template: other } of reads) {
+      const key = JSON.stringify([template.name, other.name].sort());
+      if (other === template || seen.has(key)) continue;
+      seen.add(key);
+      const pair = pairs.get(key) ?? { template: template.name, other: other.name, messages: 0, example: message };
+      pair.messages += 1;
+      pair.example = message;
+      pairs.set(key, pair);
+    }
+  }
+  return seen.size > 0;
+}
+
+/** The ledger that the readings are compared with. */
+interface LedgerView {
+  store: LedgerStore;
+  owner: string;
+  base: string;
+  rules: MerchantRules;
+}
+
+/** What the write would change in the ledger. */
+interface LedgerChanges {
+  newlyCount: number;
+  newly: Map<NamedTemplate, Array<{ message: SourceMessage; values: LoggedValues }>>;
+  changed: TemplateEffect['changed'];
+  noLongerRead: number;
+}
+
+function addNewlyRead(
+  changes: LedgerChanges, { store, owner, base, rules }: LedgerView,
+  template: NamedTemplate, message: SourceMessage, read: MessageRead,
+): void {
+  changes.newlyCount += 1;
+  const examples = changes.newly.get(template) ?? [];
+  // Records come oldest first, so the newest are at the front.
+  examples.unshift({ message, values: store.newValues(owner, read, base, rules) });
+  changes.newly.set(template, examples.slice(0, EXAMPLES_PER_TEMPLATE));
+}
+
+/** Compares a stored transaction with what the templates read now, `null` when none reads its message. */
+function addTransactionChange(
+  changes: LedgerChanges, { store, owner, base, rules }: LedgerView,
+  transaction: NonNullable<CheckedRecord['transaction']>, unreadable: CheckedRecord['unreadable'], read: MessageRead | null,
+): void {
+  const { id, seq, values: before, corrections } = transaction;
+  if (before.state === 'checked') {
+    const { proposed } = store.correctionOf(owner, before, read, base, corrections);
+    if (proposed) changes.changed.push({ seq, id, kind: 'correction_proposed', before, after: proposed.values });
+  } else if (!read) {
+    if (!unreadable) changes.noLongerRead += 1;
+  } else {
+    const after = store.rereadValues(owner, before, read, base, rules);
+    if (after) changes.changed.push({ seq, id, kind: 'revised', before, after });
+  }
+}
+
+function newTallies(templates: readonly NamedTemplate[]): Map<NamedTemplate, Tally> {
+  return new Map(
+    templates
+      .filter((t) => t.active !== false)
+      .map((t) => [t, { failures: 0, stopped: !hasValidTimezone(t), messages: 0 }]),
+  );
+}
+
 /**
  * Reads every recorded message with the templates the write would leave, in the
  * bounded executor, and compares the result with what the ledger holds. Writes nothing.
@@ -100,93 +218,28 @@ export async function checkWrite(
   store: LedgerStore, regex: RegexExecutorPort, owner: string, snapshot: WriteSnapshot,
 ): Promise<TemplateEffect> {
   const { write: { after, written }, source, base, records, rules } = snapshot;
-  const tallies = new Map<NamedTemplate, Tally>(
-    after.templates
-      .filter((t) => t.active !== false)
-      .map((t) => [t, { failures: 0, stopped: !hasValidTimezone(t), messages: 0 }]),
-  );
+  const tallies = newTallies(after.templates);
   const writtenNames = new Set(written);
-  const pairs = new Map<string, TemplateEffect['overlaps']['pairs'][number]>();
-  const newly = new Map<NamedTemplate, Array<{ message: SourceMessage; values: LoggedValues }>>();
-  const changed: TemplateEffect['changed'] = [];
+  // Without a written template no overlap is possible, so the first read settles the message.
+  const firstReadOnly = writtenNames.size === 0;
+  const pairs: OverlapPairs = new Map();
+  const changes: LedgerChanges = { newlyCount: 0, newly: new Map(), changed: [], noLongerRead: 0 };
   let notChecked = 0;
   let overlapping = 0;
-  let newlyCount = 0;
-  let noLongerRead = 0;
 
-  for (const record of records) {
-    const { id, createdAtMs, text, imported, transaction } = record;
+  for (const { id, createdAtMs, text, imported, unreadable, transaction } of records) {
     const message: SourceMessage = { id, createdAtMs, text, imported };
-    const reads: Array<TemplateMatch<NamedTemplate>> = [];
-    let unchecked = false;
-    let unknown = false;
-    for (const template of filterByTime(after.templates, createdAtMs)) {
-      const tally = tallies.get(template)!;
-      let match: TemplateMatch<NamedTemplate> | null = null;
-      let failed = tally.stopped;
-      if (!failed) {
-        try {
-          match = await matchTemplate(regex, text, [template]);
-        } catch (error) {
-          if (!(error instanceof RegexExecutionError) || NOT_THE_TEMPLATES_FAULT.includes(error.code)) throw error;
-          failed = true;
-          tally.failures += 1;
-          tally.stopped = tally.failures >= FAILURE_LIMIT;
-        }
-      }
-      if (failed) {
-        tally.messages += 1;
-        unchecked = true;
-        if (reads.length === 0) unknown = true;
-        continue;
-      }
-      if (match) {
-        reads.push(match);
-        // Without a written template no overlap is possible, so the first read settles the message.
-        if (writtenNames.size === 0) break;
-      }
-    }
+    const templates = filterByTime(after.templates, createdAtMs);
+    const { reads, unchecked, unknown } = await readMessage(regex, templates, tallies, text, firstReadOnly);
     if (unchecked) notChecked += 1;
-
-    let overlapped = false;
-    const seen = new Set<string>();
-    for (const { template } of reads) {
-      if (!writtenNames.has(template.name)) continue;
-      for (const { template: other } of reads) {
-        const key = JSON.stringify([template.name, other.name].sort());
-        if (other === template || seen.has(key)) continue;
-        seen.add(key);
-        overlapped = true;
-        const pair = pairs.get(key) ?? { template: template.name, other: other.name, messages: 0, example: message };
-        pair.messages += 1;
-        pair.example = message;
-        pairs.set(key, pair);
-      }
-    }
-    if (overlapped) overlapping += 1;
+    if (addOverlaps(pairs, writtenNames, message, reads)) overlapping += 1;
 
     if (unknown || !source || base === null) continue;
+    const ledger: LedgerView = { store, owner, base, rules };
     const [first] = reads;
-    const read: MessageRead | null = first
-      ? readFacts(first, after.currency_aliases, createdAtMs, source.timezone)
-      : null;
-    if (!transaction) {
-      if (!read) continue;
-      newlyCount += 1;
-      const examples = newly.get(first.template) ?? [];
-      // Records come oldest first, so the newest are at the front.
-      examples.unshift({ message, values: store.newValues(owner, read, base, rules) });
-      newly.set(first.template, examples.slice(0, EXAMPLES_PER_TEMPLATE));
-    } else if (transaction.values.state === 'checked') {
-      const { id: transactionId, seq, values, corrections } = transaction;
-      const { proposed } = store.correctionOf(owner, values, read, base, corrections);
-      if (proposed) changed.push({ seq, id: transactionId, kind: 'correction_proposed', before: values, after: proposed.values });
-    } else if (!read) {
-      if (!record.unreadable) noLongerRead += 1;
-    } else {
-      const values = store.rereadValues(owner, transaction.values, read, base, rules);
-      if (values) changed.push({ seq: transaction.seq, id: transaction.id, kind: 'revised', before: transaction.values, after: values });
-    }
+    const read = first ? readFacts(first, after.currency_aliases, createdAtMs, source.timezone) : null;
+    if (transaction) addTransactionChange(changes, ledger, transaction, unreadable, read);
+    else if (read) addNewlyRead(changes, ledger, first.template, message, read);
   }
 
   return {
@@ -196,12 +249,12 @@ export async function checkWrite(
       .filter(([, tally]) => tally.stopped || tally.messages > 0)
       .map(([t, { stopped, messages }]) => ({ template: t.name, messages, stopped })),
     newlyRead: {
-      count: newlyCount,
+      count: changes.newlyCount,
       examples: after.templates
-        .flatMap((t) => (newly.get(t) ?? []).map((example) => ({ template: t.name, ...example })))
+        .flatMap((t) => (changes.newly.get(t) ?? []).map((example) => ({ template: t.name, ...example })))
         .slice(0, EXAMPLES),
     },
-    changed: changed.sort((a, b) => a.seq - b.seq),
-    noLongerRead,
+    changed: changes.changed.sort((a, b) => a.seq - b.seq),
+    noLongerRead: changes.noLongerRead,
   };
 }
