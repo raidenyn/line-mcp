@@ -1,0 +1,329 @@
+diff --git a/Dockerfile b/Dockerfile
+index 92f0cdc..86f2cdc 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -3,7 +3,7 @@
+ # Workspace-aware multi-stage build for the modular LINE MCP monorepo.
+ #
+ # Two runtime targets:
+-#   * server   — the fully composed server (fourteen tools, fifteen resources).
++#   * server   — the fully composed server (fourteen tools, their guides and the skills).
+ #                `docker build --target server .`   (Compose default)
+ #   * line-mcp — the standalone messenger-only server (five tools).
+ #                `docker build --target line-mcp .`
+diff --git a/packages/bank-mcp/docs/guide/overview.md b/packages/bank-mcp/docs/guide/overview.md
+index 93e158f..76e5116 100644
+--- a/packages/bank-mcp/docs/guide/overview.md
++++ b/packages/bank-mcp/docs/guide/overview.md
+@@ -2,13 +2,17 @@
+ 
+ These tools keep an expense ledger of the bank notification messages in LINE chats. They read messages through the same LINE connection used by the messenger tools, parse them locally with regex templates you save per chat, and store each transaction once.
+ 
++## Skills
++
++Read `line://skills` before you report to the owner or answer a question about their spending. It lists the skills: texts that say in which order to work for one job, what to ask the owner and how to word the answer. The map below only names the tools of each workflow.
++
+ ## Workflow Map
+ 
+ | Workflow | Tool sequence |
+ |----------|--------------|
+ | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
+ | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
+-| Report the figures of a period | `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
++| Report the figures of a period | `line://skills/period-report` has the steps: `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
+ | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
+ | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
+ | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
+diff --git a/packages/bank-mcp/docs/skills/index.md b/packages/bank-mcp/docs/skills/index.md
+new file mode 100644
+index 0000000..a143455
+--- /dev/null
++++ b/packages/bank-mcp/docs/skills/index.md
+@@ -0,0 +1,9 @@
++# Skills
++
++A skill says how to do one job for the owner with these tools: in which order to work, what to ask the owner and what never to do. When a request fits a row, read the skill at its address before the first tool call.
++
++| Skill | When to use it | Address |
++|---|---|---|
++| `period-report` | The weekly report, and every question about a period: what was spent and on what, a category over time, a trip, a comparison with the time before, or a figure that looks wrong. | `line://skills/period-report` |
++
++The arguments and the fields of the tools are in their guides, which `line://guide` lists.
+diff --git a/packages/bank-mcp/docs/skills/period-report.md b/packages/bank-mcp/docs/skills/period-report.md
+new file mode 100644
+index 0000000..ba7b6dc
+--- /dev/null
++++ b/packages/bank-mcp/docs/skills/period-report.md
+@@ -0,0 +1,82 @@
++# period-report
++
++**When to use:** For the weekly report, and when the owner asks about a period: what was spent and on what, how a category developed, what a trip cost, how a month compares with the one before, or why a figure looks wrong.
++
++The server calculates every figure. You choose the call, copy the figures and word the answer.
++
++## Order of work
++
++1. Read `line://guide/tools/analyze_transactions`. It explains the arguments and every field that this skill names.
++2. Choose the call that fits the question under [Calls](#calls). One call answers most questions.
++3. Word the answer by [Report wording](#report-wording).
++4. When the owner doubts a figure, list the rows behind it, see [Rows behind a figure](#rows-behind-a-figure).
++
++Ask the owner only when the words fit more than one period, category or tag, and offer the choices. Do not ask when there is a usual meaning: "the weekly report" is the last finished week, and "this month" is the running month.
++
++## Calls
++
++Replace what stands in `<` and `>`. A period has a name in `period`, or its first and last day in `date_from` and `date_to`.
++
++**The weekly report.** A week runs from Saturday to Friday. When the owner asks for the week that is still running, take `this_week`.
++
++```json analyze_transactions
++{ "filter": { "period": "previous_week" }, "group_by": ["category"] }
++```
++
++**A period by category.** Any other breakdown of `group_by` works the same way.
++
++```json analyze_transactions
++{ "filter": { "date_from": "<first day>", "date_to": "<last day>" }, "group_by": ["category"] }
++```
++
++**A category over time.**
++
++```json analyze_transactions
++{ "filter": { "period": "this_year", "categories": ["<category>"] }, "group_by": ["month"] }
++```
++
++**A trip, or anything else with a tag.** It needs no period.
++
++```json analyze_transactions
++{ "filter": { "tags": ["<tag>"] }, "group_by": ["category"] }
++```
++
++`period` of this answer is `null`. For the days of the report, list the rows to the last page, and take the `date` of the first and of the last one. Leave `daily_average` out: without a period it runs until today and not over the trip.
++
++```json list_transactions
++{ "filter": { "tags": ["<tag>"], "counts_in_totals": true }, "order": "date", "limit": 200 }
++```
++
++**A comparison with the period before.** It needs no second call: the answer of a call without a time bucket has the figures of the period before in `previous`, and with a time bucket the bucket before is the comparison; the last bucket may still be running, so say up to which day it goes. For a period that is still running, `previous_same_span` compares the total. To compare its categories too, repeat the call with `from` and `to` of `previous_same_span` as `date_from` and `date_to`.
++
++When the answer is `not_found`, the owner has no category or tag of that name. Look the names up as `line://guide/tools/manage_categories` says, and ask which one is meant. When it is `setup_required`, there is no ledger yet: tell the owner, and set it up as `line://guide` describes.
++
++## Rows behind a figure
++
++Take `filter` of the answer that has the figure. For a figure of a group, put the fields of the group's own `filter` over it. For a category of a week that is:
++
++```json list_transactions
++{ "filter": { "date_from": "<first day>", "date_to": "<last day>", "counts_in_totals": true, "categories": ["<category>"] } }
++```
++
++- For a figure of `left_out`, set `counts_in_totals` to `false`.
++- For a figure of the period before, put the days of `previous_period` or `previous_same_span` into the filter.
++- Follow `next_cursor` to the last page before you say that these are all rows.
++- Show for each row its day, its merchant or `merchant_code`, its amount in its own currency, and `base_amount` when it differs. Say of a row with `converted` that its amount is an estimate.
++- Do not add the rows up to check the figure. When the owner finds a row that does not belong there, say what is wrong with it. This skill changes nothing in the ledger.
++
++## Report wording
++
++Every report follows these points, whichever skill it is part of.
++
++- **Copy every figure.** Each figure stands in an answer of a tool. Never add, subtract, divide, round or convert, and give no difference or percentage that no answer has: put the two figures side by side instead. The parts are in `total`, `groups`, `share` and `daily_average`.
++- **State the days.** Give the first and the last day of `period`, also when the owner named the period in words. When it is `null`, the rows have the days, as for a trip.
++- **Name what has no value.** When the `count` in `unvalued` is not zero, say how many transactions are counted but in no amount, because their exchange rate is not known, and give the totals of each currency from `totals`, incoming and outgoing apart. Do the same for `unvalued` of a period you compare with.
++- **Say that converted amounts are estimates**, in one sentence of every report: amounts that were converted from another currency use a daily rate, which is not what the bank charged.
++- **Pass on `incomplete`.** When the answer has it, say near the top that the list or the figures may not be full, why, from its `error`, and when the messages were last fetched, from its `last_caught_up_at`: date and time in the owner's timezone, which is `timezone` in `period`, or in `settings` of `ledger_status` when there is no period. When the time is `null`, say that they were never fetched to the end.
++- **Keep apart what was left out.** The amounts of `left_out` are neither income nor spending. Report them after the figures, each with its reason, and never as a part of them.
++- **Compare a running period fairly.** When `previous_same_span` is there, the period has not ended. Say so, and compare its total with that of `previous_same_span`, giving the days of both. When you also give the figures of the whole period before, from `previous`, say that they are for more days.
++- **Name the rest.** When `other` is not `null`, say how many groups it holds. Groups by tag may overlap and need not add up to the total.
++- **Write in the owner's language**, with their names for categories, merchants and tags unchanged.
++
++Lead with what the owner asked. Then the groups, largest first, as the answer has them. Leave out what is zero or empty, but none of the points above that applies.
+diff --git a/packages/bank-mcp/src/register-tools.test.ts b/packages/bank-mcp/src/register-tools.test.ts
+index 1fc6e9c..99635cd 100644
+--- a/packages/bank-mcp/src/register-tools.test.ts
++++ b/packages/bank-mcp/src/register-tools.test.ts
+@@ -341,17 +341,19 @@ describe('registerBankTools', () => {
+ });
+ 
+ describe('registerBankResources', () => {
+-  it('registers the shared overview plus nine tool guides by default', () => {
++  const besideSkills = (server: FakeServer): string[] => [...server.resources.keys()].filter((uri) => !uri.startsWith('line://skills'));
++
++  it('registers the shared overview plus nine tool guides by default, and the skills with their index', () => {
+     const server = new FakeServer();
+     registerBankResources(server as unknown as McpServer);
+-    expect(server.resources.size).toBe(10);
+-    expect([...server.resources.keys()]).toContain('line://guide');
++    expect(besideSkills(server)).toHaveLength(10);
++    expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report']));
+   });
+ 
+   it('omits the shared overview URI when includeOverview is false', () => {
+     const server = new FakeServer();
+     registerBankResources(server as unknown as McpServer, { includeOverview: false });
+-    const uris = [...server.resources.keys()];
++    const uris = besideSkills(server);
+     expect(uris).toHaveLength(9);
+     expect(uris).not.toContain('line://guide');
+   });
+diff --git a/packages/bank-mcp/src/resources.ts b/packages/bank-mcp/src/resources.ts
+index e5e0b7a..049746e 100644
+--- a/packages/bank-mcp/src/resources.ts
++++ b/packages/bank-mcp/src/resources.ts
+@@ -2,12 +2,12 @@ import * as fs from 'fs';
+ import * as path from 'path';
+ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+ 
+-// docs/guide sits alongside dist/ as a sibling of package.json (not inside
++// docs/ sits alongside dist/ as a sibling of package.json (not inside
+ // src/, so it needs no compile step) — `__dirname` resolves the same way
+ // whether this file is running via ts-node from src/ or as compiled dist/.
+-const DOCS_DIR = path.join(__dirname, '..', 'docs', 'guide');
++const DOCS_DIR = path.join(__dirname, '..', 'docs');
+ 
+-async function readGuideFile(relPath: string, uri: string) {
++async function readDocsFile(relPath: string, uri: string) {
+   try {
+     const text = await fs.promises.readFile(path.join(DOCS_DIR, relPath), 'utf8');
+     return { contents: [{ uri, mimeType: 'text/markdown' as const, text }] };
+@@ -39,7 +39,12 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
+   { name: 'classify_transactions', description: 'When to use classify_transactions, the daily report, the owner answers, category and refunded mark, acknowledging shown pages, changing an answer, tags by id or by filter, write keys' },
+ ];
+ 
+-/** Registers the bank overview (optional) plus the nine bank tool guides. */
++/** Each has its text in docs/skills/<name>.md and a row in docs/skills/index.md. */
++const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
++  { name: 'period-report', description: 'How to answer the weekly report and every question about a period: which call to make, how to word the report, the rows behind a figure' },
++];
++
++/** Registers the bank overview (optional), the nine bank tool guides, and the skills with their index. */
+ export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
+   const { includeOverview = true } = options;
+ 
+@@ -48,7 +53,7 @@ export function registerBankResources(server: McpServer, options: RegisterBankRe
+       'guide-overview',
+       'line://guide',
+       { description: 'Usage overview: workflow map, tool index, key facts about caching and auth', mimeType: 'text/markdown' },
+-      (_uri) => readGuideFile('overview.md', 'line://guide'),
++      (_uri) => readDocsFile('guide/overview.md', 'line://guide'),
+     );
+   }
+ 
+@@ -57,7 +62,22 @@ export function registerBankResources(server: McpServer, options: RegisterBankRe
+       `guide-${name}`,
+       `line://guide/tools/${name}`,
+       { description, mimeType: 'text/markdown' },
+-      (_uri) => readGuideFile(`tools/${name}.md`, `line://guide/tools/${name}`),
++      (_uri) => readDocsFile(`guide/tools/${name}.md`, `line://guide/tools/${name}`),
++    );
++  }
++
++  server.registerResource(
++    'skills',
++    'line://skills',
++    { description: 'Index of the skills: how to do a job for the owner with these tools. Read it before a report or a question about spending', mimeType: 'text/markdown' },
++    (_uri) => readDocsFile('skills/index.md', 'line://skills'),
++  );
++  for (const { name, description } of SKILLS) {
++    server.registerResource(
++      `skill-${name}`,
++      `line://skills/${name}`,
++      { description, mimeType: 'text/markdown' },
++      (_uri) => readDocsFile(`skills/${name}.md`, `line://skills/${name}`),
+     );
+   }
+ }
+diff --git a/packages/server/docs/guide/overview.md b/packages/server/docs/guide/overview.md
+index 645f117..7f389aa 100644
+--- a/packages/server/docs/guide/overview.md
++++ b/packages/server/docs/guide/overview.md
+@@ -2,6 +2,10 @@
+ 
+ This MCP server connects to LINE messenger and exposes tools for reading chats, keeping an expense ledger of bank transaction notifications, and importing chat history. It authenticates via OAuth (QR code scan) handled automatically by Claude Code.
+ 
++## Skills
++
++Read `line://skills` before you report to the owner or answer a question about their spending. It lists the skills: texts that say in which order to work for one job, what to ask the owner and how to word the answer. The map below only names the tools of each workflow.
++
+ ## Workflow Map
+ 
+ | Workflow | Tool sequence |
+@@ -9,7 +13,7 @@ This MCP server connects to LINE messenger and exposes tools for reading chats,
+ | Set up the expense ledger | `ledger_status` (expect `setup_required`) → `sample_messages` → `manage_accounts` (`add_source` with `base_currency` + `owner_timezone`) → `manage_templates` for the chat, whose effect shows what each template reads → `ledger_status` |
+ | List stored transactions | `list_transactions` with a `filter`, then the same call with `cursor` until `next_cursor` is `null` |
+ | Browse chats & messages | `list_chats` → `get_messages` → `get_image` (optional) |
+-| Report the figures of a period | `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
++| Report the figures of a period | `line://skills/period-report` has the steps: `analyze_transactions` with a `period` or other `filter`, and `group_by` for one or two breakdowns, such as `["month", "category"]` → report `groups` and `total` with `unvalued`, beside `previous`, or `previous_same_span` while the period lasts, and `daily_average` → `list_transactions` with the `filter` of the answer and of a group for the rows behind it |
+ | Close a gap in history | `manage_accounts` (`request_range`) → `list_transactions` with `needs_review` |
+ | Keep accounts and cards | `list_transactions` (read `account_identifier`) → `manage_accounts` (`add_account`, then `add_card`) → `list_transactions` with `accounts` or `cards` in `filter` |
+ | Keep categories | `manage_categories` (`list_categories`, then `add_category`) → `list_transactions` with `categories` in `filter` |
+diff --git a/packages/server/src/composition.test.ts b/packages/server/src/composition.test.ts
+index e1462f6..cf15cbc 100644
+--- a/packages/server/src/composition.test.ts
++++ b/packages/server/src/composition.test.ts
+@@ -90,11 +90,14 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     expect(JSON.stringify(inputs)).toContain('active is ignored here');
+   });
+ 
+-  it('lists exactly fifteen resources: one composed overview + fourteen tool guides, with no duplicates', async () => {
++  it('lists one composed overview, fourteen tool guides and the skills with their index, with no duplicates', async () => {
+     const result = await client.listResources();
+     const uris = result.resources.map((r) => r.uri);
+     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
+-    expect(uris.sort()).toEqual(
++    // skills.test.ts holds the skills against the index, so that a new one changes no list here.
++    const skills = uris.filter((uri) => uri.startsWith('line://skills'));
++    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report']));
++    expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
+       [
+         'line://guide',
+         'line://guide/tools/list_chats',
+@@ -130,6 +133,20 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     }
+   });
+ 
++  it.each(['line://skills', 'line://skills/period-report'])('reads %s', async (uri) => {
++    const [item] = (await client.readResource({ uri })).contents;
++    expect(item).toMatchObject({ uri, mimeType: 'text/markdown' });
++    expect('text' in item && item.text).toContain('period-report');
++  });
++
++  it('names the index of the skills in both overviews that serve it, and not in the one of the standalone server', async () => {
++    const [composed] = (await client.readResource({ uri: 'line://guide' })).contents;
++    expect('text' in composed && composed.text).toContain('`line://skills`');
++    const overview = (name: string): string => fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8');
++    expect(overview('bank-mcp')).toContain('`line://skills`');
++    expect(overview('line-mcp')).not.toContain('line://skills');
++  });
++
+   const REMOVED = ['get_transactions', 'summarize_transactions'];
+ 
+   it.each(REMOVED)('answers %s as an unknown tool', async (name) => {
+@@ -140,10 +157,11 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+ 
+   it('names no removed tool in any tool definition or guide', async () => {
+     const texts = [JSON.stringify(await client.listTools())];
+-    for (const { uri } of (await client.listResources()).resources) texts.push(JSON.stringify(await client.readResource({ uri })));
++    const { resources } = await client.listResources();
++    for (const { uri } of resources) texts.push(JSON.stringify(await client.readResource({ uri })));
+     // The two overviews that only the packages serve on their own.
+     for (const name of ['bank-mcp', 'line-mcp']) texts.push(fs.readFileSync(`${__dirname}/../../${name}/docs/guide/overview.md`, 'utf8'));
+-    expect(texts).toHaveLength(18);
++    expect(texts).toHaveLength(resources.length + 3);
+     for (const name of REMOVED) expect(texts.filter((text) => text.includes(name))).toEqual([]);
+   });
+ 
+diff --git a/packages/server/src/registrations.ts b/packages/server/src/registrations.ts
+index df20c19..cefdb80 100644
+--- a/packages/server/src/registrations.ts
++++ b/packages/server/src/registrations.ts
+@@ -45,8 +45,8 @@ export interface ComposedDeps {
+ 
+ /**
+  * Builds the composed server's full registration list: five messenger tools,
+- * nine bank tools, and fifteen resources total (one composed overview + five
+- * messenger guides + nine bank guides). Exported separately from `server.ts`
++ * nine bank tools, and as resources one composed overview, five messenger
++ * guides, nine bank guides and the skills with their index. Exported separately from `server.ts`
+  * so tests can drive the EXACT same production wiring against test-double
+  * `deps` (never a hand-rolled re-implementation that could drift from what
+  * `createServer` actually registers) — only the LINE network layer inside
