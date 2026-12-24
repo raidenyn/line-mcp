@@ -1,5 +1,6 @@
 import type { Acknowledged } from './acknowledge';
 import type { CorrectionDecision, DecisionResult } from './corrections';
+import type { DuplicateMark, MarkResult } from './duplicates';
 import { invalidArgument } from './errors';
 import { UNCATEGORISED } from './filter';
 import type { TagEntry, TagResult } from './tags';
@@ -21,6 +22,8 @@ export interface ClassifyRequest {
   acknowledge?: readonly Acknowledged[];
   /** Decisions on proposed corrections. */
   corrections?: readonly CorrectionDecision[];
+  /** Transactions to mark as duplicates, or to unmark. */
+  duplicates?: readonly DuplicateMark[];
 }
 
 export interface ClassifyResult {
@@ -36,6 +39,8 @@ export interface ClassifyResult {
   tags?: TagResult[];
   /** Only when the call has `corrections`. */
   corrections?: DecisionResult;
+  /** Only when the call has `duplicates`. */
+  duplicates?: MarkResult;
   classification_revision: number;
 }
 

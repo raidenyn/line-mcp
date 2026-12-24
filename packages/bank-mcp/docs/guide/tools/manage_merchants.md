@@ -61,7 +61,7 @@ After `add_merchant` or a new pattern, a number above 0 under `unidentified` mea
 
 In a daily report write merchants first, then read the list again, then answer and acknowledge: a write that changes a row the owner was shown makes the `ack_token` of its page stale.
 
-A merchant that a checked transaction has cannot be deleted. The answer is `conflict`, with the number of those transactions in `details.uses.transactions`. Otherwise the open transactions of a deleted merchant are classified again without it.
+A merchant that a checked transaction has cannot be deleted. The answer is `conflict`, with the number of those transactions in `details.uses.transactions`, marked duplicates included. Otherwise the open transactions of a deleted merchant are classified again without it.
 
 ## Write keys
 

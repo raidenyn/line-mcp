@@ -8,12 +8,12 @@
 
 ## Arguments
 
-All are optional. Without any, the answer is the first page of every transaction.
+All are optional. Without any, the answer is the first page of every transaction but the marked duplicates.
 
 | Argument | Meaning |
 |---|---|
 | `filter` | An object with the fields below. Every field given must match; within a list, any entry matches. |
-| `transaction_ids` | Only these transactions, 1 to 100 ids. Together with `filter`, both must match. |
+| `transaction_ids` | Only these transactions, 1 to 100 ids, marked duplicates included. Together with `filter`, both must match. |
 | `order` | `ingest` (default): the order in which the ledger stored them, so new rows always come last. `date`: by transaction date. |
 | `limit` | Rows per page, 1 to 200, default 50. |
 | `cursor` | The `next_cursor` of the page before. |
@@ -31,14 +31,15 @@ All are optional. Without any, the answer is the first page of every transaction
 | `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
 | `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
-| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. `false`: all others. `state: "open"` also returns the older ones. |
+| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. `false`: all others, without marked duplicates. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `merchants` | Merchant names of `manage_merchants`, in any case. |
 | `categories` | Category names of `manage_categories`, in any case, such as `["Groceries"]`. `uncategorised` stands for the transactions without a category and can be combined with names. |
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
-| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones, reversals and marked duplicates. |
+| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates. |
+| `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with two exceptions: `needs_review: true` returns one with a `correction`, and `transaction_ids` returns those it names. |
 | `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
@@ -78,6 +79,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "tags": ["Japan 2026"],
       "needs_review": true,
       "counts_in_totals": true,
+      "duplicate_of": null,
       "possible_duplicates": [],
       "correction": null
     }
@@ -96,7 +98,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `balance_mismatch` says that the converted amount and the change of the account balance disagree by more than 15%, for example after a missed message. It does not say that the amount is wrong, and it changes nothing.
 - `unvalued` counts the transactions that the query matches and that have no base amount, on every page, with their incoming and outgoing totals per currency. Report it to the owner next to any figure. A rate is asked for again after half an hour, and a transaction that gets one is valued then.
 - `account_identifier` is what the message says about its account. `account` and `card` are the records of `manage_accounts` that hold that identifier: `card` is `null` for a transaction of the account itself, both are `null` when nothing holds it. They follow every change made there, for old rows too.
-- `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them still count: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own.
+- `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them count until the owner decides: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own. When the owner says that they are one payment, mark the copies with `duplicates` of `classify_transactions`, whose guide has the steps. The flag stays after that.
+- `duplicate_of` is the id of the row that this one is a duplicate of, by the owner's word, else `null`. Such a row has `counts_in_totals: false` and is hidden, see `marked_duplicate` under [Filter](#filter).
 - `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query.
@@ -105,7 +108,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `suggested_categories` lists the categories to choose from, in the owner's order. It is empty unless the state is `suggested`.
 - `category` is the name of the transaction's category, `null` without one. A category or merchant that was renamed shows its new name on every row.
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
-- `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal and one in `internal transfer` have `counts_in_totals: false`.
+- `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal, a marked duplicate and one in `internal transfer` have `counts_in_totals: false`.
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
 - `ack_token` stands for this page as it was shown. It comes with every page that has rows of a list with `needs_review: true` or `state: "open"`, with any other filter fields, in `ingest` order; other lists, `date` order and `transaction_ids` give none. When the owner accepts the `auto` rows of the page, send it in `acknowledge` of `classify_transactions`, whose guide describes the daily report. Keep the token of each page; it is long and must stay unchanged.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
@@ -124,7 +127,7 @@ The facts of a checked transaction never change by themselves. When its bank mes
 ```
 
 - `old_values` are the facts of the row, `new_values` the proposed ones. `base_amount` and `rate` of `new_values` are what the proposed facts are worth now, `null` while their rate is not known. `at` is when they were proposed, epoch milliseconds.
-- Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. `filter: { "needs_review": true, "state": "checked" }` lists exactly these rows.
+- Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. A marked duplicate is on the review list too while its correction waits. `filter: { "needs_review": true, "state": "checked" }` lists exactly these rows.
 - Show the owner both sets. `classify_transactions` takes their decision in `corrections`, with this `id` and `accept` or `reject`, any number in one call. Until then the proposal waits on the list; neither an answer nor an `ack_token` decides it.
 - The latest read counts. Other facts replace the proposal under a new `id`. It goes away when the message gives the stored facts again or when no template reads it any more; a template that failed to run leaves it. Facts the owner rejected are not proposed again until another correction of the row is accepted.
 - A changed `reversal` hint, merchant or category is never proposed.
@@ -153,7 +156,7 @@ With `include_summary`, the answer has `summary`, computed over everything that 
 - `groups` names at most 20 categories, the ones with the most money moved in and out first. `uncategorised`, the transactions without a category, comes last and is always named when there are any. Open transactions count with the category they have now.
 - `other` sums the categories beyond those 20 and says how many they are in `categories`; it is `null` when all are named. Narrow the filter with `categories` to see one of them.
 - `total` sums all groups, `other` included.
-- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `duplicate` (marked as the copy of another transaction), `reversal`, `refunded`, `internal_transfer`.
+- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `duplicate` (marked as the copy of another transaction, only when the query returns marked duplicates), `reversal`, `refunded`, `internal_transfer`.
 - The `count` of `total` and those of `left_out` together are the number of transactions that the query matches.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included: report it next to the figures. When a rate arrives, the figures include the transaction.
 

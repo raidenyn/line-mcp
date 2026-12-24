@@ -79,6 +79,10 @@ const answer = async (...found: string[]): Promise<Body> => call('classify_trans
   answers: (await list()).transactions.filter((entry) => found.includes(entry.merchant_code))
     .map(({ id }) => ({ transaction_id: id, category: 'Food' })),
 });
+/** Marks the row "copy" as a duplicate of the row "shop". */
+const markCopy = async (): Promise<Body> => call('classify_transactions', {
+  duplicates: [{ transaction_id: (await row('copy')).id, duplicate_of: (await row('shop')).id }],
+});
 /** Everything about a transaction that no proposal may move. */
 const stored = (): unknown[] => database().prepare('SELECT * FROM ledger_transactions ORDER BY owner, seq').all();
 const figures = async (): Promise<unknown> => {
@@ -235,12 +239,43 @@ describe('a proposed correction in list_transactions', () => {
     pay(BANK, '1.00 THB 2026-06-05 shop');
     pay(BANK, '2.00 THB 2026-06-05 copy');
     await answer('shop', 'copy');
-    database().prepare("UPDATE ledger_transactions SET duplicate_of = (SELECT id FROM ledger_transactions WHERE merchant_code = 'shop') WHERE merchant_code = 'copy'").run();
+    await markCopy();
     rewrite('2.00 THB', '3.00 THB');
     expect(await shops(REVIEW)).toEqual(['copy']);
     rewrite('3.00 THB', '2.00 THB');
     expect(await shops(REVIEW)).toEqual([]);
-    expect((await row('copy')).correction).toBeNull();
+    expect((await list({ filter: { marked_duplicate: true } })).transactions).toMatchObject([{ merchant_code: 'copy', correction: null }]);
+  });
+
+  it.each(['accept', 'reject'] as const)('brings a marked duplicate onto the review list until the owner decides (%s), and keeps its mark', async (decision) => {
+    pay(BANK, '1.00 THB 2026-05-05 shop');
+    pay(BANK, '2.00 THB 2026-05-05 copy');
+    await answer('shop', 'copy');
+    const shop = await row('shop');
+    await markCopy();
+    const counts = async (): Promise<Args> => (await call('ledger_status')).sources[0].transactions;
+    expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
+
+    rewrite('2.00 THB', '3.00 THB');
+    const { transactions: [copy, ...others] } = await list({ filter: REVIEW });
+    expect(others).toEqual([]);
+    expect(copy).toMatchObject({
+      merchant_code: 'copy', amount: '2.00', state: 'checked', needs_review: true, counts_in_totals: false, duplicate_of: shop.id,
+      correction: { new_values: { amount: '3.00' } },
+    });
+    expect(await counts()).toEqual({ open: 0, needs_review: 1, proposed_corrections: 1 });
+    expect(await shops({ ...REVIEW, state: 'checked' })).toEqual(['copy']);
+    // Only the review list shows it unasked.
+    for (const filter of [{}, { state: 'checked' }, { needs_review: false }]) expect(await shops(filter)).toEqual(['shop']);
+    expect(await shops({ ...REVIEW, marked_duplicate: false })).toEqual([]);
+
+    await decide({ [copy.correction!.id]: decision });
+    expect(await shops(REVIEW)).toEqual([]);
+    expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
+    expect((await list({ transaction_ids: [copy.id] })).transactions).toEqual([{
+      ...copy, needs_review: false, correction: null, ...(decision === 'accept' ? { amount: '3.00', base_amount: '3.00' } : {}),
+    }]);
+    expect(await row('shop')).toEqual(shop);
   });
 
   it('keeps the proposals of two owners of one chat apart', async () => {

@@ -5,7 +5,7 @@ describe('parseFilter', () => {
   it('declares every field of the filter set', () => {
     expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
-      'date_from', 'date_to', 'direction', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
+      'date_from', 'date_to', 'direction', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
     ]);
   });
 

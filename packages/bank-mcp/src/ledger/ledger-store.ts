@@ -18,13 +18,14 @@ import {
 } from './corrections';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
+import type { DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import type { FigureGroup } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, CATEGORY_JOIN, COUNTS_IN_TOTALS, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  POSSIBLE_DUPLICATES, TAG_NAMES,
+  OPEN_UNMARKED, POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -141,7 +142,7 @@ export interface FoundMessages {
 }
 
 export interface TransactionCounts {
-  /** Every transaction that is not checked. */
+  /** Every transaction that is not checked, without marked duplicates. */
   open: number;
   /** Open, dated on or after the source's review start or found by a re-request, not a marked duplicate; or with a proposed correction. */
   needs_review: number;
@@ -241,6 +242,8 @@ export interface LedgerTransaction extends TransactionFacts {
   reversal: boolean;
   /** The owner marked it as refunded in full. */
   refunded: boolean;
+  /** The id of the transaction that the owner says this one is a duplicate of, `null` without the mark. */
+  duplicate_of: string | null;
   /** Ids of the transactions that may be the same payment; nothing is decided about them. */
   possible_duplicates: string[];
   /** Minor units of the base currency, without a sign; `null` while unvalued. */
@@ -896,6 +899,8 @@ export class LedgerStore {
         .pluck().get(current.id) as number;
       if (transactions > 0) {
         throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
+          action: 'Take it off with classify_transactions: a tags entry with filter { "tags": [name] }, and a second '
+            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates.',
           details: { uses: { transactions } },
         });
       }
@@ -1129,13 +1134,13 @@ export class LedgerStore {
   }
 
   /**
-   * Stores the owner's answers, tags, acknowledgements and decisions on
-   * corrections, all or none. Each answered transaction and each `auto` one of
+   * Stores the owner's answers, tags, acknowledgements, decisions on
+   * corrections and duplicate marks, all or none. Each answered transaction and each `auto` one of
    * an acknowledged page becomes `checked`: this is the only way into that
    * state, and nothing leads out of it. Tags and corrections change no
-   * classification.
+   * classification, and a duplicate mark changes neither state nor category.
    */
-  classify(owner: string, { answers = [], tags, acknowledge, corrections }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+  classify(owner: string, { answers = [], tags, acknowledge, corrections, duplicates }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
       // Every entry is checked on the state before the call, and only then is one written.
@@ -1149,23 +1154,29 @@ export class LedgerStore {
       const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
       const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
       const decisions = corrections && this.planDecisions(owner, corrections);
+      const marks = duplicates && this.planMarks(owner, duplicates);
       const now = this.now();
       for (const { id, categoryId, refunded } of changes) {
         this.prepared(`
           UPDATE ledger_transactions SET state = 'checked', category_id = ?, refunded = ? WHERE id = ?
         `).run(categoryId, refunded, id);
-        this.traceClassification(id, 'owner', now);
       }
       // An answer wins over the acknowledgement of its page: its transaction is checked by now.
       const accept = this.prepared(`UPDATE ledger_transactions AS t SET state = 'checked' WHERE t.id = ? AND ${OPEN}`);
-      const accepted = (pages?.auto ?? []).filter((id) => accept.run(id).changes > 0);
-      for (const id of accepted) this.traceClassification(id, 'owner', now);
+      // The owner said what a transaction marked by this call is, so no token of the call checks it.
+      const settled = new Set(duplicates?.flatMap(({ transaction_id: id, duplicate_of: of }) => of === null ? [] : [id]));
+      const accepted = (pages?.auto ?? []).filter((id) => !settled.has(id) && accept.run(id).changes > 0);
+      const mark = this.prepared('UPDATE ledger_transactions SET duplicate_of = ? WHERE id = ?');
+      for (const { transaction_id: id, duplicate_of: of } of marks ?? []) mark.run(of, id);
+      // One entry per transaction, also when it was answered and marked.
+      const classified = new Set([...changes.map(({ id }) => id), ...accepted, ...(marks ?? []).map(({ transaction_id: id }) => id)]);
+      for (const id of classified) this.traceClassification(id, 'owner', now);
       const tagged = planned && this.applyTags(owner, planned);
       for (const decision of decisions ?? []) this.applyDecision(owner, decision, now);
-      if (changes.length + accepted.length + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
+      if (classified.size + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
-      const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} AND t.duplicate_of IS NULL`;
+      const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_UNMARKED}`;
       return {
         checked: changes.length - again.length + accepted.length,
         changed: again.length,
@@ -1181,9 +1192,56 @@ export class LedgerStore {
             rejected: decisions.filter(({ accept }) => !accept).length,
           },
         } : {}),
+        ...(marks ? {
+          duplicates: {
+            marked: marks.filter(({ duplicate_of: of }) => of !== null).length,
+            unmarked: marks.filter(({ duplicate_of: of }) => of === null).length,
+          },
+        } : {}),
         classification_revision: this.classificationRevision(owner),
       };
     });
+  }
+
+  /**
+   * The entries that change a mark. They are judged by their joint result, so
+   * one call can point the duplicates of a transaction elsewhere and mark it.
+   * Throws when a marked transaction would be the duplicate of a marked one.
+   */
+  private planMarks(owner: string, entries: readonly DuplicateMark[]): DuplicateMark[] {
+    const find = this.prepared('SELECT duplicate_of FROM ledger_transactions WHERE owner = ? AND id = ?');
+    const stored = (id: string): string | null => {
+      const row = find.get(owner, id) as { duplicate_of: string | null } | undefined;
+      if (!row) throw unknownTransaction(id);
+      return row.duplicate_of;
+    };
+    const wanted = new Map(entries.map(({ transaction_id: id, duplicate_of: of }) => [id, of]));
+    const changed = entries.filter(({ transaction_id: id, duplicate_of: of }) => stored(id) !== of);
+    const marked = entries.flatMap(({ duplicate_of: of }, index) => {
+      if (of === null) return [];
+      const next = wanted.has(of) ? wanted.get(of)! : stored(of);
+      return next === null ? [] : [{ field: `duplicates[${index}].duplicate_of`, transaction_id: of, duplicate_of: next }];
+    });
+    // A transaction that has an entry itself is in `marked` when it would still point to a marked one.
+    const pointing = (this.prepared(`
+      SELECT id, duplicate_of FROM ledger_transactions
+      WHERE owner = ? AND duplicate_of IN (SELECT value FROM json_each(?)) ORDER BY seq
+    `).all(owner, JSON.stringify([...wanted.keys()])) as Array<{ id: string; duplicate_of: string }>).filter(({ id }) => !wanted.has(id));
+    const pointers = new Map<string, string[]>();
+    for (const { id, duplicate_of: of } of pointing) pointers.set(of, [...(pointers.get(of) ?? []), id]);
+    const pointedTo = entries.flatMap(({ transaction_id: id, duplicate_of: of }, index) => (
+      of !== null && pointers.has(id)
+        ? [{ field: `duplicates[${index}].transaction_id`, transaction_id: id, duplicates: pointers.get(id) }]
+        : []
+    ));
+    if (marked.length + pointedTo.length > 0) {
+      throw new LedgerError('conflict', 'A duplicate must name a transaction that is not marked as a duplicate itself, so nothing was stored.', {
+        action: 'Name the transaction that stays: for details.marked the duplicate_of given there, and for details.pointed_to '
+          + 'also point the listed duplicates to it, or unmark them, in the same call.',
+        details: { field: 'duplicates', marked, pointed_to: pointedTo },
+      });
+    }
+    return changed;
   }
 
   /**
@@ -1470,7 +1528,7 @@ export class LedgerStore {
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
-      SELECT COUNT(*) FILTER (WHERE ${OPEN}) AS open,
+      SELECT COUNT(*) FILTER (WHERE ${OPEN_UNMARKED}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
              COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
@@ -1551,7 +1609,7 @@ export class LedgerStore {
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
-             t.balance_mismatch,
+             t.balance_mismatch, t.duplicate_of,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
@@ -1671,6 +1729,7 @@ export class LedgerStore {
   } {
     const { where, params } = filterConditions(
       resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.timezone,
+      ids !== undefined,
     );
     const conditions = ['t.owner = @owner', where];
     if (ids) conditions.push('t.id IN (SELECT value FROM json_each(@ids))');
