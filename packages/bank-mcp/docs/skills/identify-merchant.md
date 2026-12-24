@@ -52,7 +52,7 @@ Compare each group with the patterns of the merchants that exist before you sear
 
 ## Search
 
-- Search for the merchant code without the parts that look like a reference number: long numbers, order or terminal numbers, dates. Add at most the country or the city.
+- Search for the merchant code without the parts that look like a reference number: dates, and every number that is not part of the name, such as that of a branch, terminal or order. For CJ MORE 1187 BANGKOK search CJ MORE Bangkok; a name such as 7-11 keeps its numbers. Add at most the country or the city.
 - **Never put anything else into a search:** no amount, date, account or card, no text of the bank message, and not the name of the owner.
 - Do not search for a code that looks like the name of a person or like an account number. Ask the owner.
 - One search is often enough. Make at most three for one group, each with another spelling or part of the code. Then stop.
@@ -67,7 +67,8 @@ Ask about one merchant in one message:
 - the code as the bank wrote it, with the day and the amount of the row, so that the owner recognises the payment;
 - the merchant you propose, what it is, and how sure you are;
 - which categories its payments can have. Offer those of the owner that fit, and new names only when none fits;
-- which of them this payment has, when there can be more than one.
+- which of them this payment has, when there can be more than one;
+- when the patterns of a merchant that exists change: the old and the new ones, and which codes would no longer match.
 
 A payment of the owner's own card bill, or another move between their own accounts, is no spending: propose `internal transfer` as the only category. When the owner names one category, it holds for every payment at this merchant, also for later ones: say so.
 
@@ -97,7 +98,13 @@ Always store a confirmed merchant here, also when another skill sent you.
 
    To make a pattern narrower, send the narrower one in place of the broad one, and keep the other patterns of that merchant.
 
-3. Read `transactions` of the answer. When `unidentified` is not zero after a new pattern, codes now match two merchants: make a pattern narrower. After a pattern was made narrower, it means that the merchant lost payments of its own: put the old pattern back, leave both merchants as they are, and store only the answer for the row. In every other case the row that you work on is not `unidentified` any more.
+3. Read `transactions` of the answer. When `unidentified` is not zero after a new pattern, codes now match two merchants: propose a narrower pattern, as [Ask](#ask) says. After a pattern was made narrower, it means that the merchant lost payments of its own: put the old pattern back, leave both merchants as they are, and store only the answer for the row. A count of zero does not prove that the pattern fits: read the row that you work on again.
+
+   ```json list_transactions
+   { "transaction_ids": ["<transaction id>"] }
+   ```
+
+   When it is still `unidentified` and you did not put an old pattern back, the pattern misses its code, or more merchants match: ask the owner again.
 4. Tell the owner what was stored: the name, the categories, which codes the pattern recognises, and how many open payments changed.
 
 ## Answer for the row
