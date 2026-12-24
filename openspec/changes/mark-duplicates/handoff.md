@@ -32,6 +32,7 @@
 ## For later tasks
 
 - `filterConditions` hides marked duplicates, so a new query must pass `named`, and a new count must use `OPEN_UNMARKED`
+- A guide recipe that uses a filter to reach every row must also cover `marked_duplicate: true`
 
 ## Remaining
 

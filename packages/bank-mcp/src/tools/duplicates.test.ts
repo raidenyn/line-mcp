@@ -377,6 +377,18 @@ describe('duplicates beside the other lists', () => {
     expect(await shops({ marked_duplicate: true })).toEqual(['misc', 'hotel']);
   });
 
+  it('takes a tag off the marked duplicates too, as a refused deletion of the tag says', async () => {
+    await call('manage_categories', { action: 'add_tag', name: 'Trip' });
+    await classify({ tags: [{ add: ['Trip'], transaction_ids: [ids.misc, ids.grab] }] });
+    await mark({ misc: 'grab' });
+    await classify({ tags: [{ remove: ['Trip'], filter: { tags: ['Trip'] } }] });
+    const refused = await call('manage_categories', { action: 'delete_tag', name: 'Trip' });
+    expect(refused.error).toMatchObject({ code: 'conflict', details: { uses: { transactions: 1 } } });
+    expect(refused.error?.action).toContain('"marked_duplicate": true');
+    await classify({ tags: [{ remove: ['Trip'], filter: { tags: ['Trip'], marked_duplicate: true } }] });
+    expect(await call('manage_categories', { action: 'delete_tag', name: 'Trip' })).toEqual({ deleted: 'Trip' });
+  });
+
   it('keeps each count of ledger_status equal to its list', async () => {
     const compare = async (): Promise<unknown> => {
       const [{ transactions }] = (await call('ledger_status')).sources as Array<{ transactions: Record<string, number> }>;

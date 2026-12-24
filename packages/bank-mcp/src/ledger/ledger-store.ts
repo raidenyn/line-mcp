@@ -899,6 +899,8 @@ export class LedgerStore {
         .pluck().get(current.id) as number;
       if (transactions > 0) {
         throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
+          action: 'Take it off with classify_transactions: a tags entry with filter { "tags": [name] }, and a second '
+            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates.',
           details: { uses: { transactions } },
         });
       }
