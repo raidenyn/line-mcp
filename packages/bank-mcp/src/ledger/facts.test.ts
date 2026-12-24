@@ -21,6 +21,18 @@ describe('readFacts: reversal', () => {
   });
 });
 
+describe('readFacts: original currency', () => {
+  // A currency breakdown selects its rows with the stored text, which the filter trims.
+  it('trims the code that an alias names', () => {
+    const facts = readFacts(match({ original_currency: 'Baht' }), { Baht: ' thb ' }, 0, 'Asia/Bangkok')?.facts;
+    expect(facts?.currency).toBe('THB');
+  });
+
+  it('reads nothing when the message names no currency', () => {
+    expect(read({ original_currency: '  ' })).toBeNull();
+  });
+});
+
 describe('readFacts: account figures', () => {
   it('reads the amount, currency and balance of the account', () => {
     expect(read({ amount: '352.00', currency: 'บาท', balance: '10,000.00' })?.account)

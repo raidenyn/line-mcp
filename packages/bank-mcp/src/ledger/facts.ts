@@ -35,7 +35,7 @@ export interface MessageRead {
 /** A captured currency after the chat's aliases, as the ledger stores it. */
 function captureCurrency(captured: string, aliases: Record<string, string>): string {
   const text = captured.trim();
-  return currencyCode(Object.hasOwn(aliases, text) ? aliases[text] : text);
+  return currencyCode(Object.hasOwn(aliases, text) ? aliases[text].trim() : text);
 }
 
 function readAccount({ captures }: TemplateMatch, aliases: Record<string, string>): AccountFigures {
@@ -51,7 +51,8 @@ export function currencyCode(text: string): string {
 
 /**
  * Turns a template's captures into facts and account figures. `null` when the
- * captured original amount is not a number the ledger can store.
+ * captured original amount is not a number the ledger can store, or when no
+ * original currency is captured.
  */
 export function readFacts(
   match: TemplateMatch<TransactionTemplate & { timezone?: string; reversal?: boolean }>,
@@ -61,6 +62,7 @@ export function readFacts(
 ): MessageRead | null {
   const { template, captures } = match;
   const currency = captureCurrency(captures.original_currency, aliases);
+  if (currency === '') return null;
   const parsed = parseAmount(captures.original_amount, minorDigits(currency));
   if (!parsed) return null;
 

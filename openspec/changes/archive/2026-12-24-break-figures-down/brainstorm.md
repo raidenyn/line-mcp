@@ -102,6 +102,7 @@ Re-check: holds (apply)
 - Without a breakdown the answer has no `groups` and no `other`.
 - No index is added: each breakdown of 20,000 transactions takes at most 117 ms.
 - Existing tests that count tools, guides, filter fields or LINE requests are changed to the new numbers.
+- Head review, one low finding, fixed: a currency read through an alias with outer spaces is now trimmed, and a message without a currency is unreadable, so every currency group's filter lists its rows (`ledger/facts.ts`).
 
 ## Open Questions
 
