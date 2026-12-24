@@ -10,7 +10,7 @@ Outcome: ready
 Authority: issue #216, the task file of this run. It records the owner's approval of the design, of Biome as a new dependency and of the limit of 15 for tests, dated 2026-12-24.
 Assumptions, each probed 2026-12-24 on `a731f6c` with Biome 2.6.12 in scratch copies outside the repository:
 - The current values still hold. Measured again: 44 functions in 24 files above 15. The highest scores per file equal the table of the issue; only line numbers under `tests/support/mock-line-server/` moved, and `server.ts:122` is now 26 (18 in the issue), below that file's 32.
-- The limit is exact: a function that scores 15 passes, one that scores 16 fails, for `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `.mts` in `packages/`, `scripts/` and `tests/`. Files in `dist`, `packages/line-client/assets/` and `.agents/harness/` are not checked.
+- The limit is exact: a function that scores 15 passes, one that scores 16 fails, for `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` and `.mts` (and `.jsx`, `.tsx`, added after review) in `packages/`, `scripts/` and `tests/`. Files in `dist`, `packages/line-client/assets/` and `.agents/harness/` are not checked.
 - A listed file is held at its limit: `signer.ts` (18) with one more nested `if` fails with "Excessive complexity of 20 detected (max: 18)".
 - One rule only is possible: `linter.rules.preset: "none"` with this rule, `formatter` and `assist` off. `recommended: false` works too but is deprecated in 2.6 and prints a notice.
 - The run is fast: 0.28 to 0.35 s for the whole repository. In the gate's own report: 354 ms.
@@ -73,6 +73,9 @@ Re-check: holds (apply)
 - Suppression comments and nested Biome configs fail the check (the issue left the way open).
 - Limits are held equal to the highest score by a release test, which the issue asks for as a criterion but not as a check.
 - `pnpm run complexity` is added to the allow-list of `.claude/settings.json`, like the other safe commands.
+
+- Apply, whole-branch review: clean in 2 rounds. Round 1: 0 critical, 1 high (a checkout inside the checkout broke `--check`), 6 low, all fixed. Round 2: 0 open.
+- Executor: tasks were implemented from `plan.md` in the session under test-driven development; `superpowers:executing-plans` was not invoked.
 
 ## Questions to the owner
 
