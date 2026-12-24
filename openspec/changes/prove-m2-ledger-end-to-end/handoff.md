@@ -14,6 +14,7 @@
 ## Verified
 
 - `./verify task-end` at `8c7a9c8` — passed
+- Apply review of the whole branch, 2 rounds: no critical or high finding, three low ones fixed. Both gates ran again on the reviewed head; `verify.md` names it
 - `pnpm run verify:all` at `8c7a9c8` — passed: 2168 tests, 8 Docker smoke tests, 7 packed-artifact tests
 
 ## For the pull request
@@ -34,7 +35,7 @@ Differences from the task:
 - The guides put the templates before `add_source`, where a template write checks no message. The order is corrected.
 - No temporary scaffolding of M2 was found.
 
-Size: 553 insertions and 23 deletions in 13 files outside `openspec/`, against about 750 lines and 10 files.
+Size: 562 insertions and 26 deletions in 13 files outside `openspec/`, against about 750 lines and 10 files.
 
 ## For later tasks
 
