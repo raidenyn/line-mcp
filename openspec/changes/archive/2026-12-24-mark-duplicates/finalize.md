@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/198-mark-and-unmark-a-transaction-as-a-dupli`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/212`
+- **Archive**: `openspec/changes/archive/2026-12-24-mark-duplicates/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-198-mark-and-unmar-002e4fe1a7db7cb3`
