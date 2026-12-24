@@ -12,7 +12,7 @@
 
 ## 3. Documents and gate
 
-- [ ] 3.1 Describe the skill, who writes the answer, and the web search of the trial in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`.
+- [x] 3.1 Describe the skill, who writes the answer, and the web search of the trial in `docs/ARCHITECTURE.md`, and name the skill's job in `README.md`. (evidence: tests/release 271 passed, openspec validate --all --strict passed, at 08f6e80)
   Verify: `grep -q 'period-report,identify-merchant,expense-ledger' docs/ARCHITECTURE.md && grep -q 'WebSearch' docs/ARCHITECTURE.md && grep -q 'web search' README.md && pnpm exec vitest run tests/release && pnpm exec openspec validate --all --strict`
 - [ ] 3.2 Run the pre-PR gate on the committed, clean checkout, and record the result and the text for the pull request in `handoff.md` (acceptance criterion 4).
   Verify: `test -s openspec/changes/identify-unknown-merchant/handoff.md && ./verify task-end`
