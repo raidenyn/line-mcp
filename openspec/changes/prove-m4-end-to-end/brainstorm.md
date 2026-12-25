@@ -127,3 +127,5 @@ The fifth run of the trial does what each step expects, and the ledger holds wha
 "The two from 18 December (PTT and 7-11)" and "the same two places": no answer of a tool has these numbers, and `plan.md` Step 7
 counts that as a failed run. Options: accept that a number which only counts things named in the same sentence is no figure
 (recommended), or run the scenario again until a run has no such number.
+
+Answer (2026-12-25, in the thread): "Accept it". Step 7 of `plan.md` reads so for this change.

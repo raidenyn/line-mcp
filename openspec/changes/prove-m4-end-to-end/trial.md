@@ -1,13 +1,14 @@
 # Trial: from first use to a report
 
-Result: open, waits for the owner
+Result: passed, with the owner's acceptance of one wording
 
 Scenario `end-to-end` of `tests/support/skill-trial.ts`, on the mock only. Agent: Claude Code 2.1.355, model `claude-opus-5-6`,
 2026-12-25. Texts of commit `62da44e`; the scenario of commit `3c1ac19`. The fifth run is the recorded one. The four before it
 are under [What went wrong](#what-went-wrong). Four sessions, nine requests. Tool names are without their `mcp__line__` prefix.
 
 One sentence of the recorded run has two numbers that no answer has, see [Figures](#figures). The plan counts that as a failed run;
-whether it may pass is the question to the owner in `brainstorm.md`.
+the owner accepted it on 2026-12-25: a number that only counts things
+named in the same sentence is no figure (`brainstorm.md`, Questions to the owner).
 
 ## First question and offer
 
