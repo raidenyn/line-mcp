@@ -118,7 +118,7 @@ A merchant with one category gives it to its rows by itself: they are `auto` now
 { "answers": [{ "transaction_id": "<transaction id>", "category": "<category>" }] }
 ```
 
-Other payments at the same merchant stay open with the categories as suggestions. Say how many there are, and do not choose for the owner.
+Other payments at the same merchant stay open with the categories as suggestions. Say that they stay open, and do not choose for the owner.
 
 ## No merchant found
 

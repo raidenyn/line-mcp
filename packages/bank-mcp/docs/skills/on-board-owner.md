@@ -4,7 +4,7 @@
 
 You find out, propose and show. The owner decides, and the server stores each step at once. So the owner can stop after any step, and a later session goes on from what is stored.
 
-**Numbers.** Tell the owner only numbers that an answer of a tool has. Do not count messages, payments, rows or merchants yourself, and add no two counts together: name the things, or give no number. A small number that you could count at a glance is no exception: write “the older payments”, not “two older payments”, and “the categories”, not “nine categories”. This holds from your first reply on, also for payments that you read in the messages before the ledger exists.
+**Numbers.** The point "Copy every figure" of "Report wording" in `line://skills/period-report` holds from your first reply on, also before the ledger exists: show the payments that you read in the messages without a total and without their number.
 
 ## Order of work
 

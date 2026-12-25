@@ -69,7 +69,7 @@ Take `filter` of the answer that has the figure. For a figure of a group, put th
 
 Every report follows these points, whichever skill it is part of.
 
-- **Copy every figure.** Each figure stands in an answer of a tool. Never add, subtract, divide, round or convert, and give no difference or percentage that no answer has: put the two figures side by side instead. The parts are in `total`, `groups`, `share` and `daily_average`.
+- **Copy every figure.** Each figure stands in an answer of a tool. Never add, subtract, divide, round or convert, and give no difference or percentage that no answer has: put the two figures side by side instead. The parts are in `total`, `groups`, `share` and `daily_average`. A number of messages, payments, rows, categories or merchants is a figure too: copy it from an answer, or name the things and give no number. Do not count them yourself or add two counts together, also not when a glance would do: write “the categories”, not “nine categories”.
 - **State the days.** Give the first and the last day of `period`, also when the owner named the period in words. When it is `null`, the rows have the days, as for a trip.
 - **Name what has no value.** When the `count` in `unvalued` is not zero, say how many transactions are counted but in no amount, because their exchange rate is not known, and give the totals of each currency from `totals`, incoming and outgoing apart. Do the same for `unvalued` of a period you compare with.
 - **Say that converted amounts are estimates**, in one sentence of every report: amounts that were converted from another currency use a daily rate, which is not what the bank charged.
