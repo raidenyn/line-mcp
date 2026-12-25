@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `2.2 the 12-hour run` — running since 2026-12-25 02:50:53 UTC (recorder start; server start 02:49:29, so the timer ticks at about :49 of every hour); signed in, chat added, first catch-up succeeded. Services `line-mcp-236-server-live` and `line-mcp-236-recorder`. Scheduled tasks wake this thread at 04:21, 08:51 and 15:21 UTC; at 15:21 do step 5 of task 2.2. Until then only `summary live`
+- Current task: `2.2 the 12-hour run` — running since 2026-12-25 02:50:53 UTC (recorder start; server start 02:49:29, so the timer ticks at about :49 of every hour); signed in, chat added, first catch-up succeeded. Services `line-mcp-236-server-live` and `line-mcp-236-recorder`. The scheduled tasks are switched off; both waits are ended by the owner (see the last entry of `brainstorm.md`): the end-to-end test runs on this server now with `call.mjs <tool> <json>`, then task 2.3 today. The planning files must be revised for this before task 2.2 is ticked
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
 - Tasks: `2` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)

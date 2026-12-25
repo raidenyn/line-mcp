@@ -53,6 +53,7 @@ Execution: direct — the steps depend on each other in order and one live run; 
 
 Mode: per-artifact
 Source: criteria
+Revision: pending proposal.md, design.md, tasks.md, plan.md (the owner ended the 12-hour wait and asked for a real end-to-end test on the running server)
 Catch-up review: 1 rounds, clean
 - Downstream cost: holds — the rule table fixes the mapping, or the question to the owner, for every answer before the run.
 - Reversible: holds — no removed requirement, migration or stored-format change.
@@ -87,3 +88,9 @@ The owner wrote: "I'm not ready for the scan yet. I need another device to show 
 Decided: the run is 12 accepted timer fetches in 12 hours. The sign-in waits until the owner says that they are ready; a fresh code is made then.
 
 The owner said "ready" on 2026-12-25 and named the chat (not recorded here). The sign-in with the QR code and the PIN succeeded at 02:50 UTC.
+
+### 2026-12-25: No 12-hour wait, a real end-to-end test today
+
+The owner wrote: "I don't want to wait 12 hours just to check one piece. All together it will take weeks." and "Let's combine all changes we made in the project and make real E2e test today."
+
+Decided: `main` is fully contained in the running live server, so the test uses it: on-boarding, report and questions on the owner's chat by the served skills. The hourly fetches that the timer makes meanwhile are recorded, and the displacement follows on the same day. The first acceptance criterion is then reported as met only for the fetches that were seen, never as 24 or 12 hours. Tools that fetch are called during the record, so only fetches at the timer's minute (about :49) count as its own.
