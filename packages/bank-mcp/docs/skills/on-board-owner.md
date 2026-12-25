@@ -4,6 +4,8 @@
 
 You find out, propose and show. The owner decides, and the server stores each step at once. So the owner can stop after any step, and a later session goes on from what is stored.
 
+**Numbers.** Tell the owner only numbers that an answer of a tool has. Do not count messages, payments, rows or merchants yourself, and add no two counts together: name the things, or give no number. A small number that you could count at a glance is no exception: write “the older payments”, not “two older payments”, and “the categories”, not “nine categories”. This holds from your first reply on, also for payments that you read in the messages before the ledger exists.
+
 ## Order of work
 
 1. See what is there already:
@@ -33,7 +35,7 @@ Pick the chats whose name looks like a bank or a card. When no name does, ask th
 { "chatMid": "<source id>", "count": 50 }
 ```
 
-Then ask everything in one message:
+Then ask everything in one message. It has all four of these points, the last one too, even when the messages that you read seem to go back far enough:
 
 - **Which chats** feed the ledger: name those that you found, with one example of a payment from each.
 - **The base currency**, in which all figures are. Say that it can never be changed later.
