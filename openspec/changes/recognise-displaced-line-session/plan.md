@@ -6,7 +6,7 @@ Planning: detailed
 
 **Goal:** Know what LINE answers to a displaced session and to the hourly fetch, and report the first as `session_expired`.
 
-**Architecture:** `LineClient.sendRequest` logs LINE's numbers. An isolated copy of the server with that log runs for a day on the owner's account. The answer seen after the displacement is mapped in `classifyLineReadError` by the rule of design D5 and played back by the LINE mock.
+**Architecture:** `LineClient.sendRequest` logs LINE's numbers. An isolated copy of the server with that log runs for 12 hours on the owner's account. The answer seen after the displacement is mapped in `classifyLineReadError` by the rule of design D5 and played back by the LINE mock.
 
 **Tech Stack:** TypeScript, vitest, the in-repo LINE mock server, plain Node for the recorder
 
@@ -26,11 +26,11 @@ Planning: detailed
 - An outage code (nested 20, 101, 115) stays `unavailable` (Task 3.1).
 - HTTP 401 after a refresh that failed for a moment stays `unavailable`, also with the mapping in place (Task 3.1).
 - A read that LINE fails with the mapped pair on HTTP 200 instead of 4xx, or the reverse: `session_expired` too (Task 3.1).
-- The daily sync writes `[LINE] HTTP` lines into the same log at about hour 24 (Tasks 2.2 and 2.3).
+- The daily sync writes `[LINE] HTTP` lines into the same log 24 hours after the server start (Tasks 2.2 and 2.3).
 
 ## Order and intermediate states
 
-Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the owner and more than a day; the worktree stays green and pushed meanwhile. 3.1 needs the numbers of 2.3. 3.3 needs the build of 3.1 and must not delete anything before `evidence.md` is committed. No pull request is opened before 3.3 is done.
+Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the owner and more than 12 hours; the worktree stays green and pushed meanwhile. 3.1 needs the numbers of 2.3. 3.3 needs the build of 3.1 and must not delete anything before `evidence.md` is committed. No pull request is opened before 3.3 is done.
 
 ---
 
@@ -72,20 +72,20 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
   - `status`: one `ledger_status`; prints the start and end time and only `last_caught_up_at` and `last_error`.
   - `sources`: one `list_sources`; prints what `status` prints, without a fetch.
   - `record <seconds>`: until it is stopped, one `list_sources` per interval; appends `{at, last_caught_up_at, last_error}` to `record.jsonl`; a failed call is written as `{at, unreachable: true}`. On a fetch that LINE refused (D3) it stops the server's service of that run, writes that and ends.
-  - `summary`: classifies the fetches by D3, prints one line per fetch (time, class, LINE's numbers from the log) and the totals. Exit code 0 for `live` with at least 24 accepted, none refused, 24 hours between the first and last reading, no server start in the log inside that time, no two readings more than 30 minutes apart, and as many `catch-up failed` lines in the log as failed fetches in the record; for `rehearsal` with at least 3 accepted, 1 local and 1 refused.
+  - `summary`: classifies the fetches by D3, prints one line per fetch (time, class, LINE's numbers from the log) and the totals. Exit code 0 for `live` with at least 12 accepted, none refused, 12 hours between the first and last reading, no server start in the log inside that time, no two readings more than 30 minutes apart, and as many `catch-up failed` lines in the log as failed fetches in the record; for `rehearsal` with at least 3 accepted, 1 local and 1 refused.
 - [ ] **Step 4:** Rehearse. Start the mock (`tests/support/mock-line-server/cli.ts`, seeded) behind `startLineGate`, prepare `L/rehearsal` with `prepareSeededDataRoot` and use its bearer in place of `sign-in`. Refresh interval 60000 ms, `record 10`. After three accepted fetches cut the gate for one fetch, then reconfigure the mock so that the next fetch is rejected (an unknown token). `sign-in` is rehearsed separately against the mock's full login, and its `qr.png` is shown once with `send_to_user` as a Markdown image with the absolute path; when the thread does not show it, use `html_render` in the live run.
 - [ ] **Step 5:** `node L/observe.mjs summary rehearsal` exits 0. Stop the server, the mock and the recorder; delete `L/rehearsal` and `L/rehearsal-state`. Copy the printed totals into the commit message or hand-off, tick 2.1, commit, push.
 
-## Task 2.2: The 24 hours
+## Task 2.2: The 12 hours
 
 **Files:** create `openspec/changes/recognise-displaced-line-session/evidence.md`
 
-- [ ] **Step 1: Ask the owner** by `task-run`'s "Ask the owner": when to start (they need the phone for a minute now, and again a day later), and the name of the bank chat. The question says that the sign-in may end the session of another server, browser or desktop app on the same account. The answer goes into `brainstorm.md` without the chat's name.
-- [ ] **Step 2:** `start.sh live 38236`; `sign-in live`. Send `qr.png`, and the PIN when it comes, with `send_to_user`. A code that expired is made again.
+- [ ] **Step 1: Ask the owner** by `task-run`'s "Ask the owner": the run starts only when the owner says that they are ready, with a second device that shows the code to the phone; they are needed again about 12 hours later. The owner names the bank chat. The question says that the sign-in may end the session of another server, browser or desktop app on the same account. The answer goes into `brainstorm.md` without the chat's name.
+- [ ] **Step 2:** `start.sh live 38236`; `sign-in live`. Show `qr.png`, embedded as a data URL, with `html_render`. Right after the scan LINE gives a PIN: send it with `send_to_user`; the owner types it into the LINE app on the phone. A code that expired is made again.
 - [ ] **Step 3:** `chats`, `add`, then `status` until `last_caught_up_at` is set and `last_error` is null. Start `record 600` as its service. Note the start time.
-- [ ] **Step 4:** Create T3 `schedule_task`s of type `once`, bound to this thread: 90 minutes and 12 hours after the start ("Check that the live run of #236 goes on: `summary live`, no other call") and 24 hours and 30 minutes after it ("Task 2.2, step 5 of #236"). An early check that finds a refusal, two local failures in a row or a stopped service acts as step 5 says; else it records `waiting` again and ends the turn. Update `handoff.md`, commit, push, record `waiting` and end the turn. Until then call nothing but `list_sources`.
-- [ ] **Step 5:** `summary live`. Exit 0: go on. Too few fetches because of local failures: schedule the missing hours the same way. A restart or a stop of the server or of the recorder: stop the recorder, move the old record aside, run `start.sh live 38236` when the server is down, then `status` until it succeeds and `record 600` with a new record and a new 24 hours; no new `sign-in` or `add`. Name it in `evidence.md`. Refused by LINE: stop, ask the owner with the numbers.
-- [ ] **Step 6:** Stop `line-mcp-236-recorder` and see that it is inactive while the server runs on. Then one `status live`: `last_error` null and `last_caught_up_at` moved. Write `evidence.md`: start and end, one line per fetch (UTC time, class), totals, named local failures, for the daily sync only the time and LINE's numbers (its log lines hold parts of ids), and `After the run: <last_error and whether last_caught_up_at moved>`. Tick 2.2, commit, push.
+- [ ] **Step 4:** Create T3 `schedule_task`s of type `once`, bound to this thread: 90 minutes and 6 hours after the start ("Check that the live run of #236 goes on: `summary live`, no other call") and 12 hours and 30 minutes after it ("Task 2.2, step 5 of #236"). An early check that finds a refusal, two local failures in a row or a stopped service acts as step 5 says; else it records `waiting` again and ends the turn. Update `handoff.md`, commit, push, record `waiting` and end the turn. Until then call nothing but `list_sources`.
+- [ ] **Step 5:** `summary live`. Exit 0: go on. Too few fetches because of local failures: schedule the missing hours the same way. A restart or a stop of the server or of the recorder: stop the recorder, move the old record aside, run `start.sh live 38236` when the server is down, then `status` until it succeeds and `record 600` with a new record and a new 12 hours; no new `sign-in` or `add`. Name it in `evidence.md`. Refused by LINE: stop, ask the owner with the numbers.
+- [ ] **Step 6:** Stop `line-mcp-236-recorder` and see that it is inactive while the server runs on. Then one `status live`: `last_error` null and `last_caught_up_at` moved. Write `evidence.md`: start and end, one line per fetch (UTC time, class), totals, named local failures, for the daily sync, if it ran, only the time and LINE's numbers (its log lines hold parts of ids), and `After the run: <last_error and whether last_caught_up_at moved>`. Tick 2.2, commit, push.
 
 ## Task 2.3: The displacement
 
@@ -113,7 +113,7 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
 
 **Files:** modify `openspec/archived/design/expense-ledger/rfc-expense-ledger.md`, `specs/LINE_Chrome_API_Specification.md`, `docs/ARCHITECTURE.md`, `specs/line-message-read/spec.md` of this change
 
-- [ ] **Step 1:** RFC, end of Amendments: `**<date>, clarification: the two live LINE assumptions.** No decision and no contract changes. Task: [#236](…)` with **Session error** (date, kind of sign-in, numbers, what `ledger_status` reported before and reports now) and **Hourly fetch** (period, number of fetches, results, local failures). The entry of 2026-12-23 stays.
+- [ ] **Step 1:** RFC, end of Amendments: `**<date>, clarification: the two live LINE assumptions.** No decision and no contract changes. Task: [#236](…)` with **Session error** (date, kind of sign-in, numbers, what `ledger_status` reported before and reports now) and **Hourly fetch** (period, number of fetches, results, local failures, and that the owner shortened the 24 hours of the task to 12, so a limit that shows only over a full day would not be seen). The entry of 2026-12-23 stays.
 - [ ] **Step 2:** Protocol notes, section 4.1, after "Refresh demanded by LINE": **Session displaced by another sign-in**, with the numbers, the date and the kind of sign-in.
 - [ ] **Step 3:** `docs/ARCHITECTURE.md`, "Typed range read": replace "LINE codes that signal a displaced session are not verified, so they map to `unavailable`" with what is known now, and name the codes in the log line.
 - [ ] **Step 4:** Delta spec: put the numbers into "Displaced session is session_expired" and its first scenario. When D5 row 1 applied, say which existing rule covers the answer.
@@ -126,4 +126,4 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
 - [ ] **Step 3:** Stop every `line-mcp-236-*` service. List `L` and see that it holds only what this plan put there, then delete it. Delete the scheduled tasks that still exist. Tell the owner that they can remove the server's session in the LINE app.
 - [ ] **Step 4:** Run the Verify command of 3.3, tick 3.3, commit, push.
 
-The pull request states each acceptance criterion with its evidence, that the owner's review approves the Amendments entry (no merge before it), and nested codes 1, 7 and 8 as a possible follow-up when they were not all seen.
+The pull request states each acceptance criterion with its evidence, that the owner shortened the run of the first one to 12 hours, that the owner's review approves the Amendments entry (no merge before it), and nested codes 1, 7 and 8 as a possible follow-up when they were not all seen.
