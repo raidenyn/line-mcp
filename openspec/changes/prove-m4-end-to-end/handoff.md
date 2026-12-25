@@ -53,7 +53,7 @@ stays off until then. No release is dispatched; only the owner does that.
 
 1. **The way of a new owner.** Skill trial `end-to-end`, Claude Code 2.1.355 on `claude-opus-5-6`, mock data: four sessions, nine
    requests (first question and offer; set-up; next day with an unknown merchant and a corrected amount; weekly report while LINE
-   cannot be read). Passed in the fourth run; requests, calls, figures, state of the ledger and the failures of the earlier runs
+   cannot be read). Passed in the fifth run; requests, calls, figures, state of the ledger and the failures of the earlier runs
    are in `trial.md` of `openspec/changes/prove-m4-end-to-end`.
 2. **Skills and images.** `composition.test.ts` holds that `line://skills` names the four skills, `skills.test.ts` that each text
    passes the Skill check and that each bank tool is called in a skill, `docker-smoke.test.ts` that only the composed image serves them.
@@ -79,17 +79,17 @@ Amendments. No code of a package, no tool, no dependency.
 | A wrong row in a period report led nowhere | names `daily-report` |
 | The set-up asked for numbers that no tool gives | copies `newly_read.count` and `messages_checked`, no number of payments |
 
-The trial added two sentences to `on-board-owner`: the first message has all four questions, and the agent tells only numbers that
-an answer has.
+The trial led to three more changes: the first message of `on-board-owner` has all four questions; "Report wording" says that a
+count is copied too, and `on-board-owner` names that point; `identify-merchant` no longer asks for the number of other payments.
 
 ### Differences from the task
 
 - The 24-hour criterion of #236 was not met as written: the owner ended the wait early. The results of both live assumptions are
   in the Amendments on `main`.
 - The branch is `fix/…`, as the run named it, where the task says `feat/<topic>`.
-- Two counts in the recorded run have no field of their own in their turn and are lengths of lists shown in full: "three new
-  ones from today" and "Two older payments".
-- `on-board-owner` asks for more than its spec requirement: no number of any kind that no answer has, not only of messages.
+- One number of the recorded run has no field: "The two from 18 December (PTT and 7-11)" in turn 2.
+- "Report wording" asks for more than the spec requirement of the set-up: no count of any kind that no answer has, not only of
+  messages. No spec requirement was changed for it.
 
 ### Release
 
