@@ -5,13 +5,11 @@ import {
   type Message,
   type MessageCache,
 } from '@raidenyn/line-client';
+import { isImported, readableMessages } from './flex-message';
 import type { SourceError, SourceMessage, SourcePort, SourceRef } from './ledger/source-port';
 
 /** A catch-up starts this long before the last one, so late messages are not missed. */
 const OVERLAP_MS = 10 * 60_000;
-/** Prefix the export parser gives the ids of imported messages. */
-const IMPORTED_ID_PREFIX = 'export-';
-const TEXT_CONTENT_TYPE = 0;
 
 export interface LineSourcePortOptions {
   /** The LINE account that owns the cached messages. */
@@ -23,15 +21,12 @@ export interface LineSourcePortOptions {
 }
 
 function toSourceMessages(messages: readonly Message[]): SourceMessage[] {
-  return messages.flatMap((message) =>
-    message.contentType === TEXT_CONTENT_TYPE && message.text
-      ? [{
-          id: message.id,
-          createdAtMs: Number(message.createdTime),
-          text: message.text,
-          imported: message.id.startsWith(IMPORTED_ID_PREFIX),
-        }]
-      : []);
+  return readableMessages(messages).map((message) => ({
+    id: message.id,
+    createdAtMs: Number(message.createdTime),
+    text: message.text,
+    imported: isImported(message),
+  }));
 }
 
 /** The LINE adapter of the ledger's source port, bound to one owner. */

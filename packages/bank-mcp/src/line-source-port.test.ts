@@ -116,6 +116,26 @@ describe('LINE source port, read', () => {
   });
 });
 
+describe('LINE source port, flex messages', () => {
+  const card = JSON.stringify({ type: 'bubble', body: { contents: [{ type: 'text', text: 'รายการ' }, { type: 'text', text: 'SHOP' }] } });
+  const flex = message('f1', {
+    contentType: 22, text: undefined, createdTime: '61000', contentMetadata: { ALT_TEXT: 'PAY 1', FLEX_JSON: card },
+  });
+  const read = { id: 'f1', createdAtMs: 61_000, text: '[PAY 1]\nรายการ SHOP', imported: false };
+
+  it('gives them the form of an export and leaves out the imported copy', () => {
+    const { port, stored } = setup();
+    stored.push(message('export-1', { createdTime: '60000', text: '[PAY 1]' }), flex);
+    expect(port.read(SOURCE, {})).toEqual([read]);
+  });
+
+  it('returns them from both fetches', async () => {
+    const { port } = setup({ ok: true, value: { messages: [flex], coverage: 'complete', oldestReachedMs: 1 } });
+    expect(await port.catchUp({ ...SOURCE, last_caught_up_at: null }, null)).toMatchObject({ messages: [read] });
+    expect(await port.fetchRange(SOURCE, 5, 9, null)).toMatchObject({ messages: [read] });
+  });
+});
+
 describe('LINE source port, stop', () => {
   it.each([null, 5000])('ends the fetch and stores nothing when stopped, with a deadline of %s', async (deadlineMs) => {
     const { port, cache, getMessagesBetween } = setup({

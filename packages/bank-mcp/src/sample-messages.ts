@@ -1,4 +1,5 @@
 import type { Message } from '@raidenyn/line-client';
+import { readableMessages } from './flex-message';
 import { invalidArgument } from './ledger/errors';
 import { isDay } from './ledger/validation';
 import { expandUntilBound } from './transaction-parser';
@@ -50,8 +51,7 @@ function compare([timeA, idA]: SamplePosition, [timeB, idB]: SamplePosition): nu
 }
 
 export function filterSampleMessages(messages: Message[], untilMs?: number): Message[] {
-  return messages
-    .filter((message) => message.contentType === 0 && message.text)
+  return readableMessages(messages)
     .filter((message) => untilMs === undefined || parseInt(message.createdTime, 10) <= untilMs)
     .sort((a, b) => compare(positionOf(a), positionOf(b)));
 }
