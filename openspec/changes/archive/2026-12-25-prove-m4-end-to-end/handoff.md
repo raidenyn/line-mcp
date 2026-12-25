@@ -3,11 +3,12 @@
 ## Change
 
 - Change id: `prove-m4-end-to-end`
-- Change folder: `openspec/changes/prove-m4-end-to-end/`
+- Change folder: `openspec/changes/archive/2026-12-25-prove-m4-end-to-end/`
+- Pull request: https://github.com/raidenyn/line-mcp/pull/246
 
 ## State
 
-- Current task: `none — change complete`; the receipt, verify and finalize follow
+- Current task: `none — change complete`; verified and archived, the pull request is open
 - Head commit: see `git log` of `fix/237-prove-m4-with-a-fresh-agent-from-first-u`
 - Tasks: `5` of `5` complete
 
@@ -37,7 +38,8 @@ removed tools are named only as removed, in `README.md` and `docs/ARCHITECTURE.m
 
 ## Remaining
 
-- The receipt, verify and finalize. The whole-branch review ended after three rounds with no critical or high finding.
+- The head review's line in the pull request, ready for review, the owner's approving review and the merge. The whole-branch
+  review ended after three rounds with no critical or high finding.
 
 ## Risks
 
