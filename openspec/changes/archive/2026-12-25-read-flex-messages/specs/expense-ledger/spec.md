@@ -27,7 +27,7 @@ For each flex message that is read, the source port and `sample_messages` SHALL 
 - **THEN** one transaction exists, with the merchant of the card
 
 #### Scenario: Data root with both copies
-- **WHEN** the cache already holds both copies and the ledger recorded only the imported one
+- **WHEN** the cache already holds both copies, the ledger recorded only the imported one, and a template of the chat reads the line `รายการ`
 - **THEN** the next refresh leaves one transaction with the id it had and the merchant of the card, also when LINE cannot be reached
 
 #### Scenario: Two equal payments

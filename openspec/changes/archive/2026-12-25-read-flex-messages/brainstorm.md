@@ -69,6 +69,7 @@ Source: criteria
 - The text form and the place where it is derived, as in Key Decisions.
 - Equal notices of one minute that the ledger already has from an export are kept and flagged, not merged: the RFC's agreed rule stays, and the owner decides whether it should change.
 - Batched review, round 1: one high finding (the first draft merged equal notices one for one in the ledger, against "Possible duplicates") and three low (the labels were not named, the departure from the RFC was not recorded, no test of a template write). The merge was dropped, the labels are named and the test is planned.
+- Whole-branch review by a separate agent before the pull request: no critical or high finding, four low ones, all fixed: a card node with an empty list of spans, the refresh cost in `docs/ARCHITECTURE.md`, the Verify command of task 1.3, and the condition of the scenario "Data root with both copies".
 
 ## Open Questions
 

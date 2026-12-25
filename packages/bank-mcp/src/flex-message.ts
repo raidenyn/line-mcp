@@ -41,7 +41,7 @@ function cardTexts(node: unknown): string[] {
   if (node === null || typeof node !== 'object') return [];
   const { type, text, contents } = node as { type?: unknown; text?: unknown; contents?: unknown };
   if (type !== 'text') return Object.values(node).flatMap(cardTexts);
-  const parts = Array.isArray(contents) ? contents.map((span: { text?: unknown } | null) => span?.text) : [text];
+  const parts = Array.isArray(contents) && contents.length > 0 ? contents.map((span: { text?: unknown } | null) => span?.text) : [text];
   return [parts.filter((part) => typeof part === 'string').join('').replace(/\s+/g, ' ').trim()];
 }
 

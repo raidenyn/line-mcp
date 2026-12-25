@@ -29,6 +29,11 @@ describe('text of a flex message', () => {
     expect(textOf(flex('f1', card(text('รายการ'), spans)))).toBe('[PAY 1]\nรายการ EXAMPLE SHOP');
   });
 
+  it('reads the text of a node whose list of spans is empty', () => {
+    const json = card(...['รายการ', 'SHOP'].map((value) => ({ type: 'text', text: value, contents: [] })));
+    expect(textOf(flex('f1', json))).toBe('[PAY 1]\nรายการ SHOP');
+  });
+
   it.each([
     ['the card has no such line', card(row('จากบัญชี', 'X-0000'))],
     ['another label follows', card(text('รายการ'), row('วันที่/เวลา', '01/12/2026 10:00'))],

@@ -2,7 +2,7 @@
 
 - [x] 1.1 The source port and `sample_messages` read a flex message as its short text in brackets with the merchant line, leave out its imported copy one for one, and survive broken cards. Verify: `pnpm exec vitest run packages/bank-mcp/src/flex-message.test.ts packages/bank-mcp/src/line-source-port.test.ts packages/bank-mcp/src/sample-messages.test.ts` (evidence: the Verify command passed at 17bc23d)
 - [x] 1.2 A fetched card with a merchant line takes over the record of its one imported copy; equal copies are still kept and flagged. Verify: `pnpm exec vitest run packages/bank-mcp/src/ledger/refresh.test.ts` (evidence: the Verify command passed at 17bc23d)
-- [x] 1.3 The `scb` preset reads the merchant line, and a debit and a credit without the balance. Verify: `pnpm exec vitest run packages/bank-mcp/src/preset-store.test.ts` (evidence: the Verify command passed at 17bc23d)
+- [x] 1.3 The `scb` preset reads the merchant line, and a debit and a credit without the balance. Verify: `pnpm exec vitest run packages/bank-mcp/src/scb-preset.test.ts` (evidence: the Verify command passed at 17bc23d)
 
 ## 2. Prove and describe it
 
