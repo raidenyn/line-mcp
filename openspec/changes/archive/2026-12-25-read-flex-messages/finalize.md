@@ -7,7 +7,7 @@
 - **Branch**: `fix/243-read-flex-messages`
 - **Base branch**: `main`
 - **Final state**: `pr-open`
-- **PR URL**: `pending`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/244`
 - **Archive**: `openspec/changes/archive/2026-12-25-read-flex-messages/`, specs synced: yes
 
 ## Workspace
