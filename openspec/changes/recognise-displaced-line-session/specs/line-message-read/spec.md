@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Failed LINE answers are logged with their codes
-For every non-2xx answer of LINE, and for every 2xx answer whose envelope has a non-zero code, the client SHALL write one line to its error output with the HTTP status and the path of the request. The line SHALL also have LINE's code when it is a safe integer, and with it the nested code when that is one too. The line SHALL NOT contain any text, header, token or account id of the answer or the request.
+For every non-2xx answer of LINE's API, and for every 2xx answer of it whose envelope has a non-zero code, the client SHALL write one line to its error output with the HTTP status and the path of the request. The line SHALL also have LINE's code when it is a safe integer, and with it the nested code when that is one too. The line SHALL NOT contain any text, header, token or account id of the answer or the request. A failed image download is not covered.
 
 #### Scenario: Business error with a non-2xx status
 - **WHEN** LINE answers a read with HTTP 400 and `{ "code": 10051, "message": "RESPONSE_ERROR", "data": { "code": 8 } }`

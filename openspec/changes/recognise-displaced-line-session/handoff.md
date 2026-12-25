@@ -28,6 +28,6 @@
 
 ## Found by the end-to-end test (2026-12-25)
 
-- The bank sends its payment notices as flex messages, which the ledger did not read. Fixed by pull request #244 (issue #243), merged the same day and part of this branch's base.
-- The owner's export was imported (554 messages, 553 new), and all 31 messages that LINE still served equal their line in the export. Every payment is read once, and the bank's own balances agree, but for the ATM fees below. A payment of that day arrived through LINE without an import. The on-boarding, the review, a monthly and a weekly report worked on the owner's data.
-- Not fixed: the ATM template leaves out the withdrawal fee; the preview of `apply_preset` showed no example for two of the eight templates, though the skill asks to show one of each; an account has one identifier, so a second number of the same account had to be added as a card.
+- The ledger did not read flex messages. Fixed by pull request #244 (issue #243), part of this branch's base.
+- Import, live catch-up, on-boarding, review and reports worked together on the running server.
+- Product defects that are not fixed: the ATM template of the `scb` preset omits a withdrawal fee; the preview of `apply_preset` shows no example for some templates, though the skill asks to show one of each; an account holds one identifier only.
