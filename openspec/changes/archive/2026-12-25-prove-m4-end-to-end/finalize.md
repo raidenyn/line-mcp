@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `fix/237-prove-m4-with-a-fresh-agent-from-first-u`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/246`
+- **Archive**: `openspec/changes/archive/2026-12-25-prove-m4-end-to-end/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/fix-237-prove-m4-with-a-e9ee24c8d491c21a`
