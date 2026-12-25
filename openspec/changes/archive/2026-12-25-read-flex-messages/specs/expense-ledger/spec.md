@@ -84,3 +84,29 @@ A new message SHALL take over the record of a gone one, and so its transaction, 
 #### Scenario: Nothing found
 - **WHEN** no text or flex message matches
 - **THEN** the answer is a success with empty `messages` and `preset_suggestions` and `next_cursor: null`
+
+### Requirement: Source port
+The ledger SHALL reach a message source only through the source port: `catchUp`, `fetchRange` and `read`. `catchUp(source, deadlineMs, signal?)` SHALL fetch from the source's last successful catch-up to now and return the messages with the end of the range, or a typed error `session_expired` or `unavailable`. `read(source, range)` SHALL return the stored messages as `{ id, createdAtMs, text, imported }` without any network call. Only the ledger's refresh SHALL call the port; a tool SHALL NOT.
+
+#### Scenario: Read needs no session
+- **WHEN** `read` is called for an owner without LINE credentials
+- **THEN** it returns the text and flex messages the LINE cache holds for that owner and chat, and no LINE request is made
+
+#### Scenario: Read returns text messages
+- **WHEN** the cache holds a text message, an image and an imported text message of the chat
+- **THEN** `read` returns the two text messages, and only the imported one has `imported: true`
+
+#### Scenario: Fetch is stopped
+- **WHEN** the signal is aborted or the deadline passes during `catchUp` or `fetchRange`
+- **THEN** it returns `unavailable` and nothing of the fetch is in the cache
+
+### Requirement: Answer of a re-request
+The answer SHALL carry `range` with `provider`, `source_id`, `date_from`, `date_to`, the `timezone` of the days and a `status`. With `done` it SHALL have `messages_found`, the number of text and flex messages LINE served from the range, `transactions_added`, the number of transactions made from them since the re-request started, and `reached_start`, which is `false` when LINE serves nothing older than the range's start.
+
+#### Scenario: Found
+- **WHEN** LINE serves two bank messages and one other text message of the range, all new, and older messages exist
+- **THEN** the answer has `status: done`, `messages_found: 3`, `transactions_added: 2` and `reached_start: true`
+
+#### Scenario: LINE's history is shorter
+- **WHEN** LINE serves nothing older than the start of the range
+- **THEN** `reached_start` is `false`

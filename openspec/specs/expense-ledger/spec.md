@@ -344,7 +344,7 @@ The ledger SHALL reach a message source only through the source port: `catchUp`,
 
 #### Scenario: Read needs no session
 - **WHEN** `read` is called for an owner without LINE credentials
-- **THEN** it returns the text messages the LINE cache holds for that owner and chat, and no LINE request is made
+- **THEN** it returns the text and flex messages the LINE cache holds for that owner and chat, and no LINE request is made
 
 #### Scenario: Read returns text messages
 - **WHEN** the cache holds a text message, an image and an imported text message of the chat
@@ -1501,7 +1501,7 @@ After its fetch, also a failed one, a re-request SHALL compare the source's stor
 - **THEN** the answer is `not_found` and nothing is fetched
 
 ### Requirement: Answer of a re-request
-The answer SHALL carry `range` with `provider`, `source_id`, `date_from`, `date_to`, the `timezone` of the days and a `status`. With `done` it SHALL have `messages_found`, the number of text messages LINE served from the range, `transactions_added`, the number of transactions made from them since the re-request started, and `reached_start`, which is `false` when LINE serves nothing older than the range's start.
+The answer SHALL carry `range` with `provider`, `source_id`, `date_from`, `date_to`, the `timezone` of the days and a `status`. With `done` it SHALL have `messages_found`, the number of text and flex messages LINE served from the range, `transactions_added`, the number of transactions made from them since the re-request started, and `reached_start`, which is `false` when LINE serves nothing older than the range's start.
 
 #### Scenario: Found
 - **WHEN** LINE serves two bank messages and one other text message of the range, all new, and older messages exist
