@@ -8,13 +8,22 @@
 
 **Key parameters:**
 - `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC. `until` includes the whole day, month or year it names.
-- `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those that are not text are left out, so fewer can come back.
+- `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those without a text are left out, so fewer can come back.
 - `cursor` — with `since` only: the `next_cursor` of the page before, with the same `chatMid`, `since` and `until`. `count` may change.
 
 **Response format:** a structured result.
-- `messages`: text messages, oldest first, each `{ time, raw_text }`. `time` is ISO 8601 in UTC. `raw_text` has at most 500 characters; a shortened text ends with `…`. Templates read the full text, so do not end a pattern at the `…`.
+- `messages`: text messages and flex messages, oldest first, each `{ time, raw_text }`. `time` is ISO 8601 in UTC. `raw_text` has at most 500 characters; a shortened text ends with `…`. Templates read the full text, so do not end a pattern at the `…`.
 - `next_cursor`: `null` when no more messages follow. Without `since` it is always `null`: pass `since` to read further back.
 - `preset_suggestions`: `[{ preset_name, matched_count, description }]`, empty when no gap was found.
+
+**Flex messages:** Some banks send a notice as a flex message, a card with a short text. It is read as this short text in square brackets, the form that a LINE chat export gives it, and as a second line `รายการ <merchant>` when the card has that line:
+
+```text
+[รายการเงินออก 100.00 บาท จากบัญชี X-0000 วันที่ 01/12/2026 @10:00 ยอดเงินที่ใช้ได้ 1,000.00 บาท]
+รายการ DSC-Top-Up EXAMPLE
+```
+
+An imported message never has the second line, so make it optional in a pattern: `\](?:\nรายการ (?<merchant>[^\n]+))?`. When a message is in LINE and in an imported export, only LINE's copy is shown.
 
 **Preset suggestion logic:** A preset is suggested when at least one message of this answer matches a preset pattern but no saved template of the chat. This detects coverage gaps — messages that look like bank notifications but have no template yet. Each page has its own suggestions.
 

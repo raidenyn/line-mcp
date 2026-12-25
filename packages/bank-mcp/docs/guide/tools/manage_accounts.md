@@ -73,7 +73,7 @@ Use `request_range` when the stored history has a gap, or to reach history from 
 
 The answer is `{ range: { provider, source_id, date_from, date_to, timezone, status, … } }`:
 
-- `status: "done"` carries `messages_found` (text messages LINE served from the range), `transactions_added` (transactions made from them since the request started) and `reached_start`. Added transactions need review whatever their date; stored ones keep their id.
+- `status: "done"` carries `messages_found` (text and flex messages LINE served from the range), `transactions_added` (transactions made from them since the request started) and `reached_start`. Added transactions need review whatever their date; stored ones keep their id.
 - `status: "running"` comes after 15 seconds. The work goes on and stores its result; repeat the same call to get it. The result waits ten minutes and is given once.
 - `status: "failed"` carries `error: { code, message }` with `line_session_expired` or `unavailable`. Tell the owner: no later answer repeats it, and the source's `last_error` is not changed.
 
