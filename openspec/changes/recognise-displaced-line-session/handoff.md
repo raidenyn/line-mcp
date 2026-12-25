@@ -7,10 +7,10 @@
 
 ## State
 
-- Current task: `3.1` — the session is displaced (D5 row 2, see `evidence.md`); the live server runs on, displaced, for task 3.3. Do not sign in on it again
+- Current task: none — all tasks are done; next is the whole-branch review, `apply.md`, verify, finalize and the pull request
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
-- Tasks: `4` of `7` complete
-- Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
+- Tasks: `7` of `7` complete
+- Live folder: deleted. The owner keeps a copy of the ledger, without the sign-in, in their own private folder
 
 ## Verified
 
@@ -19,11 +19,11 @@
 
 ## Remaining
 
-- 3.1 to 3.3.
+- The review and the pull request.
 
 ## Risks
 
-- The live server's session ends with the owner's sign-in; do not sign in again on it before task 3.3.
+- The owner's review of the pull request approves the entry in the RFC's Amendments; no merge before it.
 
 ## Found by the end-to-end test (2026-12-25)
 
