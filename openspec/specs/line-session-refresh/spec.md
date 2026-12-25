@@ -63,8 +63,12 @@ Clients of the same LINE account SHALL share one refresh in progress, and a clie
 - **THEN** it uses the renewed tokens and sends no refresh
 
 ### Requirement: Refresh outcome is logged
-The client SHALL log each refresh that succeeds or that LINE refuses, and the log line SHALL NOT contain a token, a certificate or an account id.
+The client SHALL log each refresh that succeeds or that LINE refuses. For a refused refresh the log SHALL also name LINE's code and nested code when LINE's answer has them as integers. No log line SHALL contain a token, a certificate or an account id.
 
 #### Scenario: Refused refresh
 - **WHEN** LINE refuses a refresh
 - **THEN** the log names the failure status and contains no token
+
+#### Scenario: Refused refresh with a LINE code
+- **WHEN** LINE refuses a refresh with HTTP 400 and code 10201
+- **THEN** the log names HTTP 400, the refresh path and code 10201
