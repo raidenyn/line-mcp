@@ -27,5 +27,5 @@
 
 ## Found by the end-to-end test (2026-12-25)
 
-- The bank sends its payment notices as flex messages (`contentType` 22, no `text`, short text in `contentMetadata.ALT_TEXT`, the merchant only in `FLEX_JSON`). `line-source-port.ts` and `sample-messages.ts` take `contentType` 0 only, so the ledger misses them: 31 of 32 payments of the last two weeks. A LINE export has the short text in square brackets, the form that the presets read. Not part of #236: the owner is asked for a change of its own.
-- Nothing is saved in the test ledger but the source. The owner allowed the import of their export (Bangkok time); the templates are not confirmed yet.
+- The bank sends its payment notices as flex messages (`contentType` 22, no `text`, short text in `contentMetadata.ALT_TEXT`, the merchant only in `FLEX_JSON`). `line-source-port.ts` and `sample-messages.ts` take `contentType` 0 only, so the ledger misses them: 31 of 32 payments of the last two weeks. A LINE export has the short text in square brackets, the form that the presets read. Not part of #236: the owner approved issue #243, which a thread of its own fixes on `fix/243-read-flex-messages`. When its pull request is ready, build that branch together with this one into the live folder's `app/`, restart the live server on the same data root, and go on with the test. The owner decides on the merge of #243.
+- The owner's export is imported: 554 messages parsed, 553 new, and all 31 live cards equal their line in the export. The templates are not confirmed yet, so the ledger has no transaction.
