@@ -1,3 +1,4 @@
+import { minuteAndText } from '../flex-message';
 import type { SourceMessage } from './source-port';
 
 /** A message as the ledger recorded it. */
@@ -17,8 +18,8 @@ export interface PlannedRead {
   possibleDuplicates: number[];
 }
 
-/** Equal for messages with the same text in the same minute, as the LINE cache compares them. */
-const minuteAndText = ({ createdAtMs, text }: SourceMessage): string => `${Math.floor(createdAtMs / 60_000)} ${text}`;
+/** Equal for messages with the same text in the same minute; the merchant line of a flex message does not count. */
+const twinKey = ({ createdAtMs, text }: SourceMessage): string => minuteAndText(createdAtMs, text);
 
 /**
  * Compares the stored messages of one source with the ledger's record and
@@ -33,13 +34,13 @@ export function compareMessages(
   const recordOf = new Map(recorded.map((message) => [message.id, message]));
   const twins = new Map<string, { gone: RecordedMessage[]; held: SourceMessage[] }>();
   for (const message of stored) {
-    if (!recordOf.has(message.id)) twins.set(minuteAndText(message), { gone: [], held: [] });
+    if (!recordOf.has(message.id)) twins.set(twinKey(message), { gone: [], held: [] });
   }
   if (twins.size > 0) {
     const held = new Set(stored.map((message) => message.id));
-    for (const message of stored) twins.get(minuteAndText(message))?.held.push(message);
+    for (const message of stored) twins.get(twinKey(message))?.held.push(message);
     for (const message of recorded) {
-      if (!held.has(message.id)) twins.get(minuteAndText(message))?.gone.push(message);
+      if (!held.has(message.id)) twins.get(twinKey(message))?.gone.push(message);
     }
   }
 
@@ -49,7 +50,7 @@ export function compareMessages(
       const same = known.text === message.text && known.createdAtMs === message.createdAtMs;
       return same ? [] : [{ message, record: known.record, possibleDuplicates: [] }];
     }
-    const { gone, held } = twins.get(minuteAndText(message))!;
+    const { gone, held } = twins.get(twinKey(message))!;
     // The id-change rule: the cache replaced one imported message by its fetched copy.
     if (gone.length === 1 && gone[0].imported && !message.imported && held.length === 1) {
       return [{ message, record: gone[0].record, possibleDuplicates: [] }];

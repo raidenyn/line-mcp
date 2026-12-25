@@ -70,7 +70,7 @@ export interface TimeRange {
 export type RangeRequestResult =
   | {
       ok: true;
-      /** Text messages the source served from the range. */
+      /** Text and flex messages the source served from the range. */
       messagesFound: number;
       /** Transactions these messages have added since the re-request started. */
       transactionsAdded: number;

@@ -19,7 +19,8 @@ const DESCRIPTION =
   'Fetch raw text messages from a LINE chat for regex template derivation. ' +
   'Use this BEFORE writing transaction templates: it shows raw message content with UTC timestamps ' +
   'so you can identify anchor strings, field boundaries, and when the bank changed its message format. ' +
-  'Returns only text messages (images, stickers, and other non-text content are excluded), oldest first. ' +
+  'Returns only text messages and notices sent as a flex message (images, stickers and other content are excluded), oldest first. ' +
+  'A flex message is shown as its short text in square brackets, like in a chat export, with a second line "รายการ <merchant>" when its card has one. ' +
   'raw_text is shortened to 500 characters and then ends with "…". ' +
   'With since, the messages from that date come in pages of count: follow next_cursor with the same arguments until it is null. ' +
   'preset_suggestions names built-in presets that read messages of this answer which no saved template reads: ' +
@@ -30,7 +31,7 @@ const INPUT = {
   count: z.unknown().optional().meta({
     type: 'integer',
     description: `Most messages in one answer, 1 to ${COUNT_MAX}. Default ${COUNT_DEFAULT}. ` +
-      'Without since, the newest count messages of the chat are read, and those that are not text are left out.',
+      'Without since, the newest count messages of the chat are read, and those without a text are left out.',
   }),
   since: z.unknown().optional().meta({ type: 'string', description: 'ISO date: messages from this date onwards, oldest first, in pages.' }),
   until: z.unknown().optional().meta({ type: 'string', description: 'ISO date: exclude messages after this date.' }),

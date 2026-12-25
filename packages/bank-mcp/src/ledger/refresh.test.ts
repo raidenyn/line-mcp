@@ -568,6 +568,25 @@ describe('refresh: a new id for a known message', () => {
     expect(Object.values(groups())).toEqual([null, null]);
   });
 
+  it('carries a notice over to the card that LINE serves for it, whose text also names the merchant', async () => {
+    hold(imported('a', '[PAY 1 THB]'));
+    await refresh();
+    const [before] = facts();
+    hold(fetched('f1', '[PAY 1 THB]\nรายการ SHOP'));
+    await refresh();
+    expect(facts()).toEqual([{ ...before, occurred_at: MINUTE + 12_000 }]);
+    expect(messages()).toEqual([expect.objectContaining({ message_id: 'f1', imported: 0, transaction_id: before.id })]);
+  });
+
+  it('keeps and flags equal notices that were ingested before LINE serves their cards', async () => {
+    hold(imported('a', '[PAY 1 THB]'), imported('b', '[PAY 1 THB]'));
+    await refresh();
+    hold(fetched('f1', '[PAY 1 THB]\nรายการ SHOP'), fetched('f2', '[PAY 1 THB]\nรายการ OTHER'));
+    await refresh();
+    expect(facts()).toHaveLength(4);
+    expect(groups()).toEqual({ 'export-a': 1, 'export-b': 1, f1: 1, f2: 1 });
+  });
+
   it('does not count a known message that now has another text', async () => {
     hold(imported('a'), fetched('f1'));
     await refresh();

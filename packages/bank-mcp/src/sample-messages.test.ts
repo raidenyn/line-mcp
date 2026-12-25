@@ -46,6 +46,21 @@ describe('sample message until bounds', () => {
   });
 });
 
+describe('flex messages in a sample', () => {
+  const flex: Message = {
+    ...message('flex', '2026-05-31T12:00:30.000Z'), contentType: 22, text: undefined, contentMetadata: { ALT_TEXT: 'PAY 1' },
+  };
+
+  it('are shown in the form of an export, without the imported copy', () => {
+    const copy = { ...message('export-1', '2026-05-31T12:00:00.000Z'), text: '[PAY 1]' };
+    expect(filterSampleMessages([copy, flex]).map(({ id, text }) => [id, text])).toEqual([['flex', '[PAY 1]']]);
+  });
+
+  it('follow the until bound', () => {
+    expect(filterSampleMessages([flex], parseSampleUntilBound('2026-05-30'))).toEqual([]);
+  });
+});
+
 describe('sample dates', () => {
   it('reads an ISO date as its instant', () => {
     expect(parseSampleDate(undefined, 'since')).toBeUndefined();
