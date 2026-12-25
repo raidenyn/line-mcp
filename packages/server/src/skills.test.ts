@@ -274,6 +274,14 @@ describe('skills', () => {
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
   });
 
+  it('shows a call of each bank tool in at least one skill', async () => {
+    const texts = await Promise.all((await addresses()).filter((uri) => uri.startsWith('line://skills/')).map(read));
+    const called = new Set(texts.flatMap((text) => [...text.matchAll(FENCE)].map(([, info]) => info.trim().replace(/^json /, ''))));
+    const bankTools = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !MESSENGER_TOOLS.includes(name));
+    expect(bankTools).toHaveLength(9);
+    expect(bankTools.filter((name) => !called.has(name))).toEqual([]);
+  });
+
   it('serves a SKILL.md to install that is short and names nothing that can go out of date', async () => {
     const [, name, description, body] = /^---\nname: (.+)\ndescription: (.+)\n---\n\n([\s\S]+)\n$/.exec(await read(INSTALLED)) ?? [];
     expect(name).toBe('expense-ledger');
