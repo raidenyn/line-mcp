@@ -501,6 +501,12 @@ envelope and the use of an expired token come from the extension bundle; no succ
 **Refresh demanded by LINE.** A Talk call can fail with nested code `119` (`MUST_REFRESH_V3_TOKEN`, in `data.code`) before
 the token expires. The extension then refreshes the token and repeats the call.
 
+**Session displaced by another sign-in.** After a sign-in to the same account elsewhere, a Talk call of the older session
+fails with HTTP 400, code `10051` and nested code `8` (in `data.code`), and a refresh is not demanded. Observed on
+2026-12-25 on `getRecentMessagesV2`, after a sign-in with LINE's Chrome extension; the answer after other kinds of sign-in
+is not known. From the extension bundle, not observed: the code is named `NOT_AUTHORIZED_DEVICE`, and the extension signs its
+user out on it, so a new login is needed. A refresh of a displaced session was not tried.
+
 The `durationUntilRefreshInSec` field in the `qrCodeLoginV2` response tells you when to schedule the refresh: `tokenIssueTimeEpochSec + durationUntilRefreshInSec`. The refresh retry policy:
 ```json
 {

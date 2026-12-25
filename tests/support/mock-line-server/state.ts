@@ -15,7 +15,7 @@ export type ExpectedRejectionKind =
   | 'missing_hmac' | 'invalid_hmac' | 'expired_access_token'
   | 'superseded_access_token' | 'unknown_access_token' | 'unknown_refresh_token'
   | 'missing_auth_header' | 'need_login' | 'invalid_body' | 'invalid_session'
-  | 'illegal_transition' | 'unknown_boundary' | 'unknown_route';
+  | 'illegal_transition' | 'unknown_boundary' | 'unknown_route' | 'displaced_session';
 
 export interface MockScenarioConfig {
   scenarioId: string;
@@ -107,6 +107,7 @@ export class MockLineState {
   private rotationCounter = 0;
   private sessionCounter = 0;
   private pendingLineRequests = 0;
+  private displaced = false;
 
   constructor(input: { origin: string }) {
     this.input = input;
@@ -136,6 +137,15 @@ export class MockLineState {
         ...(flex && { contentType: 22, contentMetadata: { ALT_TEXT: flex.altText, FLEX_JSON: JSON.stringify(flex.card) } }),
       }));
     }
+  }
+
+  /** The owner signed in elsewhere: LINE refuses every Talk call from now on until the next configure. */
+  displace(): void {
+    this.displaced = true;
+  }
+
+  isDisplaced(): boolean {
+    return this.displaced;
   }
 
   setOrigin(newOrigin: string): void {
@@ -180,6 +190,7 @@ export class MockLineState {
     this.rotationCounter = 0;
     this.sessionCounter = 0;
     this.pendingLineRequests = 0;
+    this.displaced = false;
   }
 
   private registerScenarioTokens(): void {

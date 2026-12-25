@@ -84,8 +84,10 @@ export function lineHttpStatus(rejection: ExpectedRejectionKind): number {
   }
 }
 
-export function lineApiCode(rejection: ExpectedRejectionKind): { code: number; message: string } {
+export function lineApiCode(rejection: ExpectedRejectionKind): { code: number; message: string; data?: { code: number } } {
   switch (rejection) {
+    // The real gateway's answer to a Talk call after a sign-in elsewhere, with HTTP 400 (2026-12-25).
+    case 'displaced_session': return { code: 10051, message: 'DISPLACED_SESSION', data: { code: 8 } };
     case 'missing_hmac': return { code: 10005, message: 'REQUEST_MISSING_HMAC' };
     case 'invalid_hmac': return { code: 10005, message: 'REQUEST_INVALID_HMAC' };
     case 'invalid_body': return { code: 10002, message: 'REQUEST_INVALID_BODY' };

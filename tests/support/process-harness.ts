@@ -397,6 +397,8 @@ export interface RunningMock {
   configure(config: MockScenarioConfig): Promise<void>;
   /** Bank messages that LINE serves from now on, until the next configure. */
   deliver(chatMid: string, messages: readonly DeliveredMessage[]): Promise<void>;
+  /** The owner signs in elsewhere: LINE refuses the session until the next configure. */
+  displace(): Promise<void>;
   report(): Promise<MockReport>;
   shutdown(options?: { verify?: boolean }): Promise<MockReport>;
 }
@@ -478,6 +480,10 @@ export async function startMockLineServer(projectRoot: string): Promise<RunningM
     });
     if (!res.ok) throw new Error(`mock deliver failed: ${res.status} ${await res.text()}`);
   }
+  async function displace(): Promise<void> {
+    const res = await fetch(`${origin}/__mock/displace`, { method: 'POST', headers: controlHeaders() });
+    if (!res.ok) throw new Error(`mock displace failed: ${res.status}`);
+  }
   async function report(): Promise<MockReport> {
     const res = await fetch(`${origin}/__mock/report`, { headers: controlHeaders() });
     if (!res.ok) throw new Error(`mock report failed: ${res.status}`);
@@ -530,6 +536,7 @@ export async function startMockLineServer(projectRoot: string): Promise<RunningM
     reset,
     configure,
     deliver,
+    displace,
     report,
     shutdown,
   };

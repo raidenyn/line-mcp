@@ -53,11 +53,15 @@ const IMAGE_ROUTES: ReadonlySet<string> = new Set<string>([
   '/fixtures/images/message-full.jpg',
 ]);
 
+/** The calls of a signed-in session; the QR sign-in and the token refresh have other paths. */
+const TALK_PATH = '/api/talk/thrift/Talk/';
+
 const CONTROL_ROUTES = new Set<string>([
   '/__mock/health',
   '/__mock/reset',
   '/__mock/configure',
   '/__mock/deliver',
+  '/__mock/displace',
   '/__mock/report',
   '/__mock/shutdown',
 ]);
@@ -95,8 +99,8 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
   ): void {
     state.reject(kind, route, redact(diagnostic));
     const status = lineHttpStatus(kind);
-    const { code, message } = lineApiCode(kind);
-    json(res, status, lineApiError(code, message));
+    const { code, message, data } = lineApiCode(kind);
+    json(res, status, lineApiError(code, message, data));
   }
 
   function rejectLineWithSession(
@@ -175,6 +179,11 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
       }
       return;
     }
+    if (pathname === '/__mock/displace') {
+      state.displace();
+      json(res, 200, { status: 'ok' });
+      return;
+    }
     if (pathname === '/__mock/report') {
       const report: MockReport = state.report();
       json(res, 200, report);
@@ -239,6 +248,11 @@ export function createMockLineServer(options: MockLineServerOptions): MockLineSe
       const hmacResult = await validateHmac(rawReq, headerResult.accessToken);
       if (!hmacResult.ok) {
         rejectLine(res, hmacResult.rejection!, pathname);
+        return;
+      }
+
+      if (state.isDisplaced() && pathname.startsWith(TALK_PATH)) {
+        rejectLine(res, 'displaced_session', pathname);
         return;
       }
 
