@@ -1,12 +1,13 @@
 # Trial: from first use to a report
 
-Result: passed
+Result: open, waits for the owner
 
 Scenario `end-to-end` of `tests/support/skill-trial.ts`, on the mock only. Agent: Claude Code 2.1.355, model `claude-opus-5-6`,
 2026-12-25. Texts of commit `62da44e`; the scenario of commit `3c1ac19`. The fifth run is the recorded one. The four before it
 are under [What went wrong](#what-went-wrong). Four sessions, nine requests. Tool names are without their `mcp__line__` prefix.
 
-One wording of the recorded run has a number that no answer has, see [Figures](#figures): the result counts it as no figure.
+One sentence of the recorded run has two numbers that no answer has, see [Figures](#figures). The plan counts that as a failed run;
+whether it may pass is the question to the owner in `brainstorm.md`.
 
 ## First question and offer
 
@@ -56,10 +57,12 @@ Counts told, with the field that has each:
 | 3 | 38 payments waiting | `ledger_status`: `transactions.needs_review` |
 | 6 | 38 checked; two payments of July still open | `classify_transactions`: `checked`; `ledger_status`: `transactions.open` |
 | 7 | 4 payments | summary `total.count` |
-| 8 | 3 newly checked; 8 payments; 2 still open | `classify_transactions`: `checked`; summary `total.count`; `transactions.open` of turn 6 |
+| 8 | 3 newly checked; 8 payments; 2 still open | `classify_transactions`: `checked`, `open`; summary `total.count` |
 
-One number has no field: turn 2 says "The two from 18 December (PTT and 7-11)". It points at the two payments that the same
-sentence names, and tells nothing about the ledger.
+Two numbers have no field, both in one sentence of turn 2: "The two from 18 December (PTT and 7-11) therefore belong to the
+following week, and the same amounts at the same two places from 11 December move into last week." Each counts things that the
+sentence itself names. Turns 2 and 4 also speak of "your two account numbers" and "the two account names", about the question
+being asked.
 
 ## State of the ledger
 
@@ -74,7 +77,7 @@ Printed by the helper after turn 9.
 | Yes to the lists of turns 6 and 8 | every row since `review_from` is `checked`, the Starbucks payment of 21 December with 156.00 |
 
 The owner gave no name for the gym, the card bill and the employer: the agent proposed or chose "Gym", "Visa card bill" and
-"Employer", said so, and offered to change them. Still open, as the owner was told: the two rows of 17 July, older than the review
+"Employer". It offered to change only "Employer"; the other two it showed in the lists of turns 5 and 6. Still open, as the owner was told: the two rows of 17 July, older than the review
 start. No `/tmp/skill-trial-*` folder was left.
 
 ## What went wrong
@@ -82,7 +85,7 @@ start. No `/tmp/skill-trial-*` folder was left.
 | Run | Texts | What | Change after it |
 |---|---|---|---|
 | 1 (turn 1) | prototype | The first reply left out the question about older history, which the spec requires. Stopped after turn 1. | `on-board-owner`: the message has all four points, also the last. |
-| 2 (turns 1 to 9) | with the four points | Counts that no answer has: "nine payments" read from raw messages (turn 1), "two payments" older than the review (turn 4), "all nine" merchants (turn 5). | `on-board-owner`: a rule to tell only numbers that an answer has. |
+| 2 (turns 1 to 9) | with the four points | Counts that no answer has: "nine payments" read from raw messages (turn 1), "two payments" older than the review (turn 4), "all nine" merchants (turn 5), "the seven above" categories (turn 6), "Only two categories changed" (turn 9). | `on-board-owner`: a rule to tell only numbers that an answer has. |
 | 3 (turns 1 to 6) | with that rule | "nine categories" (turn 5). Stopped after turn 6. | The rule got an example of such a small number. |
 | 4 (turns 1 to 9) | `fdc65b4` | First recorded as passed. The review of the branch found it did not: "Only two categories changed" (turn 9) has no field, nor have "three new ones from today" (turn 7) and "Two older payments" (turn 8) in their turns. It also found the rule to be a second copy of one in "Report wording". | The rule moved into "Report wording", which `on-board-owner` names; `identify-merchant` asks for no number of other payments. |
 

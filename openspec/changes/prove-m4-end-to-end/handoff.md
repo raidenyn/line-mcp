@@ -15,7 +15,7 @@
 
 - `pnpm exec vitest run packages/server/src/skills.test.ts packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts` — 60 passed
 - `pnpm exec vitest run tests/smoke/mock-line-contract.test.ts tests/smoke/process-harness.test.ts` — 78 passed
-- Skill trial `end-to-end` — passed, `trial.md`
+- Skill trial `end-to-end` — five runs, the result of the fifth waits for the owner, `trial.md`
 
 ## Search for old numbers and names
 
@@ -53,7 +53,7 @@ stays off until then. No release is dispatched; only the owner does that.
 
 1. **The way of a new owner.** Skill trial `end-to-end`, Claude Code 2.1.355 on `claude-opus-5-6`, mock data: four sessions, nine
    requests (first question and offer; set-up; next day with an unknown merchant and a corrected amount; weekly report while LINE
-   cannot be read). Passed in the fifth run; requests, calls, figures, state of the ledger and the failures of the earlier runs
+   cannot be read). The fifth run is recorded; requests, calls, figures, state of the ledger and the failures of the earlier runs
    are in `trial.md` of `openspec/changes/prove-m4-end-to-end`.
 2. **Skills and images.** `composition.test.ts` holds that `line://skills` names the four skills, `skills.test.ts` that each text
    passes the Skill check and that each bank tool is called in a skill, `docker-smoke.test.ts` that only the composed image serves them.
@@ -87,7 +87,7 @@ count is copied too, and `on-board-owner` names that point; `identify-merchant` 
 - The 24-hour criterion of #236 was not met as written: the owner ended the wait early. The results of both live assumptions are
   in the Amendments on `main`.
 - The branch is `fix/…`, as the run named it, where the task says `feat/<topic>`.
-- One number of the recorded run has no field: "The two from 18 December (PTT and 7-11)" in turn 2.
+- The recorded run states two numbers that no answer has, in one sentence of turn 2 about things that it names.
 - "Report wording" asks for more than the spec requirement of the set-up: no count of any kind that no answer has, not only of
   messages. No spec requirement was changed for it.
 
