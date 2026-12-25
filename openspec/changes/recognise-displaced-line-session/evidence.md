@@ -33,3 +33,9 @@ After the run: `last_error` null, `last_caught_up_at` moved to 06:22:03 (one `le
 - Other kinds of sign-in were not tried.
 
 D5 row 2: the pair 10051 with nested code 8 becomes `session_expired`
+
+## The mapped build (task 3.3)
+
+The build with the mapping ran on the same data root, still displaced. LINE gave the same answer (HTTP 400, code 10051, nested code 8), and `ledger_status` (07:51:37 to 07:51:38) reported `line_session_expired`, message `LINE session expired; log in again`.
+
+Mapped build: `ledger_status` reports `line_session_expired` for the displaced live session
