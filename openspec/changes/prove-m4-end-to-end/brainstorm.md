@@ -114,6 +114,10 @@ Source: criteria
 - Round 1 of the Batched review found 3 high findings (the check of the figures was too lenient; the set-up skill asked for a number of payments that no tool gives; the printed state lacked the cards) and 6 low ones. Round 2 found 1 low one. All are fixed.
 - The set-up no longer says how many payments a merchant has; the most frequent merchants still come first.
 - Batched review: 2 rounds, clean
+- Reviewer: claude-opus-5-6 at medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply: `on-board-owner`, "Report wording" and `identify-merchant` changed beyond the prototype, because trial runs without it failed; no spec requirement changed.
+- Apply: the owner accepted one wording of the recorded trial run (Questions to the owner).
+- Apply, whole-branch review: 3 rounds; 1 low one left, on how `trial.md` words its count of numbers without a field.
 
 ## Open Questions
 

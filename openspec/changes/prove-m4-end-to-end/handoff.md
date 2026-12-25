@@ -7,15 +7,19 @@
 
 ## State
 
-- Current task: `3.2 the gate`
+- Current task: `none — change complete`; the receipt, verify and finalize follow
 - Head commit: see `git log` of `fix/237-prove-m4-with-a-fresh-agent-from-first-u`
-- Tasks: `4` of `5` complete
+- Tasks: `5` of `5` complete
 
 ## Verified
 
 - `pnpm exec vitest run packages/server/src/skills.test.ts packages/server/src/composition.test.ts packages/bank-mcp/src/register-tools.test.ts` — 60 passed
 - `pnpm exec vitest run tests/smoke/mock-line-contract.test.ts tests/smoke/process-harness.test.ts` — 78 passed
 - Skill trial `end-to-end` — five runs, the fifth passed with the owner's acceptance of one wording, `trial.md`
+
+- `./verify task-end` at `0718b02` — passed
+- `pnpm run verify:all` at `0718b02` — passed: 2533 tests with `ledger-rollback.test.ts`, 8 of the Docker smoke test, 7 of the
+  packed artifact check
 
 ## Search for old numbers and names
 
@@ -33,7 +37,7 @@ removed tools are named only as removed, in `README.md` and `docs/ARCHITECTURE.m
 
 ## Remaining
 
-- Task 3.2, the whole-branch review, the receipt, verify and finalize.
+- The receipt, verify and finalize. The whole-branch review ended after three rounds with no critical or high finding.
 
 ## Risks
 
