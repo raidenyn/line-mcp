@@ -24,3 +24,8 @@
 ## Risks
 
 - The live run lasts 12 hours; the thread is woken by a T3 scheduled task.
+
+## Found by the end-to-end test (2026-12-25)
+
+- The bank sends its payment notices as flex messages (`contentType` 22, no `text`, short text in `contentMetadata.ALT_TEXT`, the merchant only in `FLEX_JSON`). `line-source-port.ts` and `sample-messages.ts` take `contentType` 0 only, so the ledger misses them: 31 of 32 payments of the last two weeks. A LINE export has the short text in square brackets, the form that the presets read. Not part of #236: the owner is asked for a change of its own.
+- Nothing is saved in the test ledger but the source. The owner allowed the import of their export (Bangkok time); the templates are not confirmed yet.
