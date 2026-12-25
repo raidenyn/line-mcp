@@ -769,7 +769,9 @@ Key fields:
 | `hasContent` | bool | true if message has media attachment |
 | `contentType` | int | 0=text, 1=image, 2=video, 3=audio, 7=sticker, 13=location, 22=flex-message |
 | `text` | string | Plain text (may be null for non-text contentTypes) |
-| `contentMetadata` | object | Type-specific metadata; for FLEX messages contains `FLEX_JSON` key |
+| `contentMetadata` | object | Type-specific metadata; for FLEX messages contains the keys `ALT_TEXT` and `FLEX_JSON` |
+
+**Flex messages** (`contentType` 22) have no `text`. `contentMetadata.ALT_TEXT` is a short plain text, `contentMetadata.FLEX_JSON` the card as a JSON string: nested boxes whose `text` nodes hold what is shown, for a bank notice pairs of a label and a value. A chat export of the LINE app writes such a message as `[<ALT_TEXT>]`, in square brackets and without the rest of the card.
 
 ### 7.4 Mark Messages as Read
 

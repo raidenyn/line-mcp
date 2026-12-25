@@ -139,6 +139,14 @@ const FLOW_ROUTE_COUNTS = {
   recent: 9,
 } as const;
 
+// The flex messages: one page for the first call of the template write, for sample_messages and for each of two lists.
+// The first catch-up returns messages and sample_messages the last one again, so each resolves a sender name.
+const FLEX_ROUTE_COUNTS = {
+  refresh: 1,
+  contacts: 2,
+  recent: 4,
+} as const;
+
 // The daily report: one page for each of ten lists, for the figures and for the first call of four template
 // writes, and one for the messenger sync that a start runs over a chat with cached messages. The first catch-up, the
 // sync of the new process and the catch-up of the next day return messages, so each resolves a sender name.
@@ -684,6 +692,87 @@ describe.sequential('mock-backed LINE smoke', () => {
       await connection?.close().catch(() => {});
       await app?.stop().catch(() => {});
       await line.close();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('reads a payment that LINE sends as a flex message, once when an export has it too', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-flex-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-flex', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+        expectedRouteCounts: FLEX_ROUTE_COUNTS,
+      });
+      const altText = 'รายการเงินออก 100.00 บาท จากบัญชี X-0000 วันที่ 17/07/2026 @12:10 ยอดเงินที่ใช้ได้ 1,000.00 บาท';
+      const line = (label: string, value: string): unknown => ({
+        type: 'box', layout: 'horizontal', contents: [label, value].map((text) => ({ type: 'text', text })),
+      });
+      await mock.deliver(MOCK_LEDGER_MID, [{
+        id: 'ledger-flex-1', createdAtMs: Date.UTC(2026, 6, 17, 5, 10, 12),
+        flex: {
+          altText,
+          card: {
+            type: 'bubble',
+            body: {
+              type: 'box', layout: 'vertical',
+              contents: [line('จากบัญชี', 'X-0000'), line('รายการ', 'DSC-Top-Up EXAMPLE'), line('วันที่/เวลา', '17/07/2026 12:10')],
+            },
+          },
+        },
+      }]);
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      app = await startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: OFFLINE_RATES,
+      });
+      connection = await connectMcp(app.mcpUrl, bearer);
+      const { client } = connection;
+      const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, extractText(result as Parameters<typeof extractText>[0])).toBeFalsy();
+        return result.structuredContent as Record<string, unknown>;
+      };
+
+      await call('manage_accounts', {
+        action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+      });
+      await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), {
+        chatMid: MOCK_LEDGER_MID, action: 'apply_preset', preset_name: 'scb',
+      });
+      const { messages } = await call('sample_messages', { chatMid: MOCK_LEDGER_MID }) as { messages: Array<{ raw_text: string }> };
+      expect(messages.at(-1)?.raw_text).toBe(`[${altText}]\nรายการ DSC-Top-Up EXAMPLE`);
+      const { transactions } = await call('list_transactions', {});
+      expect(transactions).toMatchObject([{
+        amount: '100.00', currency: 'THB', direction: 'out', date: '2026-07-17',
+        account_identifier: 'X-0000', merchant_code: 'DSC-Top-Up EXAMPLE',
+      }]);
+
+      const { upload_url: uploadUrl } = JSON.parse(extractText(
+        await client.callTool({ name: 'initiate_import', arguments: {} }),
+      )) as { upload_url: string };
+      const upload = await fetch(uploadUrl.replace(/^http:\/\/(?:127\.0\.0\.1|localhost):\d+/, app.origin), {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: ['Chat history with Ledger Bank', '', 'Fri, 7/17/2026', `12:10\tBank\t[${altText}]`].join('\n'),
+      });
+      const { file_ref_id: fileRef } = await upload.json() as { file_ref_id: string };
+      const done = await client.callTool({
+        name: 'complete_import', arguments: { file_ref_id: fileRef, timezone: 'Asia/Bangkok', chat_mid: MOCK_LEDGER_MID },
+      });
+      expect(JSON.parse(extractText(done))).toMatchObject({ parsed: 1, imported: 1 });
+      expect((await call('list_transactions', {})).transactions).toEqual(transactions);
+
+      const finalReport = await mock.report();
+      expect(finalReport.verificationErrors).toEqual([]);
+      expect(finalReport.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }
   }, 120_000);

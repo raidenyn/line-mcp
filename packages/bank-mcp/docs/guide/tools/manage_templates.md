@@ -80,6 +80,8 @@ A name, alias or preset that does not exist is `not_found`.
 
 **Changing templates:** After any change of a chat's templates or aliases, the next refresh of the expense ledger reads every recorded message of the chat again. Open transactions take the new facts and keep their id, messages that no template read before can become transactions, and a transaction whose message no template reads any more keeps its facts. This applies to every owner of the chat, and the first call after a change can take longer. When the bank changes its message format, add a new template with `valid_from` at the time of the change and leave the old one alone; edit a template only to repair a mistake in it. `deactivate` takes a template out of use without deleting it: it reads no message until `reactivate`. Saving a deactivated template or applying a preset over it does not reactivate it; `still_deactivated` names those.
 
+**After an update of a preset:** a chat keeps the templates it has. Call `apply_preset` again to replace those of the same name; the effect shows what changes. The merchant of a flex message (`line://guide/tools/sample_messages`) and a notice without a balance are read by the `scb` preset only in its present form.
+
 **Preset workflow:**
 1. Call `list_presets` to see available built-in bank presets.
 2. Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet, so that the effect of the next step checks its messages.

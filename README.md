@@ -36,7 +36,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 
 | Tool | Description |
 |------|-------------|
-| `sample_messages` | Raw text messages with timestamps, each shortened to 500 characters; `since`/`until` select a historical range, returned in pages of at most 50 — use before writing regex templates |
+| `sample_messages` | Raw text messages, and bank notices sent as flex messages, with timestamps, each shortened to 500 characters; `since`/`until` select a historical range, returned in pages of at most 50 — use before writing regex templates |
 | `manage_templates` | Save, update, delete, list regex templates + currency aliases; discover/apply built-in bank presets. A write is two calls: its effect, then the confirmation |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |

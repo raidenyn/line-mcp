@@ -38,7 +38,9 @@ export interface MockScenarioConfig {
 export interface DeliveredMessage {
   id: string;
   createdAtMs: number;
-  text: string;
+  text?: string;
+  /** Set with `text` missing: a flex message with this short text and card. */
+  flex?: { altText: string; card: unknown };
 }
 
 export interface MockReport {
@@ -125,11 +127,14 @@ export class MockLineState {
   deliver(chatMid: string, messages: readonly DeliveredMessage[]): void {
     const history = this.fixtures.messagesByChat[chatMid];
     if (!history) throw new Error(`unknown chat ${chatMid}`);
-    for (const { id, createdAtMs, text } of messages) {
+    for (const { id, createdAtMs, text, flex } of messages) {
       if (history.some((held) => held.id === id)) throw new Error(`message ${id} exists`);
       // The routes serve a history by position, so it must stay in time order.
       if (createdAtMs < Number(history.at(-1)?.createdTime ?? 0)) throw new Error(`message ${id} is older than the last one`);
-      history.push(rawMessage({ id, from: MOCK_BANK_SENDER_MID, to: chatMid, createdTime: String(createdAtMs), text }));
+      history.push(rawMessage({
+        id, from: MOCK_BANK_SENDER_MID, to: chatMid, createdTime: String(createdAtMs), text,
+        ...(flex && { contentType: 22, contentMetadata: { ALT_TEXT: flex.altText, FLEX_JSON: JSON.stringify(flex.card) } }),
+      }));
     }
   }
 
