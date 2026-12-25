@@ -4,7 +4,7 @@
 
 ## 2. Observe on the owner's account
 
-- [ ] 2.1 Build the isolated copy and the recorder in `/home/dev/repos/line-mcp-live-check-236` (design D2) and rehearse them against the LINE mock: at least three accepted fetches, one local failure and one refusal are classified as design D3 says. Verify: `node /home/dev/repos/line-mcp-live-check-236/observe.mjs summary rehearsal`
+- [x] 2.1 Build the isolated copy and the recorder in `/home/dev/repos/line-mcp-live-check-236` (design D2) and rehearse them against the LINE mock: at least three accepted fetches, one local failure and one refusal are classified as design D3 says. Verify: `node /home/dev/repos/line-mcp-live-check-236/observe.mjs summary rehearsal` (evidence: rehearsal summary accepted 4, local 1, refused 1, exit 0; app built from 8840e84)
 - [ ] 2.2 Agree a time and the chat with the owner, sign in, and record 24 accepted timer fetches in 24 hours without a call that fetches, then stop the recorder and make one successful `ledger_status` (design D3). A refusal by LINE stops the task and asks the owner. The times and results, and the line `After the run: <result of ledger_status>`, are in `evidence.md` of this change. Verify: `node /home/dev/repos/line-mcp-live-check-236/observe.mjs summary live && grep -n "^After the run: " openspec/changes/recognise-displaced-line-session/evidence.md`
 - [ ] 2.3 Let the owner sign in elsewhere and record the numbers of the read and of the refresh, or that none was sent, and the answer of `ledger_status`, in `evidence.md` (design D4). The row of design D5 that applies is named there; when it is the last one, the owner's answer is too. Verify: `grep -n "D5 row" openspec/changes/recognise-displaced-line-session/evidence.md`
 

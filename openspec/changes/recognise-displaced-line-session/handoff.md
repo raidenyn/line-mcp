@@ -7,13 +7,15 @@
 
 ## State
 
-- Current task: `1.1 Log LINE's code and nested code of every failed answer`
+- Current task: `2.2 the 24-hour run`
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
-- Tasks: `0` of `7` complete
+- Tasks: `2` of `7` complete
+- Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
 
 ## Verified
 
-- `openspec validate recognise-displaced-line-session --strict` — valid
+- `node .../observe.mjs summary rehearsal` — accepted 4, local 1, refused 1
+- `summary live` on a synthetic record — passes; fails on a restart, a gap and too few fetches
 
 ## Remaining
 
