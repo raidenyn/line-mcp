@@ -22,3 +22,14 @@ Only times (UTC), counts and LINE's status and error codes. One LINE account of 
 - The first acceptance criterion is not met as written: it asks for 24 hours without a call of a tool that fetches. The owner ended the wait for an end-to-end test on the same server that day, and its tools fetched. A limit of LINE that shows only over a longer time would not be seen.
 
 After the run: `last_error` null, `last_caught_up_at` moved to 06:22:03 (one `ledger_status`, 06:22:03 to 06:22:05, after the recorder was stopped).
+
+## The displaced session (task 2.3)
+
+- Kind of sign-in: LINE's Chrome extension, same account, some time before 07:48. The timer fetch of 07:16:37 was still accepted. No tick came between the owner's word and the call.
+- One `ledger_status`, 07:48:29 to 07:48:30. Sequence of answers:
+  1. `getRecentMessagesV2`: HTTP 400, code 10051, nested code 8.
+  2. No refresh was sent, and the read was not repeated.
+- `ledger_status` reported `last_error` with code `unavailable`, message `LINE unavailable: HTTP 400`.
+- Other kinds of sign-in were not tried.
+
+D5 row 2: the pair 10051 with nested code 8 becomes `session_expired`

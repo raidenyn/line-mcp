@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: `2.3` — the recorder is stopped, the live server runs (timer ticks at about :16). The owner is asked to sign in to LINE's Chrome extension; then `observe.mjs status live`, at least five minutes from a tick
+- Current task: `3.1` — the session is displaced (D5 row 2, see `evidence.md`); the live server runs on, displaced, for task 3.3. Do not sign in on it again
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
-- Tasks: `3` of `7` complete
+- Tasks: `4` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
 
 ## Verified
@@ -19,7 +19,7 @@
 
 ## Remaining
 
-- 2.3 to 3.3. 2.3 needs the owner: a sign-in elsewhere.
+- 3.1 to 3.3.
 
 ## Risks
 
