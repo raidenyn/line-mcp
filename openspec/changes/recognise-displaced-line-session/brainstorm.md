@@ -67,3 +67,11 @@ Source: criteria
 ## Open Questions
 
 - The two live results. `design.md` says what follows from each.
+
+## Questions to the owner
+
+### 2026-12-25: Start of the 24-hour run
+
+When to start the run (a QR scan at the start, a sign-in elsewhere about a day later), which bank chat to read, and whether the rehearsal's QR image was visible. The sign-in may end the session of another server, browser or desktop app of the same LINE account.
+
+Answer (2026-12-25): start "Later, I'll say when"; read "Another chat" (the name is asked at the start and is not recorded here). The QR image linked by file path did not load; a code embedded with `html_render` was "Visible and scans", so the real code is shown that way.

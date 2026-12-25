@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `2.2 the 24-hour run`
+- Current task: `2.2 the 24-hour run` — waiting for the owner to say when to start; then ask for the chat name, `start.sh live 38236`, `sign-in live`, show `qr.png` with `html_render`
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
 - Tasks: `2` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
