@@ -72,6 +72,7 @@ Catch-up review: 1 rounds, clean
 - Revision: specs/line-message-read/spec.md after the catch-up review (the whole-branch review: an image download writes no log line)
 - Catch-up review: 1 rounds, clean
 - Apply, whole-branch review: 2 rounds, clean; the four low findings of round 1 are fixed
+- Head review: 1 rounds, clean; its low finding (an outdated `handoff.md`) is fixed
 
 ## Open Questions
 

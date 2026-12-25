@@ -3,11 +3,11 @@
 ## Change
 
 - Change id: `recognise-displaced-line-session`
-- Change folder: `openspec/changes/recognise-displaced-line-session/`
+- Change folder: `openspec/changes/archive/2026-12-25-recognise-displaced-line-session/` (archived)
 
 ## State
 
-- Current task: none — all tasks are done; next is the whole-branch review, `apply.md`, verify, finalize and the pull request
+- Current task: none — all tasks, the whole-branch review, verify and the archive are done; pull request https://github.com/raidenyn/line-mcp/pull/245 is open
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
 - Tasks: `7` of `7` complete
 - Live folder: deleted. The owner keeps a copy of the ledger, without the sign-in, in their own private folder
@@ -20,7 +20,7 @@
 
 ## Remaining
 
-- The review and the pull request.
+- The owner's approving review of pull request #245, then its merge.
 
 ## Risks
 
