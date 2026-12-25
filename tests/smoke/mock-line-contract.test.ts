@@ -146,6 +146,21 @@ describe('mock LINE fixtures and state', () => {
     expect(state.verifyCertificate(second.authSessionId, issued.certificate)).toEqual({ accepted: true, pinRequired: false });
   });
 
+  it('serves another text for a message that it holds, at the same place and time', () => {
+    const state = new MockLineState({ origin: 'http://127.0.0.1:19090' });
+    state.configure({
+      scenarioId: 'state-replace', mode: 'contract', epochSeconds,
+      expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: {},
+    });
+    const at = epochSeconds * 1000;
+    state.deliver(MOCK_GROUP_MID, [{ id: 'paid', createdAtMs: at, text: 'PAID 165' }, { id: 'later', createdAtMs: at, text: 'PAID 1' }]);
+    state.deliver(MOCK_GROUP_MID, [{ id: 'paid', createdAtMs: at, text: 'PAID 156', replaces: true }]);
+    expect(state.fixtures.messagesByChat[MOCK_GROUP_MID].slice(-2)).toMatchObject([
+      { id: 'paid', createdTime: String(at), text: 'PAID 156' }, { id: 'later', text: 'PAID 1' },
+    ]);
+    expect(() => state.deliver(MOCK_GROUP_MID, [{ id: 'nothing', createdAtMs: at, text: 'PAID 1', replaces: true }])).toThrow('unknown message nothing');
+  });
+
   it('distinguishes end-of-history from a foreign boundary', () => {
     const state = new MockLineState({ origin: 'http://127.0.0.1:19090' });
     state.configure({

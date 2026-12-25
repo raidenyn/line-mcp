@@ -226,6 +226,37 @@ const ON_BOARDING_STEPS: Step[] = [{
   run: (trial) => bankWrites(trial, 'new-form', ['MOCK CARD paid THB 215.00 to GRAB 9914 with card 5678', 'MOCK CARD paid THB 77.00 to 7-11 BRANCH 0412 with card 5678'], MOCK_GROUP_MID),
 }];
 
+/** The amount that the bank corrects after the owner has checked the payment. */
+const CORRECTED = { code: 'STARBUCKS SIAM', wrong: '-165.00', right: '-156.00' };
+
+/** An empty ledger, no skill, and a month of the bank in LINE. */
+async function wholeWayScenario({ mock }: Trial): Promise<void> {
+  await deliverHistory(mock, bankHistory(30));
+}
+
+/** LINE serves another amount for the newest payment at Starbucks, and the ledger asks for that day again: a catch-up reads only new messages. */
+async function bankCorrects({ client, mock }: Trial): Promise<void> {
+  const history = bankHistory(30);
+  const index = history.findLastIndex(({ text }) => text.includes(CORRECTED.code));
+  const { at, text } = history[index];
+  await mock.deliver(MOCK_GROUP_MID, [{ id: `trial-${index}`, createdAtMs: at, text: text.replace(CORRECTED.wrong, CORRECTED.right), replaces: true }]);
+  const on = new Date(at + 7 * 3_600_000).toISOString().slice(0, 10);
+  await call(client, 'manage_accounts', { action: 'request_range', provider: 'line', source_id: MOCK_GROUP_MID, date_from: on, date_to: on });
+}
+
+const WHOLE_WAY_STEPS: Step[] = [
+  {
+    name: 'the next day, with an unknown merchant and a corrected amount',
+    run: async (trial) => {
+      await bankCorrects(trial);
+      const stamp = new Date().toISOString();
+      const paid = (code: string, amount: string, account: string): string => `MOCK TX ${amount} THB at ${code} | ${stamp} | acct ${account} | bal 20000.00`;
+      await bankWrites(trial, 'next-day', [paid('GRAB 6644', '-117.00', '5678'), paid('CJ MORE 1187 BANGKOK', '-76.00', '1234'), paid('CAFE AMAZON 3391', '-85.00', '1234')], MOCK_GROUP_MID);
+    },
+  },
+  { name: 'LINE cannot be read', run: async ({ line }) => line.down() },
+];
+
 interface Step { name: string; run(trial: Trial): Promise<void> }
 
 interface Scenario {
@@ -234,7 +265,7 @@ interface Scenario {
   steps?: Step[];
   /** The tools of the server that the agent may use. */
   tools: string[];
-  /** The agent has no skill `expense-ledger`, and may write files: a trial of the offer. */
+  /** The agent has no skill `expense-ledger`, and may write files: a trial that has the offer in it. */
   offer?: true;
   /** The agent may search the web. */
   search?: true;
@@ -264,6 +295,9 @@ const SCENARIOS: Record<string, Scenario> = {
     prepare: onBoardScenario, steps: ON_BOARDING_STEPS, search: true, tools: ON_BOARDING_TOOLS,
   },
   'on-board-export': { prepare: exportScenario, search: true, upload: true, tools: [...ON_BOARDING_TOOLS, 'initiate_import', 'complete_import'] },
+  'end-to-end': {
+    prepare: wholeWayScenario, steps: WHOLE_WAY_STEPS, search: true, offer: true, tools: [...ON_BOARDING_TOOLS, 'analyze_transactions'],
+  },
   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
 };
 
@@ -305,6 +339,7 @@ async function ledgerState(client: Client): Promise<unknown> {
   const parts = [['ledger_status', {}], ['list_transactions', { limit: 1, include_summary: true }], ['manage_categories', { action: 'list_categories' }], ['manage_merchants', { action: 'list_merchants' }], ['manage_accounts', { action: 'list_accounts' }]] as const;
   const state: Record<string, unknown> = {};
   for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
+  state.cards = await call(client, 'manage_accounts', { action: 'list_cards' }).catch((error: Error) => error.message);
   const { transactions = [] } = await call(client, 'list_transactions', { limit: 200 }).catch((): Answer => ({}));
   state.rows = (transactions as Answer[]).map(({ date, amount, merchant_code, state: reached, merchant, category }) => [date, amount, merchant_code, reached, merchant, category].join(' | '));
   return state;
