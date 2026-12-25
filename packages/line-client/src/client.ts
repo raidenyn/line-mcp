@@ -205,6 +205,17 @@ function isTransientStatus(status: number): boolean {
   return Number.isInteger(status) && (status >= 500 || status === 429);
 }
 
+// LINE's answers to a session that a sign-in to the same account elsewhere has
+// ended. Only pairs seen on a real account: other codes can also come during an
+// outage, when a new sign-in would not help. Seen on 2026-12-25 with HTTP 400.
+const SESSION_ENDED_ANSWERS: readonly { code: number; nestedCode?: number }[] = [
+  { code: 10051, nestedCode: 8 },
+];
+
+function endsSession(code: number | undefined, nestedCode: number | undefined): boolean {
+  return SESSION_ENDED_ANSWERS.some((answer) => answer.code === code && answer.nestedCode === nestedCode);
+}
+
 /**
  * Map any failure from a LINE read into a typed result. Never throws and never
  * copies text from `err` into `message`.
@@ -223,6 +234,9 @@ export function classifyLineReadError(
           ? lineReadError('unavailable', 'LINE unavailable: token refresh failed', err)
           : lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
       }
+      if (endsSession(err.lineCode, err.lineNestedCode)) {
+        return lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
+      }
       return lineReadError(
         'unavailable',
         Number.isInteger(err.status)
@@ -232,6 +246,9 @@ export function classifyLineReadError(
       );
     }
     if (err instanceof LineApiError) {
+      if (endsSession(err.code, err.nestedCode)) {
+        return lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
+      }
       return lineReadError(
         'unavailable',
         Number.isInteger(err.code)
