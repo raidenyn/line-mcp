@@ -6,9 +6,9 @@
 ## Branch state
 - **Branch**: `fix/236-settle-the-two-live-line-assumptions-on`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/245`
+- **Archive**: `openspec/changes/archive/2026-12-25-recognise-displaced-line-session/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/fix-236-settle-the-two--c7ddd6722f1b6001`
