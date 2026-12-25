@@ -87,7 +87,7 @@ as two public packages:
 
 | Workflow target | Image | Tools |
 | --------------- | ----- | ----- |
-| `server` | `ghcr.io/raidenyn/line-mcp-full` | ten (composed) |
+| `server` | `ghcr.io/raidenyn/line-mcp-full` | fourteen (composed) |
 | `line-mcp` | `ghcr.io/raidenyn/line-mcp` | five (standalone) |
 
 Publication is done by the **`Publish Docker`** workflow in
