@@ -85,3 +85,5 @@ Answer (2026-12-25): start "Later, I'll say when"; read "Another chat" (the name
 The owner wrote: "I'm not ready for the scan yet. I need another device to show the image to scan it on my phone." and "Can we reduce the time from 24 to 12 hours?"
 
 Decided: the run is 12 accepted timer fetches in 12 hours. The sign-in waits until the owner says that they are ready; a fresh code is made then.
+
+The owner said "ready" on 2026-12-25 and named the chat (not recorded here). The sign-in with the QR code and the PIN succeeded at 02:50 UTC.

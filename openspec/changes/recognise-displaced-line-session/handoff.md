@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `2.2 the 12-hour run` — waiting for the owner to say when to start; then `start.sh live 38236`, `sign-in live`, show `qr.png` with `html_render`
+- Current task: `2.2 the 12-hour run` — running since 2026-12-25 02:50:53 UTC (recorder start; server start 02:49:29, so the timer ticks at about :49 of every hour); signed in, chat added, first catch-up succeeded. Services `line-mcp-236-server-live` and `line-mcp-236-recorder`. Scheduled tasks wake this thread at 04:21, 08:51 and 15:21 UTC; at 15:21 do step 5 of task 2.2. Until then only `summary live`
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
 - Tasks: `2` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
@@ -19,7 +19,7 @@
 
 ## Remaining
 
-- 2.2 to 3.3. 2.2 and 2.3 need the owner: a sign-in when they say they are ready (with a second device that shows the code), and one elsewhere about 12 hours later.
+- 2.2 to 3.3. 2.3 needs the owner: a sign-in elsewhere after 15:21 UTC.
 
 ## Risks
 
