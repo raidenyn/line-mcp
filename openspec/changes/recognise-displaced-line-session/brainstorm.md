@@ -98,3 +98,9 @@ The owner said "ready" on 2026-12-25 and named the chat (not recorded here). The
 The owner wrote: "I don't want to wait 12 hours just to check one piece. All together it will take weeks." and "Let's combine all changes we made in the project and make real E2e test today."
 
 Decided: `main` is fully contained in the running live server, so the test uses it: on-boarding, report and questions on the owner's chat by the served skills. The hourly fetches that the timer makes meanwhile are recorded, and the displacement follows on the same day. The first acceptance criterion is then reported as not met as written, with the number of timer fetches that were seen, never as 24 or 12 hours. Tools that fetch are called during the record, so only fetches at a whole number of hours after the server start count as its own.
+
+### 2026-12-25: The test ledger, the displacement and the clean-up
+
+- Merchants and categories of the ledger: the owner answered for a part of the rows and chose to leave the rest open. The answers are in the ledger only.
+- The owner signed in with LINE's Chrome extension and said so before the call of task 2.3.
+- "What should happen to the test ledger?" Answer: "Keep a copy (Recommended)". A copy without the LINE sign-in and the tokens is in the owner's private folder; everything else of the live folder is deleted.
