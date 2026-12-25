@@ -1,6 +1,6 @@
 ## Context
 
-Every LINE answer passes `LineClient.sendRequest` in `packages/line-client/src/client.ts`. A non-2xx answer becomes a `LineHttpError` that keeps LINE's code and nested code, but the log shows the HTTP status only. An HTTP 200 envelope with a non-zero code becomes a `LineApiError` and is not logged. `classifyLineReadError` maps both kinds: HTTP 401 is `session_expired`, everything else with a code is `unavailable`. The ledger's timer stores the result as the source's `last_error`.
+Every answer of LINE's API passes `LineClient.sendRequest` in `packages/line-client/src/client.ts`; image downloads do not, and they are not logged. A non-2xx answer becomes a `LineHttpError` that keeps LINE's code and nested code, but the log shows the HTTP status only. An HTTP 200 envelope with a non-zero code becomes a `LineApiError` and is not logged. `classifyLineReadError` maps both kinds: HTTP 401 is `session_expired`, everything else with a code is `unavailable`. The ledger's timer stores the result as the source's `last_error`.
 
 LINE's own extension signs its user out on nested Talk codes 1, 7 and 8 (see `brainstorm.md`). What LINE really sends to a displaced session is not known.
 
@@ -12,7 +12,7 @@ LINE's own extension signs its user out on nested Talk codes 1, 7 and 8 (see `br
 
 ## Decisions
 
-### D1. One log line for each failed LINE answer
+### D1. One log line for each failed answer of LINE's API
 
 `sendRequest` writes, for a non-2xx answer and for an HTTP 200 envelope with a non-zero code:
 

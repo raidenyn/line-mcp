@@ -53,7 +53,7 @@ Execution: direct — the steps depend on each other in order and one live run; 
 
 Mode: per-artifact
 Source: criteria
-Catch-up review: pending
+Catch-up review: 1 rounds, clean
 - Downstream cost: holds — the rule table fixes the mapping, or the question to the owner, for every answer before the run.
 - Reversible: holds — no removed requirement, migration or stored-format change.
 - No staged review required: fails — the live run needs the owner's account, which the policy marks as Ask in a conductor run.
@@ -70,6 +70,8 @@ Catch-up review: pending
 - Revision: proposal.md, design.md, tasks.md, plan.md after the per-artifact reviews (the owner shortened the live run from 24 hours to 12)
 - Revision: proposal.md, design.md, tasks.md, plan.md after the catch-up review (the owner ended the 12-hour wait and asked for a real end-to-end test on the running server)
 - Revision: specs/line-message-read/spec.md after the catch-up review (the whole-branch review: an image download writes no log line)
+- Catch-up review: 1 rounds, clean
+- Apply, whole-branch review: 2 rounds, clean; the four low findings of round 1 are fixed
 
 ## Open Questions
 
