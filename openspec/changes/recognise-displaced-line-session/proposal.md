@@ -17,7 +17,7 @@ Two assumptions about LINE were never checked: which answer a session gets after
 - Impact: non-breaking; every other error is reported as before
 
 **Knowledge**
-- One run of 12 hours on the owner's account shows whether LINE accepts the hourly fetch. The task asks for 24; the owner shortened it on 2026-12-25, and the record says so.
+- The fetches that the timer makes on the owner's account until the displacement show whether LINE accepts the hourly fetch. The task asks for 24 hours; the owner ended the wait on 2026-12-25 for an end-to-end test on the same server that day. The record gives the number that was seen, says that the 24-hour criterion is not met as written, and claims nothing about a full day.
 - Both results go to the RFC's Amendments as a clarification, for the owner to approve in the pull request. LINE's answers go to `specs/LINE_Chrome_API_Specification.md`.
 
 Not included: a change of the refresh interval, other LINE limits, a longer observation, live calls in CI, and the messenger's sync, sign-in and token refresh other than the mapping and the log.

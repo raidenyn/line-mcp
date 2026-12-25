@@ -3,7 +3,7 @@
 Task [#236](https://github.com/raidenyn/line-mcp/issues/236) settles two assumptions of the expense-ledger RFC on the owner's real LINE account: how LINE answers a session displaced by a sign-in elsewhere, and whether LINE accepts the hourly fetch.
 
 1. **Make the numbers visible.** `LineClient` writes the LINE code and nested code of every failed answer beside the HTTP status in its error output. Only integers are added.
-2. **Observe.** An isolated copy of the composed server with that log runs for 12 hours on a data root of its own, with the default interval and one bank chat. A recorder outside the repository reads `list_sources`. Then the owner signs in elsewhere and one `ledger_status` call shows LINE's answer.
+2. **Observe.** An isolated copy of the composed server with that log runs on a data root of its own, with the default interval and one bank chat. The owner's end-to-end test uses it, while a recorder outside the repository reads `list_sources` and so sees the timer's fetches. Then the owner signs in elsewhere and one `ledger_status` call shows LINE's answer.
 3. **Map.** The observed answer becomes `session_expired`, by the rule table in `design.md`. The LINE mock plays it back.
 4. **Record.** The RFC's Amendments, `specs/LINE_Chrome_API_Specification.md`, `docs/ARCHITECTURE.md` and the delta specs state what was seen.
 
@@ -25,7 +25,7 @@ Constraints:
 - Complexity at most 15 per function; `client.ts` and the mock's files keep their limits in `biome.json`, which only go down (`AGENTS.md`).
 - No text, header, body, token, name or chat id in the repository, the pull request or the log (task; `line-message-read`, "Failure messages carry no secrets").
 - No new dependency, no change of the refresh interval, no release before the end of M4 (task).
-- The owner shortened the run of the first acceptance criterion from 24 hours to 12 on 2026-12-25. The RFC entry and the pull request state the real period and number, and that a limit which shows only over a full day would not be seen.
+- The owner ended the 24-hour wait of the first acceptance criterion on 2026-12-25. The RFC entry and the pull request state the real period and number, that the criterion is not met as written, and that a limit which shows only over a longer time would not be seen.
 - Never two servers on one data root; never edit `packages/line-client/assets/ltsm/` (`AGENTS.md`, Hard rules).
 - A structural change updates `docs/ARCHITECTURE.md` in the same pull request.
 - Change only the error answers of the LINE mock, and put the new test in a file of its own under `tests/smoke/` (task).
@@ -53,8 +53,7 @@ Execution: direct — the steps depend on each other in order and one live run; 
 
 Mode: per-artifact
 Source: criteria
-Revision: pending proposal.md, design.md, tasks.md, plan.md (the owner ended the 12-hour wait and asked for a real end-to-end test on the running server)
-Catch-up review: 1 rounds, clean
+Catch-up review: 2 rounds, clean
 - Downstream cost: holds — the rule table fixes the mapping, or the question to the owner, for every answer before the run.
 - Reversible: holds — no removed requirement, migration or stored-format change.
 - No staged review required: fails — the live run needs the owner's account, which the policy marks as Ask in a conductor run.
@@ -67,7 +66,8 @@ Catch-up review: 1 rounds, clean
 - The numbers are made visible by a log line that stays, not by a proxy.
 - Proposal review: 2 rounds, clean. Design review: 2 rounds, clean. Specs review: 1 round, clean. Tasks review: 3 rounds, clean. Plan review: 3 rounds, clean. Every low finding was fixed; the last three, all in `plan.md`, after the last round.
 - Revision: proposal.md, design.md, tasks.md, plan.md after the per-artifact reviews (the owner shortened the live run from 24 hours to 12)
-- Catch-up review: 1 rounds, clean
+- Revision: proposal.md, design.md, tasks.md, plan.md after the catch-up review (the owner ended the 12-hour wait and asked for a real end-to-end test on the running server)
+- Catch-up review: 2 rounds, clean
 
 ## Open Questions
 
@@ -93,4 +93,4 @@ The owner said "ready" on 2026-12-25 and named the chat (not recorded here). The
 
 The owner wrote: "I don't want to wait 12 hours just to check one piece. All together it will take weeks." and "Let's combine all changes we made in the project and make real E2e test today."
 
-Decided: `main` is fully contained in the running live server, so the test uses it: on-boarding, report and questions on the owner's chat by the served skills. The hourly fetches that the timer makes meanwhile are recorded, and the displacement follows on the same day. The first acceptance criterion is then reported as met only for the fetches that were seen, never as 24 or 12 hours. Tools that fetch are called during the record, so only fetches at the timer's minute (about :49) count as its own.
+Decided: `main` is fully contained in the running live server, so the test uses it: on-boarding, report and questions on the owner's chat by the served skills. The hourly fetches that the timer makes meanwhile are recorded, and the displacement follows on the same day. The first acceptance criterion is then reported as not met as written, with the number of timer fetches that were seen, never as 24 or 12 hours. Tools that fetch are called during the record, so only fetches at a whole number of hours after the server start count as its own.

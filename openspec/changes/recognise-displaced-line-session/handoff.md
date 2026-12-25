@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `2.2 the 12-hour run` — running since 2026-12-25 02:50:53 UTC (recorder start; server start 02:49:29, so the timer ticks at about :49 of every hour); signed in, chat added, first catch-up succeeded. Services `line-mcp-236-server-live` and `line-mcp-236-recorder`. The scheduled tasks are switched off; both waits are ended by the owner (see the last entry of `brainstorm.md`): the end-to-end test runs on this server now with `call.mjs <tool> <json>`, then task 2.3 today. The planning files must be revised for this before task 2.2 is ticked
+- Current task: `2.2`, step 4 — the live server and the recorder run (record since 2026-12-25 02:50:53 UTC, last server start 04:16:36 UTC, so the timer ticks at about :16). Pull request #244 is merged; `main` is merged into this branch, and the tested build differs from it only in a guide sentence and a comment. Waiting for the owner: merchants and categories, then the sign-in elsewhere of 2.3
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
 - Tasks: `2` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
@@ -15,15 +15,15 @@
 ## Verified
 
 - `node .../observe.mjs summary rehearsal` — accepted 4, local 1, refused 1
-- `summary live` on a synthetic record — passes; fails on a restart, a gap and too few fetches
+- `summary live` counts the timer's fetches apart from those of tool calls (design D3)
 
 ## Remaining
 
-- 2.2 to 3.3. 2.3 needs the owner: a sign-in elsewhere after 15:21 UTC.
+- 2.2 to 3.3. 2.3 needs the owner: a sign-in elsewhere.
 
 ## Risks
 
-- The live run lasts 12 hours; the thread is woken by a T3 scheduled task.
+- The owner must not sign in to LINE elsewhere before step 6 of task 2.2 is done.
 
 ## Found by the end-to-end test (2026-12-25)
 

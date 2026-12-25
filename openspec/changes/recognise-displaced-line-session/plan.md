@@ -6,7 +6,7 @@ Planning: detailed
 
 **Goal:** Know what LINE answers to a displaced session and to the hourly fetch, and report the first as `session_expired`.
 
-**Architecture:** `LineClient.sendRequest` logs LINE's numbers. An isolated copy of the server with that log runs for 12 hours on the owner's account. The answer seen after the displacement is mapped in `classifyLineReadError` by the rule of design D5 and played back by the LINE mock.
+**Architecture:** `LineClient.sendRequest` logs LINE's numbers. An isolated copy of the server with that log runs on the owner's account, where the owner's end-to-end test uses it and the timer's fetches are recorded. The answer seen after the displacement is mapped in `classifyLineReadError` by the rule of design D5 and played back by the LINE mock.
 
 **Tech Stack:** TypeScript, vitest, the in-repo LINE mock server, plain Node for the recorder
 
@@ -30,7 +30,7 @@ Planning: detailed
 
 ## Order and intermediate states
 
-Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the owner and more than 12 hours; the worktree stays green and pushed meanwhile. 3.1 needs the numbers of 2.3. 3.3 needs the build of 3.1 and must not delete anything before `evidence.md` is committed. No pull request is opened before 3.3 is done.
+Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the owner; the worktree stays green and pushed meanwhile. 3.1 needs the numbers of 2.3. 3.3 needs the build of 3.1 and must not delete anything before `evidence.md` is committed. No pull request is opened before 3.3 is done.
 
 ---
 
@@ -72,20 +72,22 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
   - `status`: one `ledger_status`; prints the start and end time and only `last_caught_up_at` and `last_error`.
   - `sources`: one `list_sources`; prints what `status` prints, without a fetch.
   - `record <seconds>`: until it is stopped, one `list_sources` per interval; appends `{at, last_caught_up_at, last_error}` to `record.jsonl`; a failed call is written as `{at, unreachable: true}`. On a fetch that LINE refused (D3) it stops the server's service of that run, writes that and ends.
-  - `summary`: classifies the fetches by D3, prints one line per fetch (time, class, LINE's numbers from the log) and the totals. Exit code 0 for `live` with at least 12 accepted, none refused, 12 hours between the first and last reading, no server start in the log inside that time, no two readings more than 30 minutes apart, and as many `catch-up failed` lines in the log as failed fetches in the record; for `rehearsal` with at least 3 accepted, 1 local and 1 refused.
+  - `summary`: classifies the fetches by D3, prints one line per fetch (time, `timer` or `other`, class, LINE's numbers from the log), the totals and the server starts inside the record. Exit code 0 for `live` with at least two accepted fetches of the timer by the rule of D3, none refused, and no failure by LINE in the log that the record does not show (D3); it lists such failures and every failed answer of LINE; for `rehearsal` with at least 3 accepted, 1 local and 1 refused.
 - [ ] **Step 4:** Rehearse. Start the mock (`tests/support/mock-line-server/cli.ts`, seeded) behind `startLineGate`, prepare `L/rehearsal` with `prepareSeededDataRoot` and use its bearer in place of `sign-in`. Refresh interval 60000 ms, `record 10`. After three accepted fetches cut the gate for one fetch, then reconfigure the mock so that the next fetch is rejected (an unknown token). `sign-in` is rehearsed separately against the mock's full login, and its `qr.png` is shown once with `send_to_user` as a Markdown image with the absolute path; when the thread does not show it, use `html_render` in the live run.
 - [ ] **Step 5:** `node L/observe.mjs summary rehearsal` exits 0. Stop the server, the mock and the recorder; delete `L/rehearsal` and `L/rehearsal-state`. Copy the printed totals into the commit message or hand-off, tick 2.1, commit, push.
 
-## Task 2.2: The 12 hours
+## Task 2.2: The timer fetches and the end-to-end test
 
 **Files:** create `openspec/changes/recognise-displaced-line-session/evidence.md`
 
-- [ ] **Step 1: Ask the owner** by `task-run`'s "Ask the owner": the run starts only when the owner says that they are ready, with a second device that shows the code to the phone; they are needed again about 12 hours later. The owner names the bank chat. The question says that the sign-in may end the session of another server, browser or desktop app on the same account. The answer goes into `brainstorm.md` without the chat's name.
-- [ ] **Step 2:** `start.sh live 38236`; `sign-in live`. Show `qr.png`, embedded as a data URL, with `html_render`. Right after the scan LINE gives a PIN: send it with `send_to_user`; the owner types it into the LINE app on the phone. A code that expired is made again.
-- [ ] **Step 3:** `chats`, `add`, then `status` until `last_caught_up_at` is set and `last_error` is null. Start `record 600` as its service. Note the start time.
-- [ ] **Step 4:** Create T3 `schedule_task`s of type `once`, bound to this thread: 90 minutes and 6 hours after the start ("Check that the live run of #236 goes on: `summary live`, no other call") and 12 hours and 30 minutes after it ("Task 2.2, step 5 of #236"). An early check that finds a refusal, two local failures in a row or a stopped service acts as step 5 says; else it records `waiting` again and ends the turn. Update `handoff.md`, commit, push, record `waiting` and end the turn. Until then call nothing but `list_sources`.
-- [ ] **Step 5:** `summary live`. Exit 0: go on. Too few fetches because of local failures: schedule the missing hours the same way. A restart or a stop of the server or of the recorder: stop the recorder, move the old record aside, run `start.sh live 38236` when the server is down, then `status` until it succeeds and `record 600` with a new record and a new 12 hours; no new `sign-in` or `add`. Name it in `evidence.md`. Refused by LINE: stop, ask the owner with the numbers.
-- [ ] **Step 6:** Stop `line-mcp-236-recorder` and see that it is inactive while the server runs on. Then one `status live`: `last_error` null and `last_caught_up_at` moved. Write `evidence.md`: start and end, one line per fetch (UTC time, class), totals, named local failures, for the daily sync, if it ran, only the time and LINE's numbers (its log lines hold parts of ids), and `After the run: <last_error and whether last_caught_up_at moved>`. Tick 2.2, commit, push.
+Steps 1 to 3 are done (2026-12-25, 02:50 UTC). They stay here for a run that must start again.
+
+- [x] **Step 1: Ask the owner** by `task-run`'s "Ask the owner" when they are ready, with a second device that shows the code to the phone, and which chat to read. The question says that the sign-in may end the session of another server, browser or desktop app on the same account. The answer goes into `brainstorm.md` without the chat's name.
+- [x] **Step 2:** `start.sh live 38236`; `sign-in live`. Show `qr.png`, embedded as a data URL, with `html_render`. Right after the scan LINE gives a PIN: send it with `send_to_user`; the owner types it into the LINE app on the phone. A code that expired is made again.
+- [x] **Step 3:** `chats`, `add`, then `status` until `last_caught_up_at` is set and `last_error` is null. Start `record 600` as its service. Note the start time.
+- [ ] **Step 4:** The owner's end-to-end test on this server, by the served skills `on-board-owner`, `daily-report` and `period-report`, with `call.mjs`, whose calls keep more than one minute away from a tick of the timer. It is the owner's request and no acceptance criterion: its findings go into `handoff.md` and issues, as counts only, and an answer of the owner that is still missing does not hold up step 5.
+- [ ] **Step 5:** When the owner is ready for Task 2.3: `summary live`. Exit 0: go on. Too few timer fetches: wait for the next tick without a call that fetches. Two local failures in a row: find the cause first. A failure by LINE that no reading shows: look at its lines in `live.log`; ask the owner when LINE refused a fetch, else add its time to `live-state/judged.json` and name it and the reason in `evidence.md`. The recorder stopped: start it again with the same record; the server stopped by itself: `start.sh live 38236`, no new `sign-in` or `add`; name both in `evidence.md`. Refused by LINE: stop, ask the owner with the numbers.
+- [ ] **Step 6:** Stop `line-mcp-236-recorder` and see that it is inactive while the server runs on. Then one `status live`: `last_error` null and `last_caught_up_at` moved. Write `evidence.md`: start and end, one line per fetch (UTC time, `timer` or `other`, class), totals, server starts, named local failures, every listed unrecorded failure and failed answer of LINE, that the 24 hours of the task were not run and that tools fetched meanwhile, and why, for the daily sync, if it ran, only the time and LINE's numbers (its log lines hold parts of ids), and `After the run: <last_error and whether last_caught_up_at moved>`. Tick 2.2, commit, push.
 
 ## Task 2.3: The displacement
 
@@ -97,6 +99,8 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
 ## Task 3.1: Mapping and playback
 
 **Files:** modify `packages/line-client/src/client.ts`, `client.test.ts`, `tests/support/mock-line-server/{contracts,server,state}.ts`, `tests/support/process-harness.ts`; create `tests/smoke/displaced-session.test.ts`
+
+D5's last row: an approved pair counts as row 2 below only as D5 allows it; in every other case do not start this task before the revision that D5 names.
 
 **Interfaces, produced:**
 - Mock: `ExpectedRejectionKind` gets `'displaced_session'`; `MockLineState.displace(): void` and `isDisplaced(): boolean`, reset by `configure`; `POST /__mock/displace`; `RunningMock.displace(): Promise<void>`. In `handleLine`, after the HMAC check, a displaced mock answers every path under `/api/talk/thrift/Talk/`, and `LINE_ROUTES.refresh` when a refused refresh was seen, with the numbers of `evidence.md` and the message `DISPLACED_SESSION`.
@@ -113,7 +117,7 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
 
 **Files:** modify `openspec/archived/design/expense-ledger/rfc-expense-ledger.md`, `specs/LINE_Chrome_API_Specification.md`, `docs/ARCHITECTURE.md`, `specs/line-message-read/spec.md` of this change
 
-- [ ] **Step 1:** RFC, end of Amendments: `**<date>, clarification: the two live LINE assumptions.** No decision and no contract changes. Task: [#236](…)` with **Session error** (date, kind of sign-in, numbers, what `ledger_status` reported before and reports now) and **Hourly fetch** (period, number of fetches, results, local failures, and that the owner shortened the 24 hours of the task to 12, so a limit that shows only over a full day would not be seen). The entry of 2026-12-23 stays.
+- [ ] **Step 1:** RFC, end of Amendments: `**<date>, clarification: the two live LINE assumptions.** No decision and no contract changes. Task: [#236](…)` with **Session error** (date, kind of sign-in, numbers, what `ledger_status` reported before and reports now) and **Hourly fetch** (period, number of timer fetches, results, local failures, and that the owner ended the 24 hours of the task early, so a limit that shows only over a longer time would not be seen). The entry of 2026-12-23 stays.
 - [ ] **Step 2:** Protocol notes, section 4.1, after "Refresh demanded by LINE": **Session displaced by another sign-in**, with the numbers, the date and the kind of sign-in.
 - [ ] **Step 3:** `docs/ARCHITECTURE.md`, "Typed range read": replace "LINE codes that signal a displaced session are not verified, so they map to `unavailable`" with what is known now, and name the codes in the log line.
 - [ ] **Step 4:** Delta spec: put the numbers into "Displaced session is session_expired" and its first scenario. When D5 row 1 applied, say which existing rule covers the answer.
@@ -121,9 +125,9 @@ Tasks run in this order. 2.1 archives the commit of 1.1. 2.2 and 2.3 need the ow
 
 ## Task 3.3: Live confirmation and clean-up
 
-- [ ] **Step 1:** Stop both services, and see that they are inactive. Replace `L/app` with an archive of the new `HEAD`, build, start it with `start.sh live 38236`, and run `status live`: `last_error.code` is `line_session_expired`. Skip it when the session is no longer displaced; say so.
+- [ ] **Step 1:** Ask the owner whether the ledger of the test, which holds their answers, may be deleted or is to be kept in the owner's own private folder. Stop both services, and see that they are inactive. Replace `L/app` with an archive of the new `HEAD`, build, start it with `start.sh live 38236`, and run `status live`: `last_error.code` is `line_session_expired`. Skip it when the session is no longer displaced; say so.
 - [ ] **Step 2:** Add `Mapped build: <result>`, or `Mapped build: skipped, <reason>`, to `evidence.md`, commit and push.
-- [ ] **Step 3:** Stop every `line-mcp-236-*` service. List `L` and see that it holds only what this plan put there, then delete it. Delete the scheduled tasks that still exist. Tell the owner that they can remove the server's session in the LINE app.
+- [ ] **Step 3:** Stop every `line-mcp-236-*` service. List `L` and see that it holds only what this plan and the end-to-end test put there (the older build and the older copy of the data included). Delete it only after the owner's answer of step 1. When the ledger is to be kept, first copy the ledger, without the LINE sign-in and the MCP tokens, to the private folder that the owner names, and check that the copy opens and has as many transactions. Delete the scheduled tasks that still exist. Tell the owner that they can remove the server's session in the LINE app.
 - [ ] **Step 4:** Run the Verify command of 3.3, tick 3.3, commit, push.
 
-The pull request states each acceptance criterion with its evidence, that the owner shortened the run of the first one to 12 hours, that the owner's review approves the Amendments entry (no merge before it), and nested codes 1, 7 and 8 as a possible follow-up when they were not all seen.
+The pull request states each acceptance criterion with its evidence, that the first one is not met as written because the owner ended the 24-hour wait and the end-to-end test called tools that fetch, with the number of timer fetches seen, that the owner's review approves the Amendments entry (no merge before it), and nested codes 1, 7 and 8 as a possible follow-up when they were not all seen.

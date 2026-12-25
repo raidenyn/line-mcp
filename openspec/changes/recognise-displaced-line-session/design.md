@@ -6,7 +6,7 @@ LINE's own extension signs its user out on nested Talk codes 1, 7 and 8 (see `br
 
 ## Goals / Non-Goals
 
-**Goals:** see LINE's numbers in the server's error output; observe 12 timer fetches and one displacement; map the observed answer; record both results.
+**Goals:** see LINE's numbers in the server's error output; observe the timer fetches of the day and one displacement; map the observed answer; record both results.
 
 **Non-Goals:** mapping codes that were not seen; a change of the interval; retries; a change to the errors that the messenger tools throw.
 
@@ -28,6 +28,7 @@ Folder `/home/dev/repos/line-mcp-live-check-236`, mode 0700, with:
 
 - `app/`: `git archive` of the commit that holds D1, installed and built there, so a rebuild in the worktree cannot change the running server.
 - `live/`: the new data root.
+- `call.mjs`: calls one MCP tool with the live token, for the end-to-end test.
 - `live.log` (called `server.log` below): the server's error output, each line with a UTC time.
 - `observe.mjs`: the sign-in and the recorder. It signs in through the server's OAuth routes, keeps the MCP tokens in a file of mode 0600 and renews them. At an interval that is an argument (10 minutes in the live run) it calls `manage_accounts` `list_sources` and appends the time, `last_caught_up_at` and the code, message and time of `last_error` to `record.jsonl`. It writes no chat id, label or name.
 
@@ -35,15 +36,19 @@ The server and the recorder run as transient user services (`systemd-run --user`
 
 ### D3. What counts as a timer fetch
 
-The setup (sign-in, `list_chats` to find the chat, `add_source`, and `ledger_status` until the first catch-up has succeeded, so that no timer fetch has to walk the whole history) comes first and reads LINE. The 12 hours start when it is done, and they end when 12 hours have passed and 12 accepted timer fetches are recorded. The task asks for 24 hours; the owner shortened it on 2026-12-25. A limit of LINE that shows only over a full day would not be seen, and the records of D7 state the real period. In between only `list_sources` is called. Each timer fetch moves either `last_caught_up_at` or `last_error.at`; its time is the stored one.
+The setup (sign-in, `list_chats` to find the chat, `add_source`, and `ledger_status` until the first catch-up has succeeded) comes first and reads LINE. The record starts when it is done and ends just before the displacement of D4. The task asks for 24 hours. The owner first shortened that to 12 and then ended the wait on 2026-12-25, because the end-to-end test of the whole feature runs on the same server that day. So the record shows as many timer fetches as the day gives, at least two, and is never reported as 24 or 12 hours.
 
-- **Accepted, counted:** `last_caught_up_at` moved. A `[LINE] HTTP` line of the same minute (a refresh that LINE demanded, a refused early refresh) is named in the record and does not change the class.
+The tools of the end-to-end test fetch too. A fetch belongs to the timer when its time is a whole number of hours, at least one, after the last server start, give or take one minute. Its time is the stored one: each fetch moves either `last_caught_up_at` or `last_error.at`. A tick with a tool call within one minute of it is not counted, because the fetch could be the tool's. Every other fetch is listed as `other` and is no evidence for the hourly fetch, though a refused catch-up of it stops the run like one of the timer. A tool call within the recorder interval of a tick can hide the timer's fetch, which is then not counted; nothing is made up for it.
+
+A later fetch can replace a failure before the recorder reads it. So the summary also lists every `catch-up failed` line of the log that no reading shows, and every `[LINE] HTTP` and `[LINE] Token` line of the period, also those of tools that do not go through the catch-up. An unrecorded failure with such a line beside it, or with `session_expired`, fails the summary, until it was looked at, found to be no refusal, and its time put into `live-state/judged.json`, a list of the printed times; `evidence.md` names it with the reason. Another one is an unrecorded local failure and is only named.
+
+- **Accepted:** `last_caught_up_at` moved. A `[LINE] HTTP` line of the same minute (a refresh that LINE demanded, a refused early refresh) is named in the record and does not change the class.
 - **Refused by LINE:** `last_error` moved and its message is `LINE session expired; log in again`, `LINE unavailable: token refresh failed`, `LINE unavailable: HTTP <n>`, `LINE unavailable: LINE error` with or without a number, or `LINE unavailable: unexpected error` (an answer that cannot be read). The recorder stops the server at once, and the owner is asked with the numbers. The interval is not changed.
-- **Local failure, not counted:** `last_error` moved with any other message, such as `LINE unavailable: network error`, `aborted` or `history walk truncated`. It is named in the record, and the run gets one more hour for each. After two in a row, find the cause before going on.
+- **Local failure, not counted:** `last_error` moved with any other message, such as `LINE unavailable: network error`, `aborted` or `history walk truncated`. It is named in the record. After two in a row, find the cause before going on.
 
-A restart of the server or the machine starts the 12 hours and the record again, because the timer starts again; `observe.mjs summary` fails when `server.log` has a server start inside the recorded time. The messenger's daily sync runs 24 hours after the start of the server and reads the cached chat too. That is after a run of normal length, but it can fall into a run made longer by local failures, or near the displacement. It does not move `last_caught_up_at`; its lines are named in the record as the sync's.
+A restart of the server does not start the record again, but the timer starts again with it, and the record names it. The messenger's daily sync runs 24 hours after the start of the server; it does not move `last_caught_up_at`, and its lines are named in the record as the sync's.
 
-When the 12 hours are complete, the recorder is stopped first, so that later reads do not enter the record and nothing stops the server any more. Then one `ledger_status` call shows that the session still works.
+Before the displacement the recorder is stopped first, so that the displaced session's refusal does not enter the record and nothing stops the server any more. Then one `ledger_status` call shows that the session still works.
 
 ### D4. The displacement
 
@@ -62,6 +67,8 @@ The rule looks at the error that the read ends with, after any refresh and repea
 | It reported `unavailable`, and the last answer to a Talk call has LINE code 10004 (`REQUEST_NEED_LOGIN`) or 10201 (`AUTH_INVALID_REQUEST`) without a nested code, and not HTTP 401 | that code without a nested code becomes `session_expired` |
 | anything else, an answer with HTTP 401 that was reported as `unavailable` included | ask the owner with the numbers; map nothing before the answer |
 
+A pair that the owner approves in the last row is handled like rows 2 and 3 when its status is not 401 and no scenario or fixed test row says that it stays `unavailable`. In every other case, also when the owner approves none, stop before task 3.1 and revise this rule, the delta spec, the test rows and the report on the acceptance criterion first.
+
 Codes 1, 7 and 8 are those on which LINE's own extension signs its user out; 10004 and 10201 name a missing or refused login. Every other code (for example 20 `INTERNAL_ERROR`, 101 `SERVER_BUSY`, 115 `SHOULD_RETRY`) can also come during an outage, when "sign in again" would be wrong.
 
 The mapping is a constant list of `{ code, nestedCode }` pairs in `client.ts`, checked in `classifyLineReadError` for `LineHttpError` and `LineApiError` alike. HTTP 401 is decided first, by today's rule, a refresh that failed for a moment included; the list is for every other status. Only the pair that was seen is in the list. When no mapping is needed the list is not added.
@@ -74,7 +81,7 @@ A new rejection kind `displaced_session` holds the observed answer of a Talk cal
 
 ### D7. The documents
 
-- RFC, Amendments: one clarification with the date, the period of the run and that the owner shortened it from 24 hours to 12, the number of fetches, their result, the numbers of the displaced session and what `ledger_status` reported. No decision or contract changes. The owner approves it in the review of the pull request, so the pull request is not merged before that approval.
+- RFC, Amendments: one clarification with the date, the period of the record and that the owner ended it before the 24 hours of the task, the number of timer fetches, their result, the numbers of the displaced session and what `ledger_status` reported. No decision or contract changes. The owner approves it in the review of the pull request, so the pull request is not merged before that approval.
 - `specs/LINE_Chrome_API_Specification.md` section 4.1: the answer to a displaced session, with the date.
 - `docs/ARCHITECTURE.md`, "Typed range read": the sentence that displaced-session codes are not verified is replaced.
 - The delta spec of `line-message-read` gets the numbers. The delta spec of `line-session-refresh` covers the log only and needs none.
@@ -82,7 +89,8 @@ A new rejection kind `displaced_session` holds the observed answer of a Talk cal
 ## Risks / Trade-offs
 
 - [The sign-in ends another session of the owner's account] → the owner is told before they scan the code and picks the time.
-- [The machine or the container restarts during the run] → the data root is on a disk volume; start again and record it.
+- [The machine or the container restarts during the record] → the data root is on a disk volume; start the services again and name it.
+- [A few fetches do not prove a day] → every record gives the number and the period, and says that a limit which shows only over a longer time would not be seen.
 - [A wrong pair would send the owner to sign in during an outage] → only an exact pair that names a lost session; for any other the owner is asked.
 - [Real tokens in the data root] → mode 0700, outside every repository, deleted at the end; the owner can also end the session in the LINE app.
 - [The displaced answer differs by the kind of sign-in] → the record names the kind that was used; other kinds stay unverified.
