@@ -20,10 +20,10 @@ For every non-2xx answer of LINE, and for every 2xx answer whose envelope has a 
 - **THEN** the line is `[LINE] HTTP <status> on <path>` and contains nothing of the body
 
 ### Requirement: Displaced session is session_expired
-A read SHALL be classified as `session_expired` when it ends with the answer that LINE gives to a session displaced by a sign-in to the same account elsewhere, as recorded in section 4.1 of `specs/LINE_Chrome_API_Specification.md`. An HTTP 401 after a momentary refresh failure stays `unavailable`. Any other LINE code or nested code SHALL be classified as before.
+A read SHALL be classified as `session_expired` when it ends with the answer that LINE gives to a session displaced by a sign-in to the same account elsewhere: code 10051 with nested code 8, with any HTTP status but 401. An HTTP 401 after a momentary refresh failure stays `unavailable`. Any other LINE code or nested code SHALL be classified as before.
 
 #### Scenario: Owner signed in elsewhere
-- **WHEN** the LINE mock answers a source's read with the recorded answer to a displaced session
+- **WHEN** the LINE mock answers a source's read with HTTP 400, code 10051 and nested code 8, the recorded answer to a displaced session
 - **THEN** `ledger_status` reports `line_session_expired` as the `last_error` of that source
 
 #### Scenario: Other business errors
