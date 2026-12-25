@@ -63,6 +63,8 @@ Catch-up review: 2 rounds, clean
 - Review mode: per-artifact (criteria).
 - Reviewer: claude-opus-5-6 at effort medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for planning reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claude-opus-5-6 at effort medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
 - The numbers are made visible by a log line that stays, not by a proxy.
 - Proposal review: 2 rounds, clean. Design review: 2 rounds, clean. Specs review: 1 round, clean. Tasks review: 3 rounds, clean. Plan review: 3 rounds, clean. Every low finding was fixed; the last three, all in `plan.md`, after the last round.
 - Revision: proposal.md, design.md, tasks.md, plan.md after the per-artifact reviews (the owner shortened the live run from 24 hours to 12)
