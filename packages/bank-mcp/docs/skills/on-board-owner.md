@@ -4,6 +4,8 @@
 
 You find out, propose and show. The owner decides, and the server stores each step at once. So the owner can stop after any step, and a later session goes on from what is stored.
 
+**Numbers.** The point "Copy every figure" of "Report wording" in `line://skills/period-report` holds from your first reply on, also before the ledger exists: show the payments that you read in the messages without a total and without their number.
+
 ## Order of work
 
 1. See what is there already:
@@ -33,7 +35,7 @@ Pick the chats whose name looks like a bank or a card. When no name does, ask th
 { "chatMid": "<source id>", "count": 50 }
 ```
 
-Then ask everything in one message:
+Then ask everything in one message. It has all four of these points, the last one too, even when the messages that you read seem to go back far enough:
 
 - **Which chats** feed the ledger: name those that you found, with one example of a payment from each.
 - **The base currency**, in which all figures are. Say that it can never be changed later.
@@ -69,7 +71,7 @@ Do this before the templates, so that they are tried on the old messages too. Re
    { "file_ref_id": "<file reference>", "timezone": "<timezone of the export>", "chat_mid": "<source id>" }
    ```
 
-4. Take the day of `from` in `date_range`, in the timezone of the source. `from` is in UTC, so its day can be the one before. When this day is later than `review_from` of the source, look whether the chat has messages of the bank between the start of the review and the file. Give both ends with a time and an offset, because a day alone is a day in UTC and the imported messages are in the answer too: `since` is midnight of the day of `review_from` in the timezone of the source, and `until` is one second before `from`, such as 2026-11-23T17:29:59Z.
+4. Take the day of `from` in `date_range`, in the timezone of the source. `from` is in UTC, so its day can be the one before. When this day is later than `review_from` of the source, look whether the chat has messages of the bank between the start of the review and the file. Give both ends with a time and an offset: `since` is midnight of the day of `review_from` in the timezone of the source, and `until` is one second before `from`, such as 2026-11-23T17:29:59Z, because the imported messages are in the answer too.
 
    ```json sample_messages
    { "chatMid": "<source id>", "since": "<start of the review>", "until": "<just before the first message of the file>", "count": 50 }
@@ -112,7 +114,7 @@ When a chat that you have just added has some, call `ledger_status`, show the ow
    ```
 
 3. Check the effect yourself: the examples must have the right amount, currency, direction and day. Compare `messages_checked` with the number of messages that the templates read, and find out what the rest is. When an example is wrong or a payment is not read, correct the pattern and ask for the effect again.
-4. Show the owner, for every template together in one message, one to three examples: the text of the bank, and beside it what the ledger reads, which is the day, the amount with its currency, in or out, the merchant and the account. Say how many messages each template reads, and which kinds of messages none reads, such as advertising. Ask whether that is right, and wait for the yes. Without it, save nothing.
+4. Show the owner, for every template together in one message, one to three examples: the text of the bank, and beside it what the ledger reads, which is the day, the amount with its currency, in or out, the merchant and the account. Say how many messages each write reads, from `count` of `newly_read`, and how many were checked, from `messages_checked`, and which kinds of messages no template reads, such as advertising. Give no other number of messages, because no answer has one. Ask whether that is right, and wait for the yes. Without it, save nothing.
 5. Save each one: the same call again with its `confirm_token`.
 
    ```json manage_templates
@@ -140,7 +142,7 @@ One answer about a merchant covers all its payments, so begin with those that co
 Put the codes that look like one merchant together, and order these groups by how many payments they have. Then follow `line://skills/identify-merchant` for them, with these differences:
 
 - You have the rows already. Do not collect them again.
-- Ask about up to ten merchants in one message, as a numbered list: the code, how many payments it has, the merchant you propose with how sure you are, and one category. Offer one category for a merchant whenever that fits, because then all its payments have it at once. With several, each payment needs an answer of its own.
+- Ask about up to ten merchants in one message, as a numbered list, the most frequent first: the code, the day and amount of one of its payments, the merchant you propose with how sure you are, and one category. Do not say how many payments it has, because no answer has that number. Offer one category for a merchant whenever that fits, because then all its payments have it at once. With several, each payment needs an answer of its own.
 - Do not ask here which category a single payment has. The review asks that, and stores the answer at once.
 - Store the merchants and categories that the owner confirmed.
 

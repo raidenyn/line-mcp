@@ -1,0 +1,188 @@
+diff --git a/packages/bank-mcp/docs/guide/tools/sample_messages.md b/packages/bank-mcp/docs/guide/tools/sample_messages.md
+index 45d33f3..7f17a44 100644
+--- a/packages/bank-mcp/docs/guide/tools/sample_messages.md
++++ b/packages/bank-mcp/docs/guide/tools/sample_messages.md
+@@ -7,7 +7,7 @@
+ **Next steps:** Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet: only then does the effect of a template write check the patterns on the recorded messages. Then, if `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
+ 
+ **Key parameters:**
+-- `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC. `until` includes the whole day, month or year it names.
++- `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC, and a day alone is a day in UTC: for a day of the owner give both ends with a time and their offset. `until` includes the whole day, month or year it names.
+ - `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those without a text are left out, so fewer can come back.
+ - `cursor` — with `since` only: the `next_cursor` of the page before, with the same `chatMid`, `since` and `until`. `count` may change.
+ 
+diff --git a/packages/bank-mcp/docs/skills/daily-report.md b/packages/bank-mcp/docs/skills/daily-report.md
+index 79fd0b5..11b9b00 100644
+--- a/packages/bank-mcp/docs/skills/daily-report.md
++++ b/packages/bank-mcp/docs/skills/daily-report.md
+@@ -27,7 +27,7 @@ When the list is empty, say that nothing needs review, pass on `incomplete` when
+ Put everything into one message:
+ 
+ - **What may be missing.** When an answer has `incomplete`, say it first, as "Report wording" says.
+-- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. One short line for each: its day, its merchant or `merchant_code`, its amount in its own currency, and its category. Say also when the money came in, when it is a `reversal` or `refunded`, and `base_amount` when it differs from the amount, as an estimate when the row is `converted`, or that it has no value yet when it is `null`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount. Never write "and 20 more".
++- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. Word each as "Report wording" says, with its category. Say also when the money came in, and when the row is a `reversal` or `refunded`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount. Never write "and 20 more".
+ - **The summary**, copied from `summary`: income, outcome and net of `total`, each of `groups`, and `left_out` and `unvalued`, by "Report wording".
+ - **The questions**, numbered, only about these rows:
+   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
+@@ -111,4 +111,4 @@ Show the rows as before, and the summary, copied from this answer. Say what was
+   { "action": "request_range", "provider": "line", "source_id": "<source id>", "date_from": "<first day>", "date_to": "<last day>" }
+   ```
+ 
+-  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat, as `line://skills/on-board-owner` describes. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` as the start of the first day and `until` as the end of the last day, each with a time and the UTC offset of the owner, such as 2026-12-20T00:00:00+07:00 and 2026-12-20T23:59:59.999+07:00: a day alone is a day in UTC. Follow `next_cursor` to the end. Then tell the owner what you found. Never add a payment by hand, because there is no way to.
++  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat, as `line://skills/on-board-owner` describes. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` as the start of the first day and `until` as the end of the last day, each with a time and the UTC offset of the owner, such as 2026-12-20T00:00:00+07:00 and 2026-12-20T23:59:59.999+07:00. Follow `next_cursor` to the end. Then tell the owner what you found. Never add a payment by hand, because there is no way to.
+diff --git a/packages/bank-mcp/docs/skills/identify-merchant.md b/packages/bank-mcp/docs/skills/identify-merchant.md
+index ad45bcb..3842b8e 100644
+--- a/packages/bank-mcp/docs/skills/identify-merchant.md
++++ b/packages/bank-mcp/docs/skills/identify-merchant.md
+@@ -10,7 +10,7 @@ You search the web and propose. The owner decides. The server stores only what t
+ 2. Collect the rows and the merchants that exist, see [Collect](#collect).
+ 3. Group the codes that look like one merchant, and look for that merchant among those that exist, see [Known merchants first](#known-merchants-first).
+ 4. Search the web for what is left, see [Search](#search).
+-5. Ask the owner, see [Ask](#ask). Store nothing before the answer.
++5. Ask the owner, see [Ask](#ask). Store nothing before the owner confirmed it; an answer to something else is no yes.
+ 6. Store the merchant, see [Store the merchant](#store-the-merchant), and then the answer for the row, see [Answer for the row](#answer-for-the-row).
+ 
+ When the owner asks about one payment, only that payment is the job. Look at the other codes to choose a good pattern, but do not ask about their merchants.
+@@ -62,7 +62,7 @@ Compare each group with the patterns of the merchants that exist before you sear
+ 
+ ## Ask
+ 
+-Ask about one merchant in one message:
++Put everything about a merchant into one message. When you work alone, ask about one merchant at a time; a skill that sent you here says how many go into one message. It has:
+ 
+ - the code as the bank wrote it, with the day and the amount of the row, so that the owner recognises the payment;
+ - the merchant you propose, what it is, and how sure you are;
+@@ -72,7 +72,7 @@ Ask about one merchant in one message:
+ 
+ A payment of the owner's own card bill, or another move between their own accounts, is no spending: propose `internal transfer` as the only category. When the owner names one category, it holds for every payment at this merchant, also for later ones: say so.
+ 
+-Wait for the answer. Silence, or an answer to something else, is no yes. When the owner corrects the name, take theirs. When the answer leaves out the categories or the one of this payment, ask for it again.
++Wait for the answer. When the owner corrects the name, take theirs. When the answer leaves out the categories or the one of this payment, ask for it again.
+ 
+ ## Store the merchant
+ 
+diff --git a/packages/bank-mcp/docs/skills/on-board-owner.md b/packages/bank-mcp/docs/skills/on-board-owner.md
+index aab6a68..c653df2 100644
+--- a/packages/bank-mcp/docs/skills/on-board-owner.md
++++ b/packages/bank-mcp/docs/skills/on-board-owner.md
+@@ -69,7 +69,7 @@ Do this before the templates, so that they are tried on the old messages too. Re
+    { "file_ref_id": "<file reference>", "timezone": "<timezone of the export>", "chat_mid": "<source id>" }
+    ```
+ 
+-4. Take the day of `from` in `date_range`, in the timezone of the source. `from` is in UTC, so its day can be the one before. When this day is later than `review_from` of the source, look whether the chat has messages of the bank between the start of the review and the file. Give both ends with a time and an offset, because a day alone is a day in UTC and the imported messages are in the answer too: `since` is midnight of the day of `review_from` in the timezone of the source, and `until` is one second before `from`, such as 2026-11-23T17:29:59Z.
++4. Take the day of `from` in `date_range`, in the timezone of the source. `from` is in UTC, so its day can be the one before. When this day is later than `review_from` of the source, look whether the chat has messages of the bank between the start of the review and the file. Give both ends with a time and an offset: `since` is midnight of the day of `review_from` in the timezone of the source, and `until` is one second before `from`, such as 2026-11-23T17:29:59Z, because the imported messages are in the answer too.
+ 
+    ```json sample_messages
+    { "chatMid": "<source id>", "since": "<start of the review>", "until": "<just before the first message of the file>", "count": 50 }
+@@ -112,7 +112,7 @@ When a chat that you have just added has some, call `ledger_status`, show the ow
+    ```
+ 
+ 3. Check the effect yourself: the examples must have the right amount, currency, direction and day. Compare `messages_checked` with the number of messages that the templates read, and find out what the rest is. When an example is wrong or a payment is not read, correct the pattern and ask for the effect again.
+-4. Show the owner, for every template together in one message, one to three examples: the text of the bank, and beside it what the ledger reads, which is the day, the amount with its currency, in or out, the merchant and the account. Say how many messages each template reads, and which kinds of messages none reads, such as advertising. Ask whether that is right, and wait for the yes. Without it, save nothing.
++4. Show the owner, for every template together in one message, one to three examples: the text of the bank, and beside it what the ledger reads, which is the day, the amount with its currency, in or out, the merchant and the account. Say how many messages each write reads, from `count` of `newly_read`, and how many were checked, from `messages_checked`, and which kinds of messages no template reads, such as advertising. Give no other number of messages, because no answer has one. Ask whether that is right, and wait for the yes. Without it, save nothing.
+ 5. Save each one: the same call again with its `confirm_token`.
+ 
+    ```json manage_templates
+@@ -140,7 +140,7 @@ One answer about a merchant covers all its payments, so begin with those that co
+ Put the codes that look like one merchant together, and order these groups by how many payments they have. Then follow `line://skills/identify-merchant` for them, with these differences:
+ 
+ - You have the rows already. Do not collect them again.
+-- Ask about up to ten merchants in one message, as a numbered list: the code, how many payments it has, the merchant you propose with how sure you are, and one category. Offer one category for a merchant whenever that fits, because then all its payments have it at once. With several, each payment needs an answer of its own.
++- Ask about up to ten merchants in one message, as a numbered list, the most frequent first: the code, the day and amount of one of its payments, the merchant you propose with how sure you are, and one category. Do not say how many payments it has, because no answer has that number. Offer one category for a merchant whenever that fits, because then all its payments have it at once. With several, each payment needs an answer of its own.
+ - Do not ask here which category a single payment has. The review asks that, and stores the answer at once.
+ - Store the merchants and categories that the owner confirmed.
+ 
+diff --git a/packages/bank-mcp/docs/skills/period-report.md b/packages/bank-mcp/docs/skills/period-report.md
+index 09616f2..35f82b1 100644
+--- a/packages/bank-mcp/docs/skills/period-report.md
++++ b/packages/bank-mcp/docs/skills/period-report.md
+@@ -62,8 +62,8 @@ Take `filter` of the answer that has the figure. For a figure of a group, put th
+ - For a figure of `left_out`, set `counts_in_totals` to `false`.
+ - For a figure of the period before, put the days of `previous_period` or `previous_same_span` into the filter.
+ - Follow `next_cursor` to the last page before you say that these are all rows.
+-- Show for each row its day, its merchant or `merchant_code`, its amount in its own currency, and `base_amount` when it differs. Say of a row with `converted` that its amount is an estimate.
+-- Do not add the rows up to check the figure. When the owner finds a row that does not belong there, say what is wrong with it. This skill changes nothing in the ledger.
++- Show each row as [Report wording](#report-wording) says.
++- Do not add the rows up to check the figure. When the owner finds a row that does not belong there, say what is wrong with it. This skill changes nothing in the ledger: what the owner wants to change is stored as `line://skills/daily-report` says under "Store everything at once".
+ 
+ ## Report wording
+ 
+@@ -76,6 +76,7 @@ Every report follows these points, whichever skill it is part of.
+ - **Pass on `incomplete`.** When the answer has it, say near the top that the list or the figures may not be full, why, from its `error`, and when the messages were last fetched, from its `last_caught_up_at`: date and time in the owner's timezone, which is `timezone` in `period`, or in `settings` of `ledger_status` when there is no period. When the time is `null`, say that they were never fetched to the end.
+ - **Keep apart what was left out.** The amounts of `left_out` are neither income nor spending. Report them after the figures, each with its reason, and never as a part of them.
+ - **Compare a running period fairly.** When `previous_same_span` is there, the period has not ended. Say so, and compare its total with that of `previous_same_span`, giving the days of both. When you also give the figures of the whole period before, from `previous`, say that they are for more days.
++- **Show a row in one short line:** its day, its merchant or `merchant_code`, and its amount in its own currency. Add `base_amount` when it differs, as an estimate when the row is `converted`, or say that the row has no value yet when it is `null`.
+ - **Name the rest.** When `other` is not `null`, say how many groups it holds. Groups by tag may overlap and need not add up to the total.
+ - **Write in the owner's language**, with their names for categories, merchants and tags unchanged.
+ 
+diff --git a/packages/server/src/composition.test.ts b/packages/server/src/composition.test.ts
+index 52cf3fc..fdf2f91 100644
+--- a/packages/server/src/composition.test.ts
++++ b/packages/server/src/composition.test.ts
+@@ -109,9 +109,15 @@ describe('composed server — tool/resource registration (real MCP roundtrip)',
+     const result = await client.listResources();
+     const uris = result.resources.map((r) => r.uri);
+     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
+-    // skills.test.ts holds the skills against the index, so that a new one changes no list here.
+     const skills = uris.filter((uri) => uri.startsWith('line://skills'));
+-    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner']));
++    expect([...skills].sort()).toEqual([
++      'line://skills', 'line://skills/daily-report', 'line://skills/expense-ledger', 'line://skills/identify-merchant',
++      'line://skills/on-board-owner', 'line://skills/period-report',
++    ]);
++    // The index names the four skills, and not the one that only leads to it.
++    const [index] = (await client.readResource({ uri: 'line://skills' })).contents;
++    const rows = [...('text' in index ? index.text : '').matchAll(/^\| `([\w-]+)` \|/gm)].map(([, name]) => name);
++    expect(rows.sort()).toEqual(['daily-report', 'identify-merchant', 'on-board-owner', 'period-report']);
+     expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
+       [
+         'line://guide',
+diff --git a/packages/server/src/skills.test.ts b/packages/server/src/skills.test.ts
+index 57ad07b..39814ad 100644
+--- a/packages/server/src/skills.test.ts
++++ b/packages/server/src/skills.test.ts
+@@ -274,6 +274,14 @@ describe('skills', () => {
+     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
+   });
+ 
++  it('shows a call of each bank tool in at least one skill', async () => {
++    const texts = await Promise.all((await addresses()).filter((uri) => uri.startsWith('line://skills/')).map(read));
++    const called = new Set(texts.flatMap((text) => [...text.matchAll(FENCE)].map(([, info]) => info.trim().replace(/^json /, ''))));
++    const bankTools = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !MESSENGER_TOOLS.includes(name));
++    expect(bankTools).toHaveLength(9);
++    expect(bankTools.filter((name) => !called.has(name))).toEqual([]);
++  });
++
+   it('serves a SKILL.md to install that is short and names nothing that can go out of date', async () => {
+     const [, name, description, body] = /^---\nname: (.+)\ndescription: (.+)\n---\n\n([\s\S]+)\n$/.exec(await read(INSTALLED)) ?? [];
+     expect(name).toBe('expense-ledger');
+diff --git a/tests/docker/docker-smoke.test.ts b/tests/docker/docker-smoke.test.ts
+index cddb30c..7628c56 100644
+--- a/tests/docker/docker-smoke.test.ts
++++ b/tests/docker/docker-smoke.test.ts
+@@ -157,6 +157,9 @@ const COMPOSED_TOOLS = [
+   'manage_merchants', 'analyze_transactions', 'classify_transactions',
+ ].sort();
+ 
++/** The skills of the index; `expense-ledger`, the one to install, only leads to it. */
++const SKILLS = ['on-board-owner', 'period-report', 'daily-report', 'identify-merchant'];
++
+ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/list smoke', () => {
+   beforeAll(() => {
+     buildIfMissing('server', SERVER_IMAGE);
+@@ -169,8 +172,13 @@ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/l
+       await waitForHealthz(c.hostPort, c.id);
+       const { tools, texts } = await readSurface(c.hostPort);
+       expect(tools).toEqual(COMPOSED_TOOLS);
+-      expect(texts.get('line://skills')).toContain('`line://skills/period-report`');
+-      expect(texts.get('line://skills/period-report')).toContain('## Report wording');
++      const skills = [...texts.keys()].filter((uri) => uri.startsWith('line://skills/')).sort();
++      expect(skills).toEqual(SKILLS.concat('expense-ledger').sort().map((name) => `line://skills/${name}`));
++      for (const name of SKILLS) {
++        expect(texts.get('line://skills')).toContain(`\`line://skills/${name}\``);
++        expect(texts.get(`line://skills/${name}`)).toMatch(new RegExp(`^# ${name}\n`));
++      }
++      expect(texts.get('line://skills/expense-ledger')).toMatch(/^---\nname: expense-ledger\n/);
+     } finally {
+       stopContainer(c);
+     }

@@ -91,9 +91,16 @@ ledger feature:
 
 #### Install the skill
 
-The server also serves skills: texts that tell an agent how to set the ledger up with you, run the daily report, answer
-a period question or identify an unknown merchant by a web search. A small skill, `expense-ledger`, lets the agent find them by itself. The first time
-an agent without it uses the ledger, it offers to install it, and writes the file only after your yes. The server
+The server also serves skills, texts that tell an agent how to do one job with you. `line://skills` lists them:
+
+| Skill | What the agent does with it |
+|---|---|
+| `on-board-owner` | Sets the ledger up with you: the bank chats, the currency and timezone, older history from an export, the templates, merchants, accounts and the first review. |
+| `daily-report` | Shows what is new, asks only about what is open, and stores your answers in one step. |
+| `period-report` | Answers the weekly report and every question about a period, a category or a trip, without calculating a figure itself. |
+| `identify-merchant` | Finds out by a web search what an unknown merchant code is, and asks you before it stores anything. |
+
+A small skill, `expense-ledger`, lets the agent find them by itself. The first time an agent without it uses the ledger, it offers to install it, and writes the file only after your yes. The server
 keeps no record of the offer.
 
 To install it by hand, or when your agent cannot write files:

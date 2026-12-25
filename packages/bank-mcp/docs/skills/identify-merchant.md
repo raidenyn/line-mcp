@@ -10,7 +10,7 @@ You search the web and propose. The owner decides. The server stores only what t
 2. Collect the rows and the merchants that exist, see [Collect](#collect).
 3. Group the codes that look like one merchant, and look for that merchant among those that exist, see [Known merchants first](#known-merchants-first).
 4. Search the web for what is left, see [Search](#search).
-5. Ask the owner, see [Ask](#ask). Store nothing before the answer.
+5. Ask the owner, see [Ask](#ask). Store nothing before the owner confirmed it; an answer to something else is no yes.
 6. Store the merchant, see [Store the merchant](#store-the-merchant), and then the answer for the row, see [Answer for the row](#answer-for-the-row).
 
 When the owner asks about one payment, only that payment is the job. Look at the other codes to choose a good pattern, but do not ask about their merchants.
@@ -62,7 +62,7 @@ Compare each group with the patterns of the merchants that exist before you sear
 
 ## Ask
 
-Ask about one merchant in one message:
+Put everything about a merchant into one message. When you work alone, ask about one merchant at a time; a skill that sent you here says how many go into one message. It has:
 
 - the code as the bank wrote it, with the day and the amount of the row, so that the owner recognises the payment;
 - the merchant you propose, what it is, and how sure you are;
@@ -72,7 +72,7 @@ Ask about one merchant in one message:
 
 A payment of the owner's own card bill, or another move between their own accounts, is no spending: propose `internal transfer` as the only category. When the owner names one category, it holds for every payment at this merchant, also for later ones: say so.
 
-Wait for the answer. Silence, or an answer to something else, is no yes. When the owner corrects the name, take theirs. When the answer leaves out the categories or the one of this payment, ask for it again.
+Wait for the answer. When the owner corrects the name, take theirs. When the answer leaves out the categories or the one of this payment, ask for it again.
 
 ## Store the merchant
 
@@ -118,7 +118,7 @@ A merchant with one category gives it to its rows by itself: they are `auto` now
 { "answers": [{ "transaction_id": "<transaction id>", "category": "<category>" }] }
 ```
 
-Other payments at the same merchant stay open with the categories as suggestions. Say how many there are, and do not choose for the owner.
+Other payments at the same merchant stay open with the categories as suggestions. Say that they stay open, and do not choose for the owner.
 
 ## No merchant found
 

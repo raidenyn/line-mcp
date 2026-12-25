@@ -62,20 +62,21 @@ Take `filter` of the answer that has the figure. For a figure of a group, put th
 - For a figure of `left_out`, set `counts_in_totals` to `false`.
 - For a figure of the period before, put the days of `previous_period` or `previous_same_span` into the filter.
 - Follow `next_cursor` to the last page before you say that these are all rows.
-- Show for each row its day, its merchant or `merchant_code`, its amount in its own currency, and `base_amount` when it differs. Say of a row with `converted` that its amount is an estimate.
-- Do not add the rows up to check the figure. When the owner finds a row that does not belong there, say what is wrong with it. This skill changes nothing in the ledger.
+- Show each row as [Report wording](#report-wording) says.
+- Do not add the rows up to check the figure. When the owner finds a row that does not belong there, say what is wrong with it. This skill changes nothing in the ledger: what the owner wants to change is stored as `line://skills/daily-report` says under "Store everything at once".
 
 ## Report wording
 
 Every report follows these points, whichever skill it is part of.
 
-- **Copy every figure.** Each figure stands in an answer of a tool. Never add, subtract, divide, round or convert, and give no difference or percentage that no answer has: put the two figures side by side instead. The parts are in `total`, `groups`, `share` and `daily_average`.
+- **Copy every figure.** Each figure stands in an answer of a tool. Never add, subtract, divide, round or convert, and give no difference or percentage that no answer has: put the two figures side by side instead. The parts are in `total`, `groups`, `share` and `daily_average`. A number of messages, payments, rows, categories or merchants is a figure too: copy it from an answer, or name the things and give no number. Do not count them yourself or add two counts together, also not when a glance would do: write “the categories”, not “nine categories”.
 - **State the days.** Give the first and the last day of `period`, also when the owner named the period in words. When it is `null`, the rows have the days, as for a trip.
 - **Name what has no value.** When the `count` in `unvalued` is not zero, say how many transactions are counted but in no amount, because their exchange rate is not known, and give the totals of each currency from `totals`, incoming and outgoing apart. Do the same for `unvalued` of a period you compare with.
 - **Say that converted amounts are estimates**, in one sentence of every report: amounts that were converted from another currency use a daily rate, which is not what the bank charged.
 - **Pass on `incomplete`.** When the answer has it, say near the top that the list or the figures may not be full, why, from its `error`, and when the messages were last fetched, from its `last_caught_up_at`: date and time in the owner's timezone, which is `timezone` in `period`, or in `settings` of `ledger_status` when there is no period. When the time is `null`, say that they were never fetched to the end.
 - **Keep apart what was left out.** The amounts of `left_out` are neither income nor spending. Report them after the figures, each with its reason, and never as a part of them.
 - **Compare a running period fairly.** When `previous_same_span` is there, the period has not ended. Say so, and compare its total with that of `previous_same_span`, giving the days of both. When you also give the figures of the whole period before, from `previous`, say that they are for more days.
+- **Show a row in one short line:** its day, its merchant or `merchant_code`, and its amount in its own currency. Add `base_amount` when it differs, as an estimate when the row is `converted`, or say that the row has no value yet when it is `null`.
 - **Name the rest.** When `other` is not `null`, say how many groups it holds. Groups by tag may overlap and need not add up to the total.
 - **Write in the owner's language**, with their names for categories, merchants and tags unchanged.
 

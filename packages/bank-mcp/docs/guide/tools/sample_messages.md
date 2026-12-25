@@ -7,7 +7,7 @@
 **Next steps:** Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet: only then does the effect of a template write check the patterns on the recorded messages. Then, if `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 
 **Key parameters:**
-- `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC. `until` includes the whole day, month or year it names.
+- `since` / `until` (ISO 8601: `2026-05-01`, `2026-05`, `2026`, or a day with a time and optional offset) — critical for reaching older messages if a bank changed its format months ago. A time without an offset is UTC, and a day alone is a day in UTC: for a day of the owner give both ends with a time and their offset. `until` includes the whole day, month or year it names.
 - `count` (default 20, max 50) — the most messages in one answer. Without `since`, the newest `count` messages of the chat are read and those without a text are left out, so fewer can come back.
 - `cursor` — with `since` only: the `next_cursor` of the page before, with the same `chatMid`, `since` and `until`. `count` may change.
 

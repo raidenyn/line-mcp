@@ -157,6 +157,9 @@ const COMPOSED_TOOLS = [
   'manage_merchants', 'analyze_transactions', 'classify_transactions',
 ].sort();
 
+/** The skills of the index; `expense-ledger`, the one to install, only leads to it. */
+const SKILLS = ['on-board-owner', 'period-report', 'daily-report', 'identify-merchant'];
+
 describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/list smoke', () => {
   beforeAll(() => {
     buildIfMissing('server', SERVER_IMAGE);
@@ -169,8 +172,13 @@ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/l
       await waitForHealthz(c.hostPort, c.id);
       const { tools, texts } = await readSurface(c.hostPort);
       expect(tools).toEqual(COMPOSED_TOOLS);
-      expect(texts.get('line://skills')).toContain('`line://skills/period-report`');
-      expect(texts.get('line://skills/period-report')).toContain('## Report wording');
+      const skills = [...texts.keys()].filter((uri) => uri.startsWith('line://skills/')).sort();
+      expect(skills).toEqual(SKILLS.concat('expense-ledger').sort().map((name) => `line://skills/${name}`));
+      for (const name of SKILLS) {
+        expect(texts.get('line://skills')).toContain(`\`line://skills/${name}\``);
+        expect(texts.get(`line://skills/${name}`)).toMatch(new RegExp(`^# ${name}\n`));
+      }
+      expect(texts.get('line://skills/expense-ledger')).toMatch(/^---\nname: expense-ledger\n/);
     } finally {
       stopContainer(c);
     }

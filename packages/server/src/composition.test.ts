@@ -109,9 +109,15 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
-    // skills.test.ts holds the skills against the index, so that a new one changes no list here.
     const skills = uris.filter((uri) => uri.startsWith('line://skills'));
-    expect(skills).toEqual(expect.arrayContaining(['line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner']));
+    expect([...skills].sort()).toEqual([
+      'line://skills', 'line://skills/daily-report', 'line://skills/expense-ledger', 'line://skills/identify-merchant',
+      'line://skills/on-board-owner', 'line://skills/period-report',
+    ]);
+    // The index names the four skills, and not the one that only leads to it.
+    const [index] = (await client.readResource({ uri: 'line://skills' })).contents;
+    const rows = [...('text' in index ? index.text : '').matchAll(/^\| `([\w-]+)` \|/gm)].map(([, name]) => name);
+    expect(rows.sort()).toEqual(['daily-report', 'identify-merchant', 'on-board-owner', 'period-report']);
     expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
       [
         'line://guide',

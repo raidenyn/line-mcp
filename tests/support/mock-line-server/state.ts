@@ -41,6 +41,8 @@ export interface DeliveredMessage {
   text?: string;
   /** Set with `text` missing: a flex message with this short text and card. */
   flex?: { altText: string; card: unknown };
+  /** The message with this id is there already, and LINE serves this text for it from now on. */
+  replaces?: true;
 }
 
 export interface MockReport {
@@ -128,7 +130,11 @@ export class MockLineState {
   deliver(chatMid: string, messages: readonly DeliveredMessage[]): void {
     const history = this.fixtures.messagesByChat[chatMid];
     if (!history) throw new Error(`unknown chat ${chatMid}`);
-    for (const { id, createdAtMs, text, flex } of messages) {
+    for (const { id, createdAtMs, text, flex, replaces } of messages) {
+      if (replaces) {
+        this.revise(history, id, text);
+        continue;
+      }
       if (history.some((held) => held.id === id)) throw new Error(`message ${id} exists`);
       // The routes serve a history by position, so it must stay in time order.
       if (createdAtMs < Number(history.at(-1)?.createdTime ?? 0)) throw new Error(`message ${id} is older than the last one`);
@@ -137,6 +143,13 @@ export class MockLineState {
         ...(flex && { contentType: 22, contentMetadata: { ALT_TEXT: flex.altText, FLEX_JSON: JSON.stringify(flex.card) } }),
       }));
     }
+  }
+
+  /** LINE serves another text for a message that it has served before. */
+  private revise(history: MockRawMessage[], id: string, text?: string): void {
+    const held = history.find((message) => message.id === id);
+    if (!held) throw new Error(`unknown message ${id}`);
+    held.text = text;
   }
 
   /** The owner signed in elsewhere: LINE refuses every Talk call from now on until the next configure. */
