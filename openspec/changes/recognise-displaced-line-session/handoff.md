@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: `2.2`, step 4 — the live server and the recorder run (record since 2026-12-25 02:50:53 UTC, last server start 04:16:36 UTC, so the timer ticks at about :16). Pull request #244 is merged; `main` is merged into this branch, and the tested build differs from it only in a guide sentence and a comment. The owner's answers are stored: 14 of 77 rows checked, ten categories, two merchants; the other 63 stay open by the owner's choice. Next: `finish22.sh` of the live folder ends the record after the 06:16 UTC tick, then `evidence.md`, then the sign-in elsewhere of 2.3
+- Current task: `2.3` — the recorder is stopped, the live server runs (timer ticks at about :16). The owner is asked to sign in to LINE's Chrome extension; then `observe.mjs status live`, at least five minutes from a tick
 - Head commit: see `git log -1` on `fix/236-settle-the-two-live-line-assumptions-on`
-- Tasks: `2` of `7` complete
+- Tasks: `3` of `7` complete
 - Live folder: `/home/dev/repos/line-mcp-live-check-236` (scripts `start.sh`, `observe.mjs`, `rehearse.ts`; app at `app-commit`)
 
 ## Verified
@@ -19,11 +19,11 @@
 
 ## Remaining
 
-- 2.2 to 3.3. 2.3 needs the owner: a sign-in elsewhere.
+- 2.3 to 3.3. 2.3 needs the owner: a sign-in elsewhere.
 
 ## Risks
 
-- The owner must not sign in to LINE elsewhere before step 6 of task 2.2 is done.
+- The live server's session ends with the owner's sign-in; do not sign in again on it before task 3.3.
 
 ## Found by the end-to-end test (2026-12-25)
 
