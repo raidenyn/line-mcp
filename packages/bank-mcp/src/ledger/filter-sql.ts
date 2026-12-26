@@ -68,6 +68,7 @@ const HAS = {
   has_card: 'a.parent IS NOT NULL',
   has_merchant: 't.merchant_id IS NOT NULL',
   has_tag: 'EXISTS (SELECT 1 FROM ledger_transaction_tags x WHERE x.transaction_id = t.id)',
+  has_comment: 't.comment IS NOT NULL',
 } as const;
 
 function presenceConditions(filter: TransactionFilter): string[] {

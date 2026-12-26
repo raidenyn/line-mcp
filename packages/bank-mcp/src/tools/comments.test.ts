@@ -283,6 +283,32 @@ describe('classify_transactions comments refusals', () => {
   });
 });
 
+describe('has_comment', () => {
+  const shops = async (filter: Args): Promise<string[]> => (await list({ filter })).transactions.map((row) => row.merchant_code);
+
+  it('finds the rows with and without a comment, also for tags and on the state before the call', async () => {
+    await comment({ cafe: CASH, school: SCHOOL });
+    expect(await shops({ has_comment: true })).toEqual(['cafe', 'school']);
+    expect(await shops({ has_comment: false })).toEqual(['grab', 'hotel']);
+    expect(await shops({ has_comment: true, state: 'checked' })).toEqual(['school']);
+    expect((await list({ filter: { has_comment: 'yes' } })).error).toMatchObject({ code: 'invalid_argument', details: { field: 'filter.has_comment' } });
+
+    await call('manage_categories', { action: 'add_tag', name: 'Told' });
+    expect(await comment({ grab: CASH, cafe: '' }, { tags: [{ add: ['Told'], filter: { has_comment: true } }] }))
+      .toMatchObject({ comments: { set: 1, removed: 1 }, tags: [{ matched: 2, changed: 2 }], classification_revision: 4 });
+    expect(await shops({ tags: ['Told'] })).toEqual(['cafe', 'school']);
+    expect(await shops({ has_comment: true })).toEqual(['grab', 'school']);
+  });
+
+  it('makes the token of a page stale only when the page was listed with it', async () => {
+    const page = await list({ filter: { ...REVIEW, has_comment: false } });
+    await comment({ cafe: CASH });
+    await refused({ acknowledge: [page.ack_token] }, { code: 'conflict', details: { stale_tokens: [{ field: 'acknowledge[0]' }] } });
+    const again = await list({ filter: { ...REVIEW, has_comment: true } });
+    expect(await comment({ cafe: '' }, { acknowledge: [again.ack_token] })).toMatchObject({ checked: 1, comments: { removed: 1 } });
+  });
+});
+
 describe('a comment and its row', () => {
   it('stays when the facts, the rate, the merchant or a mark of the row change', async () => {
     const texts = { cafe: 'обед', grab: 'такси', hotel: 'отель', school: SCHOOL };

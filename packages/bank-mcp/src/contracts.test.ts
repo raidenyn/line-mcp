@@ -521,6 +521,8 @@ describe('contract: Filter set', () => {
       'merchants', 'tags', 'currency', 'direction', 'amount_min', 'amount_max', 'counts_in_totals', 'marked_duplicate',
       // M3
       'has_account', 'has_card', 'has_merchant', 'has_tag',
+      // Added after M4
+      'has_comment',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -581,7 +583,9 @@ describe('contract: Filter set', () => {
     }
     await ok('manage_categories', { action: 'add_tag', name: 'Seen' });
     const [lunch] = (await ok('list_transactions')).transactions as Body[];
-    await ok('classify_transactions', { tags: [{ add: ['Food tag'], transaction_ids: [lunch.id] }] });
+    await ok('classify_transactions', {
+      tags: [{ add: ['Food tag'], transaction_ids: [lunch.id] }], comments: [{ transaction_id: lunch.id, text: 'обед' }],
+    });
 
     /** What the list, the summary, the figures and tagging find for one filter; they must agree. */
     const found = async (filter: Args): Promise<string[]> => {
@@ -597,7 +601,7 @@ describe('contract: Filter set', () => {
       sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['food'], state: 'auto', needs_review: true,
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
-      has_account: true, has_card: true, has_merchant: true, has_tag: true,
+      has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -612,7 +616,7 @@ describe('contract: Filter set', () => {
       period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
-      has_account: false, has_card: false, has_merchant: false, has_tag: false,
+      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
@@ -625,6 +629,8 @@ describe('contract: Filter set', () => {
     expect(await found({ has_account: false })).toEqual(['book']);
     expect(await found({ has_card: false })).toEqual(['book']);
     expect(await found({ has_merchant: false })).toEqual([]);
+    expect(await found({ has_comment: false })).toEqual(['book']);
+    expect(await found({ has_comment: true })).toEqual(['lunch']);
 
     // A field added later must join this test.
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
@@ -676,6 +682,7 @@ describe('contract: Analytics', () => {
       ],
       duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.lunch }],
       tags: [{ add: ['Trip'], filter: { merchants: ['Food shop'] } }, { add: ['AI'], filter: { sources: [OTHER] } }],
+      comments: [ids.lunch, ids.salary].map((id) => ({ transaction_id: id, text: 'за июнь' })),
     });
     // The clock stands still here, so the book of June is made a day older past the tools.
     const db = new Database(join(root, 'bank.db'));
@@ -693,7 +700,7 @@ describe('contract: Analytics', () => {
     currency: () => ({ currency: 'THB' }), direction: () => ({ direction: 'out' }), amount_min: () => ({ amount_min: 30 }),
     amount_max: () => ({ amount_max: '40.00' }), counts_in_totals: () => ({ counts_in_totals: true }), marked_duplicate: () => ({ marked_duplicate: false }),
     has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
-    has_tag: () => ({ has_tag: false }),
+    has_tag: () => ({ has_tag: false }), has_comment: () => ({ has_comment: true }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
