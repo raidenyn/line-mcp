@@ -64,6 +64,8 @@ export interface ServerOptions {
   regexTimeoutMs?: number;
   /** How often the ledger refreshes itself, in ms (held between one minute and one day). Defaults to one hour. */
   bankRefreshIntervalMs?: number;
+  /** `false` refuses every new write for accounts without LINE (the rollback guard). Defaults to `true`. */
+  bankReconciliationWrites?: boolean;
   /**
    * e2e-test-only bearer bypass. Never set in production; cli.ts is the only
    * caller that reads the TEST_TOKEN / LINE_AUTH_DATA environment variables
@@ -140,7 +142,7 @@ export function createServer(options: ServerOptions): ComposedServer {
       cache = messageCache;
       // The ledger applies its ordered schema steps on open. Assign it at once
       // so a later failure in start() still gets it closed by stop().
-      const ledger = new LedgerStore(active.bankDbPath);
+      const ledger = new LedgerStore(active.bankDbPath, { reconciliationWrites: options.bankReconciliationWrites });
       ledgerStore = ledger;
       const templates = new TemplateStore(layout.templatesDir);
       // Built-in bank presets ship inside @raidenyn/bank-mcp and resolve

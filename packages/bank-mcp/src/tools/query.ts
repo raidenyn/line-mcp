@@ -48,7 +48,7 @@ function incompleteEntries(refreshed: readonly SourceRefresh[]): Array<Record<st
     : []);
 }
 
-/** The last fields of an answer: the catch-up of every source in the query, and `incomplete` when one failed. */
+/** The last fields of an answer: the catch-up of every LINE source in the query, and `incomplete` when one failed. */
 export function fetchFields(refreshed: readonly SourceRefresh[]): Record<string, unknown> {
   const incomplete = incompleteEntries(refreshed);
   return {

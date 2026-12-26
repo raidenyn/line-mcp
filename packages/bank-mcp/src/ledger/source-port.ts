@@ -1,8 +1,18 @@
-/** The immutable identity of a message source. */
+/** `line` is a chat that is read; `standalone` is an account without one, which nothing is fetched for. */
+export type SourceProvider = 'line' | 'standalone';
+
+/** The immutable identity of a source. */
 export interface SourceRef {
-  provider: 'line';
+  provider: SourceProvider;
   native_id: string;
   source_id: string;
+}
+
+/** A source that has messages; only such a one goes to the port. */
+export type LineSourceRef = SourceRef & { provider: 'line' };
+
+export function isLineSource<T extends SourceRef>(source: T): source is T & { provider: 'line' } {
+  return source.provider === 'line';
 }
 
 /** One stored text message of a source. */
@@ -40,7 +50,7 @@ export interface SourcePort {
    * may take; `null` means no limit. An aborted `signal` ends it early.
    */
   catchUp(
-    source: SourceRef & { last_caught_up_at: number | null },
+    source: LineSourceRef & { last_caught_up_at: number | null },
     deadlineMs: number | null,
     signal?: AbortSignal,
   ): Promise<CatchUpResult>;
@@ -49,12 +59,12 @@ export interface SourcePort {
    * and stores them like `catchUp`, whose times it neither reads nor changes.
    */
   fetchRange(
-    source: SourceRef,
+    source: LineSourceRef,
     sinceMs: number,
     untilMs: number,
     deadlineMs: number | null,
     signal?: AbortSignal,
   ): Promise<RangeResult>;
   /** Stored messages, oldest first, without any network call. */
-  read(source: SourceRef, range: { sinceMs?: number; untilMs?: number }): SourceMessage[];
+  read(source: LineSourceRef, range: { sinceMs?: number; untilMs?: number }): SourceMessage[];
 }

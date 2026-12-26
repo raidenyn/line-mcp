@@ -34,14 +34,16 @@ import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
-import type { SourceError, SourceRef } from './source-port';
+import type { SourceError, SourceProvider, SourceRef } from './source-port';
+import { holdsCardNumber } from './standalone';
 import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
 
 /** The setup hint shared by `ledger_status` and every non-adding action. */
 export const SETUP_ACTION =
-  'Call manage_accounts with action add_source, a base_currency and an owner_timezone.';
+  'Call manage_accounts with action add_source, a base_currency and an owner_timezone. ' +
+  'Without a LINE chat, use action add_account with provider "standalone", a name and the same two fields.';
 
 /** How long an idempotency record is remembered. */
 export const IDEMPOTENCY_TTL_MS = 86_400_000;
@@ -62,7 +64,7 @@ export interface LedgerSettings {
 }
 
 export interface LedgerSource {
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   native_id: string;
   label: string | null;
@@ -113,10 +115,30 @@ export interface AddAccountInput {
   identifier: string | null;
 }
 
+export interface AddStandaloneAccountInput {
+  name: string;
+  identifier: string | null;
+  timezone?: string;
+  review_from?: string;
+  base_currency?: string;
+  owner_timezone?: string;
+}
+
 export interface AddCardInput {
   account_id: string;
   name: string;
-  identifier: string;
+  /** `null` only for a card of a standalone account. */
+  identifier: string | null;
+  provider?: SourceProvider;
+}
+
+/** What `insertSource` stores of a new source. */
+interface NewSource {
+  provider: SourceProvider;
+  source_id: string;
+  label?: string;
+  timezone?: string;
+  review_from?: string;
 }
 
 /** What an update changes; `undefined` leaves a value as it is. */
@@ -225,7 +247,7 @@ export interface ProposedCorrection {
 
 export interface LedgerTransaction extends TransactionFacts {
   id: string;
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   first_seen_at: number;
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
@@ -275,7 +297,7 @@ export interface UnvaluedTotal {
 }
 
 interface SourceRow {
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   native_id: string;
   label: string | null;
@@ -402,6 +424,8 @@ export interface LedgerStoreOptions {
   now?: () => number;
   /** Overrides the shipped step list (tests use a failing step). */
   steps?: readonly SchemaStep[];
+  /** `false` refuses every new write for accounts without LINE (the rollback guard). */
+  reconciliationWrites?: boolean;
 }
 
 /**
@@ -417,6 +441,7 @@ export interface LedgerStoreOptions {
 export class LedgerStore {
   private db: Database.Database | undefined;
   private readonly now: () => number;
+  private readonly reconciliationWrites: boolean;
   private readonly running = new Map<string, Promise<unknown>>();
   private readonly statements = new Map<string, Database.Statement>();
 
@@ -425,6 +450,7 @@ export class LedgerStore {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.now = options.now ?? Date.now;
+    this.reconciliationWrites = options.reconciliationWrites ?? true;
     const db = new Database(dbPath);
     try {
       db.pragma('busy_timeout = 5000');
@@ -517,7 +543,7 @@ export class LedgerStore {
     return { settings, sources: page.map(toSource), last: rows.length > limit ? page[page.length - 1].position : null };
   }
 
-  getSource(owner: string, provider: 'line', sourceId: string): { source: LedgerSource } {
+  getSource<P extends SourceProvider>(owner: string, provider: P, sourceId: string): { source: LedgerSource & { provider: P } } {
     this.requireSettings(owner);
     return { source: this.requireSource(owner, provider, sourceId) };
   }
@@ -530,77 +556,88 @@ export class LedgerStore {
       const now = this.now();
       const replayed = this.replay<{ settings: LedgerSettings; source: LedgerSource }>(owner, keys, now);
       if (replayed !== undefined) return replayed;
-      let settings = this.findSettings(owner);
+      const settings = this.settingsForAdd(owner, input, keys, now);
 
-      if (!settings) {
-        if (input.base_currency === undefined) {
-          throw invalidArgument('base_currency', 'base_currency is required for the first source');
-        }
-        if (input.owner_timezone === undefined) {
-          throw invalidArgument('owner_timezone', 'owner_timezone is required for the first source');
-        }
-        if (keys.expectedRevision !== undefined) {
-          throw new LedgerError('conflict', 'No settings exist yet.', {
-            details: { current_revision: null },
-          });
-        }
-        this.database.prepare(
-          `INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
-           VALUES (?, ?, ?, 1, ?, ?)`,
-        ).run(owner, input.base_currency, input.owner_timezone, now, now);
-        this.insertCategory(owner, INTERNAL_TRANSFER, true, now);
-        settings = {
-          base_currency: input.base_currency,
-          timezone: input.owner_timezone,
-          revision: 1,
-        };
-      } else {
-        // A stale expected_revision is the first conflict, so every stale
-        // write carries details.current_revision even when the same request
-        // also proposes a different base currency or owner timezone.
-        this.checkExpectedRevision(keys.expectedRevision, settings.revision);
-        if (input.base_currency !== undefined && input.base_currency !== settings.base_currency) {
-          throw new LedgerError('conflict', 'The base currency cannot change once it is set.', {
-            details: { current: settings.base_currency },
-          });
-        }
-        if (input.owner_timezone !== undefined && !sameTimezone(input.owner_timezone, settings.timezone)) {
-          throw new LedgerError('conflict', 'The owner timezone can only change with update_settings.', {
-            action: 'Call manage_accounts with action update_settings and a timezone.',
-            details: { current: settings.timezone },
-          });
-        }
-      }
-
-      const existing = this.findSource(owner, input.provider, input.source_id);
+      const existing = this.findSource(owner, input.provider, input.source_id)
+        ?? this.findSource(owner, 'standalone', input.source_id);
       if (existing) {
         throw new LedgerError('conflict', 'This source is already registered.', {
           details: { source: existing },
         });
       }
 
-      const effectiveTimezone = input.timezone ?? settings.timezone;
-      const reviewFrom = input.review_from ?? defaultReviewFrom(now, effectiveTimezone);
-      this.database.prepare(
-        `INSERT INTO ledger_sources
-           (owner, provider, native_id, source_id, label, timezone, review_from, revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      ).run(
-        owner,
-        input.provider,
-        input.source_id,
-        input.source_id,
-        input.label ?? null,
-        input.timezone ?? null,
-        reviewFrom,
-        now,
-        now,
-      );
-      const result = { settings, source: this.requireSource(owner, input.provider, input.source_id) };
+      const result = { settings, source: this.insertSource(owner, input, settings, now) };
       this.record(owner, keys, now, result);
       return result;
     });
     return add();
+  }
+
+  /** The settings that a new source joins; the first source of an owner creates them. */
+  private settingsForAdd(
+    owner: string, input: Pick<AddSourceInput, 'base_currency' | 'owner_timezone'>, keys: WriteKeys, now: number,
+  ): LedgerSettings {
+    const settings = this.findSettings(owner);
+    if (!settings) return this.createSettings(owner, input, keys, now);
+    // A stale expected_revision is the first conflict, so every stale
+    // write carries details.current_revision even when the same request
+    // also proposes a different base currency or owner timezone.
+    this.checkExpectedRevision(keys.expectedRevision, settings.revision);
+    if (input.base_currency !== undefined && input.base_currency !== settings.base_currency) {
+      throw new LedgerError('conflict', 'The base currency cannot change once it is set.', {
+        details: { current: settings.base_currency },
+      });
+    }
+    if (input.owner_timezone !== undefined && !sameTimezone(input.owner_timezone, settings.timezone)) {
+      throw new LedgerError('conflict', 'The owner timezone can only change with update_settings.', {
+        action: 'Call manage_accounts with action update_settings and a timezone.',
+        details: { current: settings.timezone },
+      });
+    }
+    return settings;
+  }
+
+  private createSettings(
+    owner: string, input: Pick<AddSourceInput, 'base_currency' | 'owner_timezone'>, keys: WriteKeys, now: number,
+  ): LedgerSettings {
+    if (input.base_currency === undefined) {
+      throw invalidArgument('base_currency', 'base_currency is required for the first source');
+    }
+    if (input.owner_timezone === undefined) {
+      throw invalidArgument('owner_timezone', 'owner_timezone is required for the first source');
+    }
+    if (keys.expectedRevision !== undefined) {
+      throw new LedgerError('conflict', 'No settings exist yet.', {
+        details: { current_revision: null },
+      });
+    }
+    this.database.prepare(
+      `INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
+       VALUES (?, ?, ?, 1, ?, ?)`,
+    ).run(owner, input.base_currency, input.owner_timezone, now, now);
+    this.insertCategory(owner, INTERNAL_TRANSFER, true, now);
+    return { base_currency: input.base_currency, timezone: input.owner_timezone, revision: 1 };
+  }
+
+  /** For both kinds of source the native id is the source id. */
+  private insertSource(owner: string, input: NewSource, settings: LedgerSettings, now: number): LedgerSource {
+    const reviewFrom = input.review_from ?? defaultReviewFrom(now, input.timezone ?? settings.timezone);
+    this.database.prepare(
+      `INSERT INTO ledger_sources
+         (owner, provider, native_id, source_id, label, timezone, review_from, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    ).run(
+      owner,
+      input.provider,
+      input.source_id,
+      input.source_id,
+      input.label ?? null,
+      input.timezone ?? null,
+      reviewFrom,
+      now,
+      now,
+    );
+    return this.requireSource(owner, input.provider, input.source_id);
   }
 
   updateSettings(owner: string, patch: UpdateSettingsPatch, keys: WriteKeys): { settings: LedgerSettings } {
@@ -637,7 +674,7 @@ export class LedgerStore {
 
   updateSource(
     owner: string,
-    provider: 'line',
+    provider: SourceProvider,
     sourceId: string,
     patch: UpdateSourcePatch,
     keys: WriteKeys,
@@ -648,6 +685,7 @@ export class LedgerStore {
       if (replayed !== undefined) return replayed;
       this.requireSettings(owner);
       const source = this.requireSource(owner, provider, sourceId);
+      this.requireWritable(provider, { label: patch.label });
       this.checkExpectedRevision(keys.expectedRevision, source.revision);
 
       if (patch.label === undefined && patch.timezone === undefined && patch.review_from === undefined) {
@@ -704,7 +742,71 @@ export class LedgerStore {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
       const account = this.requireAccount(owner, 'account', input.account_id, 'account_id');
+      this.requireCardOf(owner, account, input);
       return { card: this.insertAccount(owner, account.source, account.id, input.name, input.identifier) as LedgerCard };
+    });
+  }
+
+  /** What a new card has to fit: the provider the caller named, and for a standalone account its rules. */
+  private requireCardOf(owner: string, account: AccountRow, { provider, name, identifier }: AddCardInput): void {
+    if (provider !== undefined && provider !== account.provider) {
+      throw invalidArgument('provider', `provider must be that of the account, "${account.provider}"`);
+    }
+    this.requireWritable(account.provider, { name, identifier });
+    if (account.provider === 'standalone') this.requireFreeName(owner, account.id, name);
+  }
+
+  /** Adds an account without a chat together with a source of its own; the first one creates the settings. */
+  addStandaloneAccount(owner: string, input: AddStandaloneAccountInput, keys: WriteKeys): {
+    settings: LedgerSettings;
+    source: LedgerSource;
+    account: LedgerAccount;
+  } {
+    return this.write(owner, keys, () => {
+      this.requireWritable('standalone', { name: input.name, identifier: input.identifier });
+      const now = this.now();
+      const settings = this.settingsForAdd(owner, input, keys, now);
+      this.requireFreeName(owner, null, input.name);
+      const source = this.insertSource(owner, {
+        provider: 'standalone', source_id: randomUUID(), timezone: input.timezone, review_from: input.review_from,
+      }, settings, now);
+      const account = this.insertAccount(owner, this.sourceNumber(owner, source), null, input.name, input.identifier);
+      return { settings, source, account };
+    });
+  }
+
+  /** Throws when the operator has turned the new writes off; every such write calls this first. */
+  requireReconciliationWrites(): void {
+    if (this.reconciliationWrites) return;
+    throw new LedgerError('conflict', 'New writes for accounts without LINE are turned off on this server; everything can still be read.', {
+      action: 'Tell the owner that the operator of the server has turned them off. Do not retry.',
+      details: { reason: 'writes_disabled' },
+    });
+  }
+
+  /** The checks of a write to a standalone record; the records of LINE sources have none. */
+  private requireWritable(provider: SourceProvider, texts: Record<string, string | null | undefined>): void {
+    if (provider !== 'standalone') return;
+    this.requireReconciliationWrites();
+    for (const [field, text] of Object.entries(texts)) {
+      if (text && holdsCardNumber(text)) {
+        throw invalidArgument(field, `${field} must not hold a full card number; its last digits are enough`);
+      }
+    }
+  }
+
+  /** Standalone accounts of an owner, and cards of one of them, differ in name, so that a retry makes no second one. */
+  private requireFreeName(owner: string, parent: string | null, name: string, except?: string): void {
+    const siblings = this.database
+      .prepare(`${ACCOUNT_ROWS} WHERE a.owner = ? AND s.provider = 'standalone' AND a.parent IS ?`)
+      .all(owner, parent) as AccountRow[];
+    const key = labelKey(name);
+    const taken = siblings.find((row) => row.id !== except && labelKey(row.name) === key);
+    if (!taken) return;
+    throw new LedgerError('conflict', parent === null
+      ? 'A standalone account with this name already exists.'
+      : 'This account already has a card with this name.', {
+      details: { [kindOf(taken)]: toAccount(taken) },
     });
   }
 
@@ -719,14 +821,14 @@ export class LedgerStore {
   }
 
   /** One page of the owner's accounts, of one source when it is named, in the order they were added. */
-  accountPage(owner: string, sourceId: string | undefined, limit: number, after = 0): {
+  accountPage(owner: string, within: { provider: SourceProvider; source_id: string } | undefined, limit: number, after = 0): {
     accounts: LedgerAccount[];
     last: number | null;
   } {
     this.requireSettings(owner);
-    if (sourceId !== undefined) this.requireSource(owner, 'line', sourceId);
+    if (within) this.requireSource(owner, within.provider, within.source_id);
     const { rows, last } = this.accountRows('a.parent IS NULL AND (@within IS NULL OR s.source_id = @within)', {
-      owner, within: sourceId ?? null, limit, after,
+      owner, within: within?.source_id ?? null, limit, after,
     });
     return { accounts: rows.map(toAccount), last };
   }
@@ -775,6 +877,7 @@ export class LedgerStore {
   ): LedgerAccount | LedgerCard {
     this.requireSettings(owner);
     const current = this.requireAccount(owner, kind, id, `${kind}_id`);
+    this.requireWritable(current.provider, { name: patch.name, identifier: patch.identifier });
     this.checkExpectedRevision(keys.expectedRevision, current.revision);
     const next = {
       name: patch.name ?? current.name,
@@ -792,12 +895,18 @@ export class LedgerStore {
       return toAccount(current);
     }
     if (next.identifier !== current.identifier) this.requireFreeIdentifier(current.source, next.identifier);
+    this.requireFreeRename(owner, current, next);
     this.database.prepare(`
       UPDATE ledger_accounts
          SET name = @name, identifier = @identifier, parent = @parent, revision = revision + 1, updated_at = @now
        WHERE id = @id
     `).run({ ...next, id: current.id, now: this.now() });
     return toAccount(this.findAccount(owner, current.id)!);
+  }
+
+  private requireFreeRename(owner: string, current: AccountRow, next: { name: string; parent: string | null }): void {
+    if (current.provider !== 'standalone' || next.name === current.name) return;
+    this.requireFreeName(owner, next.parent, next.name, current.id);
   }
 
   private findAccount(owner: string, id: string): AccountRow | undefined {
@@ -1615,7 +1724,8 @@ export class LedgerStore {
     const { settings, sources } = filter.sources
       ? {
           settings: this.requireSettings(owner),
-          sources: filter.sources.map((sourceId) => this.requireSource(owner, 'line', sourceId)),
+          sources: filter.sources.map((sourceId) =>
+            this.findSource(owner, 'standalone', sourceId) ?? this.requireSource(owner, 'line', sourceId)),
         }
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
@@ -2276,17 +2386,28 @@ export class LedgerStore {
     return settings;
   }
 
-  private findSource(owner: string, provider: 'line', sourceId: string): LedgerSource | undefined {
+  /** Refuses the owner's own standalone source where an argument has to name a LINE chat. */
+  requireChat(owner: string, chatId: string, field: string): void {
+    if (this.findSource(owner, 'standalone', chatId)) {
+      throw invalidArgument(field, `${field} names an account without LINE, which has no messages`);
+    }
+  }
+
+  private findSource<P extends SourceProvider>(
+    owner: string, provider: P, sourceId: string,
+  ): (LedgerSource & { provider: P }) | undefined {
     const row = this.database.prepare(`
       SELECT ${SOURCE_COLUMNS}
       FROM ledger_sources s
       JOIN ledger_owners o ON o.owner = s.owner
       WHERE s.owner = ? AND s.provider = ? AND s.source_id = ?
     `).get(owner, provider, sourceId) as SourceRow | undefined;
-    return row ? toSource(row) : undefined;
+    return row ? toSource(row) as LedgerSource & { provider: P } : undefined;
   }
 
-  private requireSource(owner: string, provider: 'line', sourceId: string): LedgerSource {
+  private requireSource<P extends SourceProvider>(
+    owner: string, provider: P, sourceId: string,
+  ): LedgerSource & { provider: P } {
     const source = this.findSource(owner, provider, sourceId);
     if (!source) {
       throw new LedgerError('not_found', 'No such source.', {

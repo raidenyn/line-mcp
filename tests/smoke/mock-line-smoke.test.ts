@@ -310,6 +310,83 @@ describe.sequential('mock-backed LINE smoke', () => {
     }
   }, 120_000);
 
+  it('keeps an account without LINE and refuses new writes when they are off', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-standalone-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    const stop = async (): Promise<void> => {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+    };
+    try {
+      await mock.reset();
+      await mock.configure({
+        scenarioId: 'ledger-standalone', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: {}, expectedRouteCounts: {},
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      const start = async (writes: string): Promise<void> => {
+        await stop();
+        app = await startApplication({
+          target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin,
+          extraEnv: { ...OFFLINE_RATES, BANK_RECONCILIATION_WRITES: writes },
+        });
+        connection = await connectMcp(app.mcpUrl, bearer);
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const call = async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, any>> =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (await connection!.client.callTool({ name, arguments: args })).structuredContent as Record<string, any>;
+      const wallet = {
+        action: 'add_account', provider: 'standalone', name: 'Cash', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+      };
+
+      await start('off');
+      expect((await call('manage_accounts', wallet)).error.details).toEqual({ reason: 'writes_disabled' });
+      expect((await call('ledger_status')).error.code).toBe('setup_required');
+
+      await start('on');
+      const added = await call('manage_accounts', wallet);
+      const { card } = await call('manage_accounts', {
+        action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid',
+      });
+
+      await start('off');
+      expect((await call('ledger_status')).sources.map((source: { source_id: string }) => source.source_id))
+        .toEqual([added.source.source_id]);
+      expect((await call('manage_accounts', { action: 'list_accounts' })).accounts).toEqual([added.account]);
+      expect((await call('manage_accounts', { action: 'list_cards' })).cards).toEqual([card]);
+      expect((await call('list_transactions')).transactions).toEqual([]);
+      const change = await call('manage_accounts', { action: 'update_account', account_id: added.account.id, name: 'B' });
+      expect(change.error.details).toEqual({ reason: 'writes_disabled' });
+
+      const report = await mock.report();
+      expect(report.verificationErrors).toEqual([]);
+      expect(report.ok).toBe(true);
+    } finally {
+      await stop();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it('does not start with an unknown value of the setting for new writes', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-standalone-typo-');
+    const listing = (): string[] => fs.readdirSync(dataRoot, { recursive: true }).map(String).sort();
+    const before = listing();
+    try {
+      await expect(startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin,
+        extraEnv: { BANK_RECONCILIATION_WRITES: 'of' },
+      })).rejects.toThrow(/Fatal: .*BANK_RECONCILIATION_WRITES/);
+      expect(listing()).toEqual(before);
+    } finally {
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('ledger_status stores each bank message once', async () => {
     const port = await reserveFreePort();
     const dataRoot = createTemporaryDataRoot('line-smoke-ledger-');

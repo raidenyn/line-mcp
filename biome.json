@@ -24,7 +24,7 @@
   "overrides": [
     { "includes": ["packages/bank-mcp/src/ledger/dates.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } } } } } },
     { "includes": ["packages/bank-mcp/src/ledger/filter-sql.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 30 } } } } } },
-    { "includes": ["packages/bank-mcp/src/ledger/ledger-store.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 27 } } } } } },
+    { "includes": ["packages/bank-mcp/src/ledger/ledger-store.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 23 } } } } } },
     { "includes": ["packages/bank-mcp/src/ledger/tags.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },
     { "includes": ["packages/bank-mcp/src/preset-store.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 29 } } } } } },
     { "includes": ["packages/bank-mcp/src/regex-executor.ts"], "linter": { "rules": { "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 18 } } } } } },

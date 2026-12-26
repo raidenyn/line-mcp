@@ -64,6 +64,8 @@ export function registerSampleMessages<P extends Principal>(
       if (input.cursor !== undefined && sinceMs === undefined) {
         throw invalidArgument('cursor', 'cursor continues a call with since; repeat its arguments');
       }
+      // Sampling needs no ledger; without one there is no source to refuse.
+      deps.ledger?.requireChat(principal.subject, chatMid, 'chatMid');
       const query = queryHash({ chatMid, sinceMs, untilMs });
       const after = decodeCursor<SamplePosition>(input.cursor, 'messages', query, [isPosition, isId]);
 

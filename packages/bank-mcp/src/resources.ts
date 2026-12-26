@@ -31,7 +31,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'sample_messages', description: 'When to use sample_messages, since/until params, role before template writing' },
   { name: 'manage_templates', description: 'When to use manage_templates, capture group requirements, time-bounded templates' },
   { name: 'ledger_status', description: 'When to use ledger_status, the setup_required answer, the owner settings and source list' },
-  { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, base currency set once, timezone inheritance, write keys' },
+  { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, accounts without LINE, base currency set once, timezone inheritance, write keys' },
   { name: 'manage_categories', description: 'When to use manage_categories, category and tag names, the built-in internal transfer, categories and tags in use, write keys' },
   { name: 'manage_merchants', description: 'When to use manage_merchants, patterns for merchant codes, automatic and suggested categories, merchants in use, write keys' },
   { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, the summary by category, ack_token, paging with next_cursor, raw text' },

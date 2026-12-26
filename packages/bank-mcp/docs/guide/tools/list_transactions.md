@@ -108,7 +108,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `duplicate_of` is the id of the row that this one is a duplicate of, by the owner's word, else `null`. Such a row has `counts_in_totals: false` and is hidden, see `marked_duplicate` under [Filter](#filter).
 - `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
-- `sources` holds the last successful catch-up of every source in the query.
+- `sources` holds the last successful catch-up of every source in the query. `filter.sources` also takes the `source_id` of an account without LINE, but `sources` and `incomplete` name LINE sources only.
 - `state` says how the transaction got its category: `auto` from its merchant, `suggested` when its merchant has several, `unidentified` when no merchant or more than one matches its `merchant_code`, `checked` by the owner.
 - `merchant` is the name of the merchant that matches, `null` without one. A checked transaction keeps the merchant it had.
 - `suggested_categories` lists the categories to choose from, in the owner's order. It is empty unless the state is `suggested`.

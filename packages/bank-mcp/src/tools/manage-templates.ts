@@ -156,9 +156,10 @@ export function registerManageTemplates<P extends Principal>(
         refuseUnusedFields(input, action, DECLARED_FIELDS, ALLOWED_FIELDS[action]);
         if (action === 'list_presets') return listPresets(input, deps);
         const chatMid = parseChatMid(input.chatMid);
+        const owner = context.principal.subject;
+        deps.ledger.requireChat(owner, chatMid, 'chatMid');
         if (action === 'list') return listTemplates(chatMid, input, deps);
         if (action === 'list_aliases') return listAliases(chatMid, input, deps);
-        const owner = context.principal.subject;
         if (input.confirm_token === undefined) {
           const plan = await planWrite(action, input, deps);
           return showEffect({ action, chatMid, owner, plan, input, deps });

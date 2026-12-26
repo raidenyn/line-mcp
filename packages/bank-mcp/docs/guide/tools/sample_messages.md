@@ -2,7 +2,7 @@
 
 **When to use:** Before writing a regex template — to inspect the raw text format of bank notification messages in a chat.
 
-**Prerequisites:** `list_chats` to get the `chatMid`.
+**Prerequisites:** `list_chats` to get the `chatMid`. An account without LINE has no messages: its `source_id` is refused with `invalid_argument`.
 
 **Next steps:** Add the chat as a ledger source (`manage_accounts`, `add_source`) if it is not one yet: only then does the effect of a template write check the patterns on the recorded messages. Then, if `preset_suggestions` has entries, call `manage_templates` with `action: apply_preset, preset_name: <name>` (then confirm with the `confirm_token`) to bootstrap from a built-in preset. Otherwise, write patterns manually with `manage_templates` (action: upsert, then confirm).
 

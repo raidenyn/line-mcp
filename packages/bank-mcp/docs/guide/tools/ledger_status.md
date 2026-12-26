@@ -40,7 +40,7 @@
 - `transactions.open` counts the transactions the owner has not checked, without marked duplicates. `transactions.needs_review` counts those of them that are dated on or after `review_from`, or found by `request_range`, and are not marked as a duplicate, and also every checked transaction with a proposed correction. Each of the three numbers is that of the rows of its list.
 - `transactions.proposed_corrections` counts the checked transactions whose message now gives other facts. `list_transactions` with `needs_review: true`, `state: "checked"` and the source shows both sets of facts.
 - A message that changed in LINE, and every recorded message after a change of the chat's templates or aliases, is read again, so the facts of an open transaction can change, and a checked one can get a proposed correction; `list_transactions` with `changed_since` and `include_changes` shows which and how.
-- Sources are ordered by insertion. Repeat the call with `cursor` until `next_cursor` is `null`; every call refreshes all sources.
+- Sources are ordered by insertion. Repeat the call with `cursor` until `next_cursor` is `null`; every call refreshes all sources. An account without LINE is listed as a source with `provider: "standalone"`; nothing is ever fetched for it, so its `last_caught_up_at` and `last_error` stay `null`.
 
 **Before setup:** the answer is `isError` with `structuredContent.error = { code: "setup_required", message, action }`. The `action` names `manage_accounts`, `add_source`, `base_currency` and `owner_timezone`. Do not guess a base currency: it can never be changed afterwards.
 

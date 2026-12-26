@@ -2,7 +2,7 @@
 
 **When to use:** To save, update, deactivate, delete, or list named regex templates (every write is two calls, see below) for parsing bank notifications from a chat. Also to manage currency aliases that normalise captured currency strings (e.g. `"บาท"` → `"THB"`). Use `list_presets` / `apply_preset` to bootstrap from a built-in bank preset instead of writing patterns from scratch.
 
-**Prerequisites:** `sample_messages` to inspect the actual message format before writing a pattern, and the chat as a ledger source (`manage_accounts`, `add_source`): only then does the effect of a write check the pattern on the recorded messages. If `sample_messages` returns a `preset_suggestions` field, use `apply_preset` before writing custom patterns.
+**Prerequisites:** `sample_messages` to inspect the actual message format before writing a pattern, and the chat as a ledger source (`manage_accounts`, `add_source`): only then does the effect of a write check the pattern on the recorded messages. If `sample_messages` returns a `preset_suggestions` field, use `apply_preset` before writing custom patterns. An account without LINE has no messages to read, so its `source_id` is refused with `invalid_argument`.
 
 **Next steps:** `list_transactions`. Saved templates and aliases load from `data/templates/<chatMid>.json` in all future sessions.
 

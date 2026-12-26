@@ -14,6 +14,8 @@ import { createServer } from './server';
 // `regexTimeoutMs`; the executor (not this CLI) defaults and clamps it.
 // It is also the only reader of BANK_REFRESH_INTERVAL_MS, passed as
 // `bankRefreshIntervalMs`; `normalizeRefreshIntervalMs` defaults and bounds it.
+// It is also the only reader of BANK_RECONCILIATION_WRITES, passed as
+// `bankReconciliationWrites`; `parseSwitch` refuses any text but on and off.
 function resolveDataRoot(): string {
   return process.env.DATA_DIR ?? path.join(process.cwd(), 'data');
 }
@@ -37,6 +39,14 @@ export function parseMilliseconds(raw: string | undefined): number | undefined {
   return Number(raw);
 }
 
+/** `on` or `off` in any case, `undefined` for an unset or blank variable; anything else stops the start. */
+export function parseSwitch(name: string, raw: string | undefined): boolean | undefined {
+  const value = raw?.trim().toLowerCase();
+  if (!value) return undefined;
+  if (value !== 'on' && value !== 'off') throw new Error(`${name} must be on or off`);
+  return value === 'on';
+}
+
 function resolveTestAuth(): ReadonlyArray<{ token: string; authData: AuthData }> | undefined {
   const token = process.env.TEST_TOKEN;
   const authRaw = process.env.LINE_AUTH_DATA;
@@ -58,6 +68,7 @@ async function main(): Promise<void> {
     lineApiBaseUrl: process.env.LINE_API_BASE_URL,
     regexTimeoutMs: resolveRegexTimeoutMs(process.env.BANK_REGEX_TIMEOUT_MS),
     bankRefreshIntervalMs: parseMilliseconds(process.env.BANK_REFRESH_INTERVAL_MS),
+    bankReconciliationWrites: parseSwitch('BANK_RECONCILIATION_WRITES', process.env.BANK_RECONCILIATION_WRITES),
   });
   await server.start();
 
