@@ -14,3 +14,11 @@ verifyDepsBeforeRun: false
 # Do not link workspace packages into node_modules/.pnpm/node_modules: the
 # standalone Docker image ships only part of packages/, so those links dangle.
 hoistWorkspacePackages: false
+
+# OpenSpec 2.1.1 pins cross-spawn 7.0.6 and skills 1.8.1 (which needs tar 7)
+# exactly, and both have open security alerts (#248). Each entry names the
+# version it was reviewed for: when you upgrade OpenSpec, remove the entries
+# whose fixed versions it brings itself, and review the others again.
+overrides:
+  '@fission-ai/openspec@2.1.1>cross-spawn': ^7.1.1
+  '@fission-ai/openspec@2.1.1>skills': ^1.12.2
