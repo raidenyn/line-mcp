@@ -887,6 +887,26 @@ describe('contract: standalone source', () => {
       .toEqual([added.account.id, (card as Body).id, added.source.source_id]);
   });
 
+  it('refuses each new write while the writes are off', async () => {
+    const added = await accounts({
+      action: 'add_account', provider: 'standalone', name: 'Cash', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid' });
+    const off = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, reconciliationWrites: false });
+    // A later task adds each of its writes for accounts without LINE to this list.
+    const writes = [
+      () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
+      () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
+      () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
+      () => off.addCard(OWNER, { provider: 'standalone', account_id: added.account.id, name: 'Gift', identifier: null }, {}),
+      () => off.updateCard(OWNER, (card as Body).id, { name: 'Other' }, {}),
+    ];
+    for (const write of writes) {
+      expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));
+    }
+    off.close();
+  });
+
   it('leaves a LINE row with the account of its identifier', async () => {
     await setUp();
     const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });

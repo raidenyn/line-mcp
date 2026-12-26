@@ -1,5 +1,8 @@
-/** Digits with spaces or hyphens between them, such as a card number is written. */
-const DIGIT_RUN = /\d+(?:[\s-]+\d+)*/g;
+/** What may stand between the groups of a card number: spaces, any hyphen or dash, the minus sign, invisible characters. */
+const SEPARATORS = /[\s\p{Pd}\p{Cf}\u2212]+/gu;
+/** Digits with separators between them, such as a card number is written. */
+const DIGIT_RUN = /\d+(?: \d+)*/g;
+const DIGIT = /\p{Nd}/u;
 
 const CARD_MIN = 13;
 const CARD_MAX = 19;
@@ -23,10 +26,23 @@ function cardStartingAt(groups: readonly string[], start: number): boolean {
   return false;
 }
 
+/** The value of a decimal digit of any script: the digits of each script are ten neighbouring code points from zero. */
+function digitValue(digit: string): string {
+  const code = digit.codePointAt(0)!;
+  let zero = code;
+  while (DIGIT.test(String.fromCodePoint(zero - 1))) zero -= 1;
+  return String((code - zero) % 10);
+}
+
+/** The text with plain digits and one space for each run of separators. */
+function plain(text: string): string {
+  return text.normalize('NFKC').replace(/\p{Nd}/gu, digitValue).replace(SEPARATORS, ' ');
+}
+
 /** Whether a text holds a full card number: 13 to 19 digits in whole neighbouring groups that pass the Luhn check. */
 export function holdsCardNumber(text: string): boolean {
-  return (text.match(DIGIT_RUN) ?? []).some((run) => {
-    const groups = run.split(/[\s-]+/);
+  return (plain(text).match(DIGIT_RUN) ?? []).some((run) => {
+    const groups = run.split(' ');
     return groups.some((_group, start) => cardStartingAt(groups, start));
   });
 }
