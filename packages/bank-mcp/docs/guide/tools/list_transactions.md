@@ -45,6 +45,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `has_card` | `false`: only rows with `card: null`, those of an account itself included. `true`: only the others. |
 | `has_merchant` | `false`: only rows with `merchant: null`. `true`: only the others. |
 | `has_tag` | `false`: only rows without a tag. `true`: only the others. |
+| `has_comment` | `true`: only rows with a `comment`. `false`: only the others. |
 
 A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
 
@@ -81,6 +82,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "reversal": false,
       "refunded": false,
       "tags": ["Japan 2026"],
+      "comment": "обед с Никой после школы",
       "needs_review": true,
       "counts_in_totals": true,
       "duplicate_of": null,
@@ -114,6 +116,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal, a marked duplicate and one in `internal transfer` have `counts_in_totals: false`.
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
+- `comment` is what the owner said about the transaction, `null` without one. Show it unchanged, in its own language, beside the row. `comments` of `classify_transactions` stores it; it changes neither `state` nor any figure, makes no `ack_token` stale unless the list was filtered by `has_comment`, and is not in the change log.
 - `ack_token` stands for this page as it was shown. It comes with every page that has rows of a list with `needs_review: true` or `state: "open"`, with any other filter fields, in `ingest` order; other lists, `date` order and `transaction_ids` give none. When the owner accepts the `auto` rows of the page, send it in `acknowledge` of `classify_transactions`, whose guide describes the daily report. Keep the token of each page; it is long and must stay unchanged.
 - `classification_revision` rises with each `classify_transactions` call that changed something; pass it there as `expected_revision`.
 
