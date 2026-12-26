@@ -79,6 +79,7 @@ Re-check: holds (apply)
 - Re-check: holds (apply)
 - Reviewer: claude-opus-5-6 at medium effort for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
+- Apply, whole-branch review: low, deferred: the guard test checks override selectors, not their ranges.
 
 ## Open Questions
 
