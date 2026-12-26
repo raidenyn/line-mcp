@@ -30,7 +30,7 @@ const DESCRIPTION =
   'For the report of a list, include_summary adds summary, with income, outcome, net and count per category in base_currency over everything ' +
   'the query matches, not only the page. summary.other sums the categories beyond the largest, and summary.left_out gives what is in no ' +
   'category figure, by reason. Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
-  'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
+  'sources gives the last successful catch-up of every LINE source in the query; accounts without LINE are not fetched. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +

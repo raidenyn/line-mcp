@@ -37,7 +37,7 @@ const DESCRIPTION =
   'left_out gives what is no income or spending, by reason: duplicate, reversal, refunded and internal_transfer; it is in no other figure. ' +
   'Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'To see the rows behind a figure, call list_transactions with the filter of the answer; for a group, first replace in it the fields of the filter of the group, which for a group inside another has the fields of both. ' +
-  'sources gives the last successful catch-up of every source in the query. It waits at most 15 seconds for LINE. ' +
+  'sources gives the last successful catch-up of every LINE source in the query; accounts without LINE are not fetched. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the figures may not be full, so tell the owner.';
 
 const INPUT = {

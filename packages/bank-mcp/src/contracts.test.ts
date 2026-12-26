@@ -858,3 +858,41 @@ describe('contract: Ledger data model', () => {
     }
   });
 });
+
+// Contract "standalone source" (statement reconciliation RFC, M1): later tasks add entries to these records.
+describe('contract: standalone source', () => {
+  const SOURCE_KEYS = [
+    'provider', 'source_id', 'native_id', 'label', 'timezone', 'own_timezone', 'review_from', 'last_caught_up_at', 'last_error',
+    'revision', 'created_at', 'updated_at',
+  ];
+  const ACCOUNT_KEYS = ['id', 'provider', 'source_id', 'name', 'identifier', 'revision', 'created_at', 'updated_at'];
+
+  it('has stable account and card ids under a source with a review start and a timezone', async () => {
+    const added = await accounts({
+      action: 'add_account', provider: 'standalone', name: 'Cash', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid' });
+    expect(Object.keys(added.source).sort()).toEqual([...SOURCE_KEYS].sort());
+    expect(Object.keys(added.account).sort()).toEqual([...ACCOUNT_KEYS].sort());
+    expect(Object.keys(card as Body).sort()).toEqual([...ACCOUNT_KEYS, 'account_id'].sort());
+    for (const record of [added.source, added.account, card]) expect((record as Body).provider).toBe('standalone');
+    expect(added.source).toMatchObject({ review_from: expect.any(String), timezone: 'Asia/Bangkok' });
+
+    const { account } = await accounts({ action: 'update_account', account_id: added.account.id, name: 'Wallet' });
+    const renamed = await accounts({ action: 'update_card', card_id: (card as Body).id, name: 'Other' });
+    const { source } = await accounts({
+      action: 'update_source', provider: 'standalone', source_id: added.source.source_id, label: 'Home',
+    });
+    expect([account.id, renamed.card.id, source.source_id])
+      .toEqual([added.account.id, (card as Body).id, added.source.source_id]);
+  });
+
+  it('leaves a LINE row with the account of its identifier', async () => {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash', identifier: 'x1' });
+    const { transactions } = await ok('list_transactions');
+    const row = (transactions as Body[]).find((entry) => entry.account_identifier === 'x1')!;
+    expect(row.account).toMatchObject({ id: account.id, name: 'Bank' });
+  });
+});
