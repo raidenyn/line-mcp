@@ -21,7 +21,7 @@
 
 ## 4. Gate
 
-- [ ] 4.1 Write `handoff.md` (template `openspec/templates/handoff.md`) with the changed existing assertions and the lowered limits, commit, and run the pre-PR gate on the clean checkout.
+- [x] 4.1 Write `handoff.md` (template `openspec/templates/handoff.md`) with the changed existing assertions and the lowered limits, commit, and run the pre-PR gate on the clean checkout. (evidence: ./verify task-end passed at 554597c)
   Verify: `test -s openspec/changes/transaction-comments/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

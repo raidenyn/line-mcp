@@ -7,9 +7,9 @@
 
 ## State
 
-- Current task: `4.1 pre-PR gate`
+- Current task: `none — all tasks done`
 - Head commit: `f3f7b24` on `feat/transaction-comments`
-- Tasks: `6` of `7` complete
+- Tasks: `7` of `7` complete
 
 ## Verified
 
