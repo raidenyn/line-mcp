@@ -27,12 +27,14 @@ When the list is empty, say that nothing needs review, pass on `incomplete` when
 Put everything into one message:
 
 - **What may be missing.** When an answer has `incomplete`, say it first, as "Report wording" says.
-- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. Word each as "Report wording" says, with its category. Say also when the money came in, and when the row is a `reversal` or `refunded`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount. Never write "and 20 more".
+- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. Word each as "Report wording" says, with its category. Say also when the money came in, and when the row is a `reversal` or `refunded`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount; a row with a `comment` gets a line of its own. Never write "and 20 more".
 - **The summary**, copied from `summary`: income, outcome and net of `total`, each of `groups`, and `left_out` and `unvalued`, by "Report wording".
 - **The questions**, numbered, only about these rows:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
   - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays.
+
+  A `comment` of the row is what the owner said about it before. When it answers a question already, offer that answer instead of asking what the payment was.
 - **One question for all the rest:** is the list right as it is?
 
 Ask nothing about a row that has a category and none of these marks, not even when the category looks odd to you. When there are no questions, the list, the summary and the last question are the whole message, and one yes is enough.
@@ -44,7 +46,7 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 
 ## Merchants first
 
-For the `unidentified` rows follow `line://skills/identify-merchant`, for all of them together. Do its search before you send your message, and put its questions into that message, so that the owner is asked once. It stores the merchants that the owner confirmed, and hands back the category of each row that needs an answer. Keep those for your one call.
+For the `unidentified` rows follow `line://skills/identify-merchant`, for all of them together. Do its search before you send your message, and put its questions into that message, so that the owner is asked once. It stores the merchants that the owner confirmed, and hands back the category of each row that needs an answer, and what the owner explained about a payment. Keep those for your one call.
 
 A new or changed merchant also changes other rows, and the pages that you read before are out of date. So read the whole list again, from the first page, and compare it with the one that you showed:
 
@@ -62,6 +64,7 @@ One call has all of it. Leave out the arguments that have nothing.
   "answers": [{ "transaction_id": "<transaction id>", "category": "<category>" }],
   "corrections": [{ "correction_id": "<correction id>", "decision": "accept" }],
   "duplicates": [{ "transaction_id": "<copy id>", "duplicate_of": "<transaction id>" }],
+  "comments": [{ "transaction_id": "<transaction id>", "text": "<comment>" }],
   "acknowledge": ["<ack token>"],
   "idempotency_key": "<new key>"
 }
@@ -70,6 +73,7 @@ One call has all of it. Leave out the arguments that have nothing.
 - `acknowledge` has the token of every page that the owner saw and said yes to, without an exception as under [Show and ask](#show-and-ask). On a day without questions it is the only argument beside the key.
 - `answers` has only what the owner said: a category for a row without one, or another one for a row that they corrected. A row that stays as it is needs none: the token of its page checks it. A category that the owner names and does not have yet is added first, with `manage_categories`: a call with an unknown category stores nothing.
 - `corrections` has the decision on each proposal. No token accepts one.
+- `comments` has what the owner explained about a payment, see [Keep what the owner explained](#keep-what-the-owner-explained).
 - `idempotency_key` is a new text of your own for each new call. When you do not know whether a call arrived, send the same call with the same key again: it is stored only once.
 
 What else the owner may say goes into the same call. Only one row that was `checked` before can change its answer in one call: send each further one in a call of its own, with its own key.
@@ -85,6 +89,18 @@ What else the owner may say goes into the same call. Only one row that was `chec
 
 Compare the rows with those that you showed, a value in the base currency that arrived meanwhile included. Tell the owner that nothing was stored yet, show each row that changed as it was and as it is now, and each row that is new or gone, and ask again: about a row that lost its category, and for the yes to the rest. When the answer has `incomplete` now, say that too. Then send everything again, with the new tokens and a new key.
 
+### Keep what the owner explained
+
+The owner often says more than a category: what was paid, for whom, why in two parts. A category alone loses that, so store it as the comment of the row, without asking whether you should. Do the same with what you know for certain about this very payment from what the owner told you earlier.
+
+- Take the owner's own words, in their language. Do not translate or reword them, and leave out only what is not about the payment. A text over 500 characters is refused: then shorten it together with the owner.
+- "Groceries" as an answer is only a category: it needs no comment. Neither does what the row says already, such as its merchant.
+- Never store a guess or what a web search found.
+- When the explanation is about several rows, such as one payment in two transfers, each of them gets it.
+- When the row has a `comment` already, leave it. When the owner adds something, send the old text with the addition. Replace or remove it only when the owner corrects it, because the old text is gone then.
+- When you mark a copy in `duplicates`, its comment is hidden with it. When the copy has one and the row that stays has none, send it for the row that stays, in the same call. When both have one and they differ, ask the owner which text the row that stays should have.
+- A row that was `checked` before can get a comment too, any number of them in one call.
+
 ## Final list
 
 Read the same days again, whatever the state of the rows, from the first page to the last. The first and the last day are those of the rows on the list. A single row can be much older than the rest, because it has a `correction` or was found when its days were requested again: leave it out of the days, and read it by its id with `transaction_ids`.
@@ -93,7 +109,7 @@ Read the same days again, whatever the state of the rows, from the first page to
 { "filter": { "date_from": "<first day>", "date_to": "<last day>" }, "limit": 50, "include_summary": true }
 ```
 
-Show the rows as before, and the summary, copied from this answer. Say what was stored: how many rows are checked now, which corrections were accepted or rejected, and which rows are still open.
+Show the rows as before, and the summary, copied from this answer. Say what was stored: how many rows are checked now, which corrections were accepted or rejected, which comments were kept, and which rows are still open.
 
 ## When the owner asks
 
@@ -103,7 +119,7 @@ Show the rows as before, and the summary, copied from this answer. Say what was 
   { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "limit": 50 }
   ```
 
-  A category, a refund or a duplicate that the owner set is not in `changes`: say that this can be the reason too.
+  A category, a refund, a duplicate or a comment that the owner set is not in `changes`: say that this can be the reason too.
 
 - **"A payment is missing."** First look for it by its amount or day, because it may be stored already. When it is not there, ask LINE for those days again, as `line://guide/tools/manage_accounts` describes:
 
