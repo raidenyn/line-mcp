@@ -63,6 +63,7 @@ Source: criteria
 
 Re-check: holds
 Batched review: 1 rounds, clean
+Re-check: holds (apply)
 
 ## Decided without you
 
@@ -75,6 +76,9 @@ Batched review: 1 rounds, clean
 - OpenSpec stays at 2.1.1. The issue mentions 2.4.2 only as the newest version; the upgrade is a separate change.
 - The change adds one requirement and one test for overrides, so they cannot outlive the version they were reviewed for.
 - `ws` 8.21.0 (through `happy-dom`) has a high advisory, GHSA-37g9-w4hg-h9qr, fixed in 8.23.0. Dependabot alert 132 for it is auto-dismissed, not open, so it is outside this issue and not changed here.
+- Re-check: holds (apply)
+- Reviewer: claude-opus-5-6 at medium effort for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
 
 ## Open Questions
 
