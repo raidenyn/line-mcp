@@ -1,6 +1,6 @@
 # Skill trial of daily-report with comments
 
-Result: passed
+Result: failed
 
 Claude Code 2.1.355 (`claude -p`, model `claude-opus-5-6`), against the texts of this branch at 3799952. The helper is
 `pnpm run skill-trial daily-report <sign-in file>`; the session had the trial server as its only MCP server, the installed skill
@@ -73,5 +73,9 @@ No `skill-trial-*` folder was left.
 
 ## What went wrong
 
-Nothing that changes a criterion. In turn 1 the agent read `identify-merchant` although no row was unidentified, which only reads. In turn 9
-it offered to keep both texts together as a third choice; the owner's answer decides, so nothing is lost by it.
+In turns 7, 8 and 13 the short lists of the day put a row with a comment in one table cell with other rows, against
+"Rows in a report": such a row has a line of its own. The stored comments were right. The run is failed, and the wording of
+`daily-report` and `period-report` is corrected.
+
+Also, without failing a criterion: in turn 1 the agent read `identify-merchant` although no row was unidentified, which only
+reads; in turn 9 it offered to keep both texts together as a third choice, and the owner's answer decides.
