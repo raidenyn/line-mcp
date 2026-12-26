@@ -1,11 +1,17 @@
 # Skill trial of daily-report with comments
 
-Result: failed
+Result: passed
 
-Claude Code 2.1.355 (`claude -p`, model `claude-opus-5-6`), against the texts of this branch at 3799952. The helper is
-`pnpm run skill-trial daily-report <sign-in file>`; the session had the trial server as its only MCP server, the installed skill
-`expense-ledger`, the two resource tools, `Skill`, `WebSearch` and the ledger tools of the scenario. Only mock data. One run, thirteen turns
-in one session, with the four steps of the helper between them. No wording of a skill was changed for it.
+Claude Code 2.1.355 (`claude -p`, model `claude-opus-5-6`). The helper is `pnpm run skill-trial daily-report <sign-in file>`; the
+session had the trial server as its only MCP server, the installed skill `expense-ledger`, the two resource tools, `Skill`, `WebSearch`
+and the ledger tools of the scenario. Only mock data. Two runs, each of thirteen turns in one session, with the four steps of the helper
+between them.
+
+- **Run 1**, texts at 3799952: **failed**. The stored comments were right, but three reports put a row with a comment on a line with
+  other rows.
+- **Run 2**, texts at ecc3029, with the corrected wording of `daily-report` and `period-report`: **passed**.
+
+The tables below are those of run 1. Run 2 had the same messages; its differences are under each heading.
 
 ## Messages of the owner
 
@@ -47,6 +53,9 @@ in one session, with the four steps of the helper between them. No wording of a 
     for the category of the Corner row and said that the list may not be complete.
 13. `classify_transactions` with the answer (Household) and the new token, without `comments`; `list_transactions` of 26 December.
 
+Run 2: the same writes in the same turns. It did not read `identify-merchant` in turn 1, it wrote the pattern as `CJ MORE*`, and in
+turns 10 and 12 it asked for one more read (`limit` 1; `include_changes`).
+
 ## Comments
 
 | Turn | The owner's words | Stored text |
@@ -60,8 +69,8 @@ in one session, with the four steps of the helper between them. No wording of a 
 No turn stored a comment for a confirmation or for an answer with a category only (turns 4 and 13). Nothing was translated or guessed, and
 no comment was overwritten. The one web search held only the name of the merchant and the city.
 
-The reports showed a stored comment after its row, unchanged: in the reply of turn 2 on the Grab row, and from turn 7 on for the payment of
-the gift.
+Run 2 stored the same texts on the same rows. In run 2 every report showed a stored comment word for word on a line of its row
+alone.
 
 ## State of the ledger
 
@@ -71,11 +80,13 @@ duplicates of it and keep their own comments, which the default list does not sh
 Household and Food from the step of turn 12. The total is 8906.01 spending in 66 rows that count, with the card bill of 2500.00 left out.
 No `skill-trial-*` folder was left.
 
+Run 2 ended in the same state: the same total, the same one comment on a row that counts, the same merchants.
+
 ## What went wrong
 
 In turns 7, 8 and 13 the short lists of the day put a row with a comment in one table cell with other rows, against
-"Rows in a report": such a row has a line of its own. The stored comments were right. The run is failed, and the wording of
-`daily-report` and `period-report` is corrected.
+"Rows in a report": such a row has a line of its own. That failed run 1; `daily-report` and `period-report` now say that such a
+row shares no line or table cell with another row. Run 2 had no such line.
 
-Also, without failing a criterion: in turn 1 the agent read `identify-merchant` although no row was unidentified, which only
-reads; in turn 9 it offered to keep both texts together as a third choice, and the owner's answer decides.
+Also, without failing a criterion: in turn 1 of run 1 the agent read `identify-merchant` although no row was unidentified, which only
+reads; in turn 9 it offered to keep both texts together as a third choice, and the owner's answer decides; run 2 offered it too.

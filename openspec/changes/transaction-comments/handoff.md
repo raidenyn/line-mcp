@@ -8,14 +8,14 @@
 ## State
 
 - Current task: `none — all tasks done`
-- Head commit: `6d1c557` is the reviewed head on `feat/transaction-comments`; later commits change only this folder
+- Head commit: `ecc3029` is the last code head (the reviewed head is `6d1c557`) on `feat/transaction-comments`; later commits change only this folder
 - Tasks: `7` of `7` complete
 
 ## Verified
 
 - Each task's Verify command of `tasks.md` (1.1 to 3.2) — passed
 - `pnpm exec vitest run packages/bank-mcp` — 1433 passed
-- Skill trial `daily-report` — passed, see `trial.md`
+- Skill trial `daily-report` — run 1 failed verification (rows with a comment shared a line), run 2 passed; see `trial.md`
 - `./verify task-end` — passed
 - Whole-branch review by Opus 5.6 — 0 critical, 0 high, 2 low
 
