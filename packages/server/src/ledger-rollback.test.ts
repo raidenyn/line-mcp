@@ -196,6 +196,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       answers: [{ transaction_id: shop, refunded: true }, { transaction_id: cancelled }],
       duplicates: [{ transaction_id: kiosk, duplicate_of: cafe }],
       tags: [{ add: ['Trip'], transaction_ids: [cafe] }],
+      comments: [{ transaction_id: cafe, text: 'обед с Никой' }, { transaction_id: kiosk, text: 'тот же обед' }],
     });
     // An edited template reads other amounts from both checked purchases; the owner accepts one and rejects the other.
     const edited = { ...TEMPLATE, pattern: TEMPLATE.pattern.replace('SPENT ', 'SPENT \\d') };
@@ -208,10 +209,10 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const before = await decisions();
     expect(before).toMatchObject({
       transactions: [
-        { id: cafe, state: 'checked', amount: '11.00', correction: null, category: 'Food', merchant: 'Cafe', tags: ['Trip'] }, { id: shop, state: 'checked', amount: '30.00', correction: null, refunded: true },
+        { id: cafe, state: 'checked', amount: '11.00', correction: null, category: 'Food', merchant: 'Cafe', tags: ['Trip'], comment: 'обед с Никой' }, { id: shop, state: 'checked', amount: '30.00', correction: null, refunded: true },
         { id: cancelled, state: 'checked', reversal: true }, { merchant_code: 'Later', state: 'unidentified' },
       ],
-      marked: [{ id: kiosk, duplicate_of: cafe }],
+      marked: [{ id: kiosk, duplicate_of: cafe, comment: 'тот же обед' }],
     });
     await stop();
 

@@ -802,7 +802,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         expect(result.isError, extractText(result as Parameters<typeof extractText>[0])).toBeFalsy();
         return result.structuredContent as T;
       };
-      interface Row { id: string; state: string; correction: { id: string } | null; raw_text?: string }
+      interface Row { id: string; state: string; amount: string; comment: string | null; correction: { id: string } | null; raw_text?: string }
       interface Figure { income: string; outcome: string; net: string; count: number }
       interface Listed {
         transactions: Row[]; next_cursor: string | null; ack_token?: string; classification_revision: number;
@@ -913,6 +913,7 @@ describe.sequential('mock-backed LINE smoke', () => {
         ],
         duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.shopA }],
         tags: [{ add: ['Japan'], filter: { currency: 'JPY' } }],
+        comments: [{ transaction_id: ids.shopB, text: 'оплата школы Ники, разбили на два перевода' }],
         acknowledge: pages.map(({ ack_token }) => ack_token),
         idempotency_key: 'day-1', expected_revision: pages[1].classification_revision,
       };
@@ -920,6 +921,7 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect(answered).toMatchObject({
         // Five answers, and shop A, the card bill and the salary by the tokens.
         checked: 8, open: 1, open_on_pages: 1, duplicates: { marked: 1 }, tags: [{ matched: 1, changed: 1 }],
+        comments: { set: 1, removed: 0 },
       });
       expect(await call('classify_transactions', write)).toEqual(answered);
 
@@ -940,6 +942,9 @@ describe.sequential('mock-backed LINE smoke', () => {
       const last = await list(span);
       expect(states(last.transactions)).toEqual({ ...Object.fromEntries(kept.map((name) => [name, 'checked'])), shopC: 'unidentified' });
       expect(shownSums(last)).toEqual(sums(kept));
+      // The owner's words stay with the row whose amount was corrected.
+      expect(last.transactions.filter(({ comment }) => comment !== null))
+        .toMatchObject([{ id: ids.shopB, amount: '1234.50', comment: 'оплата школы Ники, разбили на два перевода' }]);
       expect(last.summary.total).toEqual({ income: '20000.00', outcome: '1666.26', net: '18333.74', count: 6 });
       const figures = await call<{ filter: Record<string, unknown>; total: Figure; groups: Array<{ category: string; count: number; filter: Record<string, unknown> }> }>(
         'analyze_transactions', { filter: span, group_by: ['category'] },

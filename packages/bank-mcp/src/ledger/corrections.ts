@@ -72,6 +72,12 @@ export interface DecisionResult {
   rejected: number;
 }
 
+/** The result of decisions, each by whether it accepts. */
+export function decisionResult(decisions: ReadonlyArray<{ accept: boolean }>): DecisionResult {
+  const accepted = decisions.filter(({ accept }) => accept).length;
+  return { accepted, rejected: decisions.length - accepted };
+}
+
 /** The JSON Schema of the `corrections` argument, for `tools/list`. The checks are in `parseDecisions`. */
 export const CORRECTIONS_SCHEMA = {
   type: 'array',

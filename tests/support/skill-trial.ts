@@ -341,7 +341,7 @@ async function ledgerState(client: Client): Promise<unknown> {
   for (const [name, args] of parts) state[name] = await call(client, name, args).catch((error: Error) => error.message);
   state.cards = await call(client, 'manage_accounts', { action: 'list_cards' }).catch((error: Error) => error.message);
   const { transactions = [] } = await call(client, 'list_transactions', { limit: 200 }).catch((): Answer => ({}));
-  state.rows = (transactions as Answer[]).map(({ date, amount, merchant_code, state: reached, merchant, category }) => [date, amount, merchant_code, reached, merchant, category].join(' | '));
+  state.rows = (transactions as Answer[]).map(({ date, amount, merchant_code, state: reached, merchant, category, comment }) => [date, amount, merchant_code, reached, merchant, category, comment].join(' | '));
   return state;
 }
 

@@ -1,4 +1,5 @@
 import type { Acknowledged } from './acknowledge';
+import type { CommentEntry, CommentResult } from './comments';
 import type { CorrectionDecision, DecisionResult } from './corrections';
 import type { DuplicateMark, MarkResult } from './duplicates';
 import { invalidArgument } from './errors';
@@ -24,6 +25,8 @@ export interface ClassifyRequest {
   corrections?: readonly CorrectionDecision[];
   /** Transactions to mark as duplicates, or to unmark. */
   duplicates?: readonly DuplicateMark[];
+  /** Comments to set or to remove. */
+  comments?: readonly CommentEntry[];
 }
 
 export interface ClassifyResult {
@@ -41,6 +44,8 @@ export interface ClassifyResult {
   corrections?: DecisionResult;
   /** Only when the call has `duplicates`. */
   duplicates?: MarkResult;
+  /** Only when the call has `comments`. */
+  comments?: CommentResult;
   classification_revision: number;
 }
 

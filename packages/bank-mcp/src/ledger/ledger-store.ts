@@ -7,18 +7,19 @@ import {
 } from './accounts';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
+import { commentResult, type CommentEntry } from './comments';
 import { CATEGORY_ROWS, INTERNAL_TRANSFER, toCategory, type CategoryRow, type LedgerCategory } from './categories';
 import {
   MERCHANT_ROWS, MerchantRules, type Classification, type LabelRef, type LedgerMerchant, type MerchantInput, type MerchantRow,
   type Reclassified,
 } from './merchants';
 import {
-  NO_CORRECTIONS, correctionStep, readFactsOf, storedFacts, type CorrectionDecision,
+  NO_CORRECTIONS, correctionStep, decisionResult, readFactsOf, storedFacts, type CorrectionDecision,
   type CorrectionHistory, type StatedFacts,
 } from './corrections';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
-import type { DuplicateMark } from './duplicates';
+import { markResult, type DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
 import { dayAt, dayFinder } from './dates';
@@ -241,6 +242,8 @@ export interface LedgerTransaction extends TransactionFacts {
   suggested_categories: string[];
   /** The names of its tags, in the order in which the owner added the tags. */
   tags: string[];
+  /** What the owner said about it, `null` without a comment. */
+  comment: string | null;
   /** The bank reported a charge as cancelled: its template has the reversal hint. */
   reversal: boolean;
   /** The owner marked it as refunded in full. */
@@ -312,6 +315,36 @@ interface PlannedDecision {
   transaction: string;
   before: LoggedValues;
   proposed: LoggedValues;
+}
+
+/** An answer that changes a transaction. */
+interface PlannedAnswer {
+  id: string;
+  categoryId: number | null;
+  refunded: 0 | 1;
+  wasChecked: boolean;
+}
+
+/** An entry of `tags` with the ids of its transactions and tags. */
+interface PlannedTags {
+  ids: string[];
+  add: number[];
+  remove: number[];
+}
+
+/** What a call of `classify` changes; a list that the call does not have is `undefined`. */
+interface PlannedClassify {
+  changes: PlannedAnswer[];
+  /** How many of the changes are of a transaction that was checked: 0 or 1. */
+  again: number;
+  tags?: PlannedTags[];
+  /** The transactions on the acknowledged pages, and the `auto` ones of them. */
+  pages?: { shown: string[]; auto: string[] };
+  decisions?: PlannedDecision[];
+  marks?: DuplicateMark[];
+  /** The transactions that the call marks as duplicates, also when the mark is stored already. */
+  settled: ReadonlySet<string>;
+  comments?: CommentEntry[];
 }
 
 /** The SQL of a transaction's values in a breakdown, `undefined` being none. */
@@ -1147,72 +1180,86 @@ export class LedgerStore {
 
   /**
    * Stores the owner's answers, tags, acknowledgements, decisions on
-   * corrections and duplicate marks, all or none. Each answered transaction and each `auto` one of
+   * corrections, duplicate marks and comments, all or none. Each answered transaction and each `auto` one of
    * an acknowledged page becomes `checked`: this is the only way into that
-   * state, and nothing leads out of it. Tags and corrections change no
+   * state, and nothing leads out of it. Tags, corrections and comments change no
    * classification, and a duplicate mark changes neither state nor category.
    */
-  classify(owner: string, { answers = [], tags, acknowledge, corrections, duplicates }: ClassifyRequest, keys: WriteKeys): ClassifyResult {
+  classify(owner: string, request: ClassifyRequest, keys: WriteKeys): ClassifyResult {
     return this.write(owner, keys, () => {
       this.checkExpectedRevision(keys.expectedRevision, this.classificationRevision(owner));
       // Every entry is checked on the state before the call, and only then is one written.
-      const changes = answers.flatMap((answer, index) => this.planAnswer(owner, answer, `answers[${index}]`) ?? []);
-      const again = changes.filter(({ wasChecked }) => wasChecked);
-      if (again.length > 1) {
-        throw new LedgerError('invalid_argument', 'One call can change the answer of one checked transaction; send the others in calls of their own.', {
-          details: { field: 'answers', transaction_ids: again.map(({ id }) => id) },
-        });
-      }
-      const planned = tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`));
-      const pages = acknowledge && this.planAcknowledge(owner, acknowledge);
-      const decisions = corrections && this.planDecisions(owner, corrections);
-      const marks = duplicates && this.planMarks(owner, duplicates);
+      const plan = this.planClassify(owner, request);
       const now = this.now();
-      for (const { id, categoryId, refunded } of changes) {
-        this.prepared(`
-          UPDATE ledger_transactions SET state = 'checked', category_id = ?, refunded = ? WHERE id = ?
-        `).run(categoryId, refunded, id);
-      }
-      // An answer wins over the acknowledgement of its page: its transaction is checked by now.
-      const accept = this.prepared(`UPDATE ledger_transactions AS t SET state = 'checked' WHERE t.id = ? AND ${OPEN}`);
-      // The owner said what a transaction marked by this call is, so no token of the call checks it.
-      const settled = new Set(duplicates?.flatMap(({ transaction_id: id, duplicate_of: of }) => of === null ? [] : [id]));
-      const accepted = (pages?.auto ?? []).filter((id) => !settled.has(id) && accept.run(id).changes > 0);
-      const mark = this.prepared('UPDATE ledger_transactions SET duplicate_of = ? WHERE id = ?');
-      for (const { transaction_id: id, duplicate_of: of } of marks ?? []) mark.run(of, id);
-      // One entry per transaction, also when it was answered and marked.
-      const classified = new Set([...changes.map(({ id }) => id), ...accepted, ...(marks ?? []).map(({ transaction_id: id }) => id)]);
-      for (const id of classified) this.traceClassification(id, 'owner', now);
-      const tagged = planned && this.applyTags(owner, planned);
-      for (const decision of decisions ?? []) this.applyDecision(owner, decision, now);
-      if (classified.size + (decisions?.length ?? 0) > 0 || tagged?.some(({ changed }) => changed > 0)) {
+      const accepted = this.applyClassified(plan, now);
+      const tagged = plan.tags && this.applyTags(owner, plan.tags);
+      for (const decision of plan.decisions ?? []) this.applyDecision(owner, decision, now);
+      this.applyComments(plan.comments ?? []);
+      const written = [plan.changes, accepted, plan.marks, plan.decisions, plan.comments].some((entries) => entries && entries.length > 0);
+      if (written || tagged?.some(({ changed }) => changed > 0)) {
         this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
-      const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_UNMARKED}`;
-      return {
-        checked: changes.length - again.length + accepted.length,
-        changed: again.length,
-        open: this.prepared(open).pluck().get(owner) as number,
-        ...(pages ? {
-          open_on_pages: this.prepared(`${open} AND t.id IN (SELECT value FROM json_each(?))`)
-            .pluck().get(owner, JSON.stringify(pages.shown)) as number,
-        } : {}),
-        ...(tagged ? { tags: tagged } : {}),
-        ...(decisions ? {
-          corrections: {
-            accepted: decisions.filter(({ accept }) => accept).length,
-            rejected: decisions.filter(({ accept }) => !accept).length,
-          },
-        } : {}),
-        ...(marks ? {
-          duplicates: {
-            marked: marks.filter(({ duplicate_of: of }) => of !== null).length,
-            unmarked: marks.filter(({ duplicate_of: of }) => of === null).length,
-          },
-        } : {}),
-        classification_revision: this.classificationRevision(owner),
-      };
+      return this.classifyResult(owner, plan, accepted, tagged);
     });
+  }
+
+  /** What a call changes, as it is before the call. Throws for the first entry that cannot be stored. */
+  private planClassify(owner: string, { answers = [], tags, acknowledge, corrections, duplicates, comments }: ClassifyRequest): PlannedClassify {
+    const changes = answers.flatMap((answer, index) => this.planAnswer(owner, answer, `answers[${index}]`) ?? []);
+    const again = changes.filter(({ wasChecked }) => wasChecked);
+    if (again.length > 1) {
+      throw new LedgerError('invalid_argument', 'One call can change the answer of one checked transaction; send the others in calls of their own.', {
+        details: { field: 'answers', transaction_ids: again.map(({ id }) => id) },
+      });
+    }
+    return {
+      changes,
+      again: again.length,
+      tags: tags?.map((entry, index) => this.planTags(owner, entry, `tags[${index}]`)),
+      pages: acknowledge && this.planAcknowledge(owner, acknowledge),
+      decisions: corrections && this.planDecisions(owner, corrections),
+      marks: duplicates && this.planMarks(owner, duplicates),
+      // The owner said what a transaction marked by this call is, so no token of the call checks it.
+      settled: new Set(duplicates?.flatMap(({ transaction_id: id, duplicate_of: of }) => of === null ? [] : [id])),
+      comments: comments && this.planComments(owner, comments),
+    };
+  }
+
+  /** Writes the answers, the acknowledged pages and the marks, with their trace. Returns the transactions that the pages checked. */
+  private applyClassified({ changes, pages, marks = [], settled }: PlannedClassify, now: number): string[] {
+    const answer = this.prepared(`
+      UPDATE ledger_transactions SET state = 'checked', category_id = ?, refunded = ? WHERE id = ?
+    `);
+    for (const { id, categoryId, refunded } of changes) answer.run(categoryId, refunded, id);
+    // An answer wins over the acknowledgement of its page: its transaction is checked by now.
+    const accept = this.prepared(`UPDATE ledger_transactions AS t SET state = 'checked' WHERE t.id = ? AND ${OPEN}`);
+    const accepted = (pages?.auto ?? []).filter((id) => !settled.has(id) && accept.run(id).changes > 0);
+    const mark = this.prepared('UPDATE ledger_transactions SET duplicate_of = ? WHERE id = ?');
+    for (const { transaction_id: id, duplicate_of: of } of marks) mark.run(of, id);
+    // One entry per transaction, also when it was answered and marked.
+    const classified = new Set([...changes.map(({ id }) => id), ...accepted, ...marks.map(({ transaction_id: id }) => id)]);
+    for (const id of classified) this.traceClassification(id, 'owner', now);
+    return accepted;
+  }
+
+  private classifyResult(
+    owner: string, { changes, again, pages, decisions, marks, comments }: PlannedClassify, accepted: readonly string[], tagged: TagResult[] | undefined,
+  ): ClassifyResult {
+    const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_UNMARKED}`;
+    return {
+      checked: changes.length - again + accepted.length,
+      changed: again,
+      open: this.prepared(open).pluck().get(owner) as number,
+      ...(pages ? {
+        open_on_pages: this.prepared(`${open} AND t.id IN (SELECT value FROM json_each(?))`)
+          .pluck().get(owner, JSON.stringify(pages.shown)) as number,
+      } : {}),
+      ...(tagged ? { tags: tagged } : {}),
+      ...(decisions ? { corrections: decisionResult(decisions) } : {}),
+      ...(marks ? { duplicates: markResult(marks) } : {}),
+      ...(comments ? { comments: commentResult(comments) } : {}),
+      classification_revision: this.classificationRevision(owner),
+    };
   }
 
   /**
@@ -1329,8 +1376,20 @@ export class LedgerStore {
     return fingerprint(rows) === shown ? rows : null;
   }
 
+  /** The entries that change a comment. Throws for a transaction that the owner does not have. */
+  private planComments(owner: string, entries: readonly CommentEntry[]): CommentEntry[] {
+    this.requireTransactions(owner, entries.map(({ transaction_id: id }) => id));
+    const stored = this.prepared('SELECT comment FROM ledger_transactions WHERE owner = ? AND id = ?').pluck();
+    return entries.filter(({ transaction_id: id, text }) => stored.get(owner, id) !== text);
+  }
+
+  private applyComments(entries: readonly CommentEntry[]): void {
+    const write = this.prepared('UPDATE ledger_transactions SET comment = ? WHERE id = ?');
+    for (const { transaction_id: id, text } of entries) write.run(text, id);
+  }
+
   /** The transactions and tags an entry is about, as they are before the call. `field` names the entry in a refusal. */
-  private planTags(owner: string, entry: TagEntry, field: string): { ids: string[]; add: number[]; remove: number[] } {
+  private planTags(owner: string, entry: TagEntry, field: string): PlannedTags {
     const tagIds = (names: readonly string[], list: 'add' | 'remove'): number[] => names.map((name) => {
       const tag = this.findTag(owner, name);
       if (!tag) throw new LedgerError('not_found', 'No such tag.', { details: { field: `${field}.${list}`, value: name } });
@@ -1346,7 +1405,7 @@ export class LedgerStore {
   }
 
   /** Applies planned entries in their order. Throws when a transaction would carry too many tags. */
-  private applyTags(owner: string, planned: ReadonlyArray<{ ids: string[]; add: number[]; remove: number[] }>): TagResult[] {
+  private applyTags(owner: string, planned: readonly PlannedTags[]): TagResult[] {
     const removing = this.database.prepare(`
       DELETE FROM ledger_transaction_tags
       WHERE transaction_id IN (SELECT value FROM json_each(@ids)) AND tag_id IN (SELECT value FROM json_each(@tags))
@@ -1377,9 +1436,7 @@ export class LedgerStore {
   }
 
   /** What an answer changes, `null` when it repeats the stored one. `field` names its entry in a refusal. */
-  private planAnswer(owner: string, answer: Answer, field: string): {
-    id: string; wasChecked: boolean; categoryId: number | null; refunded: 0 | 1;
-  } | null {
+  private planAnswer(owner: string, answer: Answer, field: string): PlannedAnswer | null {
     const id = answer.transaction_id;
     const before = this.prepared('SELECT state, category_id, refunded, reversal FROM ledger_transactions WHERE owner = ? AND id = ?')
       .get(owner, id) as { state: LedgerTransaction['state']; category_id: number | null; refunded: 0 | 1; reversal: 0 | 1 } | undefined;
@@ -1623,7 +1680,7 @@ export class LedgerStore {
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
-             t.balance_mismatch, t.duplicate_of,
+             t.balance_mismatch, t.duplicate_of, t.comment,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,

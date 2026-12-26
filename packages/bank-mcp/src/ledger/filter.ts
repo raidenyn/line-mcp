@@ -38,11 +38,12 @@ export interface TransactionFilter {
   counts_in_totals?: boolean;
   /** Without it marked duplicates are hidden, see `filterConditions`. */
   marked_duplicate?: boolean;
-  /** `false`: without an account, a card, a merchant or a tag; a card transaction has an account too. */
+  /** `false`: without an account, a card, a merchant, a tag or a comment; a card transaction has an account too. */
   has_account?: boolean;
   has_card?: boolean;
   has_merchant?: boolean;
   has_tag?: boolean;
+  has_comment?: boolean;
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -75,6 +76,7 @@ export const FILTER_SCHEMA = {
     has_card: { type: 'boolean', description: 'false: only transactions made with no card of manage_accounts, those of an account itself included. true: only the others.' },
     has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
     has_tag: { type: 'boolean', description: 'false: only transactions without a tag. true: only the others.' },
+    has_comment: { type: 'boolean', description: 'true: only transactions with a comment of the owner. false: only the others.' },
   },
 };
 
@@ -120,6 +122,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     has_card: optionalBoolean(input.has_card, 'filter.has_card'),
     has_merchant: optionalBoolean(input.has_merchant, 'filter.has_merchant'),
     has_tag: optionalBoolean(input.has_tag, 'filter.has_tag'),
+    has_comment: optionalBoolean(input.has_comment, 'filter.has_comment'),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');

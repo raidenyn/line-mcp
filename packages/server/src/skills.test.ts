@@ -41,6 +41,7 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     pattern: 'shop b *',
     tag: TAG,
     'transaction id': page.transactions[0].id,
+    comment: 'подарок маме',
     'ack token': page.ack_token,
     'classification revision': page.classification_revision,
     // The ledger of the check has neither: the tool reads the whole call before it answers `not_found`.
