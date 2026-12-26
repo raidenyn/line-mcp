@@ -1,6 +1,6 @@
 ## 1. Overrides
 
-- [ ] 1.1 Override `cross-spawn` and `skills` for `@fission-ai/openspec@2.1.1`, with the guard test and the `AGENTS.md` note; the lockfile holds no `tar` below 8.0.2
+- [x] 1.1 Override `cross-spawn` and `skills` for `@fission-ai/openspec@2.1.1`, with the guard test and the `AGENTS.md` note; the lockfile holds no `tar` below 8.0.2 (evidence: package-manager.test.ts 9/9, openspec validate 14/14 at 854c946)
   - Verify: `pnpm exec vitest run tests/release/package-manager.test.ts && pnpm exec openspec validate --all --strict && ! grep -nE '^  tar@[1-7]\.' pnpm-lock.yaml`
 
 ## 2. Lockfile refresh and lint upgrade
