@@ -6,7 +6,7 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `transaction-comments`
-**Iteration**: `1`
+**Iteration**: `2`
 **Executor**: `executing-plans`
 
 ---
@@ -22,8 +22,8 @@
 
 ## Commits
 
-- **Range**: `f60cf01..4613c39`
-- **Count**: `10`
+- **Range**: `f60cf01..db91f49`
+- **Count**: `14`
 
 ---
 
