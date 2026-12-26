@@ -152,7 +152,7 @@ flowchart LR
 
 Each match references one versioned entry and one transaction under the same owner. Reuse an existing LINE or manual transaction; create one only for a genuine omission. The [message link](../../../packages/bank-mcp/src/ledger/schema.ts) already supplies LINE evidence. Unmatched entries have no match. Only ledger transactions feed spending reports.
 
-**Persistent model, M1 → M2, M3.** Owner, account, billing dates, covered cards and bank statement identifier when available identify a cycle. Save an immutable extraction version with currency subtotals, entry IDs, purchase and posting dates where available, monetary facts, merchant text and page/row references. Use stable bank references when available. Preserve repeated entries separately. Page positions aid review; they cannot identify purchases across extractions.
+**Persistent model, M1 → M2, M3.** Identify cycles by owner, account, statement date, covered cards and available bank reference. Confirm missing cycle boundaries from adjacent statements or the owner, never the earliest purchase. Version immutable entries with IDs, transaction and posting dates, amounts, currencies, descriptions, card sections, page references and balance controls. Preserve identical entries separately; page position is not identity.
 
 Resume the saved version. Overlapping coverage requires owner review. Links are one-to-one; retrying an addition returns its linked ID. Additive, provisional through M1.
 
@@ -172,7 +172,7 @@ M1 supports owner-reviewed replacement. Keep the prior version active until chan
 
 **Agreed: statement currency.** Before saving or reconciling, compare the statement's billing currency with the ledger base currency. On mismatch, report both currencies and stop without writes. Converting the whole bill cannot establish an exact bank-confirmed base amount. A USD purchase billed in THB qualifies for a THB ledger; a USD bill does not.
 
-Check each printed subtotal against the extracted entries it covers, separating debits and credits in the billed currency. Compare those entries to linked ledger facts on the same basis. A posted payment, fee, refund or reversal participates when the bank includes it, even if [spending reports exclude it](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Opening balances and subtotal lines are controls, never purchases. Missing values remain outstanding.
+For each card section verify **opening balance + debits − credits = closing balance** using extracted entries, then linked ledger facts. Check combined balances too. Include payments, fees, refunds and reversals even when [excluded from spending](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Never import balances or subtotals. Preserve section context across pages. See [sample checks](#appendix).
 
 Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
 
@@ -182,7 +182,7 @@ An owner link or explicit assignment binds an unassigned LINE row directly to th
 
 [Failed reads](../../specs/expense-ledger/spec.md#requirement-failed-template-reads), deferred reads and plausible unparsed alerts block affected additions pending retry or review.
 
-**Protocol, M1 → M2, M3.** Search across pages and neighboring dates, including manual, hidden, duplicate and linked rows. Add only when no plausible candidate exists. Never pair identical purchases by order. Automatic links require a unique match in both directions on account or card, direction, original currency and amount, with compatible merchant and purchase timing. Ask about ambiguous matches and substantive description differences.
+**Protocol, M1 → M2, M3.** Search around each printed transaction date even outside the cycle, including unassigned, manual, hidden, duplicate and linked rows. Add only when no plausible candidate exists. Never pair by order. Require mutual uniqueness on account/card, direction, original currency and amount with compatible merchant and timing. Ask about ambiguity or substantive description differences.
 
 **Agreed: delayed alerts.** Allow small delays across midnight. Use the statement purchase timestamp when supplied, retaining original LINE evidence. If only a purchase date is printed, correct the date without inventing a time. Never substitute posting time. Preserve existing categorization on a reliable match even if merchant spelling or formatting differs slightly.
 
@@ -260,8 +260,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 | Question | Needs your call? | Blocks decision? | Owner | Needed by | Check |
 |---|---|---|---|---|---|
-| Which fields are available? | Sample needed | No; missing scope, dates or FX evidence require clarification; missing totals block closure | Owner | M1 | Inspect redacted bill and alerts |
-| How common are discrepancies? | Sample needed | No frequency assumed | Owner | M2 | Count missing alerts and changed FX values across one complete cycle |
+| How often are alerts missing or FX values different? | Owner supplies comparison data | No frequency assumed | Owner and implementer | M1 | Compare a complete cycle of alerts and pre-settlement ledger values to its bill |
 
 ## Decision outcome
 
@@ -292,6 +291,10 @@ Awaiting owner review. No implementation authorized.
 
 - Owner requested explicit storage and mapping. Proposed same-database matching for atomicity. Field availability and discrepancy counts need paired examples; no sample was found in the checkout.
 
+- Owner supplied two statements. Verified available fields, section balances and combined totals. Updated cycle identity, matching and arithmetic for date-only entries, late postings and opening balances. No paired LINE data was supplied.
+
 ## Appendix
 
-No PDF or spike was used. Examples are illustrative. Evidence for the current model comes from the linked ledger requirements, schema and prior design.
+**Statement check (December 2026).** Can an agent extract both layouts and reproduce printed balances? Stop after checking all sections and overall totals. Local PyMuPDF extraction grouped text by position and summed signed decimal amounts. Both owner-supplied PDFs provided selectable text, masked card references, transaction and posting dates without times, descriptions, original FX amounts and currencies, and baht charges. Dates on entries omitted the year. One format used a leading minus encoded as a soft hyphen; the other used a trailing credit marker. Both balanced exactly, including the multi-card statement with sections spanning pages. One credit posted more than a month after its transaction date.
+
+These observations cover the supplied documents only. No alert coverage, exchange-rate drift or extraction accuracy on other layouts was measured. Use synthetic fixtures for regression tests. Private documents, extracted rows and the sample-specific checker stay outside the repository.
