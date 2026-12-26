@@ -13,7 +13,7 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; 
 
 ## Summary
 
-Give an agent a monthly bank statement PDF. It extracts the entries, checks them against the ledger, adds clear omissions and replaces estimated foreign exchange (FX) values with final bank charges. The owner can also record cash and maintain accounts without LINE. Saved statements let another session resume without counting a purchase twice. Three design choices still need the owner's call.
+Give an agent a monthly bank statement PDF. It extracts the entries, checks them against the ledger, adds clear omissions and replaces estimated foreign exchange (FX) values with final bank charges. The owner can also record cash and maintain accounts without LINE. Saved statements let another session resume without counting a purchase twice. Two design choices still need the owner's call.
 
 ## Problem and context
 
@@ -50,7 +50,7 @@ The [prior RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) defe
 |---|---|---|---|---|
 | Account management | Accounts under LINE sources | `manage_accounts` also creates standalone accounts | CHANGED | [M1](#milestones) |
 | Entry and listing | Message ingestion | `add_transactions`, origin and review of additions | CHANGED | [M1](#milestones) |
-| Statement workflow | No statement record | `reconcile_transactions`, persistent entries, comparison, links and agent skill | NEW | [M1](#milestones) |
+| Statement workflow | No statement record | `reconcile_transactions`, persistent entries, comparison, links, owner deletion and agent skill | NEW | [M1](#milestones) |
 | Valuation and reporting | Stored base amount | `adjust_transactions`, settlement, history and reversal | CHANGED | [M2](#milestones) |
 | Exceptions | Duplicate and correction decisions | Correct facts, hide, restore, resolve and reopen | CHANGED | [M3](#milestones) |
 | Classification | Owner answers | Same `classify_transactions` interface | UNCHANGED | Throughout |
@@ -140,7 +140,9 @@ Keep the previous version active and its purchases counted as before until the o
 
 In M3, allow the owner to keep a LINE-only charge visible and counted, or explain a difference without editing facts. Closing requires a reason for each exception. Report any residual amount as **explained**, separate from an exact balance. Changed coverage, entry facts, linked financial facts or a new candidate invalidate affected decisions; category edits alone do not.
 
-**Needs your call.** Retain structured records and decisions alongside the ledger until owner removal of the ledger. Discarding unmatched details after closing reduces exposure but prevents full replay; purged evidence cannot be recovered without the statement.
+**Agreed: structured retention.** Retain statement metadata, extracted entries, versions, links and reconciliation decisions indefinitely unless the owner explicitly deletes the statement. The server never receives or stores the PDF. No separate rationale given.
+
+`reconcile_transactions.delete` requires explicit owner confirmation for the named statement. Remove its versions, extracted entries, decisions and links from the live ledger. Preserve transactions, their origins, effective settlements and adjustment history. Deletion alone never changes totals. Warn before deletion that reimport loses saved decisions and entry-level replay protection. Compare against surviving purchases before adding anything. Existing backups may retain deleted data.
 
 ### Comparison and writes
 
@@ -180,7 +182,7 @@ Server-led matching could enforce consistent decisions across clients while leav
 
 ### Abandoned ideas
 
-Stateless reconciliation loses decisions between sessions. Treating every absent alert as a duplicate requires inventing a counterpart.
+Stateless reconciliation loses decisions between sessions. Treating every absent alert as a duplicate requires inventing a counterpart. Keeping PDFs would expose full documents; retaining results alone would prevent replay of the extraction.
 
 ## Drawbacks and risks
 
@@ -213,7 +215,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 | Decision | In one sentence | Needs your call? | Status | Reason | Argued in |
 |---|---|---|---|---|---|
 | Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
-| Statement identity | Keep versioned structured evidence | Yes | Proposed | — | [Identity](#statement-identity) |
+| Statement identity | Keep structured records indefinitely with explicit owner deletion; exclude PDFs | Yes | Agreed on retention | No rationale given | [Identity](#statement-identity) |
 | Comparison and writes | Guard automatic changes conservatively | Yes | Proposed | — | [Comparison](#comparison-and-writes) |
 | Adjustments | Automatically settle into base currency only | Yes | Proposed | — | [Adjustments](#adjustments) |
 | Direction | Agent-led, persistent, automatic clear additions and FX only | Yes | Agreed | No rationale given | [Proposal](#proposal) |
@@ -236,6 +238,8 @@ Awaiting owner review. No implementation authorized.
 - 2026-12-26: Independent review raised replacement, subtotal, cutoff, ingestion, settlement and closure questions. Added proposed safeguards under Statement identity, Comparison and writes, and Adjustments. These remain subject to owner review.
 
 - 2026-12-26: Owner chose B over limiting entry to LINE-backed accounts. Added standalone creation, reporting and reconciliation to M1. No separate rationale given.
+
+- 2026-12-26: Owner chose A for retention. Keep structured records indefinitely without PDFs. Included the proposed owner deletion action preserving transactions and adjustment history. No separate rationale given.
 
 ## Appendix
 
