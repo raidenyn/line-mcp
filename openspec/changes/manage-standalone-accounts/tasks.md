@@ -14,7 +14,7 @@
 
 ## 3. Gate
 
-- [ ] 3.1 Write `handoff.md` (template `openspec/templates/handoff.md`), commit, and run the pre-PR gate on the clean checkout.
+- [x] 3.1 Write `handoff.md` (template `openspec/templates/handoff.md`), commit, and run the pre-PR gate on the clean checkout. (evidence: ./verify task-end at 68c92be)
   Verify: `test -s openspec/changes/manage-standalone-accounts/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
