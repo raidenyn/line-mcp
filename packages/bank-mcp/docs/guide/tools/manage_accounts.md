@@ -1,10 +1,10 @@
 # manage_accounts
 
-**When to use:** To set up the expense ledger for the signed-in LINE account and to manage its sources (chats). A source is a chat whose bank messages will feed the ledger. The first call registers the base currency and the owner timezone; later calls add more chats or change a source's label, own timezone and review start. Also use it to keep the accounts of a source with the cards under them, and to read or change the owner settings.
+**When to use:** To set up the expense ledger for the signed-in LINE account and to manage its sources (chats). A source is a chat whose bank messages will feed the ledger; money that no chat reports is kept as an [account without LINE](#accounts-without-line). The first call registers the base currency and the owner timezone; later calls add more chats or change a source's label, own timezone and review start. Also use it to keep the accounts of a source with the cards under them, and to read or change the owner settings.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
-**Prerequisites:** None for `add_source`; sign in through the same LINE account that owns the chats.
+**Prerequisites:** None for `add_source` and for `add_account` without LINE; sign in through the same LINE account that owns the chats.
 
 **Next steps:** `manage_templates` for the new chat, then `ledger_status` to fetch its messages and list the sources.
 
@@ -18,17 +18,18 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `get_source` | `provider`, `source_id` | — | `{ source }` |
 | `list_sources` | — | `limit`, `cursor` | `{ settings, sources, next_cursor }` |
 | `update_source` | `provider`, `source_id`, and at least one of `label`, `timezone`, `review_from` | `idempotency_key`, `expected_revision` | `{ source }` |
-| `add_account` | `provider`, `source_id`, `name` | `identifier`, `idempotency_key`, `expected_revision` | `{ account }` |
+| `add_account` | with `provider: "line"`: `source_id`, `name` | `identifier`, `idempotency_key`, `expected_revision` | `{ account }` |
+| `add_account` | with `provider: "standalone"`: `name`; on the first record also `base_currency` and `owner_timezone` | `identifier`, `timezone`, `review_from`, `idempotency_key`, `expected_revision` | `{ settings, source, account }` |
 | `list_accounts` | — | `provider` and `source_id` together, `limit`, `cursor` | `{ accounts, next_cursor }` |
 | `update_account` | `account_id`, and at least one of `name`, `identifier` | `idempotency_key`, `expected_revision` | `{ account }` |
-| `add_card` | `account_id`, `name`, `identifier` | `idempotency_key`, `expected_revision` | `{ card }` |
+| `add_card` | `account_id`, `name`, `identifier` | `provider`, `idempotency_key`, `expected_revision`; `identifier` too with `provider: "standalone"` | `{ card }` |
 | `list_cards` | — | `account_id`, `limit`, `cursor` | `{ cards, next_cursor }` |
 | `update_card` | `card_id`, and at least one of `name`, `identifier`, `account_id` | `idempotency_key`, `expected_revision` | `{ card }` |
 | `request_range` | `provider`, `source_id`, `date_from`, `date_to` | — | `{ range }` |
 | `get_settings` | — | — | `{ settings }` |
 | `update_settings` | at least one of `timezone`, `base_currency` | `idempotency_key`, `expected_revision` | `{ settings }` |
 
-Read actions (`get_source`, `get_settings` and the `list_` actions) and `request_range` refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. The `list_` actions return up to `limit` rows (1 to 200, default 50), in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
+Read actions (`get_source`, `get_settings` and the `list_` actions) and `request_range` refuse `idempotency_key` and `expected_revision`. `update_source` refuses `base_currency`. `get_source`, `update_source` and `list_accounts` take `provider: "standalone"` too; `add_source` and `request_range` refuse it. The `list_` actions return up to `limit` rows (1 to 200, default 50), in the order they were added; repeat the call with `cursor` set to `next_cursor` until that is `null`.
 
 ## Setup flow
 
@@ -67,6 +68,31 @@ An account belongs to one source; a card sits under one account, one level deep.
 
 **Changes.** `update_card` with `account_id` moves the card, and its transactions with it, to another account of the same source. Accounts and cards cannot be deleted: rename one that was added by mistake, or clear its identifier.
 
+## Accounts without LINE
+
+Use an account without LINE for money that no chat reports: cash, or a bank that sends nothing to LINE. Its `provider` is `standalone`, and `add_account` makes it together with a source of its own, whose `source_id` the server chooses. Transactions cannot be added to such an account yet: tell the owner that its payments cannot be recorded for now.
+
+It can be the first record of a ledger. Then the call also takes the two settings, as the first `add_source` does:
+
+```json manage_accounts
+{ "action": "add_account", "provider": "standalone", "name": "Cash", "base_currency": "THB", "owner_timezone": "Asia/Bangkok", "idempotency_key": "add-cash-1" }
+```
+
+Later, leave the settings out:
+
+```json manage_accounts
+{ "action": "add_account", "provider": "standalone", "name": "Savings book", "identifier": "x9876", "review_from": "2026-01-01", "idempotency_key": "add-savings-1" }
+```
+
+- **Answer.** `{ settings, source, account }`. Keep `source.source_id` for `get_source`, `update_source`, `list_accounts` and the `sources` filter, and `account.id` for the cards.
+- **Cards.** A card needs no identifier: `add_card` with `provider: "standalone"`, the `account_id` and a `name`. Without `provider`, `identifier` is still required.
+- **Review start and timezone.** `review_from` and `timezone` work as for a chat: they default to three calendar months before today and to the owner timezone, and `update_source` changes them.
+- **No LINE.** Nothing is fetched for it, so `last_caught_up_at` and `last_error` stay `null`. `request_range`, `sample_messages` and `manage_templates` refuse it.
+- **Names** of accounts without LINE are unique for the owner, and the cards of one such account differ in name, without regard to case. So a repeated call makes no second account; send an `idempotency_key` to get the first answer again instead of `conflict`.
+- **No full card number is stored:** a name, identifier or label that holds one is refused with `invalid_argument`. The last digits are enough.
+
+**`conflict` with `details.reason: "writes_disabled"`** means that the operator of the server has turned off new writes for accounts without LINE (`BANK_RECONCILIATION_WRITES`). Everything can still be read, and LINE chats work as before. Tell the owner and do not retry.
+
 ## Ask for a time range again
 
 Use `request_range` when the stored history has a gap, or to reach history from before the ledger. `date_from` and `date_to` are days `YYYY-MM-DD` in the owner timezone, both included; `date_to` may not be before `date_from`, and a range of any length is accepted.
@@ -89,10 +115,10 @@ The answer is `{ range: { provider, source_id, date_from, date_to, timezone, sta
 
 | Code | Typical cause |
 |---|---|
-| `setup_required` | Any action except `add_source` before the first source exists. The `action` field says how to set up. |
+| `setup_required` | Any action except `add_source` and `add_account` without LINE before the first source exists. The `action` field says how to set up. |
 | `invalid_argument` | A wrong JSON type, a missing or unknown `action`, a bad currency (`ABC`), a fixed-offset timezone (`+07:00`), a malformed `YYYY-MM-DD`, a `source_id` containing `/`, a card where an account is needed (a card under a card) or the reverse, a card moved to another source, an unknown field for the action, or a refused write key on a read action. `details.field` names the argument. |
 | `not_found` | The source, account or card does not exist for this LINE account (one of another LINE account looks identical). |
-| `conflict` | A duplicate source, an identifier that another account or card of the source holds, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, or an idempotency key reused with other arguments. |
+| `conflict` | A duplicate source, an identifier that another account or card of the source holds, a base-currency change, an `owner_timezone` change through `add_source`, a stale `expected_revision`, an idempotency key reused with other arguments, the name of another account without LINE, or `details.reason: "writes_disabled"`. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |
 | `line_session_expired` | Never an error of this tool; it appears in a source's `last_error` and in the answer of `request_range`. |
 

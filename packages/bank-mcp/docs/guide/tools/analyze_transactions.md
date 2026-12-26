@@ -70,7 +70,7 @@ All are optional. Without any, the answer totals every transaction but the marke
 - With `tag`, a transaction is in the group of each of its tags. The groups may overlap and add up to more than `total`; `other` holds each transaction of the unnamed tags once, also one that a named tag has too. When the filter has `tags`, only these tags have a group.
 - `left_out` holds what is no income or spending and in no other figure, by reason: `duplicate`, `reversal`, `refunded`, `internal_transfer`.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included.
-- `period`, `sources` and `incomplete` are those of `list_transactions`.
+- `period`, `sources` and `incomplete` are those of `list_transactions`. So an account without LINE can be named in `filter.sources`, and it is in neither of the two.
 
 ## Beside the period before
 

@@ -54,6 +54,12 @@ Read `line://guide/tools/manage_accounts`. Only the first chat of the ledger tak
 
 Leave `review_from` out: the review then starts three months back. The answer has the date. Tell the owner: older payments are stored and counted, but they are not on the list to review. Set another date only when the owner wants one, or after an import, as below.
 
+**Money without a chat.** When the owner names cash, or a bank that sends nothing to LINE, add it as an account without LINE, and tell them that its payments cannot be recorded yet. It can also be the first record of the ledger; then give it the currency and the timezone as for a chat.
+
+```json manage_accounts
+{ "action": "add_account", "provider": "standalone", "name": "<account name>" }
+```
+
 ## Import older history
 
 Do this before the templates, so that they are tried on the old messages too. Read `line://guide/tools/initiate_import` and `line://guide/tools/complete_import`.
@@ -123,7 +129,7 @@ When a chat that you have just added has some, call `ledger_status`, show the ow
 
    Each save makes the tokens of the other effects old. So for the next template ask for the effect once more, and confirm it when it reads what the owner saw. When it reads something else, show that first.
 
-Then call `ledger_status` again. The first time it can take longer than one answer waits: when `last_caught_up_at` is still `null`, call it once more. When `last_error` is there, tell the owner why.
+Then call `ledger_status` again. The first time it can take longer than one answer waits: when `last_caught_up_at` of a LINE source is still `null`, call it once more. When `last_error` is there, tell the owner why.
 
 **When the bank changes the form of its messages later,** payments since then are missing. Look at the messages since that day, and add a new template under a new name, with `valid_from` set to the time of the first message in the new form. Leave the old template as it is: it still reads the old messages. Change a template only to repair a mistake in it. Show the effect and wait for the yes as above.
 

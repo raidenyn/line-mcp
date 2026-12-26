@@ -39,7 +39,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `sample_messages` | Raw text messages, and bank notices sent as flex messages, with timestamps, each shortened to 500 characters; `since`/`until` select a historical range, returned in pages of at most 50 — use before writing regex templates |
 | `manage_templates` | Save, update, delete, list regex templates + currency aliases; discover/apply built-in bank presets. A write is two calls: its effect, then the confirmation |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
-| `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account; read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
+| `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account, also accounts without LINE (cash, a bank that sends nothing to LINE); read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
 | `list_transactions` | List the ledger's stored transactions by period, source, account, card, merchant, category, tag, state, currency, direction, amount, change date and more, in pages, without marked duplicates unless asked for; a summary by category over everything the query matches, the change log and the bank message text only on request |
@@ -262,6 +262,13 @@ Both images build once with Node 24, ship only their own compiled package closur
 | `LINE_API_BASE_URL` | unset | Tests/local development only: point the LINE client at a different gateway. Production leaves it unset. |
 | `BANK_REGEX_TIMEOUT_MS` | `100` | Composed (`server`) target only: per-regex-operation timeout, clamped to 10-1000 ms. |
 | `BANK_REFRESH_INTERVAL_MS` | `3600000` | Composed (`server`) target only: how often the ledger refreshes itself, held between one minute and one day. |
+| `BANK_RECONCILIATION_WRITES` | `on` | Composed (`server`) target only: `off` refuses new writes for accounts without LINE; everything can still be read. Any other text stops the start. |
+
+### Turning off new writes
+
+To stop new writes for accounts without LINE (cash, a bank that sends nothing to LINE), set `BANK_RECONCILIATION_WRITES=off` and restart the composed server. Everything stored can still be read, and the LINE chats go on as before. Remove the variable and restart to turn the writes on again.
+
+Prefer this to going back to an older version: an older version takes such an account for a chat and reports an error for it. Before you start an older version on the data root, stop the server and copy the data root.
 
 ### Behind a reverse proxy
 
