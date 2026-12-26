@@ -85,13 +85,13 @@ Source: criteria
 - Downstream cost: holds — the RFC settles the approach, and each open choice above is local to one function or argument.
 - Reversible: holds — no schema step and no data, config or install migration; rows are added only on the owner's request, and no requirement is removed or renamed.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
-Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - No schema step is needed, so there is no migration and no backup step in this change; the task's "back up before additive migration" starts to matter with m1/2.
