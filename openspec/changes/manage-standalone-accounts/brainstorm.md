@@ -101,6 +101,10 @@ Batched review: 1 rounds, clean
 - Full card numbers are refused in standalone names, identifiers and labels.
 - `sources` in the answers of lists and figures leaves standalone sources out.
 - The rollback guard is the server setting `BANK_RECONCILIATION_WRITES`.
+- `sample_messages` skips the refusal of a standalone id when it runs without a ledger, which only a test does.
+- The card number check also takes other dashes, invisible separators and digits of other scripts, beyond the spaces and hyphens that the spec names.
+- The missing guard case of the contract test was fixed with the review's high finding, though the reviewer graded it low.
+- Four low findings of the whole-branch review are deferred; `handoff.md` lists them.
 
 ## Open Questions
 
