@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/254-manage-standalone-accounts-without-fetch`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/271`
+- **Archive**: `openspec/changes/archive/2026-12-26-manage-standalone-accounts/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-254-manage-standal-9fe5f820f3e0abc5`
