@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/transaction-comments`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/247`
+- **Archive**: `openspec/changes/archive/2026-12-26-transaction-comments/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/t3-d67a5a01-df18741d97adfb7b`
