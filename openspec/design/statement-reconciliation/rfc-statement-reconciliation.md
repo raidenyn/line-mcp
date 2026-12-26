@@ -13,11 +13,11 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; 
 
 ## Summary
 
-The agent compares a monthly bank statement billed in the ledger's base currency with the ledger, adds missing purchases and updates foreign exchange (FX) settlements. The owner can also record cash and maintain accounts without LINE. A statement stays open until every transaction is resolved and totals match exactly. All four policy choices are settled; the full RFC awaits acceptance.
+The agent reconciles monthly statements, adds missing purchases and updates foreign exchange (FX) settlements. The ledger also accepts cash and standalone accounts. Closure requires exact totals and complete resolution. One proposed storage decision: keep structured statements in `bank/bank.db` and link entries to ledger transactions.
 
 ## Problem and context
 
-The owner reports missing LINE alerts for small purchases, occasional missed notifications and gaps on supplementary cards. A month can look fully categorized while spending is understated. Even a recorded purchase can differ from the final baht charge. Frequency and financial impact are unmeasured. The owner needs to explain the difference for each billing cycle, including charges that appear only in LINE.
+The owner reports missed LINE alerts, especially for small purchases and supplementary cards. Monthly spending can be understated and FX estimates can differ from final baht charges.
 
 ## How it works today
 
@@ -111,7 +111,7 @@ id, amount, currency, base_amount, fx_rate
 
 ## Proposal
 
-**Agreed direction.** The agent extracts the PDF and interprets discrepancies. The server saves structured entries, compares them and guards writes. Automate clear additions, reliable purchase timestamp corrections and unambiguous FX settlements. The owner decides disputed matches.
+The agent extracts the PDF and interprets discrepancies. The server compares entries and guards writes. The owner decides disputed matches.
 
 **Routine:** [Refresh LINE](../../../README.md#expense-ledger) with `ledger_status`. List and classify added IDs even outside the [usual review period](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters).
 
@@ -130,6 +130,27 @@ id, amount, currency, base_amount, fx_rate
 Each standalone account and its cards share a dedicated `standalone` source with local IDs, timezone and `review_from` for [review](../../../packages/bank-mcp/src/ledger/filter-sql.ts). Account filters include it; LINE filters and message fetching skip it. Value additions at write time. Include standalone sources in [late valuation](../../specs/expense-ledger/spec.md#requirement-late-valuation). From M1 statement additions use the linked billed amount as `base_amount`, preserving original currency and amount.
 
 ### Statement identity
+
+**Proposed storage (M1).** Add owner-scoped tables to the [existing SQLite ledger](../../../docs/ARCHITECTURE.md) in `bank/bank.db`. Store statements, versions, entries, matches and decisions separately from spending rows. Commit a purchase and its match atomically. A separate database permits independent retention but complicates atomic writes and coordinated restores; splitting later requires migrating links.
+
+```mermaid
+---
+title: How a statement entry reaches the original LINE message
+---
+flowchart LR
+  subgraph DB["bank/bank.db"]
+    S[Statement] -->|has versions| V[Version]
+    V -->|contains| E[Entry]
+    E -->|optional| M[Match]
+    M -->|transaction_id| T[ledger_transactions]
+    L[ledger_messages] -->|transaction_id| T
+  end
+  K[Legend: green = NEW, plain = existing]
+  classDef added fill:#bcf5cf,color:#222
+  class S,V,E,M added
+```
+
+Each match references one versioned entry and one transaction under the same owner. Reuse an existing LINE or manual transaction; create one only for a genuine omission. The [message link](../../../packages/bank-mcp/src/ledger/schema.ts) already supplies LINE evidence. Unmatched entries have no match. Only ledger transactions feed spending reports.
 
 **Persistent model, M1 → M2, M3.** Owner, account, billing dates, covered cards and bank statement identifier when available identify a cycle. Save an immutable extraction version with currency subtotals, entry IDs, purchase and posting dates where available, monetary facts, merchant text and page/row references. Use stable bank references when available. Preserve repeated entries separately. Page positions aid review; they cannot identify purchases across extractions.
 
@@ -191,7 +212,7 @@ Tool schemas, storage indexes, candidate date windows tested on examples, paging
 | Repeatability | Saved inputs and deterministic checks | Centralized matching decisions | Depends on notes |
 | Exceptions | Owner and agent | Bank-specific rules plus review | Owner |
 
-Server-led matching could enforce consistent decisions across clients while leaving extraction to the agent. The proposed split keeps arithmetic and candidate selection repeatable and lets the owner discuss unfamiliar entries directly with the agent.
+Server rules standardize matching across clients. Agent review handles unfamiliar entries while the server checks arithmetic.
 
 ### Abandoned ideas
 
@@ -211,7 +232,7 @@ Stateless comparison loses decisions. Keeping PDFs exposes full documents. Treat
 
 **Migration and rollback:** back up before migration. Disable new writes while retaining compatible reads on rollback. An older binary may omit new rows or misstate totals; restoring the backup loses subsequent writes.
 
-**Cost:** storage grows with entries and revisions. The agent processes each document; the owner reviews exceptions. No measured workload yet.
+**Cost:** storage grows with revisions. The owner reviews exceptions.
 
 ## Milestones
 
@@ -228,7 +249,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 | Decision | In one sentence | Needs your call? | Status | Reason | Argued in |
 |---|---|---|---|---|---|
 | Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
-| Statement identity | Keep structured records indefinitely with explicit owner deletion; exclude PDFs | Yes | Agreed on retention | No rationale given | [Identity](#statement-identity) |
+| Statement identity | Keep structured records indefinitely; map entries to transactions in `bank.db` | Yes | Retention agreed; storage proposed | Atomic writes | [Identity](#statement-identity) |
 | Comparison and writes | Allow delayed alerts, investigate amount conflicts and require exact closure | Yes | Agreed | Banks delay or skip alerts; a residual signals an issue | [Comparison](#comparison-and-writes) |
 | Adjustments | Apply newer settlements automatically when original amounts match | Yes | Agreed | Bank exchange rates can drift | [Adjustments](#adjustments) |
 | Statement currency | Reject bills outside the base currency | Yes | Agreed | No comparable settlement total | [Comparison](#comparison-and-writes) |
@@ -239,8 +260,8 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 | Question | Needs your call? | Blocks decision? | Owner | Needed by | Check |
 |---|---|---|---|---|---|
-| Are totals, card scope, purchase dates and original FX values available? | Yes, sample access | No; incomplete bills stay open | Owner and implementer | M1 | Compare redacted bills and alerts, including baht-only alerts |
-| How frequent are omissions and FX differences? | Yes, sample access | No; no savings assumed | Owner | M2 | Count discrepancies on a representative cycle |
+| Which fields are available? | Sample needed | No; missing scope, dates or FX evidence require clarification; missing totals block closure | Owner | M1 | Inspect redacted bill and alerts |
+| How common are discrepancies? | Sample needed | No frequency assumed | Owner | M2 | Count missing alerts and changed FX values across one complete cycle |
 
 ## Decision outcome
 
@@ -268,6 +289,8 @@ Awaiting owner review. No implementation authorized.
 - Fable review 3: included unassigned LINE alerts to prevent duplicates, kept standalone late valuation, specified billed values on M1 additions and distinguished deletion from unlinking.
 
 - Fable review 4: no material blockers at `bdbae3f`. Clarified that statement-created rows retain their original facts and that owners can bind unassigned alerts directly. Review stopped after four rounds.
+
+- Owner requested explicit storage and mapping. Proposed same-database matching for atomicity. Field availability and discrepancy counts need paired examples; no sample was found in the checkout.
 
 ## Appendix
 
