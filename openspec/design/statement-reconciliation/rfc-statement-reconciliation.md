@@ -127,13 +127,15 @@ id, amount, currency, base_amount, fx_rate
 
 **Agreed: standalone accounts.** `manage_accounts` supports cash wallets and banks without LINE. “Record THB 350 for lunch from Cash” enters ordinary categorization and reports. Added rows bind directly to a stable account or child card ID, overriding [identifier matching](../../../packages/bank-mcp/src/ledger/accounts.ts) even with null identifiers. Standalone accounts need no chat or statement; use owner timezone by default and support a review start date.
 
-Account filters include standalone rows; LINE filters and refresh skip them. Compare standalone bills against manual and imported transactions. Flag unknown cards and unmatched rows.
+Each standalone account and its cards share a dedicated owner-scoped `standalone` source with local IDs, timezone and `review_from`, preserving [source-based review](../../../packages/bank-mcp/src/ledger/filter-sql.ts). It has no messages. Account filters include its rows; LINE filters, refresh and messaging skip it. Compare standalone bills against manual and imported transactions. Flag unknown cards and unmatched rows.
 
 ### Statement identity
 
 **Persistent model, M1 → M2, M3.** Owner, account, billing dates, covered cards and bank statement identifier when available identify a cycle. Save an immutable extraction version with currency subtotals, entry IDs, purchase and posting dates where available, monetary facts, merchant text and page/row references. Use stable bank references when available. Preserve repeated entries separately. Page positions aid review; they cannot identify purchases across extractions.
 
 Resume the saved version. Overlapping coverage requires owner review. Links are one-to-one; retrying an addition returns its linked ID. Additive, provisional through M1.
+
+From M1, `reconcile_transactions.link` and owner-directed `unlink` manage matches. Unlink atomically removes only that link's overrides, restoring underlying purchase time and valuation, preserving the transaction and reopening the entry and cycle. Remember rejected pairings to prevent automatic relinking. Retry against a superseded link returns a conflict.
 
 M1 supports owner-reviewed replacement. Keep the prior version active until changed or dropped links are resolved; switch atomically without deleting purchases. From M2 automatically accept verified newer versions of the same cycle differing only in FX settlements and corresponding totals. A purchase satisfies one active posting across cycles. A later bill's informational restatement references it without changing earlier totals; a separately posted adjustment is a distinct entry.
 
@@ -171,7 +173,7 @@ In M3, `reconcile_transactions` supports `investigate` and `resolve`. Persist `u
 
 Store statement purchase time and settlement separately from [LINE facts](../../../packages/bank-mcp/src/ledger/corrections.ts). Rereads compare against LINE evidence. Neither refresh nor accepted LINE corrections overwrite overrides; incompatible new evidence reopens review. If LINE shows only baht, M2 requires owner confirmation before atomically adopting the statement's original foreign amount, currency and settlement. Revert restores underlying values together.
 
-**Agreed: settlement updates.** For the same USD 100 purchase, automatically replace THB 3,485 with the current bill's THB 3,495, even on checked rows. USD 100 versus USD 101 requires investigation. Preserve category and history. Reject stale replays; clarify uncertain version order. [Reports](../../../packages/bank-mcp/src/ledger/ledger-store.ts) sum current `base_amount` values on demand.
+**Agreed: settlement updates.** For the same USD 100 purchase, automatically replace THB 3,485 with THB 3,495 on the bill holding the active posting or its newer version, even on checked rows. USD 100 versus USD 101 requires investigation. Preserve category and history. Reject stale replays; clarify uncertain version order. [Reports](../../../packages/bank-mcp/src/ledger/ledger-store.ts) sum current `base_amount` values on demand.
 
 ### Left to implementation
 
@@ -256,6 +258,8 @@ Awaiting owner review. No implementation authorized.
 - 2026-12-26: Owner rejected investigating changed bank-confirmed settlements because exchange rates can drift. Only differing original amounts trigger amount investigation. Updated settlement and version replacement rules accordingly.
 
 - Fable review 1: clarified LINE overrides, cutoff deferrals, M1 undo and replacement, same-cycle FX revisions, direct account references and owner-confirmed FX enrichment. Deferral is proposed to avoid hiding legitimate purchases.
+
+- Fable review 2: specified a dedicated standalone source to preserve review settings, reversible M1 links to correct mismatches, and the active bill as settlement authority.
 
 ## Appendix
 
