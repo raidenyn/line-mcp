@@ -94,6 +94,7 @@ Batched review: 1 rounds, clean
 - Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - No schema step is needed, so there is no migration and no backup step in this change; the task's "back up before additive migration" starts to matter with m1/2.
 - Names of standalone accounts are unique per owner, and names of cards per standalone account, to refuse duplicate retries.
 - `add_card` gets an optional `provider`, because a card without an identifier is allowed only under a standalone account.
