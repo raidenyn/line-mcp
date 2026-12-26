@@ -1,7 +1,9 @@
+import type { SourceProvider } from './source-port';
+
 /** An account of a source, as the owner keeps it. */
 export interface LedgerAccount {
   id: string;
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   name: string;
   /** The text a template captures as `account`; `null` matches no transaction. */

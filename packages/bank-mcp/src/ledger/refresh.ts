@@ -6,7 +6,7 @@ import { readFacts } from './facts';
 import type { FoundMessages, IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
 import { FAILURE_LIMIT, checkWrite, type TemplateEffect, type WriteSnapshot } from './template-check';
 import { askRates, type RateKey, type RateLookup } from './rates';
-import type { RangeResult, SourceError, SourcePort } from './source-port';
+import { isLineSource, type RangeResult, type SourceError, type SourcePort } from './source-port';
 import { normalizeTimezone } from './validation';
 import { needsRate } from './valuation';
 
@@ -160,8 +160,11 @@ export class LedgerRefresher {
   ): Promise<SourceRefresh[]> {
     return this.track((async () => {
       const port = this.options.openPort(owner);
-      const states = await this.wait(sources.map((source) => this.fetch(owner, source, port)), waitMs);
-      return (await this.ingest(owner, port, sources, states)).refreshed;
+      // A source without a chat is never fetched, only valued late.
+      const lines = sources.filter(isLineSource);
+      const valued = sources.filter((source) => !isLineSource(source));
+      const states = await this.wait(lines.map((source) => this.fetch(owner, source, port)), waitMs);
+      return (await this.ingest(owner, port, lines, states, { valued })).refreshed;
     })());
   }
 
@@ -172,7 +175,7 @@ export class LedgerRefresher {
    */
   requestRange(
     owner: string,
-    source: LedgerSource,
+    source: LineLedgerSource,
     range: TimeRange,
     waitMs: number = FETCH_WAIT_MS,
   ): Promise<RangeRequestResult | null> {
@@ -240,7 +243,7 @@ export class LedgerRefresher {
     }
   }
 
-  private startRequest(id: string, owner: string, source: LedgerSource, range: TimeRange): RangeRequest {
+  private startRequest(id: string, owner: string, source: LineLedgerSource, range: TimeRange): RangeRequest {
     const run = async (): Promise<RangeRequestResult> => {
       const { store } = this.options;
       const port = this.options.openPort(owner);
@@ -252,7 +255,7 @@ export class LedgerRefresher {
         return result;
       }
       const ids = result.messages.map((message) => message.id);
-      const { added } = await this.ingest(owner, port, [source], [], { source, ids, afterSeq });
+      const { added } = await this.ingest(owner, port, [source], [], { found: { source, ids, afterSeq } });
       return { ok: true, messagesFound: ids.length, transactionsAdded: added, reachedStart: result.reachedStart };
     };
     const request: RangeRequest = { waiting: 0, done: this.track(run()) };
@@ -274,7 +277,7 @@ export class LedgerRefresher {
    * source is being fetched. A catch-up that comes meanwhile goes first: it
    * stops this fetch, which then starts again within the same time limit.
    */
-  private async fetchRange(owner: string, source: LedgerSource, range: TimeRange, port: SourcePort): Promise<RangeResult> {
+  private async fetchRange(owner: string, source: LineLedgerSource, range: TimeRange, port: SourcePort): Promise<RangeResult> {
     const key = fetchKey(owner, source);
     const before = this.rangeQueues.get(owner) ?? Promise.resolve();
     let letNextStart!: () => void;
@@ -328,7 +331,7 @@ export class LedgerRefresher {
    * fetch before it has ended or has run for the stagger, so one slow chat does
    * not keep the others from being fetched.
    */
-  private fetch(owner: string, source: LedgerSource, port: SourcePort): RunningFetch {
+  private fetch(owner: string, source: LineLedgerSource, port: SourcePort): RunningFetch {
     const key = fetchKey(owner, source);
     const running = this.fetches.get(key);
     if (running) return running;
@@ -371,7 +374,7 @@ export class LedgerRefresher {
     return fetch;
   }
 
-  private async callPort(key: string, order: number, source: LedgerSource, port: SourcePort): Promise<FetchState> {
+  private async callPort(key: string, order: number, source: LineLedgerSource, port: SourcePort): Promise<FetchState> {
     const { signal } = this.stopping;
     const result: FetchState['result'] = signal.aborted
       ? { ok: false, error: { code: 'unavailable', message: STOPPING_MESSAGE } }
@@ -413,14 +416,14 @@ export class LedgerRefresher {
   private async ingest(
     owner: string,
     port: SourcePort,
-    asked: readonly LedgerSource[],
+    asked: readonly LineLedgerSource[],
     states: readonly FetchState[],
-    found?: FoundMessages,
+    { found, valued = [] }: { found?: FoundMessages; valued?: readonly LedgerSource[] } = {},
   ): Promise<{ refreshed: SourceRefresh[]; added: number }> {
     const { store } = this.options;
     return store.oneAtATime(owner, async () => {
       // Read again: the owner may have changed a source while its fetch ran.
-      const sources = asked.map(({ provider, source_id }) => store.getSource(owner, provider, source_id).source);
+      const sources = asked.map(({ source_id }) => store.getSource(owner, 'line', source_id).source);
       states.forEach(({ result, keep }, index) => {
         if (!result.ok && keep) {
           this.log(`ledger source ${store.sourceNumber(owner, sources[index])}: catch-up failed (${result.error.code})`);
@@ -439,7 +442,7 @@ export class LedgerRefresher {
         if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
       }
 
-      const position = new Map(sources.map((source, index) => [source, index]));
+      const position = new Map<unknown, number>(sources.map((source, index) => [source, index]));
       outcomes.sort((a, b) =>
         a.message.createdAtMs - b.message.createdAtMs
         || position.get(a.source)! - position.get(b.source)!
@@ -451,9 +454,9 @@ export class LedgerRefresher {
         result.ok ? [{ source: sources[index], at: result.caughtUpAt }] : []);
       const news = states.map((state, index) => ({ ...state, source: sources[index] }))
         .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
-      const rates = await this.lookUpRates(owner, sources, outcomes);
+      const rates = await this.lookUpRates(owner, [...sources, ...valued], outcomes);
       const added = store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
-        ({ source, error: result.ok ? null : result.error })), rates, sources, found, revisions);
+        ({ source, error: result.ok ? null : result.error })), rates, [...sources, ...valued], found, revisions);
       for (const { key, order } of news) this.published.set(key, order);
 
       const refreshed = states.map(({ result }, index) => {
@@ -495,6 +498,9 @@ export class LedgerRefresher {
   }
 }
 
+/** A source that has a chat to fetch. */
+type LineLedgerSource = LedgerSource & { provider: 'line' };
+
 const fetchKey = (owner: string, { provider, source_id }: LedgerSource): string =>
   JSON.stringify([owner, provider, source_id]);
 
@@ -507,7 +513,7 @@ async function readSource(
   { store, templates, regex }: RefresherOptions,
   port: SourcePort,
   owner: string,
-  source: LedgerSource,
+  source: LineLedgerSource,
   log: (line: string) => void,
 ): Promise<{ outcomes: IngestOutcome[]; revision: string } | null> {
   let saved: TemplateSet;

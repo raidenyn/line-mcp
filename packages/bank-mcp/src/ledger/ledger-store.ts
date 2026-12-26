@@ -34,7 +34,7 @@ import { minorDigits } from './money';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
-import type { SourceError, SourceRef } from './source-port';
+import type { SourceError, SourceProvider, SourceRef } from './source-port';
 import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
@@ -62,7 +62,7 @@ export interface LedgerSettings {
 }
 
 export interface LedgerSource {
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   native_id: string;
   label: string | null;
@@ -225,7 +225,7 @@ export interface ProposedCorrection {
 
 export interface LedgerTransaction extends TransactionFacts {
   id: string;
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   first_seen_at: number;
   state: 'auto' | 'suggested' | 'unidentified' | 'checked';
@@ -275,7 +275,7 @@ export interface UnvaluedTotal {
 }
 
 interface SourceRow {
-  provider: 'line';
+  provider: SourceProvider;
   source_id: string;
   native_id: string;
   label: string | null;
@@ -517,7 +517,7 @@ export class LedgerStore {
     return { settings, sources: page.map(toSource), last: rows.length > limit ? page[page.length - 1].position : null };
   }
 
-  getSource(owner: string, provider: 'line', sourceId: string): { source: LedgerSource } {
+  getSource<P extends SourceProvider>(owner: string, provider: P, sourceId: string): { source: LedgerSource & { provider: P } } {
     this.requireSettings(owner);
     return { source: this.requireSource(owner, provider, sourceId) };
   }
@@ -1615,7 +1615,8 @@ export class LedgerStore {
     const { settings, sources } = filter.sources
       ? {
           settings: this.requireSettings(owner),
-          sources: filter.sources.map((sourceId) => this.requireSource(owner, 'line', sourceId)),
+          sources: filter.sources.map((sourceId) =>
+            this.findSource(owner, 'standalone', sourceId) ?? this.requireSource(owner, 'line', sourceId)),
         }
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
@@ -2276,17 +2277,28 @@ export class LedgerStore {
     return settings;
   }
 
-  private findSource(owner: string, provider: 'line', sourceId: string): LedgerSource | undefined {
+  /** Refuses the owner's own standalone source where an argument has to name a LINE chat. */
+  requireChat(owner: string, chatId: string, field: string): void {
+    if (this.findSource(owner, 'standalone', chatId)) {
+      throw invalidArgument(field, `${field} names an account without LINE, which has no messages`);
+    }
+  }
+
+  private findSource<P extends SourceProvider>(
+    owner: string, provider: P, sourceId: string,
+  ): (LedgerSource & { provider: P }) | undefined {
     const row = this.database.prepare(`
       SELECT ${SOURCE_COLUMNS}
       FROM ledger_sources s
       JOIN ledger_owners o ON o.owner = s.owner
       WHERE s.owner = ? AND s.provider = ? AND s.source_id = ?
     `).get(owner, provider, sourceId) as SourceRow | undefined;
-    return row ? toSource(row) : undefined;
+    return row ? toSource(row) as LedgerSource & { provider: P } : undefined;
   }
 
-  private requireSource(owner: string, provider: 'line', sourceId: string): LedgerSource {
+  private requireSource<P extends SourceProvider>(
+    owner: string, provider: P, sourceId: string,
+  ): LedgerSource & { provider: P } {
     const source = this.findSource(owner, provider, sourceId);
     if (!source) {
       throw new LedgerError('not_found', 'No such source.', {
