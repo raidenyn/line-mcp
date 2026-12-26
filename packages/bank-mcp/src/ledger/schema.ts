@@ -361,6 +361,12 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE UNIQUE INDEX ledger_corrections_pending ON ledger_corrections (transaction_id) WHERE decision = 'pending';
     `,
   },
+  {
+    // Step 13: the owner's own words about a transaction, NULL without any. A
+    // comment is no part of the classification, so the trace does not know it.
+    step: 13,
+    sql: 'ALTER TABLE ledger_transactions ADD COLUMN comment TEXT NULL;',
+  },
 ];
 
 /**

@@ -42,7 +42,7 @@ function isWellFormed(value: string): boolean {
   return true;
 }
 
-function requireString(value: unknown, field: string): string {
+export function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string') {
     throw invalidArgument(field, `${field} must be a string, got ${describe(value)}`);
   }

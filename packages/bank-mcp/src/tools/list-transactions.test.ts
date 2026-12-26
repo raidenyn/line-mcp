@@ -533,7 +533,7 @@ describe('list_transactions answer', () => {
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
-        merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [],
+        merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [], comment: null,
         needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], correction: null,
       }],
       classification_revision: 1,

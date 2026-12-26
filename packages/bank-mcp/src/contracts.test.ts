@@ -418,7 +418,7 @@ describe('contract: Classify request', () => {
   };
   let ids: Record<string, string>;
   /** One call with every argument, all of them good. */
-  let whole: Args & { answers: Args[]; tags: Args[]; acknowledge: string[]; corrections: Args[]; duplicates: Args[] };
+  let whole: Args & { answers: Args[]; tags: Args[]; acknowledge: string[]; corrections: Args[]; duplicates: Args[]; comments: Args[] };
 
   const rows = async (args: Args = {}): Promise<Record<string, Body>> => Object.fromEntries(
     ((await ok('list_transactions', args)).transactions as Body[]).map((row) => [row.merchant_code, row]),
@@ -449,6 +449,7 @@ describe('contract: Classify request', () => {
       acknowledge: [page.ack_token, next.ack_token],
       corrections: [{ correction_id: first.correction.id, decision: 'accept' }, { correction_id: second.correction.id, decision: 'reject' }],
       duplicates: [{ transaction_id: ids.copy, duplicate_of: ids.gift }],
+      comments: [{ transaction_id: ids.gift, text: 'подарок маме' }, { transaction_id: ids.lunch, text: 'обед с Никой' }],
       idempotency_key: 'whole',
       expected_revision: next.classification_revision,
     };
@@ -464,17 +465,17 @@ describe('contract: Classify request', () => {
     expect(answer).toEqual({
       // lunch and book by their answers, both cafes by the tokens
       checked: 4, changed: 0, open: 1, open_on_pages: 1,
-      corrections: { accepted: 1, rejected: 1 }, duplicates: { marked: 1, unmarked: 0 },
+      corrections: { accepted: 1, rejected: 1 }, duplicates: { marked: 1, unmarked: 0 }, comments: { set: 2, removed: 0 },
       tags: [{ matched: 1, changed: 1 }, { matched: 2, changed: 2 }],
       classification_revision: (whole.expected_revision as number) + 1,
     });
     const after = await rows({ transaction_ids: Object.values(ids) });
     expect(after).toMatchObject({
-      lunch: { state: 'checked', category: 'Food', tags: ['Trip'] },
+      lunch: { state: 'checked', category: 'Food', tags: ['Trip'], comment: 'обед с Никой' },
       book: { state: 'checked', category: null, refunded: true, counts_in_totals: false },
       cafe1: { state: 'checked', category: 'Food', merchant: 'Cafe', tags: ['AI'] },
       cafe2: { state: 'checked', category: 'Food', merchant: 'Cafe', tags: ['AI'] },
-      gift: { state: 'unidentified', needs_review: true, duplicate_of: null },
+      gift: { state: 'unidentified', needs_review: true, duplicate_of: null, comment: 'подарок маме' },
       copy: { state: 'unidentified', needs_review: false, duplicate_of: ids.gift, counts_in_totals: false },
       first: { state: 'checked', amount: '55.00', correction: null },
       second: { state: 'checked', amount: '60.00', correction: null },
@@ -489,6 +490,7 @@ describe('contract: Classify request', () => {
     ['tags', () => ({ tags: [...whole.tags, { add: ['Nothing'], filter: {} }] }), 'not_found'],
     ['corrections', () => ({ corrections: [...whole.corrections, { correction_id: 'c-none', decision: 'accept' }] }), 'not_found'],
     ['duplicates', () => ({ duplicates: [...whole.duplicates, { transaction_id: ids.gift, duplicate_of: ids.copy }] }), 'conflict'],
+    ['comments', () => ({ comments: [...whole.comments, { transaction_id: 't-none', text: 'x' }] }), 'not_found'],
     ['expected_revision', () => ({ expected_revision: 999 }), 'conflict'],
     ['idempotency_key', () => ({ idempotency_key: '' }), 'invalid_argument'],
   ];
@@ -792,6 +794,8 @@ describe('contract: Ledger data model', () => {
       'counts_in_totals', 'possible_duplicates', 'changes', 'raw_text',
       // M2
       'merchant', 'category', 'suggested_categories', 'reversal', 'refunded', 'tags', 'duplicate_of', 'correction',
+      // Added after M4
+      'comment',
     ]));
   });
 
@@ -810,7 +814,7 @@ describe('contract: Ledger data model', () => {
     ledger_transaction_tags: ['transaction_id', 'tag_id'],
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
-      'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of',
+      'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
     ],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [

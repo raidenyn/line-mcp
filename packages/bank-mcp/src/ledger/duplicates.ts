@@ -13,6 +13,12 @@ export interface MarkResult {
   unmarked: number;
 }
 
+/** The result of entries that change a mark. */
+export function markResult(changed: readonly DuplicateMark[]): MarkResult {
+  const unmarked = changed.filter(({ duplicate_of: of }) => of === null).length;
+  return { marked: changed.length - unmarked, unmarked };
+}
+
 /** The JSON Schema of the `duplicates` argument, for `tools/list`. The checks are in `parseMarks`. */
 export const DUPLICATES_SCHEMA = {
   type: 'array',
