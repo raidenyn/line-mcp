@@ -9,7 +9,7 @@
 
 - Current task: `3.1 write this handoff`, then the whole-branch review, the receipt, `verify.md` and finalize
 - Head commit: `a071f4b` on `feat/254-manage-standalone-accounts-without-fetch`
-- Tasks: `4` of `5` complete when this was written
+- Tasks: `5` of `5` complete
 
 ## Verified
 
