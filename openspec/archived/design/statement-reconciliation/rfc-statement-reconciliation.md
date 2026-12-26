@@ -2,18 +2,18 @@
 
 | Field | Value |
 |---|---|
-| Status | In review |
+| Status | Accepted |
 | Author | OpenCode |
 | Decider | Repository owner |
 | Review by | No deadline set |
 | Created / Updated | 2026-12-26 / 2026-12-26 |
-| Links | [Expense ledger RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) · [Ledger requirements](../../specs/expense-ledger/spec.md) |
+| Links | Partly supersedes [Expense ledger RFC](../expense-ledger/rfc-expense-ledger.md): Balance amounts, Checked-is-final and Corrections need the owner for statement overrides · [Ledger requirements](../../../specs/expense-ledger/spec.md) |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; [Today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones) and [Risks](#drawbacks-and-risks) for design; [Decisions](#decisions-to-approve) last.
 
 ## Summary
 
-The agent reconciles monthly statements, adds missing purchases and updates foreign exchange (FX) settlements. The ledger also accepts cash and standalone accounts. Closure requires exact totals and complete resolution. One proposed storage decision: keep structured statements in `bank/bank.db` and link entries to ledger transactions.
+The agent reconciles monthly statements, adds missing purchases and updates foreign exchange (FX) settlements. The ledger also accepts cash and standalone accounts. Closure requires exact totals and complete resolution. Structured statements in `bank/bank.db` link to ledger transactions.
 
 ## Problem and context
 
@@ -21,7 +21,7 @@ The owner reports missed LINE alerts, especially for small purchases and supplem
 
 ## How it works today
 
-The [bank tools](../../../README.md#expense-ledger) fetch LINE messages, classify transactions and report totals. The [schema](../../../packages/bank-mcp/src/ledger/schema.ts) requires a source per transaction; messages link to transactions separately. An [account filter](../../specs/expense-ledger/spec.md#requirement-account-and-card-filters) includes its cards. A whole account can therefore cover more than one statement.
+The [bank tools](../../../../README.md#expense-ledger) fetch LINE messages, classify transactions and report totals. The [schema](../../../../packages/bank-mcp/src/ledger/schema.ts) requires a source per transaction; messages link to transactions separately. An [account filter](../../../specs/expense-ledger/spec.md#requirement-account-and-card-filters) includes its cards. A whole account can therefore cover more than one statement.
 
 ```mermaid
 ---
@@ -35,11 +35,11 @@ flowchart LR
   K[Legend: plain = existing]
 ```
 
-The [prior RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) deferred manual entry. [Duplicate marks](../../specs/expense-ledger/spec.md#requirement-duplicate-marks) require a second transaction; they cannot explain a solitary LINE alert. [Proposed corrections](../../specs/expense-ledger/spec.md#requirement-proposed-correction) come from rereading messages. [Checked amounts](../../specs/expense-ledger/spec.md#requirement-base-amount-follows-the-facts) currently change only through late valuation or accepted corrections.
+The [prior RFC](../expense-ledger/rfc-expense-ledger.md) deferred manual entry. [Duplicate marks](../../../specs/expense-ledger/spec.md#requirement-duplicate-marks) require a second transaction; they cannot explain a solitary LINE alert. [Proposed corrections](../../../specs/expense-ledger/spec.md#requirement-proposed-correction) come from rereading messages. [Checked amounts](../../../specs/expense-ledger/spec.md#requirement-base-amount-follows-the-facts) currently change only through late valuation or accepted corrections.
 
 ## Goals and non-goals
 
-- Replaying a statement after interruption adds zero extra purchases, even beyond the [24-hour retry window](../../specs/expense-ledger/spec.md#requirement-idempotent-writes).
+- Replaying a statement after interruption adds zero extra purchases, even beyond the [24-hour retry window](../../../specs/expense-ledger/spec.md#requirement-idempotent-writes).
 - Account for each statement entry and each in-scope alert. Preserve distinct identical purchases. Never hide an alert automatically.
 - Show the original purchase, previous valuation and final charge. Preserve checked categories and explain changes to totals.
 - Exclude bank login, server-side PDF parsing, permanent transaction deletion and automatic inference of bank fees.
@@ -113,7 +113,7 @@ id, amount, currency, base_amount, fx_rate
 
 The agent extracts the PDF and interprets discrepancies. The server compares entries and guards writes. The owner decides disputed matches.
 
-**Routine:** [Refresh LINE](../../../README.md#expense-ledger) with `ledger_status`. List and classify added IDs even outside the [usual review period](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters).
+**Routine:** [Refresh LINE](../../../../README.md#expense-ledger) with `ledger_status`. List and classify added IDs even outside the [usual review period](../../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters).
 
 `reconcile_transactions` actions: `preview` reads only; `save` records extraction and coverage; `list` and `get` resume; `compare` checks current data. Missing pages, unavailable totals or failed arithmetic permit drafts only. Never use a balance including prior debt as a purchase subtotal.
 
@@ -125,13 +125,13 @@ The agent extracts the PDF and interprets discrepancies. The server compares ent
 
 **Data model and tool, M1 → M2, M3.** `add_transactions` accepts a batch of account, optional card, purchase date, optional time, description, direction and decimal amount with currency, plus an optional saved entry ID. Store exact minor units. Resolve the account within the authenticated owner's ledger. Origin is `line`, `manual` or `statement`. A link never changes origin. Existing transactions migrate as `line`. Listing exposes origin, links and revision. Additive, provisional through M1.
 
-**Agreed: standalone accounts.** `manage_accounts` supports cash wallets and banks without LINE. “Record THB 350 for lunch from Cash” enters ordinary categorization and reports. Added rows bind directly to a stable account or child card ID, overriding [identifier matching](../../../packages/bank-mcp/src/ledger/accounts.ts) even with null identifiers. Standalone accounts need no chat or statement; use owner timezone by default and support a review start date.
+**Agreed: standalone accounts.** `manage_accounts` supports cash wallets and banks without LINE. “Record THB 350 for lunch from Cash” enters ordinary categorization and reports. Added rows bind directly to a stable account or child card ID, overriding [identifier matching](../../../../packages/bank-mcp/src/ledger/accounts.ts) even with null identifiers. Standalone accounts need no chat or statement; use owner timezone by default and support a review start date.
 
-Each standalone account and its cards share a dedicated `standalone` source with local IDs, timezone and `review_from` for [review](../../../packages/bank-mcp/src/ledger/filter-sql.ts). Account filters include it; LINE filters and message fetching skip it. Value additions at write time. Include standalone sources in [late valuation](../../specs/expense-ledger/spec.md#requirement-late-valuation). From M1 statement additions use the linked billed amount as `base_amount`, preserving original currency and amount.
+Each standalone account and its cards share a dedicated `standalone` source with local IDs, timezone and `review_from` for [review](../../../../packages/bank-mcp/src/ledger/filter-sql.ts). Account filters include it; LINE filters and message fetching skip it. Value additions at write time. Include standalone sources in [late valuation](../../../specs/expense-ledger/spec.md#requirement-late-valuation). From M1 statement additions use the linked billed amount as `base_amount`, preserving original currency and amount.
 
 ### Statement identity
 
-**Proposed storage (M1).** Add owner-scoped tables to the [existing SQLite ledger](../../../docs/ARCHITECTURE.md) in `bank/bank.db`. Store statements, versions, entries, matches and decisions separately from spending rows. Commit a purchase and its match atomically. A separate database permits independent retention but complicates atomic writes and coordinated restores; splitting later requires migrating links.
+**Storage (M1).** Add owner-scoped tables to the [existing SQLite ledger](../../../../docs/ARCHITECTURE.md) in `bank/bank.db`. Store statements, versions, entries, matches and decisions separately from spending rows. Commit a purchase and its match atomically. A separate database permits independent retention but complicates atomic writes and coordinated restores; splitting later requires migrating links.
 
 ```mermaid
 ---
@@ -150,7 +150,7 @@ flowchart LR
   class S,V,E,M added
 ```
 
-Each match references one versioned entry and one transaction under the same owner. Reuse an existing LINE or manual transaction; create one only for a genuine omission. The [message link](../../../packages/bank-mcp/src/ledger/schema.ts) already supplies LINE evidence. Unmatched entries have no match. Only ledger transactions feed spending reports.
+Each match references one versioned entry and one transaction under the same owner. Reuse an existing LINE or manual transaction; create one only for a genuine omission. The [message link](../../../../packages/bank-mcp/src/ledger/schema.ts) already supplies LINE evidence. Unmatched entries have no match. Only ledger transactions feed spending reports.
 
 **Persistent model, M1 → M2, M3.** Identify cycles by owner, account, statement date, covered cards and available bank reference. Confirm missing cycle boundaries from adjacent statements or the owner, never the earliest purchase. Version immutable entries with IDs, transaction and posting dates, amounts, currencies, descriptions, card sections, page references and balance controls. Preserve identical entries separately; page position is not identity.
 
@@ -172,7 +172,7 @@ M1 supports owner-reviewed replacement. Keep the prior version active until chan
 
 **Agreed: statement currency.** Before saving or reconciling, compare the statement's billing currency with the ledger base currency. On mismatch, report both currencies and stop without writes. Converting the whole bill cannot establish an exact bank-confirmed base amount. A USD purchase billed in THB qualifies for a THB ledger; a USD bill does not.
 
-For each card section verify **opening balance + debits − credits = closing balance** using extracted entries, then linked ledger facts. Check combined balances too. Include payments, fees, refunds and reversals even when [excluded from spending](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Never import balances or subtotals. Preserve section context across pages. See [sample checks](#appendix).
+For each card section verify **opening balance + debits − credits = closing balance** using extracted entries, then linked ledger facts. Check combined balances too. Include payments, fees, refunds and reversals even when [excluded from spending](../../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Never import balances or subtotals. Preserve section context across pages. See [sample checks](#appendix).
 
 Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
 
@@ -182,7 +182,7 @@ Scope covers specified accounts/cards by posting date, provisionally purchase da
 
 An owner link or explicit assignment binds an unassigned LINE row directly to the same-source account or card, as for additions. Unlink removes only link-derived assignments.
 
-[Failed reads](../../specs/expense-ledger/spec.md#requirement-failed-template-reads), deferred reads and plausible unparsed alerts block affected additions pending retry or review.
+[Failed reads](../../../specs/expense-ledger/spec.md#requirement-failed-template-reads), deferred reads and plausible unparsed alerts block affected additions pending retry or review.
 
 **Protocol, M1 → M2, M3.** Search around each printed transaction date even outside the cycle, including unassigned, manual, hidden, duplicate and linked rows. Add only when no plausible candidate exists. Never pair by order. Require mutual uniqueness on account/card, direction, original currency and amount with compatible merchant and timing. Ask about ambiguity or substantive description differences.
 
@@ -198,9 +198,9 @@ In M3, `reconcile_transactions` supports `investigate` and `resolve`. Persist `u
 
 **Tool and valuation, M1 → M2, M3.** `adjust_transactions` takes ID, expected revision, operation, reason and evidence. Log actor and before/after values. M1 supports `hide`/`restore` for additions and `revert` for retained overrides; M2 adds `set_settlement` and its reversal; M3 extends visibility controls to LINE and adds `correct`. Hidden rows remain searchable outside normal lists, review and totals. Expose status filters and optional history. Additive, provisional through M2.
 
-Store statement purchase time and settlement separately from [LINE facts](../../../packages/bank-mcp/src/ledger/corrections.ts). Rereads compare against LINE evidence. Neither refresh nor accepted LINE corrections overwrite overrides; incompatible new evidence reopens review. If LINE shows only baht, M2 requires owner confirmation before atomically adopting the statement's original foreign amount, currency and settlement. Revert restores underlying values together.
+Store statement purchase time and settlement separately from [LINE facts](../../../../packages/bank-mcp/src/ledger/corrections.ts). Rereads compare against LINE evidence. Neither refresh nor accepted LINE corrections overwrite overrides; incompatible new evidence reopens review. If LINE shows only baht, M2 requires owner confirmation before atomically adopting the statement's original foreign amount, currency and settlement. Revert restores underlying values together.
 
-**Agreed: settlement updates.** For the same USD 100 purchase, automatically replace THB 3,485 with THB 3,495 on the bill holding the active posting or its newer version, even on checked rows. USD 100 versus USD 101 requires investigation. Preserve category and history. Reject stale replays; clarify uncertain version order. [Reports](../../../packages/bank-mcp/src/ledger/ledger-store.ts) sum current `base_amount` values on demand.
+**Agreed: settlement updates.** For the same USD 100 purchase, automatically replace THB 3,485 with THB 3,495 on the bill holding the active posting or its newer version, even on checked rows. USD 100 versus USD 101 requires investigation. Preserve category and history. Reject stale replays; clarify uncertain version order. [Reports](../../../../packages/bank-mcp/src/ledger/ledger-store.ts) sum current `base_amount` values on demand.
 
 ### Left to implementation
 
@@ -238,7 +238,7 @@ Stateless comparison loses decisions. Keeping PDFs exposes full documents. Treat
 
 ## Milestones
 
-Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md). Sizes are planning estimates based on the tool, persistence and workflow boundaries.
+Sequential; each extends the [expense ledger](../../../specs/expense-ledger/spec.md). Sizes are planning estimates based on the tool, persistence and workflow boundaries.
 
 | Milestone | Outcome | Produces | Consumes | Depends on | Estimated PRs |
 |---|---|---|---|---|---|
@@ -251,7 +251,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 | Decision | In one sentence | Needs your call? | Status | Reason | Argued in |
 |---|---|---|---|---|---|
 | Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
-| Statement identity | Keep structured records indefinitely; map entries to transactions in `bank.db` | Yes | Retention agreed; storage proposed | Atomic writes | [Identity](#statement-identity) |
+| Statement identity | Keep structured records indefinitely; map entries to transactions in `bank.db` | Yes | Agreed | Atomic writes | [Identity](#statement-identity) |
 | Comparison and writes | Allow delayed alerts, investigate amount conflicts and require exact closure | Yes | Agreed | Banks delay or skip alerts; a residual signals an issue | [Comparison](#comparison-and-writes) |
 | Adjustments | Apply newer settlements automatically when original amounts match | Yes | Agreed | Bank exchange rates can drift | [Adjustments](#adjustments) |
 | Statement currency | Reject bills outside the base currency | Yes | Agreed | No comparable settlement total | [Comparison](#comparison-and-writes) |
@@ -260,11 +260,11 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 ## Open questions
 
-The [sample comparison](#appendix) answers both feasibility questions for these bills. No population frequency is assumed. The proposed storage contract awaits owner approval.
+The [sample comparison](#appendix) answers both feasibility questions for these bills. No population frequency is assumed. No blocking questions remain.
 
 ## Decision outcome
 
-Awaiting owner review. No implementation authorized.
+Accepted 2026-12-26 by the repository owner, who requested merge after Fable review and then RFC breakdown.
 
 ## Review log
 
@@ -294,6 +294,8 @@ Awaiting owner review. No implementation authorized.
 - Owner supplied two statements. Verified available fields, section balances and combined totals. Updated cycle identity, matching and arithmetic for date-only entries, late postings and opening balances. No paired LINE data was supplied.
 
 - Owner confirmed the delayed credit was a points redemption and can count as income. Compared both statements with read-only LINE and ledger data supplied by Hermes. Added guidance for redemptions, transfers, holds and previously unseen cards.
+
+- 2026-12-26: Fable cleared the sample-informed revision. Carry refund classification and missing-year handling into M1. Owner authorized merge after review. Archived alongside the earlier ledger RFC.
 
 ## Appendix
 

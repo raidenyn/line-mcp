@@ -7,7 +7,7 @@
 | Decider | RaidenYN |
 | Review by | RaidenYN; accepted 2026-11-24 |
 | Created / Updated | 2026-11-20 / 2026-11-24 |
-| Links | None. The session analysis and the earlier draft are working files outside the repository |
+| Links | Partly superseded by [Statement reconciliation](../statement-reconciliation/rfc-statement-reconciliation.md): Balance amounts, Checked-is-final and Corrections need the owner for statement overrides |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · add [How it works today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones), [Drawbacks and risks](#drawbacks-and-risks) (10 min) · [Decisions to approve](#decisions-to-approve) last.
 
@@ -177,9 +177,15 @@ Agreed, **Balance amounts**: exchange rates come from a rate provider, as today 
 
 A **refresh** is one fetch followed by the compare step ([Appendix B](#b-ingest-and-freshness-rules)). All changes of one refresh are written in one database transaction, so a tool call never sees a half-updated ledger.
 
+Balance amounts: superseded for settlements by [Statement reconciliation](../statement-reconciliation/rfc-statement-reconciliation.md#adjustments).
+
 Agreed, **Checked-is-final** and **Publish-whole** (with the condition that the classification of checked transactions is not recomputed): this is what makes reads repeatable. Checked-is-final covers the whole transaction, facts included.
 
+Checked-is-final: superseded for statement overrides by [Statement reconciliation](../statement-reconciliation/rfc-statement-reconciliation.md#comparison-and-writes).
+
 ### Corrections and template changes
+
+Corrections need the owner: superseded for automatic statement overrides by [Statement reconciliation](../statement-reconciliation/rfc-statement-reconciliation.md#adjustments).
 
 Agreed, **Corrections need the owner**: a checked transaction keeps its facts until the owner approves a change. When a re-read gives other facts, the transaction gets a **proposed correction**: it stays checked but **needs review** again, so the daily report lists it with the old and new values; the figures keep the stored facts, and the owner accepts or rejects it. A proposal always reflects the latest read: a later read with other facts replaces it, and one that gives the stored facts again withdraws it. An open transaction takes new facts at once. A template edit by another user of the server reaches this owner in the same form.
 
