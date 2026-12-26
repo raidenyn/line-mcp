@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `clear-dependabot-alerts`
-- Change folder: `openspec/changes/clear-dependabot-alerts/`
+- Change folder: `openspec/changes/archive/2026-12-26-clear-dependabot-alerts/`
 
 ## State
 
@@ -19,7 +19,7 @@
 
 ## Remaining
 
-- Verify, finalize and the pull request
+- Head review, ready and merge of https://github.com/raidenyn/line-mcp/pull/249
 
 ## Risks
 
