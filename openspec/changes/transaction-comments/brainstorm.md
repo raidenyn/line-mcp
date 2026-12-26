@@ -116,3 +116,5 @@ Source: criteria
 ## Open Questions
 
 None.
+- Apply: the code and tests of 1.1 to 3.1 are those of the planning prototype; in 1.1 and 1.2 the tests were added first and seen to fail.
+- Apply, whole-branch review: round 1 clean (0 critical, 0 high, 2 low). Deferred: the "nothing stored" helper of `comments.test.ts` leaves out `ledger_corrections` and `ledger_idempotency`; the description of `classify_transactions` is long.

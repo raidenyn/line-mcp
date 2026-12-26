@@ -8,7 +8,7 @@
 ## State
 
 - Current task: `none — all tasks done`
-- Head commit: `f3f7b24` on `feat/transaction-comments`
+- Head commit: `6d1c557` is the reviewed head on `feat/transaction-comments`; later commits change only this folder
 - Tasks: `7` of `7` complete
 
 ## Verified
@@ -16,6 +16,8 @@
 - Each task's Verify command of `tasks.md` (1.1 to 3.2) — passed
 - `pnpm exec vitest run packages/bank-mcp` — 1433 passed
 - Skill trial `daily-report` — passed, see `trial.md`
+- `./verify task-end` — passed
+- Whole-branch review by Opus 5.6 — 0 critical, 0 high, 2 low
 
 ## Changed existing assertions
 
@@ -28,7 +30,7 @@
 
 ## Remaining
 
-- Whole-branch review, apply receipt, verify; then finalize (PR and archive).
+- Verify, then finalize (PR and archive) when the owner asks.
 
 ## Risks
 
