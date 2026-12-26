@@ -37,6 +37,8 @@ Install it once with `npm install -g pnpm@12.18.0`. A different pnpm on `PATH` d
 version (`pmOnFail: download`, pnpm's default). Configuration lives in `pnpm-workspace.yaml`:
 - `allowBuilds` is the reviewed list of dependency build scripts; an install
   that meets any other build script fails.
+- `overrides` lists security overrides, each tied to one exact dependent version;
+  `tests/release/package-manager.test.ts` holds the reviewed list.
 - `verifyDepsBeforeRun: false` means `pnpm run`/`pnpm exec` never install
   implicitly.
 

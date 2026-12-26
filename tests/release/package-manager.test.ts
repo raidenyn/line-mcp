@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { parse } from 'yaml';
+import { parse, parseAllDocuments } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -58,6 +58,12 @@ function allManifestPaths(): string[] {
 function readWorkspaceConfig(): Record<string, unknown> | undefined {
   if (!existsSync('pnpm-workspace.yaml')) return undefined;
   return parse(readFileSync('pnpm-workspace.yaml', 'utf8')) as Record<string, unknown>;
+}
+
+/** Keys of the lockfile's `packages` maps; pnpm writes the file as several YAML documents. */
+function lockedPackages(): Set<string> {
+  const documents = parseAllDocuments(readFileSync('pnpm-lock.yaml', 'utf8'));
+  return new Set(documents.flatMap((document) => Object.keys((document.toJS() as { packages?: object }).packages ?? {})));
 }
 
 function declared(manifest: Manifest, sections: DependencySection[]): Set<string> {
@@ -119,6 +125,17 @@ describe('package manager', () => {
       hoistWorkspacePackages: false,
     });
     expect(Object.keys((config?.allowBuilds ?? {}) as Record<string, unknown>).sort()).toEqual(['better-sqlite3', 'fsevents']);
+  });
+
+  it('ties every dependency override to a locked version of its dependent', () => {
+    const selectors = Object.keys((readWorkspaceConfig()?.overrides ?? {}) as Record<string, string>).sort();
+    expect(selectors).toEqual([
+      '@fission-ai/openspec@2.1.1>cross-spawn',
+      '@fission-ai/openspec@2.1.1>skills',
+    ]);
+    const locked = lockedPackages();
+    const stale = selectors.filter((selector) => !locked.has(selector.split('>')[0]));
+    expect(stale, 'overrides whose dependent is no longer locked').toEqual([]);
   });
 
   it('links internal packages with the workspace protocol', () => {
