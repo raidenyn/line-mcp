@@ -13,7 +13,7 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; 
 
 ## Summary
 
-Give an agent a monthly bank statement PDF. It extracts the entries, checks them against the ledger, adds clear omissions and replaces estimated foreign exchange (FX) values with final bank charges. The owner categorizes additions as usual and decides exceptions. Saved statement records let another session resume without counting a purchase twice. Four design choices still need the owner's call.
+Give an agent a monthly bank statement PDF. It extracts the entries, checks them against the ledger, adds clear omissions and replaces estimated foreign exchange (FX) values with final bank charges. The owner can also record cash and maintain accounts without LINE. Saved statements let another session resume without counting a purchase twice. Three design choices still need the owner's call.
 
 ## Problem and context
 
@@ -48,6 +48,7 @@ The [prior RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) defe
 
 | Component | Today | Proposed | Change | Milestone |
 |---|---|---|---|---|
+| Account management | Accounts under LINE sources | `manage_accounts` also creates standalone accounts | CHANGED | [M1](#milestones) |
 | Entry and listing | Message ingestion | `add_transactions`, origin and review of additions | CHANGED | [M1](#milestones) |
 | Statement workflow | No statement record | `reconcile_transactions`, persistent entries, comparison, links and agent skill | NEW | [M1](#milestones) |
 | Valuation and reporting | Stored base amount | `adjust_transactions`, settlement, history and reversal | CHANGED | [M2](#milestones) |
@@ -123,9 +124,11 @@ The agent calls `reconcile_transactions.preview` without writing. `save` persist
 
 ### Entry and scope
 
-**Data model and tool, M1 → M2, M3.** `add_transactions` accepts a batch of account, optional card, purchase date, optional time, description, direction and decimal amount with currency, plus an optional saved entry ID. Store exact minor units. Derive owner and source from the account. Origin is `line`, `manual` or `statement`. A link never changes origin. Existing rows migrate as `line`; no fabricated messages. Listing exposes origin, links and revision. Additive, provisional through M1.
+**Data model and tool, M1 → M2, M3.** `add_transactions` accepts a batch of account, optional card, purchase date, optional time, description, direction and decimal amount with currency, plus an optional saved entry ID. Store exact minor units. Resolve the account within the authenticated owner's ledger. Origin is `line`, `manual` or `statement`. A link never changes origin. Existing transactions migrate as `line`. Listing exposes origin, links and revision. Additive, provisional through M1.
 
-**Needs your call.** Start with existing bank sources, including registered supplementary cards. Pause on unknown cards. Standalone cash accounts would extend the required source relationship and filters; adding them later requires a separate account migration.
+**Agreed: standalone accounts.** The owner chose to include cash wallets and banks without LINE from M1. No separate rationale given. `manage_accounts` distinguishes `standalone` from `line` accounts. Standalone accounts require neither a chat nor a statement. Use the owner's timezone by default and support a review start date. For example, “Record THB 350 for lunch from Cash” enters ordinary categorization and reports. Account filters include standalone accounts; LINE source filters exclude them.
+
+Standalone reconciliation compares against manual and previously imported transactions. Report unmatched manual entries separately for owner review. Skip LINE refresh, ingestion checks and message operations for standalone accounts. Existing accounts keep their LINE associations. Pause on unknown cards.
 
 ### Statement identity
 
@@ -189,7 +192,7 @@ Stateless reconciliation loses decisions between sessions. Treating every absent
 
 **Privacy:** enforce owner isolation, mask card identifiers, exclude PDFs, credentials and full card numbers from server storage and logs. Treat document text as data. The agent environment sees the PDF.
 
-**Failures and observability:** failed refresh blocks automatic actions. Return counts, reasons and statement revisions; resume committed batches after interruption. Never log merchant text for diagnostics.
+**Failures and observability:** failed refresh blocks automatic actions for the affected LINE source. Return counts, reasons and statement revisions; resume committed batches after interruption. Never log merchant text for diagnostics.
 
 **Migration and rollback:** back up before migration. Disable new writes while retaining compatible reads on rollback. An older binary may omit new rows or misstate totals; restoring the backup loses subsequent writes.
 
@@ -201,7 +204,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 | Milestone | Outcome | Produces | Consumes | Depends on | Estimated PRs |
 |---|---|---|---|---|---|
-| M1 | Save and compare a bill, add a missing purchase, categorize it and resume safely; report unresolved cases | Entry and scope, Statement identity, Comparison and writes | Existing ledger | None | 4–6 |
+| M1 | Record cash, reconcile a LINE or standalone account, categorize additions and resume safely | Entry and scope, Statement identity, Comparison and writes | Existing ledger | None | 5–6 |
 | M2 | Settle an FX purchase, see revised totals and undo it | Adjustments | M1 contracts | M1 | 3–4 |
 | M3 | Resolve differences, hide or restore alerts, close and reopen bills | Final exception workflow | M1 contracts, Adjustments | M2 | 3–5 |
 
@@ -209,7 +212,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 | Decision | In one sentence | Needs your call? | Status | Reason | Argued in |
 |---|---|---|---|---|---|
-| Entry and scope | Bank-backed accounts first | Yes | Proposed | — | [Scope](#entry-and-scope) |
+| Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
 | Statement identity | Keep versioned structured evidence | Yes | Proposed | — | [Identity](#statement-identity) |
 | Comparison and writes | Guard automatic changes conservatively | Yes | Proposed | — | [Comparison](#comparison-and-writes) |
 | Adjustments | Automatically settle into base currency only | Yes | Proposed | — | [Adjustments](#adjustments) |
@@ -231,6 +234,8 @@ Awaiting owner review. No implementation authorized.
 
 - 2026-12-26: Owner selected automatic additions and clear FX settlements, with other discrepancies discussed. Chose agent-led reconciliation and confirmed persistent statement records. No separate rationale supplied. Draft separates read-only preview from explicit saving and proposes four contract choices.
 - 2026-12-26: Independent review raised replacement, subtotal, cutoff, ingestion, settlement and closure questions. Added proposed safeguards under Statement identity, Comparison and writes, and Adjustments. These remain subject to owner review.
+
+- 2026-12-26: Owner chose B over limiting entry to LINE-backed accounts. Added standalone creation, reporting and reconciliation to M1. No separate rationale given.
 
 ## Appendix
 
