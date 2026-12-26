@@ -27,7 +27,7 @@ When the list is empty, say that nothing needs review, pass on `incomplete` when
 Put everything into one message:
 
 - **What may be missing.** When an answer has `incomplete`, say it first, as "Report wording" says.
-- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. Word each as "Report wording" says, with its category. Say also when the money came in, and when the row is a `reversal` or `refunded`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount; a row with a `comment` gets a line of its own. Never write "and 20 more".
+- **Every row of every page**, also those that are fine, because the yes of the owner checks exactly the rows that you show. Word each as "Report wording" says, with its category. Say also when the money came in, and when the row is a `reversal` or `refunded`. Group them by category. When a merchant has many rows in one category, put them on one line, each with its day and amount; a row with a `comment` gets a line of its own, and never shares a line or a table cell with another row. Never write "and 20 more".
 - **The summary**, copied from `summary`: income, outcome and net of `total`, each of `groups`, and `left_out` and `unvalued`, by "Report wording".
 - **The questions**, numbered, only about these rows:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
