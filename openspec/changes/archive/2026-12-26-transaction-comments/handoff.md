@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `transaction-comments`
-- Change folder: `openspec/changes/transaction-comments/`
+- Change folder: `openspec/changes/archive/2026-12-26-transaction-comments/`
 
 ## State
 
@@ -30,7 +30,7 @@
 
 ## Remaining
 
-- Verify, then finalize (PR and archive) when the owner asks.
+- Finalize: the change is archived; carry the pull request through the head review to its merge.
 
 ## Risks
 
