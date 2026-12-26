@@ -8,7 +8,7 @@
 ## State
 
 - Current task: `none — all tasks done`
-- Head commit: `ecc3029` is the last code head (the reviewed head is `6d1c557`) on `feat/transaction-comments`; later commits change only this folder
+- Head commit: `ecc3029` is the last commit with code or skill changes (the branch-reviewed head is `6d1c557`) on `feat/transaction-comments`; later commits change only this folder and `openspec/specs/`
 - Tasks: `7` of `7` complete
 
 ## Verified

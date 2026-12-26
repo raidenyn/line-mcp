@@ -163,7 +163,11 @@ The `ledger_` tables in `bank/bank.db` SHALL be created and extended only by ord
 - **THEN** no part of that step is kept and the ledger's connection is closed
 
 ### Requirement: Transaction row
-A row SHALL have id, source, date, instant (`null` for a day), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`. The amount SHALL be unsigned text in the currency's digits.
+A row SHALL carry id, source, date, instant (`null` for a day only), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`.
+
+#### Scenario: The amount of a row
+- **WHEN** a row is listed
+- **THEN** its amount is exact unsigned text in the currency's digits
 
 #### Scenario: Day without a time
 - **WHEN** a bank message states only the day

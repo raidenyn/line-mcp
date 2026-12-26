@@ -618,7 +618,11 @@ A failed fetch, a re-request's included, failed template reads and templates tha
 - **THEN** the stored rows are returned and the source's `last_caught_up_at` is unchanged
 
 ### Requirement: Transaction row
-A row SHALL have id, source, date, instant (`null` for a day), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`. The amount SHALL be unsigned text in the currency's digits.
+A row SHALL carry id, source, date, instant (`null` for a day only), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`.
+
+#### Scenario: The amount of a row
+- **WHEN** a row is listed
+- **THEN** its amount is exact unsigned text in the currency's digits
 
 #### Scenario: Day without a time
 - **WHEN** a bank message states only the day
