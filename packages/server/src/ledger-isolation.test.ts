@@ -319,4 +319,29 @@ describe('composed server — ledger owner isolation', () => {
     expect(alice).toContain('EFFECT 1 of 10 THB');
     expect(bob).toContain('EFFECT 2 of 20 THB');
   });
+
+  it('keeps an owner\u2019s account without LINE to that owner', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    type Answer = Record<string, any>;
+    const manage = async (client: Client, args: Record<string, unknown>): Promise<Answer> =>
+      (await callManage(client, args)).structuredContent as Answer;
+    const wallet = { action: 'add_account', provider: 'standalone', name: 'Cash' };
+    const added = await manage(aliceClient, wallet);
+    const card = (await manage(aliceClient, {
+      action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid',
+    })).card;
+    const source = { provider: 'standalone', source_id: added.source.source_id };
+    for (const args of [
+      { action: 'get_source', ...source },
+      { action: 'update_source', ...source, label: 'stolen' },
+      { action: 'update_account', account_id: added.account.id, name: 'stolen' },
+      { action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'stolen' },
+      { action: 'update_card', card_id: card.id, name: 'stolen' },
+    ]) {
+      expect((await manage(bobClient, args)).error?.code).toBe('not_found');
+    }
+    expect((await manage(bobClient, { action: 'list_accounts' })).accounts).toEqual([]);
+    expect((await manage(bobClient, { action: 'list_cards' })).cards).toEqual([]);
+    expect((await manage(bobClient, wallet)).account).toMatchObject({ name: 'Cash' });
+  });
 });
