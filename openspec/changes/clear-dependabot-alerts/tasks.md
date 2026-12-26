@@ -12,7 +12,7 @@
 
 ## 3. Final check
 
-- [ ] 3.1 Compare the open alerts with the lockfile (command in `plan.md`, Task 4; record the result as evidence when ticking), and pass the full check with both container images and the packed artifact
+- [x] 3.1 Compare the open alerts with the lockfile (command in `plan.md`, Task 4; record the result as evidence when ticking), and pass the full check with both container images and the packed artifact (evidence: verify:all pass; all 24 open alert ranges exclude cross-spawn 7.1.2, hono 4.13.28, tar 8.2.1, minimatch 11.0.23 at 57908c5)
   - Verify: `pnpm run verify:all`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
