@@ -176,6 +176,8 @@ For each card section verify **opening balance + debits − credits = closing ba
 
 Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
 
+Record confirmed points redemptions as separate income, preserving the original expense. A repayment on the paying account is evidence for an internal transfer, never the receiving card's own posting. Confirm an unregistered card once before importing its section. An authorization hold alone cannot establish a settled match.
+
 Scope covers specified accounts/cards by posting date, provisionally purchase date when missing, plus linked rows and prior deferrals. Include unassigned LINE transactions from the same source in the comparison window. They block affected additions and closure until linked by the owner, assigned and reassessed, or confirmed elsewhere. Uncertain cutoffs require review. Resolve alerts by linking, confirmed duplicate, owner hiding or confirming another cycle. Owner-confirmed deferral keeps purchases visible and requires comparison on the next covered bill, reopening it if closed. Never defer a statement entry.
 
 An owner link or explicit assignment binds an unassigned LINE row directly to the same-source account or card, as for additions. Unlink removes only link-derived assignments.
@@ -258,9 +260,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 
 ## Open questions
 
-| Question | Needs your call? | Blocks decision? | Owner | Needed by | Check |
-|---|---|---|---|---|---|
-| How often are alerts missing or FX values different? | Owner supplies comparison data | No frequency assumed | Owner and implementer | M1 | Compare a complete cycle of alerts and pre-settlement ledger values to its bill |
+The [sample comparison](#appendix) answers both feasibility questions for these bills. No population frequency is assumed. The proposed storage contract awaits owner approval.
 
 ## Decision outcome
 
@@ -293,8 +293,12 @@ Awaiting owner review. No implementation authorized.
 
 - Owner supplied two statements. Verified available fields, section balances and combined totals. Updated cycle identity, matching and arithmetic for date-only entries, late postings and opening balances. No paired LINE data was supplied.
 
+- Owner confirmed the delayed credit was a points redemption and can count as income. Compared both statements with read-only LINE and ledger data supplied by Hermes. Added guidance for redemptions, transfers, holds and previously unseen cards.
+
 ## Appendix
 
 **Statement check (December 2026).** Can an agent extract both layouts and reproduce printed balances? Stop after checking all sections and overall totals. Local PyMuPDF extraction grouped text by position and summed signed decimal amounts. Both owner-supplied PDFs provided selectable text, masked card references, transaction and posting dates without times, descriptions, original FX amounts and currencies, and baht charges. Dates on entries omitted the year. One format used a leading minus encoded as a soft hyphen; the other used a trailing credit marker. Both balanced exactly, including the multi-card statement with sections spanning pages. One credit posted more than a month after its transaction date.
 
-These observations cover the supplied documents only. No alert coverage, exchange-rate drift or extraction accuracy on other layouts was measured. Use synthetic fixtures for regression tests. Private documents, extracted rows and the sample-specific checker stay outside the repository.
+**Alert coverage and FX (same samples).** Compared statement postings by card, direction, original amount, currency, merchant and transaction date against Hermes's read-only ledger and LINE text results. Checked neighboring days and investigated unmatched primary-card postings. One bill had candidates for every posting. The other had gaps on the registered card and no alerts for an entire second card. Two likely matches crossed a date boundary. Every matched purchase with an available conversion estimate settled above that estimate; another lacked a rate. A points redemption and the original spend are distinct. A payment visible on the paying side lacked a corresponding card alert.
+
+These are sample observations, not proof of missing bank notifications. Previous cutoff evidence was incomplete. No unmatched alert was removed. Use synthetic fixtures for regression tests. Private documents, counts, amounts, extracted rows and sample-specific checks stay outside the repository.
