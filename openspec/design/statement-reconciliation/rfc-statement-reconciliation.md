@@ -13,7 +13,7 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; 
 
 ## Summary
 
-The agent compares a monthly bank statement with the ledger, adds missing purchases and corrects foreign exchange (FX) estimates. The owner can also record cash and maintain accounts without LINE. A statement stays open until every transaction is resolved and totals match exactly. One design choice remains: FX settlement policy.
+The agent compares a monthly bank statement billed in the ledger's base currency with the ledger, adds missing purchases and corrects foreign exchange (FX) estimates. The owner can also record cash and maintain accounts without LINE. A statement stays open until every transaction is resolved and totals match exactly. One question remains about conflicting bank-confirmed charges.
 
 ## Problem and context
 
@@ -51,7 +51,8 @@ The [prior RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) defe
 | Account management | Accounts under LINE sources | `manage_accounts` also creates standalone accounts | CHANGED | [M1](#milestones) |
 | Entry and listing | Message ingestion | `add_transactions`, origin and review of additions | CHANGED | [M1](#milestones) |
 | Statement workflow | No statement record | `reconcile_transactions`, persistent entries, comparison, links, owner deletion and agent skill | NEW | [M1](#milestones) |
-| Valuation and reporting | Stored base amount | `adjust_transactions`, settlement, history and reversal | CHANGED | [M2](#milestones) |
+| Valuation | Stored base amount | `adjust_transactions`, settlement, history and reversal | CHANGED | [M2](#milestones) |
+| Report calculation | Sum current ledger values on request | Same calculation | UNCHANGED | Throughout |
 | Exceptions | Duplicate and correction decisions | Investigate, correct, hide, restore and enforce exact closure | CHANGED | [M3](#milestones) |
 | Classification | Owner answers | Same `classify_transactions` interface | UNCHANGED | Throughout |
 
@@ -146,6 +147,8 @@ Keep the previous version active and its purchases counted as before until the o
 
 ### Comparison and writes
 
+**Agreed: statement currency.** Before saving or reconciling, compare the statement's billing currency with the ledger base currency. On mismatch, report both currencies and stop without writes. Converting the whole bill cannot establish an exact bank-confirmed base amount. A USD purchase billed in THB qualifies for a THB ledger; a USD bill does not.
+
 Check each printed subtotal against the extracted entries it covers, separating debits and credits in the billed currency. Compare those entries to linked ledger facts on the same basis. A posted payment, fee, refund or reversal participates when the bank includes it, even if [spending reports exclude it](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Opening balances and subtotal lines are controls, never purchases. Missing values remain outstanding.
 
 Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
@@ -158,7 +161,7 @@ Use posting date for bill membership and purchase date for matching. A missing c
 
 Writes require a retry key and current comparison token for statement actions. Recheck scope and affected revisions atomically, including new LINE arrivals. A stale batch changes nothing; compare again. Keep durable links beyond retry expiry. A late alert triggers review against the linked purchase; show potential double counting until the owner resolves it. Additive, provisional through M1.
 
-**Agreed: investigate first.** For a plausible non-FX match with different amounts, stop changes to that pair. Show the original LINE message beside the statement record, including amounts and dates, and ask what to do. If unavailable, identify missing evidence. Never silently correct or create a second purchase. Highlight each LINE-only alert and offer investigation or reversible soft deletion.
+**Agreed: investigate first.** If the original purchase amount or currency differs on a plausible match, including FX, stop changes to that pair. Show the original LINE message beside the statement record, including amounts and dates, and ask what to do. Identify missing evidence. Never silently correct or create a second purchase. Highlight each LINE-only alert and offer investigation or reversible soft deletion.
 
 In M3, `reconcile_transactions` supports `investigate` and `resolve`. Persist `under_investigation` independently of category, with transaction ID, optional entry ID, reason and evidence references. Expose it in `list_transactions` and resumed comparisons. Keep the transaction visible and counted as before. Owner-directed resolution records the outcome; hiding excludes the charge and restoration reopens review. A note alone cannot clear a difference.
 
@@ -166,7 +169,9 @@ In M3, `reconcile_transactions` supports `investigate` and `resolve`. Persist `u
 
 **Tool and valuation, M2 → M3.** `adjust_transactions` accepts transaction ID, expected revision, operation, reason and evidence. `set_settlement` records the bank charge separately; `revert` reverses the latest applicable adjustment with history. M3 adds `correct`, `hide` and `restore`. Statement links belong to `reconcile_transactions` from M1. Preserve before/after values and actor. Hidden rows remain retrievable and excluded from ordinary lists, review and totals. Explicit listing filters expose hidden status, settlement and reconciliation state; history is opt-in. Additive, provisional through M2.
 
-**Needs your call.** For an unambiguous FX match, a bank settlement in the ledger base currency supersedes an estimate or missing valuation, including on checked rows. Preserve the underlying facts and category. Conflicting stated amounts, pending corrections and non-base settlements require review. Refresh cannot erase an adjustment; changed underlying facts reopen review. Supporting conversion through another currency immediately would require a second rate policy; adding it later means recalculating affected reports.
+For an unambiguous FX match, the bank charge replaces an estimate or missing base amount, including on checked rows. Preserve original facts and category. Refresh cannot erase a settlement. Pending corrections require review. [Reports](../../../packages/bank-mcp/src/ledger/ledger-store.ts) sum current `base_amount` values on demand, including for past periods.
+
+**Needs your call.** If the purchase matches but two bank-confirmed charges disagree, investigate before replacing either. Automatically trusting the newer statement saves a question but could silently change a confirmed amount and require reversal later.
 
 While disputed, retain the last settlement in totals and flag it. Accepting incompatible facts requires confirming or removing the settlement in the same decision. Reverting uses the valuation supported by current facts, retaining the old snapshot in history.
 
@@ -192,7 +197,7 @@ Stateless comparison loses decisions. Keeping PDFs exposes full documents. Treat
 
 - **Extraction error:** offsetting mistakes can pass arithmetic checks. Show source references and make corrections reversible.
 - **Late posting:** an alert near cutoff may belong to another bill. Flag it; absence never authorizes hiding.
-- **Hard to reverse:** persisted financial details can enter backups, and revised historical totals can affect exported reports. Minimize retained fields and report deltas.
+- **Hard to reverse:** financial details can enter backups. Earlier exports can differ from fresh queries. Minimize retained fields and report deltas.
 
 ## Cross-cutting concerns
 
@@ -221,7 +226,8 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 | Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
 | Statement identity | Keep structured records indefinitely with explicit owner deletion; exclude PDFs | Yes | Agreed on retention | No rationale given | [Identity](#statement-identity) |
 | Comparison and writes | Allow delayed alerts, investigate amount conflicts and require exact closure | Yes | Agreed | Banks delay or skip alerts; a residual signals an issue | [Comparison](#comparison-and-writes) |
-| Adjustments | Automatically settle into base currency only | Yes | Proposed | — | [Adjustments](#adjustments) |
+| Adjustments | Investigate conflicting confirmed charges | Yes | Proposed | — | [Adjustments](#adjustments) |
+| Statement currency | Reject bills outside the base currency | Yes | Agreed | No comparable settlement total | [Comparison](#comparison-and-writes) |
 | Direction | Agent-led, persistent, automatic clear additions, timestamps and FX | Yes | Agreed | Alerts can be late or absent | [Proposal](#proposal) |
 | Classification | Reuse normal owner review | Routine | Per request | Existing tool guide | [Proposal](#proposal) |
 
@@ -246,6 +252,8 @@ Awaiting owner review. No implementation authorized.
 - 2026-12-26: Owner chose A for retention. Keep structured records indefinitely without PDFs. Included the proposed owner deletion action preserving transactions and adjustment history. No separate rationale given.
 
 - 2026-12-26: Owner refined matching because banks delay or omit alerts. Preserve categories across minor merchant variations, prefer statement purchase timestamps, show both records before non-FX corrections and support investigation or reversible hiding. Owner rejected explained residuals: every difference indicates an issue. Require exact totals and complete resolution.
+
+- 2026-12-26: Owner clarified that report calls use current data, original purchase discrepancies require investigation, and bills settled outside the base currency are out of scope. Removed the suggestion of report recalculation and cross-currency bill review. Conflicting confirmed charges remain a separate question.
 
 ## Appendix
 
