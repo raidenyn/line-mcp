@@ -13,7 +13,7 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) for scope; 
 
 ## Summary
 
-Give an agent a monthly bank statement PDF. It extracts the entries, checks them against the ledger, adds clear omissions and replaces estimated foreign exchange (FX) values with final bank charges. The owner can also record cash and maintain accounts without LINE. Saved statements let another session resume without counting a purchase twice. Two design choices still need the owner's call.
+The agent compares a monthly bank statement with the ledger, adds missing purchases and corrects foreign exchange (FX) estimates. The owner can also record cash and maintain accounts without LINE. A statement stays open until every transaction is resolved and totals match exactly. One design choice remains: FX settlement policy.
 
 ## Problem and context
 
@@ -52,7 +52,7 @@ The [prior RFC](../../archived/design/expense-ledger/rfc-expense-ledger.md) defe
 | Entry and listing | Message ingestion | `add_transactions`, origin and review of additions | CHANGED | [M1](#milestones) |
 | Statement workflow | No statement record | `reconcile_transactions`, persistent entries, comparison, links, owner deletion and agent skill | NEW | [M1](#milestones) |
 | Valuation and reporting | Stored base amount | `adjust_transactions`, settlement, history and reversal | CHANGED | [M2](#milestones) |
-| Exceptions | Duplicate and correction decisions | Correct facts, hide, restore, resolve and reopen | CHANGED | [M3](#milestones) |
+| Exceptions | Duplicate and correction decisions | Investigate, correct, hide, restore and enforce exact closure | CHANGED | [M3](#milestones) |
 | Classification | Owner answers | Same `classify_transactions` interface | UNCHANGED | Throughout |
 
 ```mermaid
@@ -110,7 +110,7 @@ id, amount, currency, base_amount, fx_rate
 
 ## Proposal
 
-**Agreed direction.** The agent reads the PDF, identifies the statement scope and interprets discrepancies. The server performs repeatable comparisons, arithmetic and guarded writes. It persists the structured statement. Only clear additions and unambiguous FX settlements can change financial figures automatically. The owner decides the rest.
+**Agreed direction.** The agent extracts the PDF and interprets discrepancies. The server saves structured entries, compares them and guards writes. Automate clear additions, reliable purchase timestamp corrections and unambiguous FX settlements. The owner decides disputed matches.
 
 **Example** (illustrative). A purchase of USD 29.99 appears once on the same card and purchase date with the same merchant. LINE yielded an estimate of THB 1,031.42. The statement says THB 1,045.67. The agent records the settlement and reports an extra THB 14.25. Two plausible purchases instead would prompt: “Which purchase does this statement line settle?” Neither changes during review.
 
@@ -118,7 +118,7 @@ id, amount, currency, base_amount, fx_rate
 
 The agent calls `reconcile_transactions.preview` without writing. `save` persists a validated extraction and its coverage; `list` and `get` resume work; `compare` recomputes against current data. These are actions on one tool. An incomplete extraction can be saved as a draft. If a page is missing or comparable totals disagree, report the gap and block automatic writes. Ask for clarification when totals are unavailable. A closing balance that includes previous debt is never a purchase subtotal.
 
-`compare` returns matched, statement-only, ledger-only, settlement difference, description difference, amount difference, ambiguous and previously resolved results, with candidate IDs and reasons. The agent records exact links, applies eligible actions in batches and presents other differences together. It compares again after categorization and reports counts, comparable totals by currency, outstanding differences and owner decisions. A zero net difference alone cannot close a statement.
+`compare` returns matches, one-sided entries, settlement, description and amount differences, ambiguous candidates and prior decisions, with IDs and reasons. Apply eligible actions in batches. Compare again and report unresolved items and differences by currency.
 
 ## Contracts
 
@@ -134,11 +134,11 @@ Standalone reconciliation compares against manual and previously imported transa
 
 **Persistent model, M1 → M2, M3.** Owner, account, billing dates, covered cards and bank statement identifier when available identify a cycle. Save an immutable extraction version with currency subtotals, entry IDs, purchase and posting dates where available, monetary facts, merchant text and page/row references. Use stable bank references when available. Preserve repeated entries separately. Page positions aid review; they cannot identify purchases across extractions.
 
-Same saved version resumes. Changed extraction or overlapping coverage requires owner review before replacement; preserve the old version and revalidate links. Each active entry links to at most one transaction and vice versa within a version. Retrying an addition returns its linked ID. `draft → open → reconciled` requires verified coverage, explained totals and no unresolved entries or alerts. Changed evidence reopens the cycle. Additive, provisional through M1.
+Resume the saved version. Changed extraction or overlapping coverage requires owner review. Links are one-to-one; retrying an addition returns its linked ID. Additive, provisional through M1.
 
 Keep the previous version active and its purchases counted as before until the owner resolves changed or dropped entries. Activate the replacement and transfer confirmed links atomically. A purchase can satisfy only one active entry across cycles. Record overlapping evidence as a reference to that entry. Never delete or hide a purchase by replacing a bill.
 
-In M3, allow the owner to keep a LINE-only charge visible and counted, or explain a difference without editing facts. Closing requires a reason for each exception. Report any residual amount as **explained**, separate from an exact balance. Changed coverage, entry facts, linked financial facts or a new candidate invalidate affected decisions; category edits alone do not.
+**Agreed: exact closure.** For `draft → open → reconciled`, the server rechecks coverage, resolutions and arithmetic at close. Every entry and in-scope ledger transaction must be resolved, with no pending investigation. Extracted and reconciled ledger totals must each equal the bank totals in billed minor units. No tolerance, explanatory override or offsetting unresolved errors. Without a verifiable total the statement stays open. Changed coverage, linked facts, restored alerts or new candidates reopen affected cycles; category edits alone do not.
 
 **Agreed: structured retention.** Retain statement metadata, extracted entries, versions, links and reconciliation decisions indefinitely unless the owner explicitly deletes the statement. The server never receives or stores the PDF. No separate rationale given.
 
@@ -148,21 +148,25 @@ In M3, allow the owner to keep a LINE-only charge visible and counted, or explai
 
 Check each printed subtotal against the extracted entries it covers, separating debits and credits in the billed currency. Compare those entries to linked ledger facts on the same basis. A posted payment, fee, refund or reversal participates when the bank includes it, even if [spending reports exclude it](../../specs/expense-ledger/spec.md#requirement-review-and-totals-filters). Opening balances and subtotal lines are controls, never purchases. Missing values remain outstanding.
 
-Add distinct missing postings, including credits and explicit fees, when their direction and identity are clear. Leave refund pairing and transfer classification to normal owner review. For FX, compare original amounts for identity and billed amounts for totals. Owner confirmation of complete extraction can substitute for unavailable subtotals; it cannot override failed arithmetic.
+Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
 
 Use posting date for bill membership and purchase date for matching. A missing card on a card-specific bill or uncertain cutoff blocks related additions and closure pending review. After refresh, [failed or deferred reads](../../specs/expense-ledger/spec.md#requirement-failed-template-reads) in the source and comparison window block automatic additions until retried or reviewed. Surface unmatched messages for inspection; plausible unparsed alerts block affected additions. Unrelated notices do not.
 
-**Protocol, M1 → M2, M3.** Compare complete coverage across pages, including manual, hidden, duplicate and previously linked candidates. Search neighboring dates for posting delays. Only covered cards and cycle dates generate ledger-only alerts. Surface unknown coverage separately. Exact means unique in both directions on card or account, direction, purchase date, original currency and amount, and merchant after case and whitespace normalization. Missing facts, competing matches, other discrepancies and boundary uncertainty block automatic matching. An addition requires a verified entry with no plausible candidate, including near matches on merchant or amount. Never pair identical rows by order.
+**Protocol, M1 → M2, M3.** Search across pages and neighboring dates, including manual, hidden, duplicate and linked rows. Add only when no plausible candidate exists. Never pair identical purchases by order. Automatic links require a unique match in both directions on account or card, direction, original currency and amount, with compatible merchant and purchase timing. Ask about ambiguous matches and substantive description differences.
+
+**Agreed: delayed alerts.** Allow small delays across midnight. Use the statement purchase timestamp when supplied, retaining original LINE evidence. If only a purchase date is printed, correct the date without inventing a time. Never substitute posting time. Preserve existing categorization on a reliable match even if merchant spelling or formatting differs slightly.
 
 Writes require a retry key and current comparison token for statement actions. Recheck scope and affected revisions atomically, including new LINE arrivals. A stale batch changes nothing; compare again. Keep durable links beyond retry expiry. A late alert triggers review against the linked purchase; show potential double counting until the owner resolves it. Additive, provisional through M1.
 
-**Needs your call.** Favor conservative matching and require owner confirmation of coverage when arithmetic cannot be checked. Looser matching reduces questions but could require unwinding false links and corrected totals.
+**Agreed: investigate first.** For a plausible non-FX match with different amounts, stop changes to that pair. Show the original LINE message beside the statement record, including amounts and dates, and ask what to do. If unavailable, identify missing evidence. Never silently correct or create a second purchase. Highlight each LINE-only alert and offer investigation or reversible soft deletion.
+
+In M3, `reconcile_transactions` supports `investigate` and `resolve`. Persist `under_investigation` independently of category, with transaction ID, optional entry ID, reason and evidence references. Expose it in `list_transactions` and resumed comparisons. Keep the transaction visible and counted as before. Owner-directed resolution records the outcome; hiding excludes the charge and restoration reopens review. A note alone cannot clear a difference.
 
 ### Adjustments
 
 **Tool and valuation, M2 → M3.** `adjust_transactions` accepts transaction ID, expected revision, operation, reason and evidence. `set_settlement` records the bank charge separately; `revert` reverses the latest applicable adjustment with history. M3 adds `correct`, `hide` and `restore`. Statement links belong to `reconcile_transactions` from M1. Preserve before/after values and actor. Hidden rows remain retrievable and excluded from ordinary lists, review and totals. Explicit listing filters expose hidden status, settlement and reconciliation state; history is opt-in. Additive, provisional through M2.
 
-**Needs your call.** For an exact FX match, a bank settlement in the ledger base currency supersedes an estimate or missing valuation, including on checked rows. Preserve the underlying facts and category. Conflicting stated amounts, pending corrections and non-base settlements require review. Refresh cannot erase an adjustment; changed underlying facts reopen review. Supporting conversion through another currency immediately would require a second rate policy; adding it later means recalculating affected reports.
+**Needs your call.** For an unambiguous FX match, a bank settlement in the ledger base currency supersedes an estimate or missing valuation, including on checked rows. Preserve the underlying facts and category. Conflicting stated amounts, pending corrections and non-base settlements require review. Refresh cannot erase an adjustment; changed underlying facts reopen review. Supporting conversion through another currency immediately would require a second rate policy; adding it later means recalculating affected reports.
 
 While disputed, retain the last settlement in totals and flag it. Accepting incompatible facts requires confirming or removing the settlement in the same decision. Reverting uses the valuation supported by current facts, retaining the old snapshot in history.
 
@@ -182,7 +186,7 @@ Server-led matching could enforce consistent decisions across clients while leav
 
 ### Abandoned ideas
 
-Stateless reconciliation loses decisions between sessions. Treating every absent alert as a duplicate requires inventing a counterpart. Keeping PDFs would expose full documents; retaining results alone would prevent replay of the extraction.
+Stateless comparison loses decisions. Keeping PDFs exposes full documents. Treating absent alerts as duplicates requires a counterpart. Closing with an explained difference could conceal a transaction error.
 
 ## Drawbacks and risks
 
@@ -208,7 +212,7 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 |---|---|---|---|---|---|
 | M1 | Record cash, reconcile a LINE or standalone account, categorize additions and resume safely | Entry and scope, Statement identity, Comparison and writes | Existing ledger | None | 5–6 |
 | M2 | Settle an FX purchase, see revised totals and undo it | Adjustments | M1 contracts | M1 | 3–4 |
-| M3 | Resolve differences, hide or restore alerts, close and reopen bills | Final exception workflow | M1 contracts, Adjustments | M2 | 3–5 |
+| M3 | Investigate discrepancies, hide or restore alerts, close only balanced bills and reopen on changes | Final exception workflow | M1 contracts, Adjustments | M2 | 3–5 |
 
 ## Decisions to approve
 
@@ -216,9 +220,9 @@ Sequential; each extends the [expense ledger](../../specs/expense-ledger/spec.md
 |---|---|---|---|---|---|
 | Entry and scope | Include standalone accounts from M1 | Yes | Agreed | No rationale given | [Scope](#entry-and-scope) |
 | Statement identity | Keep structured records indefinitely with explicit owner deletion; exclude PDFs | Yes | Agreed on retention | No rationale given | [Identity](#statement-identity) |
-| Comparison and writes | Guard automatic changes conservatively | Yes | Proposed | — | [Comparison](#comparison-and-writes) |
+| Comparison and writes | Allow delayed alerts, investigate amount conflicts and require exact closure | Yes | Agreed | Banks delay or skip alerts; a residual signals an issue | [Comparison](#comparison-and-writes) |
 | Adjustments | Automatically settle into base currency only | Yes | Proposed | — | [Adjustments](#adjustments) |
-| Direction | Agent-led, persistent, automatic clear additions and FX only | Yes | Agreed | No rationale given | [Proposal](#proposal) |
+| Direction | Agent-led, persistent, automatic clear additions, timestamps and FX | Yes | Agreed | Alerts can be late or absent | [Proposal](#proposal) |
 | Classification | Reuse normal owner review | Routine | Per request | Existing tool guide | [Proposal](#proposal) |
 
 ## Open questions
@@ -240,6 +244,8 @@ Awaiting owner review. No implementation authorized.
 - 2026-12-26: Owner chose B over limiting entry to LINE-backed accounts. Added standalone creation, reporting and reconciliation to M1. No separate rationale given.
 
 - 2026-12-26: Owner chose A for retention. Keep structured records indefinitely without PDFs. Included the proposed owner deletion action preserving transactions and adjustment history. No separate rationale given.
+
+- 2026-12-26: Owner refined matching because banks delay or omit alerts. Preserve categories across minor merchant variations, prefer statement purchase timestamps, show both records before non-FX corrections and support investigation or reversible hiding. Owner rejected explained residuals: every difference indicates an issue. Require exact totals and complete resolution.
 
 ## Appendix
 
