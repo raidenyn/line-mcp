@@ -137,6 +137,8 @@ Resume the saved version. Overlapping coverage requires owner review. Links are 
 
 From M1, `reconcile_transactions.link` and owner-directed `unlink` manage matches. Unlink atomically removes only that link's overrides, restoring underlying purchase time and valuation, preserving the transaction and reopening the entry and cycle. Remember rejected pairings to prevent automatic relinking. Retry against a superseded link returns a conflict.
 
+On statement-created rows, the initial purchase time and billed amount are underlying facts. Unlinking or reverting later overrides preserves them. To exclude an erroneous addition from totals, hide it.
+
 M1 supports owner-reviewed replacement. Keep the prior version active until changed or dropped links are resolved; switch atomically without deleting purchases. From M2 automatically accept verified newer versions of the same cycle differing only in FX settlements and corresponding totals. A purchase satisfies one active posting across cycles. A later bill's informational restatement references it without changing earlier totals; a separately posted adjustment is a distinct entry.
 
 **Agreed: exact closure.** For `draft → open → reconciled`, the server rechecks coverage, resolutions and arithmetic at close. Every entry and in-scope ledger transaction must be resolved, with no pending investigation. Extracted and reconciled ledger totals must each equal the bank totals in billed minor units. No tolerance, explanatory override or offsetting unresolved errors. Without a verifiable total the statement stays open. Changed coverage, linked facts, restored alerts or new candidates reopen affected cycles; category edits alone do not.
@@ -154,6 +156,8 @@ Check each printed subtotal against the extracted entries it covers, separating 
 Missing LINE alerts are routine, especially for small purchases and supplementary cards. Automatically add clearly absent postings, including credits and explicit fees, and run normal categorization. For FX, compare original amounts for identity and billed amounts for totals.
 
 Scope covers specified accounts/cards by posting date, provisionally purchase date when missing, plus linked rows and prior deferrals. Include unassigned LINE transactions from the same source in the comparison window. They block affected additions and closure until linked by the owner, assigned and reassessed, or confirmed elsewhere. Uncertain cutoffs require review. Resolve alerts by linking, confirmed duplicate, owner hiding or confirming another cycle. Owner-confirmed deferral keeps purchases visible and requires comparison on the next covered bill, reopening it if closed. Never defer a statement entry.
+
+An owner link or explicit assignment binds an unassigned LINE row directly to the same-source account or card, as for additions. Unlink removes only link-derived assignments.
 
 [Failed reads](../../specs/expense-ledger/spec.md#requirement-failed-template-reads), deferred reads and plausible unparsed alerts block affected additions pending retry or review.
 
@@ -262,6 +266,8 @@ Awaiting owner review. No implementation authorized.
 - Fable review 2: specified a dedicated standalone source to preserve review settings, reversible M1 links to correct mismatches, and the active bill as settlement authority.
 
 - Fable review 3: included unassigned LINE alerts to prevent duplicates, kept standalone late valuation, specified billed values on M1 additions and distinguished deletion from unlinking.
+
+- Fable review 4: no material blockers at `bdbae3f`. Clarified that statement-created rows retain their original facts and that owners can bind unassigned alerts directly. Review stopped after four rounds.
 
 ## Appendix
 
