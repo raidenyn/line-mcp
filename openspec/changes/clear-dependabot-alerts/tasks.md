@@ -7,7 +7,7 @@
 
 - [x] 2.1 Refresh `cross-spawn` and `hono` in range; the lockfile holds only `cross-spawn` 7.1.1 or later and `hono` 4.13.26 or later (evidence: verify:tests 2549/2549 at 7c58525)
   - Verify: `pnpm install --frozen-lockfile && ! grep -nE '^  (cross-spawn@7\.(0\.|1\.0:)|hono@4\.13\.(1?[0-9]|2[0-5]):)' pnpm-lock.yaml && pnpm run verify:tests`
-- [ ] 2.2 Upgrade `eslint` and `typescript-eslint`; the lockfile holds no `minimatch` below 11.0.8, and lint and the peer check pass
+- [x] 2.2 Upgrade `eslint` and `typescript-eslint`; the lockfile holds no `minimatch` below 11.0.8, and lint and the peer check pass (evidence: check-peers OK, lint pass at c92f64a)
   - Verify: `! grep -nE '^  minimatch@([0-9]\.|10\.|11\.0\.[0-7]:)' pnpm-lock.yaml && node scripts/check-peers.mjs && pnpm run lint`
 
 ## 3. Final check
