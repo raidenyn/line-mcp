@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `fix/248-clear-the-open-dependabot-alerts-in-pnpm`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/249`
+- **Archive**: `openspec/changes/archive/2026-12-26-clear-dependabot-alerts/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/fix-248-clear-the-open--2e66119a6c2aabb5`
