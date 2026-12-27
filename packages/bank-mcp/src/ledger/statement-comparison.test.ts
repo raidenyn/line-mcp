@@ -469,7 +469,7 @@ describe('the rest', () => {
     expect(item.transactions).toEqual([{
       id: transaction, date: '2026-12-10', occurred_at: noon('2026-12-10'), amount: '120.00', currency: 'THB', direction: 'out',
       base_amount: '120.00', merchant_code: 'Starbucks', account_id: account, card_id: cardA, origin: 'line', revision: 1,
-      hidden: false, duplicate_of: null, evidence_changed: false, raw_text: 'PAY 120', correction_id: null,
+      hidden: false, duplicate_of: null, evidence_changed: false, possible_duplicates: [], raw_text: 'PAY 120', correction_id: null,
     }]);
     expect(item.transactions_total).toBe(1);
   });

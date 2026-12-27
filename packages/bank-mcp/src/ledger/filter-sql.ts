@@ -44,9 +44,68 @@ export const EVIDENCE_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e
 /** An active link of a transaction `t`, over `ledger_statement_matches x`. */
 const LINKED = `x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL`;
 
+/** The record of a transaction: the one it is tied to, or else the one of its identifier. */
+const recordOf = (x: string): string => `COALESCE(${x}.direct_account,
+  (SELECT i.id FROM ledger_accounts i WHERE i.source = ${x}.source AND i.identifier = ${x}.account_identifier))`;
+const parentOf = (record: string): string => `(SELECT r.parent FROM ledger_accounts r WHERE r.id = ${record})`;
+/** The record of the alert `l` is unknown, is that of `a`, is its account, or is a card of it. */
+const sameRecord = (a: string, l: string): string => `(${recordOf(l)} IS NULL OR ${recordOf(l)} = ${a}.direct_account
+  OR ${recordOf(l)} = ${parentOf(`${a}.direct_account`)} OR ${parentOf(recordOf(l))} = ${a}.direct_account)`;
+
+const linkedNow = (row: string): string => `EXISTS (
+  SELECT 1 FROM ledger_statement_matches x WHERE x.transaction_id = ${row}.id AND x.state = 'active' AND x.link_id IS NOT NULL)`;
+const lastOfLinking = (row: string): string => `(SELECT j.operation FROM ledger_adjustments j
+  WHERE j.transaction_id = ${row}.id AND j.operation IN ('link', 'unlink', 'statement_deleted') ORDER BY j.id DESC LIMIT 1)`;
+const lastDeletion = (row: string, column: 'id' | 'at'): string => `(SELECT j.${column} FROM ledger_adjustments j
+  WHERE j.transaction_id = ${row}.id AND j.operation = 'statement_deleted' ORDER BY j.id DESC LIMIT 1)`;
+const linkedSince = (row: string, other: string): string => `EXISTS (SELECT 1 FROM ledger_adjustments k
+  WHERE k.transaction_id = ${row}.id AND k.operation = 'link' AND k.id > ${lastDeletion(other, 'id')})`;
+
+/**
+ * Entries of their own prove that `a` and `l` are two payments: both are linked, or the statement was deleted from
+ * two links that were there at one time. The first link of an added row writes no history, so its row is stored
+ * before the alert lost its link.
+ */
+const provenTwo = (a: string, l: string): string => `COALESCE((${linkedNow(a)} AND ${linkedNow(l)})
+  OR (${lastOfLinking(a)} IS 'statement_deleted' AND ${lastOfLinking(l)} IS 'statement_deleted'
+    AND NOT ${linkedSince(a, l)} AND NOT ${linkedSince(l, a)} AND ${a}.first_seen_at <= ${lastDeletion(l, 'at')}), 0)`;
+
+/** An alert `l` that could be the message of the row `a`, which was added from a statement; but for the day. */
+const isLateAlert = (a: string, l: string): string => `(
+  ${a}.origin = 'statement' AND ${l}.origin = 'line' AND ${l}.direction = ${a}.direction
+  AND ${a}.hidden = 0 AND ${l}.hidden = 0 AND ${a}.duplicate_of IS NULL AND ${l}.duplicate_of IS NULL
+  AND ${sameRecord(a, l)}
+  AND (${l}.currency = ${a}.currency AND ${l}.amount = ${a}.amount
+    OR (${l}.merchant_id IS NULL OR ${a}.merchant_id IS NULL OR ${l}.merchant_id = ${a}.merchant_id)
+      AND (${l}.base_amount IS NULL OR ABS(${l}.base_amount - ${a}.base_amount) * 10 <= ${a}.base_amount))
+  AND NOT ${provenTwo(a, l)})`;
+
+/**
+ * The transactions `o` of the source of `t` at most one day from it. A message of a purchase is that close to its day,
+ * which for an added row is its own one; the range is over the column of the row that is looked for.
+ */
+const AROUND = `o.owner = t.owner AND o.source = t.source AND o.date BETWEEN date(t.date, '-1 day') AND date(t.date, '+1 day')`;
+
+/**
+ * The added rows around an alert `t`. `o.origin` is written out, so that the index of the added rows serves the
+ * search, which in a ledger without any reads nothing.
+ */
+const ADDED_AROUND = `t.origin = 'line' AND o.origin = 'statement' AND ${AROUND}`;
+
+/** The other sides of the late alerts of a transaction `t`, as a JSON list of ids. */
+export const LATE_ALERTS = `(
+  SELECT json_group_array(id ORDER BY seq) FROM (
+    SELECT o.id, o.seq FROM ledger_transactions o WHERE t.origin = 'statement' AND ${AROUND} AND ${isLateAlert('t', 'o')}
+    UNION ALL
+    SELECT o.id, o.seq FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
+
+/** An alert that nobody answered and that names a purchase added from a statement. */
+const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND EXISTS (
+  SELECT 1 FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
+
 /** A proposed correction and changed evidence need review whatever the date, also on a marked duplicate; a hidden row never does. */
 export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
-  OR ${EVIDENCE_CHANGED}))`;
+  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT}))`;
 /** False for a hidden row, for each mark and for the built-in category, internal transfer, whatever the state. */
 export const COUNTS_IN_TOTALS = `(NOT ${HIDDEN} AND t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
@@ -79,11 +138,16 @@ export const CATEGORY_JOIN = 'LEFT JOIN ledger_categories g ON g.id = t.category
 export const MERCHANT_JOIN = 'LEFT JOIN ledger_merchants h ON h.id = t.merchant_id AND h.owner = t.owner';
 
 /** The other transactions of a transaction's possible-duplicate group, as a JSON list of ids. */
-export const POSSIBLE_DUPLICATES = `(
+const MESSAGE_COPIES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
   FROM ledger_messages own
   JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
   WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
+
+/** The transactions that may be the same payment: the copies of the message, then the late alerts. */
+export const POSSIBLE_DUPLICATES = `(
+  SELECT json_group_array(value) FROM (
+    SELECT value FROM json_each(${MESSAGE_COPIES}) UNION ALL SELECT value FROM json_each(${LATE_ALERTS})))`;
 
 /** The names of a transaction's tags, as a JSON list in the order in which the owner added the tags. */
 export const TAG_NAMES = `(

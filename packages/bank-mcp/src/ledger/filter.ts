@@ -68,7 +68,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date. Never a hidden one. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date; or an unanswered alert that may be the message of a purchase added from a statement. Never a hidden one. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),

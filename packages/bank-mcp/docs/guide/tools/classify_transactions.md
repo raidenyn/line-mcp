@@ -124,6 +124,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 2. Show the owner all of them and ask whether they are one payment, and which one stays. Prefer a row that is `checked`: its answer is kept.
 3. Mark the others with `duplicate_of` set to the row that stays. When they are separate payments, mark nothing: the flag is only a hint and stays on the rows.
 
+**A late alert** of a purchase added from a statement (`origin: "statement"` on one side): when they are one payment, mark the alert, since the added row has the value of the bill. When they are two, mark nothing. When the alert takes the entry instead (unlink the added row, then link the alert), hide the added row with `adjust_transactions`, else both count.
+
 - A marked row is hidden from lists and their summary, has `counts_in_totals: false` and needs no review. The row that stays does not change; whether it counts depends on its own category and marks.
 - Any two transactions of the owner fit, flagged or not. After an export was imported with a wrong timezone, the same payments are there twice, some hours apart and without a flag: mark each copy with the wrong time.
 - Each row keeps its own `comment`, and that of a marked row is hidden with it. When the copy has one and the row that stays has none, send it for the row that stays in the same call ([Comments](#comments)).

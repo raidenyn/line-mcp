@@ -526,6 +526,13 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       );
     `,
   },
+  {
+    // The rows added from a statement, few beside those of messages, which the search for a late alert reads.
+    step: 18,
+    sql: `
+      CREATE INDEX ledger_transactions_added ON ledger_transactions (owner, source, date) WHERE origin = 'statement';
+    `,
+  },
 ];
 
 /**

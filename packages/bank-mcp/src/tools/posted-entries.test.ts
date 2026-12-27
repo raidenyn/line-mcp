@@ -222,6 +222,38 @@ describe('posted entry scenario 3: after it', () => {
     expect(await totals()).toEqual(before);
   });
 
+  it('warns of a late alert until it is marked as the duplicate of the added row', async () => {
+    const id = await ofA(line('120.00'));
+    const [one] = addedIds(await add(id, 0));
+    const earlier = (await entries(id)).token;
+    const total = await totals();
+    alert('120.00', { date: '2026-12-11' });
+    const [late] = (await rows({ filter: { needs_review: true } })).filter((found) => found.origin === 'line');
+    expect(late.possible_duplicates).toEqual([one]);
+    expect((await row(one)).possible_duplicates).toEqual([late.id]);
+    expect((await totals()).count).toBe((total.count as number) + 1);
+    const now = await entries(id);
+    expect(now.token).not.toBe(earlier);
+    expect(now.items[0].reasons).toEqual(['linked', 'possible_double']);
+
+    await ok('classify_transactions', { duplicates: [{ transaction_id: late.id, duplicate_of: one }] });
+    expect((await totals()).outcome).toBe(total.outcome);
+    expect((await row(one)).possible_duplicates).toEqual([]);
+    expect((await entries(id)).items[0].reasons).toEqual(['linked']);
+  });
+
+  it('ends the review of a late alert that is acknowledged on its page, and keeps the hint', async () => {
+    await merchant();
+    const id = await ofA(line('120.00'));
+    const [one] = addedIds(await add(id, 0));
+    alert('120.00', { date: '2026-12-11' });
+    const page = await ok('list_transactions', { filter: { needs_review: true } }) as Body;
+    const [late] = (page.transactions as Body[]).filter((found) => found.origin === 'line');
+    await ok('classify_transactions', { acknowledge: [page.ack_token] });
+    expect((await rows({ filter: { needs_review: true } })).map((found) => found.id)).not.toContain(late.id);
+    expect((await row(late.id as string)).possible_duplicates).toEqual([one]);
+  });
+
   it('keeps the rows when the bill is deleted, and adds nothing when it is saved again', async () => {
     const id = await ofA(line('120.00'));
     await add(id, 0);

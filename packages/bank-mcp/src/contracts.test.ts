@@ -1237,7 +1237,7 @@ describe('contract: comparison', () => {
     expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);
     expect(keys((own.transactions as Body[])[0])).toEqual([
       'account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'direction', 'duplicate_of', 'evidence_changed', 'hidden', 'id',
-      'merchant_code', 'occurred_at', 'origin', 'revision',
+      'merchant_code', 'occurred_at', 'origin', 'possible_duplicates', 'revision',
     ]);
     expect(keys(own.automatic_action as Body)).toEqual(['action', 'allowed', 'blocked_by']);
     for (const item of items.filter((one) => one.entry !== null)) {

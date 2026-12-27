@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_DATE } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
@@ -31,6 +31,8 @@ export interface ComparisonRow {
   id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
   base_amount: string | null; merchant_code: string | null; account_id: string | null; card_id: string | null;
   origin: RowFacts['origin']; revision: number; hidden: boolean; duplicate_of: string | null; evidence_changed: boolean;
+  /** The added rows or alerts that may be the same payment. */
+  possible_duplicates: string[];
   /** The whole text of its message, `null` without one. */
   raw_text: string | null;
   /** Its pending correction, which only the token reads. */
@@ -60,8 +62,8 @@ export interface Comparison {
   items: ComparisonItem[];
 }
 
-interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed'> {
-  hidden: number; evidence_changed: number; raw_text: string | null; identifier: string | null;
+interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late'> {
+  late: string; hidden: number; evidence_changed: number; raw_text: string | null; identifier: string | null;
   correction_id: string | null; next_date: string; next_amount: number; next_currency: string; next_direction: 'in' | 'out';
   next_merchant_code: string | null; next_identifier: string | null;
 }
@@ -149,7 +151,7 @@ const ROWS = `
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
     c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date, c.amount AS next_amount, c.currency AS next_currency,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
-    ${EVIDENCE_CHANGED} AS evidence_changed
+    ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late
   FROM ledger_transactions t
   LEFT JOIN ledger_messages m ON m.transaction_id = t.id
   LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
@@ -174,7 +176,7 @@ const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts =
   direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
-  linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1,
+  linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1, late: JSON.parse(row.late) as string[],
 });
 
 const MESSAGE = `
@@ -321,7 +323,7 @@ function answerRow(read: Read, id: string): ComparisonRow {
     id: row.id, date: row.date, occurred_at: row.occurred_at, amount: money(row.amount, row.currency)!, currency: row.currency,
     direction: row.direction, base_amount: money(row.base_amount, read.base), merchant_code: row.merchant_code,
     account_id: row.account, card_id: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden,
-    duplicate_of: row.duplicate_of, evidence_changed: row.evidence_changed, raw_text: read.texts.get(id)!, correction_id: read.corrections.get(id)!,
+    duplicate_of: row.duplicate_of, evidence_changed: row.evidence_changed, possible_duplicates: row.late, raw_text: read.texts.get(id)!, correction_id: read.corrections.get(id)!,
   };
 }
 
@@ -493,7 +495,9 @@ export class StatementComparison {
     const period = periodOf(current.statement);
     const window = windowOf(entries, period);
     const rows = this.host.prepared(ROWS).all({
-      owner, source: current.account.source, from: window?.from ?? null, to: window?.to ?? null,
+      // A day more on each side, so that the alert of a row on the first or last searched day is there.
+      owner, source: current.account.source,
+      from: window && addDays(window.from, -1), to: window && addDays(window.to, 1),
       entries: JSON.stringify(entries.map(({ record }) => record.entry_id)),
     }) as DbRow[];
     return {

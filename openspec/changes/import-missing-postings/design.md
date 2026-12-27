@@ -113,6 +113,8 @@ const isLateAlert = (a: string, l: string): string => `(
 - Two entries prove two payments: both have an active link, or the last of `link`, `unlink` and `statement_deleted` in the history of both is `statement_deleted` and the two were linked at one time: neither has a `link` in its history (`ledger_adjustments.id`) after the last `statement_deleted` of the other, and the added row, whose first link writes no history, was stored before that of the alert (`first_seen_at` not after its `at`). One linked and one not is no proof: the added row may have been unlinked so that the alert could take its entry, and then both count until the owner hides or marks one. The same holds for a row that a deleted statement left and an alert that the same bill, saved again, is linked to, also after that bill is deleted too.
 - "A tenth" is the rule of `near` in `ledger/statement-match.ts`.
 
+Schema step 18 also makes a partial index on the added rows (`owner, source, date` where `origin = 'statement'`): the search from an alert reads it, since without it the comparison of a ledger of 5,000 rows took more than its 2 seconds.
+
 `LATE_ALERTS`, over `t`, is the JSON list of the ids on the other side, by `seq`. `POSSIBLE_DUPLICATES` becomes the copies of the message group, in their present order, followed by `LATE_ALERTS`. `NEEDS_REVIEW` gets `OR (t.origin = 'line' AND t.state <> 'checked' AND <a late alert of some added row>)` beside `EVIDENCE_CHANGED`: whatever the day, never for a hidden or marked row. Answering or acknowledging the alert ends the review and not the hint.
 
 **Comparison** (`ledger/statement-comparison.ts`, `ledger/statement-match.ts`):

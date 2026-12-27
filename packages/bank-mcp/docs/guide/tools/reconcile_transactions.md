@@ -149,6 +149,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `date_incomplete` | The entry has no complete date. |
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
 | `evidence_changed` | The message of a linked payment no longer says what it said when it was linked. Show both, and ask whether the link still holds. |
+| `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
 ### What could be done with an entry
 
