@@ -368,6 +368,47 @@ describe.sequential('mock-backed LINE smoke', () => {
       });
       expect((await call('adjust_transactions', hide(mistaken))).adjusted).toMatchObject([{ transaction_id: mistaken.id, hidden: true }]);
 
+      const bill = (date: string): Record<string, unknown> => ({
+        account_id: added.account.id, statement_date: date, currency: 'THB', period_from: '2026-05-02', period_to: date,
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '100.00', closing_balance: '150.00',
+        sections: [{
+          card_id: card.id, opening_balance: '100.00', closing_balance: '150.00',
+          entries: [
+            { page: 1, posting_date: '2026-05-20', description: 'Coffee', direction: 'debit', billed_amount: '70.00' },
+            { page: 1, posting_date: '2026-05-28', description: 'Payment', direction: 'credit', billed_amount: '20.00' },
+          ],
+        }],
+      });
+      const ledgerRows = (await call('list_transactions')).transactions;
+      const checked = await call('reconcile_transactions', { action: 'preview', statement: bill('2026-06-01') });
+      expect(checked).toMatchObject({ save_as: 'open', problems: [] });
+      const saved = await call('reconcile_transactions', {
+        action: 'save', statement: bill('2026-06-01'), validation_token: checked.validation_token, idempotency_key: 'smoke-statement',
+      });
+      expect(saved).toMatchObject({ state: 'open', version: 1 });
+      const removal = { action: 'delete', statement_id: saved.statement_id };
+
+      await start('off');
+      expect((await call('reconcile_transactions', { action: 'get', statement_id: saved.statement_id })).entries)
+        .toMatchObject([{ description: 'Coffee', billed_amount: '70.00' }, { description: 'Payment' }]);
+      const next = await call('reconcile_transactions', { action: 'preview', statement: bill('2026-06-02') });
+      expect(next.save_as).toBe('open');
+      for (const args of [
+        { action: 'save', statement: bill('2026-06-02'), validation_token: next.validation_token, idempotency_key: 'smoke-statement-off' },
+        removal,
+      ]) {
+        expect((await call('reconcile_transactions', args)).error.details).toEqual({ reason: 'writes_disabled' });
+      }
+
+      await start('on');
+      const plan = await call('reconcile_transactions', removal);
+      const deleted = await call('reconcile_transactions', {
+        ...removal, confirm_token: plan.confirm_token, expected_revision: plan.current_revision, idempotency_key: 'smoke-statement-delete',
+      });
+      expect(deleted.deleted).toBe(saved.statement_id);
+      expect((await call('reconcile_transactions', { action: 'list' })).statements).toEqual([]);
+      expect((await call('list_transactions')).transactions).toEqual(ledgerRows);
+
       await start('off');
       expect((await call('ledger_status')).sources.map((source: { source_id: string }) => source.source_id))
         .toEqual([added.source.source_id]);
