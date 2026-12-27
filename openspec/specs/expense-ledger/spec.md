@@ -7,7 +7,7 @@ The owner-scoped expense ledger behind the bank tools: the owner's base currency
 ## Requirements
 
 ### Requirement: Bank tool envelope
-The answers of all nine bank tools, those beside the five messenger tools, SHALL come from one helper. A success SHALL have `structuredContent` and the same JSON as text. An error SHALL have `isError: true` and `{ error: { code, message, action?, details? } }` in both, with the code `setup_required`, `invalid_argument`, `not_found`, `conflict`, `internal_error` or `line_session_expired`.
+The answers of all eleven bank tools, those beside the five messenger tools, SHALL come from one helper. A success SHALL have `structuredContent` and the same JSON as text. An error SHALL have `isError: true` and `{ error: { code, message, action?, details? } }` in both, with the code `setup_required`, `invalid_argument`, `not_found`, `conflict`, `internal_error` or `line_session_expired`.
 
 #### Scenario: Success is structured
 - **WHEN** a bank tool call succeeds
@@ -63,7 +63,7 @@ Every ledger row and lookup SHALL be scoped to the calling owner, identified by 
 - **THEN** B's write is applied as a new write
 
 ### Requirement: Setup required before the first source
-Before an owner has a source, `ledger_status`, `list_transactions`, `analyze_transactions`, `classify_transactions`, every `manage_categories` and `manage_merchants` action and every `manage_accounts` action except `add_source`, and except `add_account` with `provider: "standalone"`, SHALL answer `setup_required` with an `action` that names `manage_accounts` `add_source`, `base_currency` and `owner_timezone`.
+Before an owner has a source, `ledger_status`, `list_transactions`, `analyze_transactions`, `classify_transactions`, `add_transactions`, `adjust_transactions`, every `manage_categories` and `manage_merchants` action and every `manage_accounts` action except `add_source`, and except `add_account` with `provider: "standalone"`, SHALL answer `setup_required` with an `action` that names `manage_accounts` `add_source`, `base_currency` and `owner_timezone`.
 
 #### Scenario: Status before setup
 - **WHEN** a signed-in owner with no source calls `ledger_status`
@@ -88,6 +88,10 @@ Before an owner has a source, `ledger_status`, `list_transactions`, `analyze_tra
 #### Scenario: Figures before setup
 - **WHEN** a signed-in owner with no source calls `analyze_transactions` with valid arguments
 - **THEN** the answer is `setup_required` and nothing is fetched
+
+#### Scenario: Added payment before setup
+- **WHEN** a signed-in owner with no source calls `add_transactions` or `adjust_transactions` with valid arguments
+- **THEN** the answer is `setup_required`, no rate is asked for and nothing is stored
 
 ### Requirement: Sources
 `manage_accounts` SHALL add, get, list and update an owner's sources. A source SHALL be identified by immutable `provider` (`line` or `standalone`), `native_id` and `source_id`. For `line` both ids are the chat MID, which SHALL match `^[a-zA-Z0-9_-]{1,100}$`; for `standalone` both are one random id that the server makes. `add_source` SHALL add LINE sources only. Adding a source whose `source_id` this owner already has, under either provider, SHALL be refused with `conflict`.
@@ -169,7 +173,7 @@ The owner timezone SHALL be an IANA name, stored in its canonical form; fixed of
 - **THEN** the answer is `conflict` and the owner timezone stays `Asia/Bangkok`
 
 ### Requirement: Idempotent writes
-A `manage_accounts`, `manage_categories` or `manage_merchants` write, a `classify_transactions` call or a confirming `manage_templates` call that carries an `idempotency_key` SHALL be applied at most once per owner, tool and key within 24 hours. A repeat with the same arguments SHALL return the stored answer without writing; one with other arguments SHALL be refused with `conflict`. Only successful writes SHALL be recorded. The key lookup SHALL come before every check of the current state.
+A write of `manage_accounts`, `manage_categories`, `manage_merchants`, `classify_transactions`, `add_transactions` or `adjust_transactions`, or a confirming `manage_templates` call, that carries an `idempotency_key` SHALL be applied at most once per owner, tool and key within 24 hours. A repeat with the same arguments SHALL return the stored answer; one with others SHALL be `conflict`. Only successful writes SHALL be recorded. The key lookup SHALL come before every check of the current state.
 
 #### Scenario: Replay applied once
 - **WHEN** `update_source` is sent twice with the same `idempotency_key` and arguments
@@ -215,8 +219,16 @@ A `manage_accounts`, `manage_categories` or `manage_merchants` write, a `classif
 - **WHEN** a call with `acknowledge` is sent twice with the same `idempotency_key` and arguments, and then without the key
 - **THEN** the first two answers are identical and the pages were checked once, and the third call is `conflict`
 
+#### Scenario: Retried addition
+- **WHEN** `add_transactions` is sent twice with the same `idempotency_key` and arguments, and one of the added transactions was answered in between
+- **THEN** both answers are identical, ids included, each payment is stored once, and no rate is asked for by the second call
+
+#### Scenario: Retried adjustment
+- **WHEN** a hide is sent twice with the same `idempotency_key` and arguments, and the transaction was restored in between
+- **THEN** both answers are identical, the transaction stays restored, and the second call adds nothing to its history
+
 ### Requirement: Optimistic revisions
-A write that carries `expected_revision` SHALL be refused with `conflict` and `details.current_revision`, writing nothing, when the value differs from the current revision: the revision of the record that an update, a rename or a deletion is for, of the settings for `update_settings` and every action that adds a record, or the classification revision for `classify_transactions`. An update whose given values all equal the current ones SHALL leave the revision unchanged.
+A write that carries `expected_revision` as an argument of the call SHALL be refused with `conflict` and `details.current_revision`, writing nothing, when the value differs from the current revision: the revision of the record that an update, a rename or a deletion is for, of the settings for `update_settings` and every action that adds a record, or the classification revision for `classify_transactions`. An update whose given values all equal the current ones SHALL leave the revision unchanged.
 
 #### Scenario: Stale revision
 - **WHEN** `update_source` is sent with `expected_revision: 1` after the source reached revision 2
@@ -267,55 +279,59 @@ The `ledger_` tables in `bank/bank.db` SHALL be created and extended only by ord
 
 #### Scenario: Fresh database
 - **WHEN** the ledger is opened on a `bank.db` without ledger tables
-- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 creates `ledger_accounts`, step 5 extends `ledger_transactions` and creates `ledger_fx_rates`, step 6 creates `ledger_found_messages`, step 7 extends `ledger_sources` and `ledger_messages`, step 8 creates `ledger_categories`, step 9 extends `ledger_owners` and creates `ledger_classification_trace`, step 10 creates `ledger_merchants`, `ledger_merchant_patterns` and `ledger_merchant_categories` and extends `ledger_transactions`, step 11 creates `ledger_tags` and `ledger_transaction_tags`, step 12 creates `ledger_corrections`, step 13 extends `ledger_transactions`, `ledger_schema_steps` records all thirteen steps, and `PRAGMA user_version` is unchanged
+- **THEN** step 1 creates `ledger_owners`, `ledger_sources` and `ledger_idempotency`, step 2 creates `ledger_messages`, `ledger_transactions` and `ledger_changes`, step 3 extends `ledger_messages`, step 4 creates `ledger_accounts`, step 5 extends `ledger_transactions` and creates `ledger_fx_rates`, step 6 creates `ledger_found_messages`, step 7 extends `ledger_sources` and `ledger_messages`, step 8 creates `ledger_categories`, step 9 extends `ledger_owners` and creates `ledger_classification_trace`, step 10 creates `ledger_merchants`, `ledger_merchant_patterns` and `ledger_merchant_categories` and extends `ledger_transactions`, step 11 creates `ledger_tags` and `ledger_transaction_tags`, step 12 creates `ledger_corrections`, step 13 extends `ledger_transactions`, step 14 extends `ledger_transactions` and creates `ledger_adjustments`, `ledger_schema_steps` records all fourteen steps, and `PRAGMA user_version` is unchanged
 
 #### Scenario: Database at step 1
 - **WHEN** the ledger is opened on a `bank.db` that has step 1 with an owner and a source
-- **THEN** only steps 2 to 13 run and the values the owner and the source had are unchanged
+- **THEN** only steps 2 to 14 run and the values the owner and the source had are unchanged
 
 #### Scenario: Database at step 2
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 and 2 with a recorded message
-- **THEN** only steps 3 to 13 run and the values the message had are unchanged
+- **THEN** only steps 3 to 14 run and the values the message had are unchanged
 
 #### Scenario: Database at step 3
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 3 with a source and a transaction
-- **THEN** only steps 4 to 13 run and the values the source and the transaction had are unchanged
+- **THEN** only steps 4 to 14 run and the values the source and the transaction had are unchanged
 
 #### Scenario: Database at step 4
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 4 with one transaction in the owner's base currency and one in another
-- **THEN** only steps 5 to 13 run, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
+- **THEN** only steps 5 to 14 run, the first has its own amount as base amount, the second has none, their other values are unchanged and nothing is logged
 
 #### Scenario: Database at step 5
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 5 with a source and a transaction
-- **THEN** only steps 6 to 13 run and the values the source and the transaction had are unchanged
+- **THEN** only steps 6 to 14 run and the values the source and the transaction had are unchanged
 
 #### Scenario: Database at step 6
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 6 with a transaction whose latest read found no template
-- **THEN** only steps 7 to 13 run, the facts and the change log are unchanged, and a next read that finds no template logs nothing
+- **THEN** only steps 7 to 14 run, the facts and the change log are unchanged, and a next read that finds no template logs nothing
 
 #### Scenario: Database at step 7
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 7 with two owners, a source and a transaction
-- **THEN** only steps 8 to 13 run, each owner has the built-in category, and the values the owners, the source and the transaction had are unchanged
+- **THEN** only steps 8 to 14 run, each owner has the built-in category, and the values the owners, the source and the transaction had are unchanged
 
 #### Scenario: Database at step 8
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 8 with two owners, their categories, a source and a transaction
-- **THEN** only steps 9 to 13 run, each owner has the classification revision 1, the trace is empty, and the values the owners, the categories, the source and the transaction had are unchanged
+- **THEN** only steps 9 to 14 run, each owner has the classification revision 1, the trace is empty, and the values the owners, the categories, the source and the transaction had are unchanged
 
 #### Scenario: Database at step 9
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 9 with a category, an open transaction, a checked one and a trace entry
-- **THEN** only steps 10 to 13 run, there is no merchant, no transaction has one, and the values the owner, the category, the transactions and the trace entry had are unchanged
+- **THEN** only steps 10 to 14 run, there is no merchant, no transaction has one, and the values the owner, the category, the transactions and the trace entry had are unchanged
 
 #### Scenario: Database at step 10
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 10 with a merchant, an open transaction, a checked one and a trace entry
-- **THEN** only steps 11 to 13 run, there is no tag, and the values the owner, the merchant, the transactions and the trace entry had are unchanged
+- **THEN** only steps 11 to 14 run, there is no tag, and the values the owner, the merchant, the transactions and the trace entry had are unchanged
 
 #### Scenario: Database at step 11
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 11 with a tagged, checked transaction
-- **THEN** only steps 12 and 13 run, there is no proposed correction, and the values the owner, the source, the tag and the transaction had are unchanged
+- **THEN** only steps 12 to 14 run, there is no proposed correction, and the values the owner, the source, the tag and the transaction had are unchanged
 
 #### Scenario: Database at step 12
 - **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 12 with an open transaction, a checked one and a proposed correction
-- **THEN** only step 13 runs, no transaction has a comment, and the values the owner, the source, the transactions and the proposal had are unchanged
+- **THEN** only steps 13 and 14 run, no transaction has a comment, and the values the owner, the source, the transactions and the proposal had are unchanged
+
+#### Scenario: Database at step 13
+- **WHEN** the ledger is opened on a `bank.db` that has steps 1 to 13 with an account, a card, an open transaction, a checked one with a comment, and a proposed correction
+- **THEN** only step 14 runs, each transaction has the origin `line`, no direct account, the revision 1 and is not hidden, there is no adjustment, and the values that all rows had are unchanged
 
 #### Scenario: Reopen
 - **WHEN** the ledger is opened a second time on the same file
@@ -334,7 +350,7 @@ The composed server SHALL open the ledger on the active generation's `bank/bank.
 
 #### Scenario: Composed tool surface
 - **WHEN** a client lists the composed server's tools
-- **THEN** there are fourteen: the five messenger tools and `ledger_status`, `manage_accounts`, `list_transactions`, `manage_templates`, `sample_messages`, `manage_categories`, `manage_merchants`, `classify_transactions` and `analyze_transactions`
+- **THEN** there are sixteen: the five messenger tools and `ledger_status`, `manage_accounts`, `list_transactions`, `manage_templates`, `sample_messages`, `manage_categories`, `manage_merchants`, `classify_transactions`, `analyze_transactions`, `add_transactions` and `adjust_transactions`
 
 ### Requirement: Ledger import boundary
 No file under `packages/bank-mcp/src/ledger/`, nor any file it reaches through relative imports, SHALL import `@raidenyn/line-client` or any of its subpaths, in any import form. The architecture suite SHALL fail when this rule is broken.
@@ -626,7 +642,7 @@ A failed fetch, a re-request's included, failed template reads and templates tha
 - **THEN** the stored rows are returned and the source's `last_caught_up_at` is unchanged
 
 ### Requirement: Transaction row
-A row SHALL carry id, source, date, instant (`null` for a day only), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`.
+A row SHALL carry id, source, `origin`, `revision`, `hidden`, `statement_links`, date, instant (`null` for a day only), first-seen time, amount, currency, direction, money fields, merchant code, account identifier, `account` and `card` (`{ id, name }` or `null`), state, `merchant` and `category` (name or `null`), `suggested_categories`, `reversal`, `refunded`, `tags`, `comment`, `needs_review`, `counts_in_totals`, `duplicate_of` (id or `null`), `possible_duplicates` (ids) and `correction`.
 
 #### Scenario: The amount of a row
 - **WHEN** a row is listed
@@ -676,8 +692,12 @@ A row SHALL carry id, source, date, instant (`null` for a day only), first-seen 
 - **WHEN** a transaction is marked as a duplicate of another one
 - **THEN** its row has the id of the other one as `duplicate_of`, and the row of the other one has `duplicate_of: null`
 
+#### Scenario: Row of a bank message
+- **WHEN** a transaction was made from a bank message and nothing changed it since
+- **THEN** its row has `origin: "line"`, `revision: 1`, `statement_links: []` and `hidden: false`
+
 ### Requirement: Filter set
-`list_transactions` and `analyze_transactions` SHALL take one `filter` object that declares `period`, `date_from`, `date_to`, `sources`, `accounts`, `cards`, `categories`, `state`, `needs_review`, `changed_since`, `merchants`, `tags`, `currency`, `direction`, `amount_min`, `amount_max`, `counts_in_totals`, `marked_duplicate`, `has_account`, `has_card`, `has_merchant`, `has_tag` and `has_comment`. A transaction SHALL match only when it matches every field given; in a list any entry matches.
+`list_transactions` and `analyze_transactions` SHALL take one `filter` with `period`, `date_from`, `date_to`, `sources`, `accounts`, `cards`, `categories`, `state`, `needs_review`, `changed_since`, `merchants`, `tags`, `currency`, `direction`, `amount_min`, `amount_max`, `counts_in_totals`, `marked_duplicate`, `hidden`, `has_account`, `has_card`, `has_merchant`, `has_tag` and `has_comment`. A transaction SHALL match only when it matches every field given; in a list any entry matches.
 
 #### Scenario: Combined
 - **WHEN** a filter names a period, two sources, a state, a currency, a direction and an amount range
@@ -696,7 +716,7 @@ A row SHALL carry id, source, date, instant (`null` for a day only), first-seen 
 - **THEN** the answer is `invalid_argument` and names the field
 
 ### Requirement: Review and totals filters
-The state `open` SHALL match every transaction not `checked`. `needs_review: true` SHALL match the open ones dated on or after their source's `review_from`, or found by a re-request, but no marked duplicate, and every checked one with a pending correction. `counts_in_totals` SHALL be false for a reversal, a refunded transaction, a marked duplicate and an internal transfer, in any state. With `false` both SHALL match exactly the rows that `true` does not, among marked and among unmarked ones.
+The state `open` SHALL match every transaction not `checked`. `needs_review: true` SHALL match the unmarked open ones dated on or after their source's `review_from`, or found by a re-request, and every checked one with a pending correction, but no hidden one. `counts_in_totals` SHALL be false for a reversal, a refunded, marked or hidden one and an internal transfer, in any state. With `false` both SHALL match exactly the other rows that `marked_duplicate` and `hidden` leave.
 
 #### Scenario: Older than the review start
 - **WHEN** an open transaction that no re-request found is dated before its source's `review_from`
@@ -788,7 +808,7 @@ Rows SHALL come in ingest order, or in transaction-date order on request, in pag
 - **THEN** both pages cover the same day
 
 ### Requirement: Cursor of another query
-A cursor used with another list, filter, id list or order, or a text that is no cursor, SHALL be answered with `invalid_argument`. Page size, raw text, the change log and the summary MAY change between pages, and the same query written differently SHALL be accepted.
+A cursor used with another list, filter, id list or order, or a text that is no cursor, SHALL be answered with `invalid_argument`. Page size, raw text, the change log, the adjustment history and the summary MAY change between pages, and the same query written differently SHALL be accepted.
 
 #### Scenario: Same filter written differently
 - **WHEN** the next page is asked for with the same sources in another order
@@ -1077,7 +1097,7 @@ When a new message has the same text in the same minute as a gone one and does n
 - **THEN** its values have `reversal: false`
 
 ### Requirement: Changed since a day
-The filter `changed_since` SHALL take a real date `YYYY-MM-DD` and match the transactions with a change-log entry of any kind at or after the start of that day in the owner's timezone, whatever their own date.
+The filter `changed_since` SHALL take a real date `YYYY-MM-DD` and match the transactions with a change-log entry of any kind, or an adjustment, at or after the start of that day in the owner's timezone, whatever their own date.
 
 #### Scenario: Revised later
 - **WHEN** one of two transactions stored on 5 June is revised on 6 June
@@ -1090,6 +1110,10 @@ The filter `changed_since` SHALL take a real date `YYYY-MM-DD` and match the tra
 #### Scenario: Not a date
 - **WHEN** `changed_since` is `2026-02-30` or a number
 - **THEN** the answer is `invalid_argument` and names `filter.changed_since`
+
+#### Scenario: Hidden and restored later
+- **WHEN** two transactions were added on 5 June, and on 6 June one is hidden and the other is hidden and restored
+- **THEN** `changed_since: 2026-06-06` returns the restored one, and with `hidden: true` the hidden one
 
 ### Requirement: Accounts and cards
 `manage_accounts` SHALL add, list and change accounts of a source and cards under an account. A record SHALL have a random id that never changes, a name, an identifier or none, a `revision` that starts at 1 and rises by 1 on each change, and its times; a card SHALL also name its account and, under an account of a LINE source, be added with an identifier. Names and identifiers SHALL have 1 to 200 characters after outer white space is removed.
@@ -1152,7 +1176,7 @@ Two records of one source, accounts and cards together, SHALL NOT hold the same 
 - **THEN** both writes succeed
 
 ### Requirement: Account of a transaction
-A transaction SHALL belong to the card or account of its source whose identifier equals its account identifier, compared exactly; a transaction of a card SHALL also belong to the card's account. This SHALL hold for transactions stored before and after the record was added or changed. It SHALL change no fact of a transaction and add no entry to the change log.
+A transaction of a bank message SHALL belong to the card or account of its source whose identifier equals its account identifier, compared exactly; a transaction of a card SHALL also belong to the card's account. An added transaction SHALL belong to the card or account that it was added to, whatever the identifiers. This SHALL hold for transactions stored before and after the record was added or changed. It SHALL change no fact of a transaction and add no entry to the change log.
 
 #### Scenario: Transaction of a card
 - **WHEN** an account has two cards and a message is ingested that carries the identifier of one
@@ -1165,6 +1189,14 @@ A transaction SHALL belong to the card or account of its source whose identifier
 #### Scenario: Almost the same identifier
 - **WHEN** a card has the identifier `x1234` and a transaction the account identifier `X1234`, or the same `x1234` in another source
 - **THEN** the transaction does not belong to the card
+
+#### Scenario: Added transaction and identifiers
+- **WHEN** a payment is added to a card without an identifier, and later the card gets the identifier `x1` and another account of its source `x2`
+- **THEN** its row has that card, the account of the card and `account_identifier: null` throughout
+
+#### Scenario: Card moved
+- **WHEN** a card of a LINE source with an added transaction and one of a bank message is moved to another account of the source
+- **THEN** both transactions belong to the card and to its new account
 
 ### Requirement: Account and card filters
 The filter `accounts` SHALL match the transactions of the accounts named and of their cards; `cards` SHALL match those of the cards named. With both given, a row SHALL match both. They SHALL NOT narrow the sources that the query covers.
@@ -1283,7 +1315,7 @@ A refresh SHALL ask for never-tried rates first, and again for a missing one at 
 - **THEN** the rate is asked for
 
 ### Requirement: Late valuation
-When a refresh has the rate of an unvalued transaction of its sources, it SHALL store the base amount and the rate and log one entry `valued` with the values before and after, also for a checked transaction. Nothing else of the transaction SHALL change.
+When a refresh has the rate of an unvalued transaction of its sources, it SHALL store the base amount and the rate and log one entry `valued` with the values before and after, also for a checked transaction. Nothing else of the transaction but its revision SHALL change.
 
 #### Scenario: Rate arrives
 - **WHEN** a transaction was stored without a rate, and a later refresh gets the rate
@@ -1611,7 +1643,7 @@ The composed server SHALL NOT offer `get_transactions` or `summarize_transaction
 
 #### Scenario: Guides of removed tools
 - **WHEN** a client lists the composed server's resources
-- **THEN** there are the overview, one guide for each of the fourteen tools, and the skills with their index, and no other
+- **THEN** there are the overview, one guide for each of the sixteen tools, and the skills with their index, and no other
 
 #### Scenario: Text that agents read
 - **WHEN** a client reads every guide, every skill and every tool description of either server
@@ -2068,7 +2100,7 @@ An open transaction that is answered with a category or with `refunded: true` SH
 - **THEN** it is `checked`, not refunded, and still has the reversal mark
 
 ### Requirement: Result of a classify call
-The answer of `classify_transactions` SHALL give `checked`, the number of open transactions that became checked; `changed`, the number of checked ones whose answer is another one now; `open`, the number of the owner's transactions still open over all sources, without marked duplicates; and `classification_revision`.
+The answer of `classify_transactions` SHALL give `checked`, the number of open transactions that became checked; `changed`, the number of checked ones whose answer is another one now; `open`, the number of the owner's transactions still open over all sources, without marked duplicates and hidden ones; and `classification_revision`.
 
 #### Scenario: Numbers
 - **WHEN** an owner with four open transactions answers three of them in the first call
@@ -2076,6 +2108,10 @@ The answer of `classify_transactions` SHALL give `checked`, the number of open t
 
 #### Scenario: Marked duplicate
 - **WHEN** an open transaction is marked as a duplicate
+- **THEN** `open` does not count it
+
+#### Scenario: Hidden transaction
+- **WHEN** an open transaction is hidden
 - **THEN** `open` does not count it
 
 ### Requirement: Refused answers
@@ -2508,7 +2544,7 @@ With `tags` in the call, the answer of `classify_transactions` SHALL give `tags`
 - **THEN** the result has no `tags`
 
 ### Requirement: Tagging by filter
-The `filter` of an entry SHALL take the filter set of `list_transactions` and match every stored transaction that the list returns for it over all its pages, whatever their number. It SHALL be matched on the state before the call, also when the call has answers or other entries, and nothing SHALL be fetched. An empty filter SHALL match every transaction of the owner that is not marked as a duplicate.
+The `filter` of an entry SHALL take the filter set of `list_transactions` and match every stored transaction that the list returns for it over all its pages, whatever their number. It SHALL be matched on the state before the call, also when the call has answers or other entries, and nothing SHALL be fetched. An empty filter SHALL match every transaction of the owner that is neither marked as a duplicate nor hidden.
 
 #### Scenario: More than one page
 - **WHEN** a filter matches more transactions than a page of the list holds, and one call adds a tag by this filter
@@ -2617,7 +2653,7 @@ The amounts of the summary SHALL be exact decimal text in the digits of the base
 - **THEN** the group has `income: "0"`, `outcome: "5"` and `net: "-5"`
 
 ### Requirement: Transactions left out of the summary
-A transaction that does not count in totals SHALL be in no group, in neither `other` nor `total`, and SHALL be in `left_out` exactly once, under the first reason that holds of `duplicate`, `reversal`, `refunded` and `internal_transfer`. Each reason that has transactions SHALL carry the same four figures as a group.
+A transaction that does not count in totals SHALL be in no group, in neither `other` nor `total`, and SHALL be in `left_out` exactly once, under the first reason that holds of `hidden`, `duplicate`, `reversal`, `refunded` and `internal_transfer`. Each reason that has transactions SHALL carry the same four figures as a group.
 
 #### Scenario: Each reason
 - **WHEN** a list with `transaction_ids` holds a purchase, an internal transfer, a reversal, a refunded purchase and a marked duplicate
@@ -2630,6 +2666,10 @@ A transaction that does not count in totals SHALL be in no group, in neither `ot
 #### Scenario: Marked duplicates hidden
 - **WHEN** the same transactions are summed up without `transaction_ids` and without `marked_duplicate`, and then with `marked_duplicate: true`
 - **THEN** the first summary has no reason `duplicate`, and the second has only that one
+
+#### Scenario: Hidden transactions
+- **WHEN** a hidden transaction that is also a marked duplicate is summed up with `hidden: true`, and then the same days without `hidden`
+- **THEN** the first summary has it in `left_out` once, under `hidden`, and the second does not have it
 
 ### Requirement: Unvalued transactions in the summary
 A transaction without a base amount SHALL be in the `count` of its group or reason and in no amount of the summary.
@@ -2692,7 +2732,7 @@ Each page of `list_transactions` that has rows SHALL carry `ack_token` when its 
 - **THEN** the first is `checked` in the category of its merchant, and the second stays open
 
 ### Requirement: Result of an acknowledgement
-With `acknowledge` in the call, the answer SHALL also give `open_on_pages`, the number of transactions on the acknowledged pages that are still open, without marked duplicates. Without it the answer SHALL have no `open_on_pages`. `checked` SHALL count the acknowledged transactions together with the answered ones.
+With `acknowledge` in the call, the answer SHALL also give `open_on_pages`, the number of transactions on the acknowledged pages that are still open, without marked duplicates and hidden ones. Without it the answer SHALL have no `open_on_pages`. `checked` SHALL count the acknowledged transactions together with the answered ones.
 
 #### Scenario: Numbers of an acknowledgement
 - **WHEN** an owner with seven open transactions acknowledges one page of three rows, of which one is `auto`
@@ -2943,7 +2983,7 @@ These SHALL be `invalid_argument` with the place in `details.field`: an empty li
 - **THEN** the answer is `invalid_argument` with `details.field: "corrections[0].decision"`
 
 ### Requirement: Duplicate marks
-`duplicates` of `classify_transactions` SHALL be a list of entries with a `transaction_id` and a `duplicate_of`. The id of another transaction of the owner, flagged or not, SHALL mark the first as a duplicate of it or point a marked one to it; `null` SHALL take the mark off. A mark SHALL change nothing else of either transaction, and write one trace entry set by `owner` and nothing to the change log. The server SHALL mark nothing by itself.
+`duplicates` of `classify_transactions` SHALL be a list of entries with a `transaction_id` and a `duplicate_of`. The id of another transaction of the owner that is not hidden, flagged or not, SHALL mark the first as a duplicate of it or point a marked one to it; `null` SHALL take the mark off. A mark SHALL change nothing else of either transaction, and write one trace entry set by `owner` and nothing to the change log. The server SHALL mark nothing by itself.
 
 #### Scenario: Marked and unmarked
 - **WHEN** an open transaction dated after `review_from` is marked as a duplicate of another one, and unmarked later
@@ -2954,7 +2994,7 @@ These SHALL be `invalid_argument` with the place in `details.field`: an empty li
 - **THEN** it is `checked` with its category throughout, and the figures are the same before and after
 
 ### Requirement: Marked duplicates in lists
-Without the filter field `marked_duplicate`, lists, `unvalued`, the summary and filters of `tags` SHALL leave marked duplicates out, whatever the other fields, except one with a pending correction under `needs_review: true` and those named in `transaction_ids`. `marked_duplicate: true` SHALL match only marked duplicates, and `false` only the others, also with `needs_review: true` or `transaction_ids`.
+Without the filter field `marked_duplicate`, lists, `unvalued`, the summary and filters of `tags` SHALL leave marked duplicates out, whatever the other fields, except those with a pending correction under `needs_review: true`, those named in `transaction_ids`, and those that `hidden: true` finds. `marked_duplicate: true` SHALL match only marked duplicates, and `false` only the others, also with `needs_review: true` or `transaction_ids`.
 
 #### Scenario: Hidden unless asked for
 - **WHEN** a transaction is marked as a duplicate
@@ -2965,7 +3005,7 @@ Without the filter field `marked_duplicate`, lists, `unvalued`, the summary and 
 - **THEN** `needs_review: true` returns it with its `duplicate_of` and `correction`, `needs_review: true` with `marked_duplicate: false` does not, and after the owner accepted or rejected the correction only its mark is left and `needs_review: true` does not return it
 
 ### Requirement: Marks of one call together
-A marked transaction SHALL never be the duplicate of a marked one. The entries of a call SHALL be judged by their joint result, not by their order. Entries that would leave such a pair SHALL be `conflict` with two lists in `details`: `marked`, `{ field, transaction_id, duplicate_of }` of each `duplicate_of` that would be marked itself, and `pointed_to`, `{ field, transaction_id, duplicates }` of each transaction to mark to which others without an entry point.
+A marked transaction SHALL never be the duplicate of a marked one. The entries of a call SHALL be judged by their joint result, not by their order. Entries that would leave such a pair SHALL be `conflict` with, in `details`: `marked`, `{ field, transaction_id, duplicate_of }` of each `duplicate_of` that would be marked itself, and `pointed_to`, `{ field, transaction_id, duplicates }` of each transaction to mark to which others without an entry point.
 
 #### Scenario: Duplicate of a marked one
 - **WHEN** the second of two entries names a `duplicate_of` that is marked, or that the other entry marks
@@ -3643,7 +3683,7 @@ Opening a ledger of the previous release and adding standalone accounts SHALL le
 - **THEN** every answer about the LINE records equals that before the addition, and the transaction still belongs to the LINE card
 
 ### Requirement: Rollback guard for new writes
-With the guard `off`, every write that adds or changes a standalone account, its card or its source SHALL be refused with `conflict` and `details.reason: "writes_disabled"` and store nothing, and an `idempotency_key` with a stored answer SHALL still return it. All reads, and all writes to LINE records, settings and classification, SHALL work as with `on`.
+With the guard `off`, every write that adds or changes a standalone account, its card or its source, and every call of `add_transactions` and `adjust_transactions`, also for LINE accounts, SHALL be refused with `conflict` and `details.reason: "writes_disabled"` and store nothing, and an `idempotency_key` with a stored answer SHALL still return it. All reads, and all writes to LINE records, settings and classification, SHALL work as with `on`.
 
 #### Scenario: First standalone write
 - **WHEN** the guard is `off` and an owner without a ledger adds a standalone account
@@ -3657,9 +3697,263 @@ With the guard `off`, every write that adds or changes a standalone account, its
 - **WHEN** the guard is `off` and an owner adds a LINE source, an account and a card, and changes them
 - **THEN** all are stored
 
+#### Scenario: Additions and adjustments
+- **WHEN** a ledger with an added, a hidden and a LINE transaction is opened with the guard `off`
+- **THEN** `add_transactions` to a LINE and to a standalone account, a hide and a restore are refused with `writes_disabled` and ask for no rate, the lists, the figures and the adjustment history are as before, the added transaction can still be answered, tagged and commented, and a repeated call with a stored key gets its answer
+
 ### Requirement: Setting of the rollback guard
 The composed server SHALL read the guard from `BANK_RECONCILIATION_WRITES`: `on`, the default, or `off`, in any case. Any other text SHALL stop the start before a file of the data root is opened.
 
 #### Scenario: Value with a typo
 - **WHEN** the server is started with `BANK_RECONCILIATION_WRITES=of`
 - **THEN** it ends with an error that names the variable, and the data root is unchanged
+
+### Requirement: Added transactions
+`add_transactions` SHALL store the payments of `transactions`, 1 to 100 entries, with `account_id`, `date`, `description`, `direction`, `amount`, `currency` and optionally `card_id` and `time`, all or none. It SHALL require an `idempotency_key`. Each SHALL become one transaction with a lasting random id, the next sequence number in the order of the entries, the origin `manual` and one change entry `new`. No bank message SHALL be recorded for it, and LINE SHALL not be asked.
+
+#### Scenario: Batch for both kinds of account
+- **WHEN** an owner adds in one call a payment of 350.00 THB in cash to a standalone account with a time, one to a card of it without a time, and an incoming one to an account of a LINE source
+- **THEN** the list has these three once each, in this order, with the account, the card, the day, the direction and the exact amount of their entries, the first with its instant and the others with `occurred_at: null`, and the ledger has no message more than before
+
+#### Scenario: Two equal payments
+- **WHEN** a call has two equal entries
+- **THEN** two transactions with different ids are stored, and figures count both
+
+#### Scenario: After a restart
+- **WHEN** the server is restarted after an addition
+- **THEN** the rows are listed with the same ids, values and revisions
+
+### Requirement: Facts of an added transaction
+The `description` SHALL become the merchant code, with outer white space removed and inner runs replaced by one space. `time`, `HH:MM` or `HH:MM:SS`, SHALL be read in the timezone of the source of the account; without it the transaction SHALL have only its day. `amount` SHALL be a text with a decimal above zero and SHALL be stored exactly in the minor unit of `currency`, never rounded. The account identifier SHALL be `null`, and so SHALL be the raw text of the row.
+
+#### Scenario: Time in the timezone of the source
+- **WHEN** a payment on 2026-05-30 at `13:05` is added to an account whose source has the timezone `Asia/Tokyo`, by an owner in `Asia/Bangkok`
+- **THEN** its row has `date: "2026-05-30"` and the instant 2026-05-30T04:05:00Z
+
+#### Scenario: Digits of the currency
+- **WHEN** `"7"` JPY, `"1.250"` KWD and `"99.9"` THB are added
+- **THEN** the rows have the amounts `"7"`, `"1.250"` and `"99.90"`
+
+#### Scenario: White space
+- **WHEN** the description is `  Lunch   at  Som Tam `
+- **THEN** the merchant code is `Lunch at Som Tam`
+
+### Requirement: Answer of an addition
+The answer of `add_transactions` SHALL be `base_currency`, `unvalued`, which covers the stored payments, and `transactions`, their rows as `list_transactions` returns them, in the order of the entries.
+
+#### Scenario: Ids to go on with
+- **WHEN** three payments are added
+- **THEN** the third row of the answer has the id under which `list_transactions` returns the third payment, its state, `origin: "manual"`, `revision: 1`, `statement_links: []`, `hidden: false` and `comment: null`, and the list shows the same
+
+### Requirement: Invalid additions
+A call without an `idempotency_key`, with an empty list or more than 100 entries, or with an entry that has a missing, unknown or invalid field, a saved entry id included, SHALL be `invalid_argument` with the place in `details.field`, such as `transactions[1].amount`, and store nothing.
+
+#### Scenario: Each invalid value
+- **WHEN** an entry has an amount that is `"0"`, `"-5"`, `"+5"`, `"5 THB"`, `"1,000.00"` or above `Number.MAX_SAFE_INTEGER` minor units; the currency `ABC`; the day 2026-02-30, 1999-12-31 or the day after tomorrow in the timezone of the source; the time `24:00` or `9:5`; the direction `both`; a blank description or one of 201 characters
+- **THEN** each answer is `invalid_argument` and names that field of the entry
+
+#### Scenario: Limits that are allowed
+- **WHEN** an entry has the day 2000-01-01 or tomorrow in the timezone of the source, the time `23:59:59`, or a description of 200 characters
+- **THEN** it is stored
+
+#### Scenario: One bad entry
+- **WHEN** the second of three entries has the amount `"10.005"` in THB, and the others are valid
+- **THEN** the answer is `invalid_argument` with `details.field: "transactions[1].amount"`, and no transaction, rate or change entry is stored
+
+#### Scenario: Number instead of a text
+- **WHEN** an amount is the JSON number 350
+- **THEN** the answer is `invalid_argument` and names the amount
+
+#### Scenario: Card of another account
+- **WHEN** an entry names an account and a card of another account of the owner
+- **THEN** the answer is `invalid_argument` with `details.field: "transactions[0].card_id"`
+
+#### Scenario: Statement entry
+- **WHEN** an entry has a field for a saved statement entry
+- **THEN** the answer is `invalid_argument`, names that field, and the input schema in `tools/list` does not show one
+
+### Requirement: Additions are private to their owner
+An `account_id` or `card_id` that this owner does not have SHALL be `not_found`, alike whether it belongs to another owner or to nobody, and nothing of the call SHALL be stored. Added transactions, their adjustments and their figures SHALL be visible to their owner only.
+
+#### Scenario: Account of another owner
+- **WHEN** owner B adds a payment to an own account and one to an account of owner A in one call
+- **THEN** the answer is `not_found` with the field and the id, as for an id that nobody has, and neither owner has a new transaction
+
+#### Scenario: Transaction of another owner
+- **WHEN** owner B adjusts an added transaction of owner A
+- **THEN** the answer is `not_found` with `details.transaction_id`, and the transaction and its history are unchanged
+
+### Requirement: Classification of added transactions
+An added transaction SHALL get its state, merchant and category from the owner's merchants as one of a bank message does, with a trace entry set by `auto`. Merchant writes, answers, tags, comments, duplicate marks and page tokens SHALL work on it as on any other. It SHALL need review by the rule of every open transaction; one dated before the review start SHALL be classified by its id.
+
+#### Scenario: Merchant matches
+- **WHEN** a merchant with one category has the pattern `som tam*` and a payment with the description `Som Tam Nua` is added
+- **THEN** its row has the state `auto`, the merchant and the category, and after a merchant write that changes the category it has the new one
+
+#### Scenario: Before the review start
+- **WHEN** a payment dated before the `review_from` of its source is added and then answered by the id of the answer
+- **THEN** `needs_review: true` never returns it, and it is `checked` with the category and counts in the figures of its day
+
+### Requirement: Value of an added transaction
+An added transaction SHALL get its base amount when it is stored: its own amount in the base currency, else the amount converted by the rules of a conversion. Before the write the server SHALL ask for the rates that are missing, within the limits and the waiting time of a refresh. Without a rate it SHALL be stored without a base amount and be valued late as any other, also under a standalone account. A call that is refused before the write SHALL ask for no rate.
+
+#### Scenario: Converted at once
+- **WHEN** the base currency is THB, the provider gives 33.835 for the day, and 10.00 USD are added
+- **THEN** the row has `base_amount: "338.35"`, `rate: "33.835"` and `converted: true`
+
+#### Scenario: Rate comes later
+- **WHEN** the provider has no rate when 10.00 USD are added to a standalone account, and gives one when the list is read 30 minutes later
+- **THEN** the row of the first answer has `base_amount: null` and its `unvalued` counts it, lists count it as unvalued until then, and afterwards it has the base amount, one `valued` entry after `new`, and `revision: 2`
+
+#### Scenario: Refused call
+- **WHEN** a call with an amount in USD names an account that the owner does not have
+- **THEN** the provider is not asked
+
+#### Scenario: Stop during the lookup
+- **WHEN** the server stops while an addition waits for a rate
+- **THEN** the lookup is ended, the payment is stored without a base amount, and only then the ledger closes
+
+### Requirement: Added transactions in lists and figures
+Every list, filter, summary and figure SHALL treat an added transaction as one of a bank message, and count it once. A refresh, a re-read and a template change SHALL not change it, but for late valuation.
+
+#### Scenario: Counted once
+- **WHEN** a payment is added to a card, and figures are asked for by account, card, source, category and day, and with filters by its account, its card, its source, its amount and `has_card: true`
+- **THEN** each has it exactly once, and the total is higher by its base amount than before
+
+#### Scenario: Template change
+- **WHEN** a LINE account has an added transaction, and a template of its chat changes and all messages are read again
+- **THEN** the added transaction is unchanged, with the same revision
+
+### Requirement: Revision of a transaction
+The `revision` of a transaction SHALL start at 1 and rise by one with each change of its facts, its reversal mark, its base amount or its hidden flag. Answers, tags, comments, duplicate marks and merchant writes SHALL not change it.
+
+#### Scenario: What changes it
+- **WHEN** a transaction of a bank message is revised by a new read, then valued late, and then answered, tagged and commented
+- **THEN** its revision is 2 after the first, 3 after the second, and stays 3
+
+### Requirement: Hidden transactions
+`adjust_transactions` SHALL take `adjustments`, 1 to 100 entries with `transaction_id`, `expected_revision`, `operation`, `reason` and `evidence`, and an `idempotency_key`, all required, and store all entries or none. `hide` SHALL hide an added transaction and `restore` show it again; but for the revision nothing else SHALL change. The answer SHALL be `adjusted`, the `transaction_id`, `revision` and `hidden` of each, in the order of the entries.
+
+#### Scenario: Hide and restore
+- **WHEN** an added transaction with a category, a tag and a comment is hidden and then restored
+- **THEN** while it is hidden the default list, `needs_review: true`, `state: "open"`, `ledger_status` and every total are as if it did not exist, and afterwards its row differs from the first one only in its revision, which is higher by two, and all totals are as before
+
+#### Scenario: Transaction with a comment
+- **WHEN** a commented transaction is hidden with an `idempotency_key`
+- **THEN** neither the answer nor the record of the key holds the comment, and the comment is on the row after a restore
+
+#### Scenario: Several at once
+- **WHEN** one call hides one transaction and restores another
+- **THEN** both are stored, and `adjusted` has both ids in the order of the entries with their new revisions, `hidden: true` and `hidden: false`
+
+### Requirement: Finding hidden transactions
+Without the filter field `hidden`, lists, `unvalued`, figures and filters of `tags` SHALL leave hidden transactions out, whatever the other fields, except those named in `transaction_ids`. `hidden: true` SHALL match only hidden ones, marked duplicates among them included unless `marked_duplicate` is given, and `false` only the others, also with `transaction_ids`.
+
+#### Scenario: Asked for
+- **WHEN** a transaction is hidden
+- **THEN** the lists without a filter, with its state, its account, `counts_in_totals: false`, `changed_since` or `hidden: false` do not return it, and `hidden: true` and `transaction_ids` with its id do, with `hidden: true`, `needs_review: false` and `counts_in_totals: false` in its row
+
+#### Scenario: Hidden marked duplicate
+- **WHEN** a hidden transaction is also marked as a duplicate
+- **THEN** `hidden: true` returns it, and `marked_duplicate: true` returns it only together with `hidden: true`
+
+#### Scenario: Page that the owner saw
+- **WHEN** an `auto` row of a page is hidden after the page was read, and the token of the page is sent
+- **THEN** the answer is `conflict` and names the token as stale
+
+### Requirement: Duplicates of a hidden transaction
+A transaction SHALL NOT be marked as a duplicate of a hidden one. A call with such an entry SHALL be refused whole with `conflict`, and `details.hidden` SHALL be a list of `{ field, transaction_id }`, the place of the entry's `duplicate_of` and the hidden transaction, beside `marked` and `pointed_to`. Without such an entry `details` SHALL have no `hidden`.
+
+#### Scenario: Duplicate of a hidden one
+- **WHEN** a call has a valid answer and marks a transaction as a duplicate of a hidden one
+- **THEN** the answer is `conflict`, `details.hidden` names `duplicates[0].duplicate_of` and the hidden transaction, and nothing is stored
+
+#### Scenario: Hidden one marked
+- **WHEN** a hidden transaction is marked as a duplicate of one that is shown, and restored later
+- **THEN** both calls succeed, and it is still marked and in no total
+
+### Requirement: Adjustment history
+Each adjustment SHALL be kept with its operation, the actor `owner`, the reason, the evidence, the time, the revision after it, and the values that it changed, before and after. `list_transactions` SHALL return them as `adjustment_history` of each row, oldest first, when `include_adjustment_history` is true, and SHALL leave the field out otherwise. An adjustment SHALL write nothing to the change log and the trace.
+
+#### Scenario: History of a restored row
+- **WHEN** a transaction is hidden and restored, each with a reason and evidence, and listed with `include_adjustment_history: true` after a restart
+- **THEN** its history has a `hide` with `old_values: { "hidden": false }` and `new_values: { "hidden": true }` and a `restore` with the opposite, each with actor, reason, evidence, time and revision
+
+#### Scenario: Row that was never adjusted
+- **WHEN** a transaction of a bank message is listed with `include_adjustment_history: true`
+- **THEN** its row has `adjustment_history: []`
+
+### Requirement: Refused adjustments
+An entry that does not fit the ledger SHALL refuse the whole call with `conflict`, and `details` SHALL name the place and the transaction in the first list that fits: `not_added`, a transaction of a bank message; `stale`, another revision than `expected_revision`, with `current_revision`; `no_change`, one that is hidden or shown already; `pointed_to`, a hide of a transaction that others are marked as duplicates of, with their ids in `duplicates`.
+
+#### Scenario: Stale revision
+- **WHEN** a transaction was hidden and restored, and a hide comes with the revision from before, beside a valid entry
+- **THEN** the answer is `conflict`, `details.stale` has the place, the id and `current_revision: 3`, and neither transaction changed
+
+#### Scenario: Transaction of a bank message
+- **WHEN** a hide names a transaction with the origin `line` and its current revision
+- **THEN** the answer is `conflict` with it in `details.not_added`, and it still counts
+
+#### Scenario: Others are duplicates of it
+- **WHEN** a LINE transaction is marked as a duplicate of an added one, and the added one is to be hidden
+- **THEN** the answer is `conflict` with the id of the LINE transaction in `details.pointed_to`, and after the mark was taken off the hide is stored
+
+#### Scenario: Hidden already
+- **WHEN** a hidden transaction is to be hidden again with its current revision
+- **THEN** the answer is `conflict` with it in `details.no_change`, and its history has one entry
+
+### Requirement: Invalid adjustments
+These SHALL be `invalid_argument` with the place in `details.field`, and store nothing: a missing `idempotency_key`; an empty list or more than 100 entries; an entry with a missing or an unknown field; an operation other than `hide` and `restore`; an `expected_revision` that is not an integer of at least 1; a reason or evidence that is empty or above 500 characters; and a transaction named by two entries.
+
+#### Scenario: Operation of a later release
+- **WHEN** an entry has the operation `revert` or `set_settlement`
+- **THEN** the answer is `invalid_argument` and names the operation, and the input schema in `tools/list` shows only `hide` and `restore`
+
+#### Scenario: No reason
+- **WHEN** the second entry has a blank `reason`
+- **THEN** the answer is `invalid_argument` with `details.field: "adjustments[1].reason"`
+
+### Requirement: No full card number in additions and adjustments
+A description, a reason or evidence that holds a full card number, as defined for standalone records, SHALL be refused with `invalid_argument`, for LINE and for standalone accounts. The refusal SHALL name the field and SHALL NOT repeat the text. No description, reason or evidence SHALL be written to a log of the server.
+
+#### Scenario: Card number in a description
+- **WHEN** a payment with the description `Refund 4111 1111 1111 1111` is added to a LINE account
+- **THEN** the answer is `invalid_argument`, names the description, does not contain the number, and nothing is stored
+
+#### Scenario: Card number in the evidence
+- **WHEN** a hide has the number in its evidence
+- **THEN** the answer is `invalid_argument`, does not contain the number, and the transaction is still shown
+
+### Requirement: Upgrade of stored transactions
+Opening a ledger of the previous release SHALL give its transactions the origin `line` and change nothing else about them: ids, accounts, comments, classifications, marks, base amounts, change log and trace, and every total.
+
+#### Scenario: Ledger with decisions
+- **WHEN** a ledger with thirteen steps that has a checked transaction with a comment and a tag, a marked duplicate, a converted one and one of a card is opened, and a payment is added
+- **THEN** the rows of the old transactions have the ids, values and marks that were stored, `origin: "line"` and `revision: 1`, and the figures without the added payment are those of the stored amounts
+
+### Requirement: Copy before a schema step
+Before the first pending step runs on a ledger that has recorded steps, the server SHALL write a whole copy of `bank.db` beside it, named `bank.db.before-step-` and the number of that step, readable by no more people than the ledger, and SHALL never overwrite one. When it cannot, it SHALL NOT start, and the ledger SHALL be unchanged. When a step fails, the copy of this start SHALL be removed.
+
+#### Scenario: No pending step
+- **WHEN** a new ledger is created, or one with all steps is opened
+- **THEN** there is no copy
+
+#### Scenario: Upgrade
+- **WHEN** a ledger with thirteen steps is opened, closed and opened again
+- **THEN** one copy `bank.db.before-step-14` exists, which has thirteen steps and all rows of the old ledger, with the file mode of `bank.db`
+
+#### Scenario: Restored copy
+- **WHEN** the copy is put back in place of `bank.db` by copying it, and this release opens it again
+- **THEN** the first copy is unchanged and a second one, `bank.db.before-step-14.2`, exists
+
+#### Scenario: No room for the copy
+- **WHEN** the copy cannot be written
+- **THEN** opening the ledger fails, `bank.db` has thirteen steps and its rows, and no partial copy is left
+
+#### Scenario: Failed step
+- **WHEN** a step fails after the copy was written
+- **THEN** opening the ledger fails, the copy of this start is gone, and earlier copies are still there
+
+#### Scenario: Copy that was interrupted
+- **WHEN** a partial copy of an interrupted start lies in the folder
+- **THEN** the next start replaces it by a whole one and starts
