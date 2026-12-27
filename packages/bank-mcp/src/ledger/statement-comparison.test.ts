@@ -429,6 +429,25 @@ describe('the rest', () => {
     expect(db.prepare('SELECT * FROM ledger_transactions').all()).toEqual(kept);
   });
 
+  it('shows a link with what waits on it, and puts both into the token', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000));
+    const before = compare(id).token;
+    expect(items(id)[0].link).toBeNull();
+    const [{ link_id: linkId }] = store.bankStatements.links.link(ALICE, { statementId: id, token: before }, [
+      { entry_id: entryId(id), transaction_id: transaction, owner_confirmed: false, reason: null },
+    ], {}).linked;
+    const linked = compare(id);
+    expect(linked.items[0]).toMatchObject({ reasons: ['linked'], link: { link_id: linkId, revision: 1 } });
+    db.prepare("UPDATE ledger_statement_matches SET revision = 2").run();
+    const revised = compare(id).token;
+    setTransaction(transaction, "account_identifier = 'x2222'");
+    correction(transaction, { identifier: 'x2222' });
+    expect(items(id)[0].reasons).toEqual(['linked', 'evidence_changed', 'correction_pending']);
+    expect(items(id)[0].transactions[0].evidence_changed).toBe(true);
+    expect(new Set([before, linked.token, revised, compare(id).token]).size).toBe(4);
+  });
+
   it('uses the merchants of the owner', () => {
     pay('m1', 12000, { code: 'Landlord' });
     const id = ofA(line(12000, { description: 'ACME HOLDINGS' }));
@@ -450,7 +469,7 @@ describe('the rest', () => {
     expect(item.transactions).toEqual([{
       id: transaction, date: '2026-12-10', occurred_at: noon('2026-12-10'), amount: '120.00', currency: 'THB', direction: 'out',
       base_amount: '120.00', merchant_code: 'Starbucks', account_id: account, card_id: cardA, origin: 'line', revision: 1,
-      hidden: false, duplicate_of: null, raw_text: 'PAY 120', correction_id: null,
+      hidden: false, duplicate_of: null, evidence_changed: false, raw_text: 'PAY 120', correction_id: null,
     }]);
     expect(item.transactions_total).toBe(1);
   });

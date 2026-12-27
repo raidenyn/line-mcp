@@ -573,7 +573,8 @@ export class LedgerStore {
       now: () => this.now(),
       write: (owner, keys, work) => this.write(owner, keys, work),
       settings: (owner) => this.requireSettings(owner),
-      requireWrites: () => this.requireReconciliationWrites('Saving and deleting statements'),
+      requireWrites: (what) => this.requireReconciliationWrites(what),
+      adjusted: (owner, id, record) => this.adjusted(owner, id, record),
       // A sent id may be a printed card number, so a refusal does not repeat it.
       account: (owner, kind, id, field) => withoutValue(field, () => this.requireAccount(owner, kind, id, field)),
       lastDay: (source) => this.lastDay(source),

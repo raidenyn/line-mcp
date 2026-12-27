@@ -18,7 +18,7 @@ const row = (change: Partial<RowFacts> = {}): RowFacts => ({
   id: 't1', seq: Number((change.id ?? 't1').slice(1)), date: '2026-12-10', occurred_at: null, amount: 12000, currency: 'THB',
   direction: 'out', base_amount: change.amount ?? 12000, merchant_code: 'Starbucks', merchant: null, account: 'bank',
   card: 'card-a', origin: 'line', revision: 1, hidden: false, duplicate_of: null, hold: false, correction: null,
-  linked_entry: null, ...change,
+  linked_entry: null, evidence_changed: false, ...change,
 });
 
 const e = (id: string, change: Partial<EntryFacts> = {}): EntryFacts => entry({ entry_id: id, ...change });
@@ -352,6 +352,15 @@ describe('returns prior decisions', () => {
     ['pairing_rejected', {}, { rejected: [['e1', 't1']] }],
   ])('%s', (reason, change, more) => {
     expect(run([entry()], [row(change)], more)).toEqual(only('prior_decision', [reason], ['t1']));
+  });
+
+  it('says of a linked entry that its evidence changed and a correction waits', () => {
+    const correction = {
+      id: 'p1', date: '2026-12-10', amount: 12000, currency: 'THB', direction: 'out' as const, merchant_code: 'Starbucks', merchant: null,
+      same_account: true,
+    };
+    const linked = row({ linked_entry: 'e1', evidence_changed: true, correction });
+    expect(run([entry()], [linked])).toEqual(only('prior_decision', ['linked', 'evidence_changed', 'correction_pending'], ['t1']));
   });
 
   it('names a linked entry whatever its facts', () => {

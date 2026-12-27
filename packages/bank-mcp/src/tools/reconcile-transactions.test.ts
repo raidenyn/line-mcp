@@ -647,7 +647,7 @@ describe('saved version scenario 4: deletion', () => {
     const rows = counts();
     const plan = await ok(TOOL, remove(draft.statement_id));
     expect(plan).toEqual({
-      would_delete: { statement_id: draft.statement_id, statement_date: '2027-01-05', versions: 2, entries: 12 },
+      would_delete: { statement_id: draft.statement_id, statement_date: '2027-01-05', versions: 2, entries: 12, links: 0 },
       warnings: [expect.stringContaining('ackups') as string, expect.stringContaining('not recognised as a repeat') as string],
       confirm_token: expect.any(String) as string, current_revision: 2,
     });
@@ -659,7 +659,7 @@ describe('saved version scenario 4: deletion', () => {
     const kept = await saveNew(single(cardC, (s) => { s.account_id = other; }));
     const args = await confirming(draft.statement_id);
     const answer = await ok(TOOL, args);
-    expect(answer).toEqual({ deleted: draft.statement_id, versions: 1, entries: 6, warnings: expect.any(Array) as string[] });
+    expect(answer).toEqual({ deleted: draft.statement_id, versions: 1, entries: 6, links: 0, warnings: expect.any(Array) as string[] });
     expect((await refused(TOOL, { action: 'get', statement_id: draft.statement_id })).code).toBe('not_found');
     expect((await listed()).map((row) => row.statement_id)).toEqual([kept.statement_id]);
     expect(counts().slice(0, 4)).toEqual([1, 1, 1, 1]);

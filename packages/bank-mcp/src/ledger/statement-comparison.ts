@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, SHOWN_AT, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
@@ -22,7 +22,7 @@ import { isDay } from './validation';
 /** In the order of the answer. */
 const CODES = [
   'draft', 'overlap', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read', 'near_cutoff',
-  'unparsed_message', 'card_unidentified', 'outside_period',
+  'evidence_changed', 'unparsed_message', 'card_unidentified', 'outside_period',
 ] as const;
 export type BlockCode = typeof CODES[number];
 type Action = 'link' | 'add';
@@ -30,7 +30,7 @@ type Action = 'link' | 'add';
 export interface ComparisonRow {
   id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
   base_amount: string | null; merchant_code: string | null; account_id: string | null; card_id: string | null;
-  origin: RowFacts['origin']; revision: number; hidden: boolean; duplicate_of: string | null;
+  origin: RowFacts['origin']; revision: number; hidden: boolean; duplicate_of: string | null; evidence_changed: boolean;
   /** The whole text of its message, `null` without one. */
   raw_text: string | null;
   /** Its pending correction, which only the token reads. */
@@ -45,6 +45,8 @@ export interface ComparisonItem {
   entry: StatementEntryRecord | null;
   transactions: ComparisonRow[];
   transactions_total: number;
+  /** The active link of the entry. */
+  link: { link_id: string; revision: number } | null;
   settlement: { billed_amount: string; base_amount: string | null; difference: string | null } | null;
   messages: ComparisonMessage[];
   messages_total: number;
@@ -58,8 +60,8 @@ export interface Comparison {
   items: ComparisonItem[];
 }
 
-interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant'> {
-  hidden: number; raw_text: string | null; identifier: string | null;
+interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed'> {
+  hidden: number; evidence_changed: number; raw_text: string | null; identifier: string | null;
   correction_id: string | null; next_date: string; next_amount: number; next_currency: string; next_direction: 'in' | 'out';
   next_merchant_code: string | null; next_identifier: string | null;
 }
@@ -82,6 +84,8 @@ interface Read {
   texts: Map<string, string | null>;
   corrections: Map<string, string | null>;
   messages: Message[];
+  /** The active link of an entry, by its id. */
+  links: Map<string, NonNullable<ComparisonItem['link']>>;
   /** Each row as it is answered, made once: many entries can name it. */
   answered: Map<string, ComparisonRow>;
 }
@@ -107,7 +111,7 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
   };
 }
 
-interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
+export interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
 
 /** The entries with what was sent of them: both lists are in the order of saving. */
 function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
@@ -116,6 +120,11 @@ function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
     const printed = current.statement.sections[record.section].entries[taken[record.section]++];
     return { record, printed, facts: factsOf(record, printed, context) };
   });
+}
+
+/** The entries of the current version of a statement as they are compared. */
+export function entryFactsOf(current: CurrentStatement, context: ReadContext): EntryFacts[] {
+  return entriesOf(current, context).map(({ facts }) => facts);
 }
 
 function periodOf({ period_from, period_to }: Statement): Days | null {
@@ -139,7 +148,8 @@ const ROWS = `
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
     c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date, c.amount AS next_amount, c.currency AS next_currency,
-    c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier
+    c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
+    ${EVIDENCE_CHANGED} AS evidence_changed
   FROM ledger_transactions t
   LEFT JOIN ledger_messages m ON m.transaction_id = t.id
   LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
@@ -164,7 +174,7 @@ const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts =
   direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
-  linked_entry: row.linked_entry,
+  linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1,
 });
 
 const MESSAGE = `
@@ -245,6 +255,7 @@ function entryBlockers(read: Read, records: Records, entry: Entry, outcome: Entr
     failed_read: messages.failed_read.length > 0,
     deferred_read: messages.deferred_read.length > 0,
     near_cutoff: nearCutoff(read, entry, row),
+    evidence_changed: row !== null && row.evidence_changed,
     unparsed_message: messages.unparsed_message.length > 0,
     card_unidentified: read.source.provider === 'line' && !records.identified(entry.record.card_id),
     outside_period: outsidePeriod(read, entry),
@@ -255,7 +266,7 @@ function entryBlockers(read: Read, records: Records, entry: Entry, outcome: Entr
 type EntryBlockers = ReturnType<typeof entryBlockers>;
 
 const APPLIES: Record<Action, readonly BlockCode[]> = {
-  link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff'],
+  link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed'],
   add: ['unread_messages', 'failed_read', 'deferred_read', 'unparsed_message', 'card_unidentified', 'outside_period'],
 };
 
@@ -310,7 +321,7 @@ function answerRow(read: Read, id: string): ComparisonRow {
     id: row.id, date: row.date, occurred_at: row.occurred_at, amount: money(row.amount, row.currency)!, currency: row.currency,
     direction: row.direction, base_amount: money(row.base_amount, read.base), merchant_code: row.merchant_code,
     account_id: row.account, card_id: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden,
-    duplicate_of: row.duplicate_of, raw_text: read.texts.get(id)!, correction_id: read.corrections.get(id)!,
+    duplicate_of: row.duplicate_of, evidence_changed: row.evidence_changed, raw_text: read.texts.get(id)!, correction_id: read.corrections.get(id)!,
   };
 }
 
@@ -331,6 +342,7 @@ function entryItem(read: Read, all: readonly BlockCode[], entry: Entry, outcome:
   return {
     result: outcome.result, reasons: outcome.reasons, entry: entry.record,
     transactions: outcome.rows.map((id) => rowOf(read, id)), transactions_total: outcome.rows.length,
+    link: read.links.get(entry.record.entry_id) ?? null,
     settlement: settlementOf(read, entry, outcome),
     messages: blocked.messages.map(({ message_id, sent_at, read: how, raw_text }) => ({ message_id, sent_at, read: how, raw_text })),
     messages_total: blocked.messages.length,
@@ -450,7 +462,7 @@ export class StatementComparison {
     const items = [
       ...entries.map(({ entry, outcome, own }) => entryItem(read, all, entry, outcome, own)),
       ...found.left.map(({ row, result, reasons }): ComparisonItem => ({
-        result, reasons, entry: null, transactions: [rowOf(read, row)], transactions_total: 1, settlement: null, messages: [],
+        result, reasons, entry: null, transactions: [rowOf(read, row)], transactions_total: 1, link: null, settlement: null, messages: [],
         messages_total: 0, automatic_action: null,
       })),
     ];
@@ -493,8 +505,17 @@ export class StatementComparison {
       texts: new Map(rows.map((row) => [row.id, row.raw_text])),
       corrections: new Map(rows.map((row) => [row.id, row.correction_id])),
       messages: this.messages(current.account.source, source.timezone, window, rows),
+      links: this.links(owner, entries),
       answered: new Map(),
     };
+  }
+
+  private links(owner: string, entries: readonly Entry[]): Read['links'] {
+    const found = this.host.prepared(`
+      SELECT entry, link_id, revision FROM ledger_statement_matches
+      WHERE owner = ? AND state = 'active' AND link_id IS NOT NULL AND entry IN (SELECT value FROM json_each(?))
+    `).all(owner, JSON.stringify(entries.map(({ record }) => record.entry_id))) as Array<{ entry: string; link_id: string; revision: number }>;
+    return new Map(found.map(({ entry, ...link }) => [entry, link]));
   }
 
   /** Each message once, with its day in the timezone of the source. */
