@@ -1,8 +1,8 @@
 # save-statement
 
-**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, asks which statements are saved, or wants one deleted.
+**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, says that an entry was matched to the wrong payment, asks which statements are saved, or wants one deleted.
 
-You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure.
+You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount.
 
 ## Order of work
 
@@ -12,6 +12,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 4. Check them, see [Check](#check).
 5. Save, see [Save](#save).
 6. Compare it with the ledger, see [Compare](#compare).
+7. Link what fits, see [Link](#link).
 
 To go on with a statement, see [Go on later](#go-on-later). To remove one, see [Delete](#delete).
 
@@ -109,7 +110,42 @@ Tell the owner in plain words, with the day, description and amount of each:
 - **What was decided before:** `prior_decision`.
 - **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
 
-The comparison changed nothing. No tool links or adds from a statement yet, so do not add a missing entry by yourself, and never settle what is not clear by guessing.
+The comparison changed nothing. No tool adds from a statement yet, so do not add a missing entry by yourself, and never settle what is not clear by guessing.
+
+## Link
+
+A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; its amount never changes. The guide lists what changes.
+
+- Link every pair whose `automatic_action` is `link` with `allowed: true`, all in one call, without asking.
+- For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: show the bank message and the entry with both amounts, ask, and do not link it.
+
+```json reconcile_transactions
+{
+  "action": "link",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "links": [{ "entry_id": "<entry id>", "transaction_id": "<transaction id>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+Then compare again and tell the owner what is linked and what is left. On `stale_comparison`, something changed in between: compare again and judge the pairs anew. A refused pair names its `reason` in `details.refused`; see the guide, and send the other pairs again.
+
+Unlink only when the owner says that a match is wrong, with the token of a comparison of now, the `link_id` and `revision` from the item and the owner's reason:
+
+```json reconcile_transactions
+{
+  "action": "unlink",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "link_id": "<link id>",
+  "expected_revision": "<link revision>",
+  "reason": "<reason>",
+  "idempotency_key": "<new key>"
+}
+```
+
+Say that the pair is not linked by itself again, and compare to show what the entry has now.
 
 ## Go on later
 
@@ -133,8 +169,10 @@ Only when the owner says so. The first call changes nothing:
 { "action": "delete", "statement_id": "<statement id>" }
 ```
 
-Tell the owner what would be deleted and both `warnings`: backups may still hold the statement, and a later import of it is not recognised as a repeat. Only after a yes:
+Tell the owner what would be deleted and every one of the `warnings`: backups may still hold the statement, a later import of it is not recognised as a repeat, and, when it has links, the linked payments keep the date and account of the bill. Only after a yes:
 
 ```json reconcile_transactions
 { "action": "delete", "statement_id": "<statement id>", "confirm_token": "<confirm token>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }
 ```
+
+After a deletion with links, offer to take away a date or account that stayed: `revert` of `adjust_transactions`, as `line://guide/tools/adjust_transactions` describes, only for the payments that the owner names.

@@ -441,6 +441,55 @@ describe.sequential('mock-backed LINE smoke', () => {
         expect((await call(tool, args)).error.details).toEqual({ reason: 'writes_disabled' });
       }
 
+      // A link is read with the writes turned off, and taken back with them on.
+      await start('on');
+      const rowsBefore = (await call('list_transactions')).transactions;
+      const [coffee] = (await call('add_transactions', {
+        transactions: [{
+          account_id: added.account.id, card_id: card.id, date: '2026-05-20', description: 'Coffee', direction: 'out', amount: '70.00',
+          currency: 'THB',
+        }],
+        idempotency_key: 'smoke-add-coffee',
+      })).transactions;
+      const again = await call('reconcile_transactions', { action: 'preview', statement: bill('2026-06-01') });
+      const resaved = await call('reconcile_transactions', {
+        action: 'save', statement: bill('2026-06-01'), validation_token: again.validation_token, idempotency_key: 'smoke-statement-linked',
+      });
+      const billOfLink = { statement_id: resaved.statement_id };
+      const compareBill = async (): Promise<{ comparison_token: string; entry: string }> => {
+        const answer = await call('reconcile_transactions', { action: 'compare', ...billOfLink });
+        return { comparison_token: answer.comparison_token, entry: answer.items[0].entry.entry_id };
+      };
+      const before = await compareBill();
+      const [link] = (await call('reconcile_transactions', {
+        action: 'link', ...billOfLink, comparison_token: before.comparison_token, idempotency_key: 'smoke-link',
+        links: [{ entry_id: before.entry, transaction_id: coffee.id, owner_confirmed: true, reason: 'The owner said so' }],
+      })).linked;
+      const unlink = async (key: string): Promise<Record<string, unknown>> => ({
+        action: 'unlink', ...billOfLink, comparison_token: (await compareBill()).comparison_token, link_id: link.link_id,
+        expected_revision: 1, reason: 'The owner said so', idempotency_key: key,
+      });
+      const linkedRow = async (): Promise<unknown> =>
+        (await call('list_transactions', { transaction_ids: [coffee.id] })).transactions[0];
+      const linked = await linkedRow();
+      expect(linked).toMatchObject({ statement_links: [{ link_id: link.link_id }] });
+
+      await start('off');
+      expect(await linkedRow()).toEqual(linked);
+      expect((await call('reconcile_transactions', await unlink('smoke-unlink-off'))).error.details)
+        .toEqual({ reason: 'writes_disabled' });
+
+      await start('on');
+      expect((await call('reconcile_transactions', await unlink('smoke-unlink'))).link_id).toBe(link.link_id);
+      const removing = { action: 'delete', ...billOfLink };
+      const planned = await call('reconcile_transactions', removing);
+      await call('reconcile_transactions', {
+        ...removing, confirm_token: planned.confirm_token, expected_revision: planned.current_revision, idempotency_key: 'smoke-delete-linked',
+      });
+      const current = (await linkedRow()) as { id: string; revision: number };
+      await call('adjust_transactions', hide(current));
+      expect((await call('list_transactions')).transactions).toEqual(rowsBefore);
+
       const report = await mock.report();
       expect(report.verificationErrors).toEqual([]);
       expect(report.ok).toBe(true);

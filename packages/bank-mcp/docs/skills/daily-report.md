@@ -32,7 +32,8 @@ Put everything into one message:
 - **The questions**, numbered, only about these rows:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
-  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays.
+  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays;
+  - a row with `evidence_changed: true`: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
 
   A `comment` of the row is what the owner said about it before. When it answers a question already, offer that answer instead of asking what the payment was.
 - **One question for all the rest:** is the list right as it is?
@@ -43,6 +44,11 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 
 - A row without a category, and a `correction`: send no answer for it, and the token of its page does not touch it.
 - A row with a category, such as a possible duplicate that the owner is not sure about: the token of its page would check it, and no row becomes open again. So send no token for this page. Send an answer with the shown category for each other row of the page that the owner accepted, and say which row stays open. An answer does not notice a row that changed meanwhile, as a token does: read this page again just before the write, and when a row changed, show it and ask first.
+
+### A tie that no longer fits
+
+- When the owner says no, take it back after the one write of the report and before the final list, since both make a page token stale. A row with `statement_links` is unlinked as `line://skills/save-statement` says; a row without one gets `revert` of `adjust_transactions`.
+- When the owner says that the tie is still right, take back and revert nothing. Say that the row stays on the review list while its message does not fit.
 
 ## Merchants first
 

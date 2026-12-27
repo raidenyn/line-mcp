@@ -26,6 +26,43 @@ const PATTERN = 'shop a';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ask = (tool: string, args: Record<string, unknown>) => Promise<any>;
 
+/** A payment of a card, added by hand; returns its id. */
+async function addedOnCard(ask: Ask, account: string, card: string, day: string, amount: string): Promise<string> {
+  const payment = { account_id: account, card_id: card, date: day, description: 'Taxi', direction: 'out', amount, currency: 'THB' };
+  const { transactions } = await ask('add_transactions', { transactions: [payment], idempotency_key: `skill-check-${day}` });
+  return transactions[0].id;
+}
+
+/** A saved bill of the card with two entries that payments match, one linked: the values of the calls of `link` and `unlink`. */
+async function linkedPlaceholders(ask: Ask, account: string, card: string): Promise<Record<string, unknown>> {
+  const days = ['2026-03-10', '2026-03-11'];
+  const unlinked = await addedOnCard(ask, account, card, days[0], '90.00');
+  await addedOnCard(ask, account, card, days[1], '95.00');
+  const entry = (day: string, amount: string): Record<string, unknown> =>
+    ({ page: 1, transaction_date: day, description: 'Taxi', direction: 'debit', billed_amount: amount });
+  const statement = {
+    account_id: account, statement_date: '2026-03-31', currency: 'THB', period_from: '2026-03-01', period_to: '2026-03-31',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '185.00',
+    sections: [{ card_id: card, opening_balance: '0.00', closing_balance: '185.00', entries: [entry(days[0], '90.00'), entry(days[1], '95.00')] }],
+  };
+  const { validation_token } = await ask('reconcile_transactions', { action: 'preview', statement });
+  const { statement_id } = await ask('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'skill-bill' });
+  const compare = async (): Promise<Awaited<ReturnType<Ask>>> => ask('reconcile_transactions', { action: 'compare', statement_id });
+  const before = await compare();
+  const { linked } = await ask('reconcile_transactions', {
+    action: 'link', statement_id, comparison_token: before.comparison_token, idempotency_key: 'skill-link',
+    links: [{ entry_id: before.items[1].entry.entry_id, transaction_id: before.items[1].transactions[0].id }],
+  });
+  const now = await compare();
+  return {
+    'comparison token': now.comparison_token,
+    'entry id': now.items[0].entry.entry_id,
+    'transaction id': unlinked,
+    'link id': linked[0].link_id,
+    'link revision': linked[0].link_revision,
+  };
+}
+
 /** What a `<placeholder>` of a call stands for: a value of the ledger of the check, of any type. A new skill adds its own. */
 async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
   const cash = await ask('manage_accounts', { action: 'add_account', provider: 'standalone', name: 'Cash' });
@@ -40,6 +77,7 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
   const { validation_token } = await ask('reconcile_transactions', { action: 'preview', statement });
   const saved = await ask('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'skill-check-set-up' });
   return {
+    ...(await linkedPlaceholders(ask, cash.account.id, card.id)),
     'card id': card.id,
     'statement id': saved.statement_id,
     'statement revision': saved.revision,
@@ -54,7 +92,6 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'new merchant': 'Shop B',
     pattern: 'shop b *',
     tag: TAG,
-    'transaction id': page.transactions[0].id,
     comment: 'подарок маме',
     'ack token': page.ack_token,
     'classification revision': page.classification_revision,
@@ -342,11 +379,29 @@ describe('skills', () => {
       action: 'add_account', provider: 'standalone', name: 'Bank', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
     });
     const { card } = await ask('manage_accounts', { action: 'add_card', provider: 'standalone', account_id: account.id, name: 'Visa' });
-    const values: Record<string, unknown> = { 'account id': account.id, 'card id': card.id };
+    const values: Record<string, unknown> = { 'account id': account.id, 'card id': card.id, reason: 'The owner said so' };
+    // The payment that the first entry of the skill's example is linked to.
+    await ask('add_transactions', {
+      transactions: [{
+        account_id: account.id, card_id: card.id, date: '2026-01-12', description: 'COFFEE BANGKOK', direction: 'out', amount: '50.00',
+        currency: 'THB',
+      }],
+      idempotency_key: 'walk-payment',
+    });
+    /** A call with the token of a comparison needs the comparison of now, and the pair that it allows. */
+    const compareNow = async (): Promise<void> => {
+      const { comparison_token, items } = await ask('reconcile_transactions', { action: 'compare', statement_id: values['statement id'] });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const item = (items as Array<Record<string, any>>).find((one) => one.entry !== null && one.transactions.length === 1)!;
+      Object.assign(values, {
+        'comparison token': comparison_token, 'entry id': item.entry.entry_id, 'transaction id': item.transactions[0].id,
+      });
+    };
     const calls = [...(await read('line://skills/save-statement')).matchAll(FENCE)]
       .filter(([, info]) => info.trim() === 'json reconcile_transactions');
     const actions: string[] = [];
     for (const [index, [, , body]] of calls.entries()) {
+      if (body.includes('<comparison token>')) await compareNow();
       const { args, missing } = fillIn(body, { ...values, 'new key': `walk-${index}` });
       expect(missing).toEqual([]);
       const answer = await ask('reconcile_transactions', args);
@@ -355,8 +410,10 @@ describe('skills', () => {
       values['statement id'] = answer.statement_id ?? values['statement id'];
       values['statement revision'] = answer.revision ?? answer.current_revision ?? values['statement revision'];
       values['confirm token'] = answer.confirm_token ?? values['confirm token'];
+      values['link id'] = answer.linked?.[0].link_id ?? values['link id'];
+      values['link revision'] = answer.linked?.[0].link_revision ?? values['link revision'];
     }
-    expect(actions).toEqual(['preview', 'save', 'compare', 'list', 'get', 'delete', 'delete']);
+    expect(actions).toEqual(['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'delete']);
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toEqual([]);
   });
 
