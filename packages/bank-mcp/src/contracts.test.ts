@@ -1547,6 +1547,14 @@ describe('contract: replacing a statement', () => {
     expect((row.adjustment_history as Body[]).map(({ operation }) => operation)).toEqual(['link', 'relink']);
   });
 
+  it('shows the transaction of a link to review as the list does, with decimal amounts', async () => {
+    const statementId = await staged();
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    const [link] = (await reviewOf(statementId)).items as Body[];
+    expect(link.transaction).toEqual(row);
+    expect(link.transaction).toMatchObject({ amount: '100.00', base_amount: '100.00' });
+  });
+
   it('keeps the shape of a dropped link', async () => {
     const found = await reviewOf(await staged());
     const [item] = found.items as Body[];

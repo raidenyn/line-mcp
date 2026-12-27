@@ -175,7 +175,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `entries_alike` | The number of equal entries differs, so which is which cannot be said. |
 | `evidence_changed` | The message of the linked payment says something else than when it was linked. |
 
-`candidates` are at most 10 free entries of the same card, direction and kind with the same original amount or description; they only help, any free entry can be chosen. `added_from_statement` says that the payment was added from this bill: it stays counted when its link is dropped. Later pages take `cursor` with the same `statement_id`; when something changed in between they answer `stale_token`.
+`transaction` is the payment as `list_transactions` shows it, with amounts as decimals. `candidates` are at most 10 free entries of the same card, direction and kind with the same original amount or description; they only help, any free entry can be chosen. `added_from_statement` says that the payment was added from this bill: it stays counted when its link is dropped. Later pages take `cursor` with the same `statement_id`; when something changed in between they answer `stale_token`.
 
 ### Activating
 

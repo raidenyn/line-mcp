@@ -69,13 +69,13 @@ Source: criteria
 - Downstream cost: holds — the approach is proved by a prototype that passes.
 - Reversible: holds — tests, documents and one answer of an unreleased action; no removed or renamed requirement, no migration.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
