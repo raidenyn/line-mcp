@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/255-record-and-undo-manual-ledger-entries`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/272`
+- **Archive**: `openspec/changes/archive/2026-12-27-record-manual-transactions/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-255-record-and-und-f6f1b02f598b899d`
