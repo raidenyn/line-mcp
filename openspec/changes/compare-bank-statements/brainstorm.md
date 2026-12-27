@@ -126,6 +126,14 @@ Source: criteria
 - `compare` shows the bank message of a transaction only with `include_raw_text`, as `list_transactions`; a message that blocks an action is always shown.
 - A card of a chat without an identifier blocks additions to its section.
 - The skill `save-statement` shows a comparison; the full review of a bill comes with m1/8.
+- Apply: a text without any letter or digit counts as a missing merchant.
+- Apply: the comparison token hashes a SHA-256 of each transaction row in place of the row, for speed.
+- Apply: an unread message holds a significant word also inside a longer word, since Thai has no blanks.
+- Apply: the speed test takes the faster of two comparisons.
+- Apply, whole-branch review: amounts printed with zeros beyond the currency's decimals are read, unless a group of three.
+- Apply, whole-branch review: a marked duplicate of a settled transaction is left out only with the same direction, currency and amount.
+- Apply, whole-branch review: three low findings are deferred (time with many unread messages; Indian, Swiss and Arabic number
+  separators; a marked duplicate beside a rejected original).
 
 ## Open Questions
 
