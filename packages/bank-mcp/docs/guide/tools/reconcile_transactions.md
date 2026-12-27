@@ -191,7 +191,7 @@ It fetches new messages first, so a message that changes a linked payment refuse
 
 It answers `statement_id`, `version_id`, `version`, `previous_version_id`, `revision`, `kept`, `moved` (with `old_link_id`, `entry_id`, `transaction_id`, `link_id`, `link_revision`, `revision`, `date`, `occurred_at`, `account_id`, `card_id`), `dropped` (with `link_id`, `transaction_id`, `revision`, `still_counted`) and `overlaps_confirmed`.
 
-`still_counted: true` marks a payment that was added from the bill and is still in the totals although no entry has it. Ask the owner. When it was never paid, or its card, direction or original amount was wrong, hide it with `adjust_transactions` (the `revision` of `dropped`), compare again and add the right entry. When only the day, the text or the billed amount changed, the right entry cannot be added after that: move the link instead, or `restore` a hidden payment and link it with `owner_confirmed`.
+`still_counted: true` marks a payment that was added from the bill and is still in the totals although no entry has it. Ask the owner. When it was never paid, or its card, direction or amount was wrong, hide it with `adjust_transactions` (the `revision` of `dropped`), compare again and add the right entry. The amount here is `original_amount` of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move the link instead; a hidden payment can keep the right entry from being added, so `restore` it and link it with `owner_confirmed`.
 
 A refused call changes nothing and answers `conflict` with the first of these in `details.reason`:
 
