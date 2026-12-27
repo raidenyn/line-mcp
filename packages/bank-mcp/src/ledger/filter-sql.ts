@@ -84,21 +84,25 @@ const isLateAlert = (a: string, l: string): string => `(
   AND NOT ${provenTwo(a, l)})`;
 
 /**
- * The transactions `o` of the source of `t` at most one day from it. A message of a purchase is that close to its day,
- * which for an added row is its own one; the range is over the column of the row that is looked for.
+ * A message of a purchase is at most one day from its day. For an added row that is the day it shows, which a link
+ * can move; the alert keeps the day of its message. `day` is that of the row that is looked for, `from` the one of `t`.
  */
-const AROUND = `o.owner = t.owner AND o.source = t.source AND o.date BETWEEN date(t.date, '-1 day') AND date(t.date, '+1 day')`;
+const around = (day: string, from: string): string =>
+  `o.owner = t.owner AND o.source = t.source AND ${day} BETWEEN date(${from}, '-1 day') AND date(${from}, '+1 day')`;
+
+/** The alerts around an added row `t`. */
+const ALERTS_AROUND = around('o.date', SHOWN_DATE);
 
 /**
- * The added rows around an alert `t`. `o.origin` is written out, so that the index of the added rows serves the
- * search, which in a ledger without any reads nothing.
+ * The added rows around an alert `t`. `o.origin` is written out, so that the index of the added rows by their shown
+ * day serves the search, which in a ledger without any reads nothing.
  */
-const ADDED_AROUND = `t.origin = 'line' AND o.origin = 'statement' AND ${AROUND}`;
+const ADDED_AROUND = `t.origin = 'line' AND o.origin = 'statement' AND ${around(shownDate('o'), 't.date')}`;
 
 /** The other sides of the late alerts of a transaction `t`, as a JSON list of ids. */
 export const LATE_ALERTS = `(
   SELECT json_group_array(id ORDER BY seq) FROM (
-    SELECT o.id, o.seq FROM ledger_transactions o WHERE t.origin = 'statement' AND ${AROUND} AND ${isLateAlert('t', 'o')}
+    SELECT o.id, o.seq FROM ledger_transactions o WHERE t.origin = 'statement' AND ${ALERTS_AROUND} AND ${isLateAlert('t', 'o')}
     UNION ALL
     SELECT o.id, o.seq FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
 

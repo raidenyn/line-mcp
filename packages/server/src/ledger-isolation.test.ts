@@ -474,6 +474,108 @@ describe('composed server — ledger owner isolation', () => {
       .toMatchObject([{ link_id: linkId, statement_id: april }]);
   });
 
+  it('keeps the replacement and the overlaps of a statement from the other owner', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, args: Record<string, unknown>, name = 'reconcile_transactions'): Promise<any> =>
+      (await client.callTool({ name, arguments: args })).structuredContent;
+    const nobody = '00000000-0000-4000-8000-000000000009';
+    const bill = (account: string, currency: string, from: string, to: string, description: string): Record<string, unknown> => ({
+      account_id: account, statement_date: to, currency, period_from: from, period_to: to, period_basis: 'statement',
+      page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '2.00',
+      sections: [{
+        opening_balance: '0.00', closing_balance: '2.00',
+        entries: [{ page: 1, transaction_date: '2026-03-20', description, direction: 'debit', billed_amount: '2.00' }],
+      }],
+    });
+    /** A linked bill with another one over some of its days and a corrected version beside it. */
+    const prepare = async (client: Client, currency: string) => {
+      const account = (await call(client, { action: 'add_account', provider: 'standalone', name: 'Replaced card' }, 'manage_accounts'))
+        .account.id as string;
+      const [{ id: payment }] = (await call(client, {
+        transactions: [{ account_id: account, date: '2026-03-20', description: 'Cab', direction: 'out', amount: '2.00', currency }],
+        idempotency_key: 'replaced-cab',
+      }, 'add_transactions')).transactions;
+      const save = async (statement: Record<string, unknown>, key: string): Promise<string> => {
+        const { validation_token } = await call(client, { action: 'preview', statement });
+        return (await call(client, { action: 'save', statement, validation_token, idempotency_key: key })).statement_id as string;
+      };
+      const id = await save(bill(account, currency, '2026-03-01', '2026-03-31', 'Cab'), 'replaced-first');
+      const compared = await call(client, { action: 'compare', statement_id: id });
+      const [{ link_id: linkId }] = (await call(client, {
+        action: 'link', statement_id: id, comparison_token: compared.comparison_token, idempotency_key: 'replaced-link',
+        links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: payment }],
+      })).linked;
+      const overlap = await save(bill(account, currency, '2026-03-15', '2026-04-15', 'Cab'), 'replaced-second');
+      const corrected = bill(account, currency, '2026-03-01', '2026-03-31', 'Cab to the airport');
+      const preview = await call(client, { action: 'preview', statement_id: id, statement: corrected });
+      const stage = {
+        action: 'stage', statement_id: id, statement: corrected, validation_token: preview.replacement.validation_token,
+        expected_revision: preview.current_revision, idempotency_key: 'replaced-stage',
+      };
+      const staged = await call(client, stage);
+      const review = await call(client, { action: 'activate', statement_id: id });
+      const item = review.items.find((one: { link_id?: string }) => one.link_id !== undefined);
+      return {
+        id, overlap, linkId: linkId as string, stage, review,
+        versionId: staged.staged.version_id as string, entryId: item.candidates[0].entry_id as string,
+      };
+    };
+    const hers = await prepare(aliceClient, 'THB');
+    const his = await prepare(bobClient, 'USD');
+    /** What Alice reads of her bill. */
+    const read = async (): Promise<unknown[]> => [
+      await call(aliceClient, { action: 'get', statement_id: hers.id }),
+      await call(aliceClient, { action: 'list' }),
+      await call(aliceClient, { action: 'activate', statement_id: hers.id }),
+    ];
+    const before = await read();
+
+    const confirmation = (statement: string, of: typeof his): Record<string, unknown> => ({
+      action: 'activate', statement_id: statement, confirm_token: of.review.confirm_token, expected_revision: of.review.current_revision,
+      reason: 'mine', idempotency_key: 'foreign-activate', decisions: [{ link_id: of.linkId, entry_id: of.entryId }],
+      overlap_ids: [of.overlap],
+    });
+    const discard = (statement: string, version: string): Record<string, unknown> => ({
+      action: 'discard', statement_id: statement, version_id: version, expected_revision: his.review.current_revision,
+      idempotency_key: 'foreign-discard',
+    });
+    const comparison = await call(bobClient, { action: 'compare', statement_id: his.id });
+    const confirm = (statement: string, overlap: string): Record<string, unknown> => ({
+      action: 'confirm_overlap', statement_id: statement, comparison_token: comparison.comparison_token, overlap_ids: [overlap],
+      reason: 'mine', idempotency_key: 'foreign-overlap',
+    });
+    /** Each call with an id of Alice and with one that nobody has. */
+    const pairs: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ ...his.stage, statement_id: hers.id, idempotency_key: 'foreign-stage' },
+        { ...his.stage, statement_id: nobody, idempotency_key: 'foreign-stage' }],
+      [{ action: 'activate', statement_id: hers.id }, { action: 'activate', statement_id: nobody }],
+      [confirmation(hers.id, his), confirmation(nobody, his)],
+      [confirmation(his.id, { ...his, linkId: hers.linkId }), confirmation(his.id, { ...his, linkId: nobody })],
+      [confirmation(his.id, { ...his, entryId: hers.entryId }), confirmation(his.id, { ...his, entryId: nobody })],
+      [confirmation(his.id, { ...his, overlap: hers.overlap }), confirmation(his.id, { ...his, overlap: nobody })],
+      [discard(hers.id, hers.versionId), discard(nobody, hers.versionId)],
+      [discard(his.id, hers.versionId), discard(his.id, nobody)],
+      [confirm(hers.id, his.overlap), confirm(nobody, his.overlap)],
+      [confirm(his.id, hers.overlap), confirm(his.id, nobody)],
+    ];
+    for (const [theirs, nobodys] of pairs) {
+      const answer = await call(bobClient, theirs);
+      // A version on the caller's own bill answers as any other that is not the staged one.
+      const code = theirs.action === 'discard' && theirs.statement_id === his.id ? 'conflict' : 'not_found';
+      expect(answer.error.code, JSON.stringify([theirs, answer])).toBe(code);
+      expect(answer).toEqual(await call(bobClient, nobodys));
+    }
+
+    expect(await read()).toEqual(before);
+    const bobsReads = JSON.stringify([
+      await call(bobClient, { action: 'list' }),
+      await call(bobClient, { action: 'activate', statement_id: his.id }),
+      await call(bobClient, { action: 'compare', statement_id: his.id }),
+    ]);
+    expect(bobsReads).toContain(his.overlap);
+    for (const of of [hers.id, hers.overlap, hers.linkId, hers.versionId, hers.entryId]) expect(bobsReads).not.toContain(of);
+  });
+
   it('keeps the added entries, pairs and late alerts of one owner from the other', async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const call = async (client: Client, name: string, args: Record<string, unknown> = {}): Promise<any> =>

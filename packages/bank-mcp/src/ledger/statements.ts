@@ -9,7 +9,7 @@ import { invalidArgument } from './errors';
 import { exactMinor, formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
 import { requirePrivateText } from './standalone';
-import { isDay, normalizeCurrency, parseDay, requireString } from './validation';
+import { isDay, normalizeCurrency, optionalBoolean, parseDay, requireString } from './validation';
 
 export interface StatementEntry {
   page: number;
@@ -21,6 +21,8 @@ export interface StatementEntry {
   billed_amount: number;
   original_amount: number | null;
   original_currency: string | null;
+  /** A line that the bill prints and does not post: in no sum. Only ever true, so that other bills stay as they are. */
+  informational?: true;
 }
 
 export interface StatementSection {
@@ -117,6 +119,10 @@ const ENTRY_SCHEMA = {
     billed_amount: str('A decimal above zero as a text, in the billing currency.'),
     original_amount: str('The amount in the currency of the purchase; only with original_currency.'),
     original_currency: str('ISO 4217 code of original_amount.'),
+    informational: {
+      type: 'boolean',
+      description: 'true for a line that the bill prints and does not post, such as a purchase of an earlier bill shown again. It is in no sum and is never added.',
+    },
   },
 };
 
@@ -294,6 +300,7 @@ function entryAt(value: unknown, path: string, reading: Reading): StatementEntry
     direction: choiceAt(fields.direction, `${path}.direction`, DIRECTIONS),
     billed_amount: amountAt(fields.billed_amount, `${path}.billed_amount`, reading.digits),
     ...originalOf(fields, path),
+    ...(optionalBoolean(fields.informational, `${path}.informational`) === true ? { informational: true as const } : {}),
   };
 }
 
@@ -407,6 +414,9 @@ function periodUnknown({ period_from, period_to }: Statement): Problem[] {
   return period_from === null || period_to === null ? [{ code: 'period_unknown' }] : [];
 }
 
+/** Whether the bill posts the line: only such a one is counted. */
+export const isPosted = ({ informational }: Pick<StatementEntry, 'informational'>): boolean => informational !== true;
+
 function isIncomplete({ transaction_date, posting_date }: StatementEntry): boolean {
   const dates = [transaction_date, posting_date].filter((date) => date !== null);
   return dates.length === 0 || !dates.every(isDay);
@@ -414,7 +424,7 @@ function isIncomplete({ transaction_date, posting_date }: StatementEntry): boole
 
 function incompleteDates(statement: Statement): Problem[] {
   return placedEntries(statement)
-    .filter(({ entry }) => isIncomplete(entry))
+    .filter(({ entry }) => isPosted(entry) && isIncomplete(entry))
     .map(({ place }) => ({ code: 'incomplete_date', place }));
 }
 
@@ -432,7 +442,7 @@ const exact = (balance: number | null): bigint | null => (balance === null ? nul
 
 function partOf(place: string, card_id: string | null, balanced: Omit<StatementSection, 'card_id'>): Part {
   const sum = (direction: StatementEntry['direction']): bigint => balanced.entries
-    .filter((entry) => entry.direction === direction)
+    .filter((entry) => isPosted(entry) && entry.direction === direction)
     .reduce((total, entry) => total + BigInt(entry.billed_amount), 0n);
   return {
     place, card_id, opening: exact(balanced.opening_balance), closing: exact(balanced.closing_balance),
@@ -498,7 +508,8 @@ function fitting(day: string, from: string, to: string): string | null {
 function postingWarnings(statement: Statement): Warning[] {
   const { period_from: from, period_to: to } = statement;
   if (from === null || to === null) return [];
-  return placedEntries(statement).flatMap(({ entry: { posting_date: day }, place }): Warning[] => {
+  const posted = placedEntries(statement).filter(({ entry }) => isPosted(entry));
+  return posted.flatMap(({ entry: { posting_date: day }, place }): Warning[] => {
     if (day === null || !isDay(day) || (day >= from && day <= to)) return [];
     return [{ code: 'posting_outside_period', place, posting_date: day, fits: fitting(day, from, to) }];
   });

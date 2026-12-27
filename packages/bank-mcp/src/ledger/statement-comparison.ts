@@ -12,11 +12,11 @@ import { isHold, statesAmount } from './message-evidence';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
 import {
-  addDays, type Days, type EntryFacts, type EntryResult, matchStatement, nearEnd, rejectionKey, type RowFacts, searchDays,
+  addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
 } from './statement-match';
 import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
-import { checkStatement, type Statement, type StatementEntry } from './statements';
+import { checkStatement, isPosted, type Statement, type StatementEntry } from './statements';
 import { isDay } from './validation';
 
 /** In the order of the answer. */
@@ -86,8 +86,10 @@ interface Read {
   texts: Map<string, string | null>;
   corrections: Map<string, string | null>;
   messages: Message[];
-  /** The active link of an entry, by its id. */
+  /** The active link or the reference of an entry, by its id. */
   links: Map<string, NonNullable<ComparisonItem['link']>>;
+  /** The transaction an informational entry refers to, by the entry. */
+  referred: Map<string, string>;
   /** Each row as it is answered, made once: many entries can name it. */
   answered: Map<string, ComparisonRow>;
 }
@@ -110,13 +112,14 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
     amount: abroad ? printed.original_amount! : printed.billed_amount,
     currency: abroad ? printed.original_currency! : read.currency,
     merchant: read.merchantOf(printed.description),
+    informational: !isPosted(printed),
   };
 }
 
 export interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
 
 /** The entries with what was sent of them: both lists are in the order of saving. */
-function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
+function entriesOf(current: Pick<CurrentStatement, 'statement' | 'entries'>, context: ReadContext): Entry[] {
   const taken = current.statement.sections.map(() => 0);
   return current.entries.map((record) => {
     const printed = current.statement.sections[record.section].entries[taken[record.section]++];
@@ -125,7 +128,7 @@ function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
 }
 
 /** The entries of the current version of a statement as they are compared. */
-export function entryFactsOf(current: CurrentStatement, context: ReadContext): EntryFacts[] {
+export function entryFactsOf(current: Pick<CurrentStatement, 'statement' | 'entries'>, context: ReadContext): EntryFacts[] {
   return entriesOf(current, context).map(({ facts }) => facts);
 }
 
@@ -267,6 +270,9 @@ function entryBlockers(read: Read, records: Records, entry: Entry, outcome: Entr
 
 type EntryBlockers = ReturnType<typeof entryBlockers>;
 
+/** An informational entry has no action, so nothing stands in its way and it names no gap. */
+const UNBLOCKED: EntryBlockers = { holds: [], messages: { failed_read: [], deferred_read: [], unparsed_message: [] } };
+
 const APPLIES: Record<Action, readonly BlockCode[]> = {
   link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed'],
   add: ['unread_messages', 'failed_read', 'deferred_read', 'unparsed_message', 'card_unidentified', 'outside_period'],
@@ -365,6 +371,24 @@ function linkedEntry(printed: StatementEntry, row: RowFacts): StatementEntry {
   return { ...printed, billed_amount: row.base_amount!, direction: row.direction === 'out' ? 'debit' : 'credit' };
 }
 
+/** The result of every entry, in the order of saving: the posted ones by matching, the others by their amounts. */
+function resultsOf(read: Read, rejected: ReadonlySet<string>): { entries: EntryResult[]; left: MatchResult['left'] } {
+  const account = read.current.account.id;
+  const rows = [...read.rows.values()];
+  const facts = read.entries.map((entry) => entry.facts);
+  const found = matchStatement({
+    account,
+    sections: read.current.statement.sections.map(({ card_id }) => ({ card_id })),
+    period: read.period,
+    entries: facts.filter((entry) => !entry.informational),
+    rows,
+    rejected,
+  });
+  const restated = referenceResults(account, facts.filter((entry) => entry.informational), rows, read.referred);
+  const byEntry = new Map([...found.entries, ...restated].map((result) => [result.entry_id, result]));
+  return { entries: facts.map(({ entry_id }) => byEntry.get(entry_id)!), left: found.left };
+}
+
 /** The same balances with the linked transactions in place of the entries. */
 function arithmeticOf(read: Read) {
   const byEntry = new Map([...read.rows.values()].filter((row) => row.linked_entry !== null).map((row) => [row.linked_entry, row]));
@@ -383,7 +407,7 @@ function arithmeticOf(read: Read) {
   return {
     extracted: checkStatement(read.current.statement).checks,
     linked: checkStatement(statement).checks,
-    entries: read.entries.length,
+    entries: read.entries.filter(({ facts }) => !facts.informational).length,
     linked_entries: linked.length,
     unvalued: linked.filter(({ row }) => row.base_amount === null).length,
   };
@@ -447,19 +471,12 @@ export class StatementComparison {
 
   private work(owner: string, statementId: string): Comparison {
     const read = this.gather(owner, statementId);
-    const found = matchStatement({
-      account: read.current.account.id,
-      sections: read.current.statement.sections.map(({ card_id }) => ({ card_id })),
-      period: read.period,
-      entries: read.entries.map(({ facts }) => facts),
-      rows: [...read.rows.values()],
-      rejected: this.rejected(owner, read.entries),
-    });
+    const found = resultsOf(read, this.rejected(owner, read.entries));
     const records = this.records(owner, read.current);
     const all = statementBlockers(read, this.host.now());
     const entries = read.entries.map((entry, index) => {
       const outcome = found.entries[index];
-      return { entry, outcome, own: entryBlockers(read, records, entry, outcome) };
+      return { entry, outcome, own: entry.facts.informational ? UNBLOCKED : entryBlockers(read, records, entry, outcome) };
     });
     const items = [
       ...entries.map(({ entry, outcome, own }) => entryItem(read, all, entry, outcome, own)),
@@ -482,7 +499,7 @@ export class StatementComparison {
 
   private tokenOf(owner: string, current: CurrentStatement, head: object, items: readonly ComparisonItem[]): string {
     const { statement_id, revision } = current.record;
-    const overlaps = current.overlaps.map(({ id, revision: at }) => [id, at]).sort();
+    const overlaps = current.overlaps.map(({ id, revision: at, reviewed }) => [id, at, reviewed]).sort();
     const about = ['comparison', owner, statement_id, revision, current.versionId, overlaps, head, digested(items)];
     return sha256(about);
   }
@@ -509,17 +526,23 @@ export class StatementComparison {
       texts: new Map(rows.map((row) => [row.id, row.raw_text])),
       corrections: new Map(rows.map((row) => [row.id, row.correction_id])),
       messages: this.messages(current.account.source, source.timezone, window, rows),
-      links: this.links(owner, entries),
+      ...this.decided(owner, entries),
       answered: new Map(),
     };
   }
 
-  private links(owner: string, entries: readonly Entry[]): Read['links'] {
+  /** The links and references of the entries. */
+  private decided(owner: string, entries: readonly Entry[]): Pick<Read, 'links' | 'referred'> {
     const found = this.host.prepared(`
-      SELECT entry, link_id, revision FROM ledger_statement_matches
-      WHERE owner = ? AND state = 'active' AND link_id IS NOT NULL AND entry IN (SELECT value FROM json_each(?))
-    `).all(owner, JSON.stringify(entries.map(({ record }) => record.entry_id))) as Array<{ entry: string; link_id: string; revision: number }>;
-    return new Map(found.map(({ entry, ...link }) => [entry, link]));
+      SELECT entry, link_id, revision, state, transaction_id FROM ledger_statement_matches
+      WHERE owner = ? AND state IN ('active', 'reference') AND link_id IS NOT NULL AND entry IN (SELECT value FROM json_each(?))
+    `).all(owner, JSON.stringify(entries.map(({ record }) => record.entry_id))) as Array<{
+      entry: string; link_id: string; revision: number; state: string; transaction_id: string;
+    }>;
+    return {
+      links: new Map(found.map(({ entry, link_id, revision }) => [entry, { link_id, revision }])),
+      referred: new Map(found.filter(({ state }) => state === 'reference').map((one) => [one.entry, one.transaction_id])),
+    };
   }
 
   /** Each message once, with its day in the timezone of the source. */

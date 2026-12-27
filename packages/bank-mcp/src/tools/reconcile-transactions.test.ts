@@ -636,9 +636,9 @@ describe('saved version scenario 3: refusals', () => {
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"compare"', '"delete"', '"get"', '"link"', '"list"', '"preview"', '"save"', '"unlink"',
+      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"link"', '"list"', '"preview"', '"save"', '"stage"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {

@@ -9,6 +9,8 @@ import { requestHash } from '../ledger/request-hash';
 import type { Comparison, ComparisonItem } from '../ledger/statement-comparison';
 import { LINK_WRITES, type LinkPair, type Target } from '../ledger/statement-links';
 import { STATEMENT_SCHEMA, parseStatement } from '../ledger/statements';
+import type { Decision } from '../ledger/statement-replacement';
+import { REPLACING } from '../ledger/statement-store';
 import { optionalBoolean, optionalIdempotencyKey, optionalRevision, parseLimit, requireString } from '../ledger/validation';
 import { field, parseAction, refuseUnusedFields } from './actions';
 import type { BankToolDeps } from './deps';
@@ -24,7 +26,12 @@ const DESCRIPTION =
   'You read the bill and send `statement` as structured data: never a file, a full card number or a credential. ' +
   'action "preview" checks it and writes nothing: pages, period, dates and balances, with a problem for each thing that is wrong. ' +
   '"save" stores what was previewed, with its validation_token and an idempotency_key; a statement with a problem is kept as a draft. ' +
-  'A draft is corrected by saving it again with statement_id and expected_revision; an open statement is never replaced. ' +
+  'A draft is corrected by saving it again with statement_id and expected_revision. ' +
+  '"save" does not change an open statement. "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
+  '"discard" takes it away again. The version in force stays in force for comparisons, links and additions. ' +
+  '"activate" with statement_id only fetches new messages and reviews the staged version: which links and references need the owner, which lines disappear and which are new. It changes nothing. ' +
+  'Show the owner the review. When they agree, "activate" with its confirm_token, expected_revision (current_revision), their reason, an idempotency_key and a decision for every link to review puts the staged version in force and settles all links together; no payment is added, removed or hidden. ' +
+  '"confirm_overlap" records, when the owner says so, that overlapping statements are two bills, so that they no longer block each other. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
   'It changes nothing; add_transactions adds the entries that may be added. ' +
@@ -33,10 +40,13 @@ const DESCRIPTION =
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink and delete answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, delete, stage, activate, discard and confirm_overlap answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
+const DECISIONS_MAX = 500;
+const DECISION_FIELDS = ['link_id', 'entry_id', 'drop'];
+const OVERLAPS_MAX = 100;
 const PAIR_FIELDS = ['entry_id', 'transaction_id', 'owner_confirmed', 'reason'];
 
 const LINKS_SCHEMA = {
@@ -53,25 +63,43 @@ const LINKS_SCHEMA = {
   },
 };
 
+const DECISIONS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      link_id: { type: 'string' },
+      entry_id: { type: 'string', description: 'Move the link or reference to this entry of the staged version.' },
+      drop: { type: 'boolean', description: 'true: end it. Either entry_id or drop.' },
+    },
+    required: ['link_id'],
+  },
+};
+
 const INPUT = {
-  action: field('One of preview, save, compare, link, unlink, list, get, delete.', 'string'),
-  statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview and save: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for compare, link, unlink, get and delete, and for a correction of a draft with preview and save.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
-  version_id: field('For get: an earlier version. The current one without it.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap.', 'string'),
+  statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
+  statement_id: field('A saved statement: for compare, link, unlink, get, delete, stage, activate, discard and confirm_overlap, and for preview and save of a statement that changed.', 'string'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
+  version_id: field('For get: an earlier or a staged version; the current one without it. For discard: the staged version.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
-  validation_token: field('For save: the validation_token of the preview.', 'string'),
-  confirm_token: field('For the confirming delete: the confirm_token of the first call.', 'string'),
+  validation_token: field('For save: the validation_token of the preview. For stage: replacement.validation_token of the preview.', 'string'),
+  confirm_token: field('For the confirming delete and the confirming activate: the confirm_token of the first call.', 'string'),
   include_raw_text: field('For compare: with the raw message text of the transactions, shortened.', 'boolean'),
-  comparison_token: field('For link and unlink: the comparison_token of compare.', 'string'),
+  comparison_token: field('For link, unlink and confirm_overlap: the comparison_token of compare.', 'string'),
   links: z.unknown().optional().meta({ ...LINKS_SCHEMA, description: 'For link: the pairs, 1 to 500, no entry and no transaction twice.' }),
+  overlap_ids: z.unknown().optional().meta({
+    type: 'array', items: { type: 'string' },
+    description: 'For confirm_overlap, and the confirming activate for the staged version: the ids of the overlapping statements that the owner says are other bills, 1 to 100, none twice.',
+  }),
+  decisions: z.unknown().optional().meta({ ...DECISIONS_SCHEMA, description: 'For the confirming activate: one decision for every link and reference to review, 1 to 500, no link_id and no entry_id twice.' }),
   link_id: field('For unlink: the link_id of the link.', 'string'),
-  reason: field('For unlink: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
-  idempotency_key: field('For save, link, unlink and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  reason: field('For unlink, confirm_overlap and the confirming activate: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
+  idempotency_key: field('For save, link, unlink, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -92,7 +120,26 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
   delete: { allowed: ['statement_id', 'confirm_token', 'expected_revision', 'idempotency_key'], required: ['statement_id'] },
+  stage: {
+    allowed: ['statement', 'statement_id', 'expected_revision', 'validation_token', 'idempotency_key'],
+    required: ['statement', 'statement_id', 'expected_revision', 'validation_token', 'idempotency_key'],
+  },
+  activate: {
+    allowed: ['statement_id', 'confirm_token', 'expected_revision', 'reason', 'idempotency_key', 'decisions', 'overlap_ids', 'limit', 'cursor'],
+    required: ['statement_id'],
+  },
+  discard: {
+    allowed: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
+    required: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
+  },
+  confirm_overlap: {
+    allowed: ['statement_id', 'comparison_token', 'overlap_ids', 'reason', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'overlap_ids', 'reason', 'idempotency_key'],
+  },
 };
+
+/** The arguments of the confirming call of an activation, which come together. */
+const ACTIVATION = ['confirm_token', 'expected_revision', 'reason', 'idempotency_key'] as const;
 
 /** The arguments of the confirming call of a deletion, which come together. */
 const CONFIRMATION = ['confirm_token', 'expected_revision', 'idempotency_key'] as const;
@@ -120,6 +167,25 @@ function save<P extends Principal>({ owner, input, deps }: Call<P>): Record<stri
   }
   const target = { validationToken: requireString(input.validation_token, 'validation_token'), statementId, expectedRevision };
   return { ...deps.ledger.bankStatements.save(owner, statement, target, keysOf(input)) };
+}
+
+function stage<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const statement = parseStatement(input.statement);
+  const target = {
+    statementId: requireString(input.statement_id, 'statement_id'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+    validationToken: requireString(input.validation_token, 'validation_token'),
+  };
+  return { ...deps.ledger.bankStatements.stage(owner, statement, target, keysOf(input)) };
+}
+
+function discard<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const target = {
+    statementId: requireString(input.statement_id, 'statement_id'),
+    versionId: requireString(input.version_id, 'version_id'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+  };
+  return { ...deps.ledger.bankStatements.discard(owner, target, keysOf(input)) };
 }
 
 const keysOf = (input: Record<string, unknown>): WriteKeys =>
@@ -260,7 +326,110 @@ function remove<P extends Principal>({ owner, input, deps }: Call<P>): Record<st
   return { ...statements.delete(owner, statementId, confirm, keysOf(input)) };
 }
 
-const WORK = { preview, save, compare, link, unlink, list, get, delete: remove };
+/** The `overlap_ids` of a call, none twice. */
+function parseOverlapIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > OVERLAPS_MAX) {
+    throw invalidArgument('overlap_ids', `overlap_ids must be a list of 1 to ${OVERLAPS_MAX} statement ids`);
+  }
+  const ids = value.map((id, index) => requireString(id, `overlap_ids[${index}]`));
+  ids.forEach((id, index) => {
+    if (ids.indexOf(id) !== index) throw invalidArgument(`overlap_ids[${index}]`, 'overlap_ids names one statement twice');
+  });
+  return ids;
+}
+
+function confirmOverlap<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const call = { ids: parseOverlapIds(input.overlap_ids), reason: parseProof(input.reason, 'reason') };
+  return { ...deps.ledger.bankStatements.overlapReviews.confirm(owner, targetOf(input), call, keysOf(input)) };
+}
+
+/** One decision: a `link_id` with exactly one of `entry_id` and `drop: true`. */
+function parseDecision(value: unknown, at: string): Decision {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidArgument(at, `${at} must be an object`);
+  const decision = value as Record<string, unknown>;
+  const unknown = Object.keys(decision).find((name) => !DECISION_FIELDS.includes(name));
+  if (unknown !== undefined) throw invalidArgument(`${at}.${unknown}`, `${at} has no field ${unknown}`);
+  const link_id = requireString(decision.link_id, `${at}.link_id`);
+  if (decision.drop === undefined) return { link_id, entry_id: requireString(decision.entry_id, `${at}.entry_id`) };
+  if (decision.drop !== true) throw invalidArgument(`${at}.drop`, 'drop is true or not there');
+  if (decision.entry_id !== undefined) throw invalidArgument(`${at}.drop`, `${at} has both entry_id and drop`);
+  return { link_id, drop: true };
+}
+
+/** The `decisions` of a call, with no link and no entry twice. */
+function parseDecisions(value: unknown): Decision[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > DECISIONS_MAX) {
+    throw invalidArgument('decisions', `decisions must be a list of 1 to ${DECISIONS_MAX} decisions`);
+  }
+  const decisions = value.map((one, index) => parseDecision(one, `decisions[${index}]`));
+  for (const name of ['link_id', 'entry_id'] as const) {
+    const seen = new Set<string>();
+    decisions.forEach((decision, index) => {
+      const id = (decision as Partial<Record<typeof name, string>>)[name];
+      if (id === undefined) return;
+      if (seen.has(id)) throw invalidArgument(`decisions[${index}].${name}`, `two decisions name one ${name}`);
+      seen.add(id);
+    });
+  }
+  return decisions;
+}
+
+/** A page of the review of the staged version; a later page is of the review the cursor was made of. */
+async function reviewPage<P extends Principal>({ owner, input, deps }: Call<P>, statementId: string): Promise<Record<string, unknown>> {
+  const limit = parseLimit(input.limit);
+  const query = queryHash({ statementId });
+  const position = decodeCursor<[string, number]>(input.cursor, 'activation', query, [isToken, isPosition]);
+  deps.ledger.requireReconciliationWrites(REPLACING);
+  const { comparison, replacement } = deps.ledger.bankStatements;
+  let fetched: Record<string, unknown> = {};
+  if (position === undefined) {
+    fetched = fetchFields(await deps.refresher.refresh(owner, [comparison.source(owner, statementId)]));
+  }
+  const found = position === undefined ? replacement.review(owner, statementId) : replacement.requireCurrent(owner, statementId, position[0]);
+  const from = position?.[1] ?? 0;
+  return {
+    ...found.head,
+    items: found.items.slice(from, from + limit),
+    confirm_token: found.blocked_by.length > 0 ? null : found.token,
+    next_cursor: from + limit < found.items.length ? encodeCursor('activation', query, [found.token, from + limit]) : null,
+    ...fetched,
+  };
+}
+
+/** Fetches before it switches, so that what came since the review refuses its token. */
+async function switchStatement<P extends Principal>({ owner, input, deps }: Call<P>, statementId: string): Promise<Record<string, unknown>> {
+  const confirmation = {
+    token: requireString(input.confirm_token, 'confirm_token'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+    reason: parseProof(input.reason, 'reason'),
+    decisions: input.decisions === undefined ? [] : parseDecisions(input.decisions),
+    overlapIds: input.overlap_ids === undefined ? [] : parseOverlapIds(input.overlap_ids),
+  };
+  const keys = keysOf(input);
+  const stored = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+  if (stored !== undefined) return stored;
+  deps.ledger.requireReconciliationWrites(REPLACING);
+  const statements = deps.ledger.bankStatements;
+  await deps.refresher.refresh(owner, [statements.comparison.source(owner, statementId)]);
+  return { ...statements.replacement.activate(owner, statementId, confirmation, keys) };
+}
+
+/** Without any argument of the confirmation the review; with all of them the switch. */
+async function activate<P extends Principal>(call: Call<P>): Promise<Record<string, unknown>> {
+  const { input } = call;
+  const statementId = requireString(input.statement_id, 'statement_id');
+  const given = ACTIVATION.some((name) => input[name] !== undefined);
+  const misplaced = (given ? ['limit', 'cursor'] : ['decisions', 'overlap_ids']).find((name) => input[name] !== undefined);
+  if (misplaced !== undefined) {
+    throw invalidArgument(misplaced, `${misplaced} belongs to the ${given ? 'review' : 'confirming'} call of activate`);
+  }
+  if (!given) return reviewPage(call, statementId);
+  const missing = ACTIVATION.find((name) => input[name] === undefined);
+  if (missing !== undefined) throw invalidArgument(missing, `a confirming activate needs ${missing}`);
+  return switchStatement(call, statementId);
+}
+
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, activate, discard, confirm_overlap: confirmOverlap };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {

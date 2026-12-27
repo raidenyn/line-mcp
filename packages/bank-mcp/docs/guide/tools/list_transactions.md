@@ -128,7 +128,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `duplicate_of` is the id of the row that this one is a duplicate of, by the owner's word, else `null`. Such a row has `counts_in_totals: false` and is hidden, see `marked_duplicate` under [Filter](#filter).
 - `origin` is `line` for a row of a bank message, `manual` for an added payment, one that the owner reported and no bank message does, and `statement` for an entry of a saved statement that the ledger did not have. [`add_transactions`](add_transactions.md) stores both of the latter. An added row has `account_identifier: null`: it names its `account` and `card` itself.
 - `revision` is 1 for a new row and rises when a new read or an accepted correction changes its facts, when it is valued later, and with each adjustment. Classification, tags, comments and duplicate marks leave it.
-- `statement_links` is empty, or names the one entry of a saved statement that the row is linked to with `reconcile_transactions`: `{ "link_id": "…", "revision": 1, "statement_id": "…", "statement_date": "2026-07-05", "entry_id": "…", "linked_at": 1783400000000 }`. `linked_at` is epoch milliseconds.
+- `statement_links` is empty, or names the one entry of a saved statement that the row is linked to with `reconcile_transactions`: `{ "link_id": "…", "revision": 1, "statement_id": "…", "statement_date": "2026-07-05", "entry_id": "…", "linked_at": 1783400000000 }`. `linked_at` is epoch milliseconds. When a new version of a statement is put in force, a kept link gets a new `link_id` and `entry_id` and keeps its `linked_at`; the row's `revision` stays.
 - `date` and `occurred_at` are the shown ones. A link can lay the purchase date that a statement prints over the date of the message. `overrides.purchase` then keeps the `date` and `occurred_at` of the message or addition, and is `null` otherwise; with a printed day alone, `occurred_at` of the row can be `null`. Periods, figures, the review start and comparisons use the shown ones; `base_amount` and `rate` stay those of the day of the message.
 - `overrides.assigned` is `true` when the row of a bank message was given its account or card by a link or by [`adjust_transactions`](adjust_transactions.md); its `account_identifier` stays what the message says.
 - `evidence_changed` is `true` when the message of a linked or assigned row no longer fits: it says another amount, currency or direction than at the link, or another day outside the days of the statement entry, or names another account or card; for a row that was only assigned, another account or card. Such a row has `needs_review: true` whatever its date and state, until its message fits again or the link or assignment is taken back.
@@ -208,7 +208,7 @@ With `include_adjustment_history`, each row has `adjustment_history`, oldest fir
 
 | Field | Meaning |
 |---|---|
-| `operation` | `hide` or `restore`. |
+| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. |
 | `actor` | Who did it: `owner`. |
 | `reason` | Why, as given with the adjustment. |
 | `evidence` | What it rests on, as given with the adjustment. |

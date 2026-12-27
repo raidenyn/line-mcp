@@ -290,7 +290,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['link', 'unlink', 'save', 'delete'],
+      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap'],
     },
   };
 
@@ -915,6 +915,7 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
+      'staged_version',
     ],
     ledger_statement_versions: [
       'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
@@ -923,11 +924,12 @@ describe('contract: Ledger data model', () => {
     ledger_statement_sections: ['version', 'position', 'card', 'opening_balance', 'closing_balance'],
     ledger_statement_entries: [
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
-      'direction', 'billed_amount', 'original_amount', 'original_currency',
+      'direction', 'billed_amount', 'original_amount', 'original_currency', 'informational',
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
     ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
     ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
+    ledger_statement_overlap_reviews: ['one', 'other', 'one_coverage', 'other_coverage', 'reason', 'reviewed_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -1101,7 +1103,7 @@ describe('contract: saved version', () => {
     };
     const preview = await tool({ action: 'preview', statement });
     expect(keys(preview)).toEqual([
-      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'save_as', 'state', 'statement_id',
+      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'replacement', 'save_as', 'state', 'statement_id',
       'validation_token', 'warnings',
     ]);
     const args = { action: 'save', statement, validation_token: preview.validation_token as string };
@@ -1392,5 +1394,164 @@ describe('contract: refund pairs', () => {
     const { transaction_id, expected_revision, reason, evidence } = entry;
     const undo = { transaction_id, expected_revision, reason, evidence };
     expect(await error({ adjustments: [{ ...undo, operation: 'unpair_refund' }], idempotency_key: 'un' })).toMatchObject(off);
+  });
+});
+
+// Contract "replacing a statement" (statement reconciliation RFC, M1): later tasks read these keys.
+describe('contract: replacing a statement', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const error = async (args: Args): Promise<Body> => ((await call('reconcile_transactions', args)).structuredContent as Body).error as Body;
+  const tool = (args: Args): Promise<Body> => ok('reconcile_transactions', args);
+
+  const entry = (amount: string, day = '2026-06-01') => ({
+    page: 1, transaction_date: day, description: 'lunch', direction: 'debit', billed_amount: amount,
+  });
+  const billOf = (account: string, entries: Body[]): Body => {
+    const total = entries.reduce((sum, one) => sum + Number(one.billed_amount), 0).toFixed(2);
+    return {
+      account_id: account, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: total,
+      sections: [{ opening_balance: '0.00', closing_balance: total, entries }],
+    };
+  };
+
+  async function stageOf(statementId: string, statement: Body, key: string): Promise<Body> {
+    const preview = await tool({ action: 'preview', statement, statement_id: statementId });
+    return tool({
+      action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision as number,
+      validation_token: (preview.replacement as Body).validation_token as string, idempotency_key: key,
+    });
+  }
+
+  /** A payment linked to a saved bill, and a changed bill staged beside it; the statement id. */
+  async function staged(): Promise<string> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    pay(BANK, '-100.00 THB 2026-06-01 lunch');
+    const statement = billOf(account.id as string, [entry('100.00')]);
+    const { validation_token } = await tool({ action: 'preview', statement });
+    const { statement_id } = await tool({ action: 'save', statement, validation_token, idempotency_key: 'r-save' });
+    const compared = await tool({ action: 'compare', statement_id });
+    const [item] = (compared.items as Body[]).filter((one) => one.entry !== null);
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    await tool({
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'r-link',
+      links: [{ entry_id: (item.entry as Body).entry_id as string, transaction_id: row.id as string, owner_confirmed: true, reason: 'Mine.' }],
+    });
+    await stageOf(statement_id as string, billOf(account.id as string, [entry('100.00', '2026-06-02'), entry('7.00')]), 'r-stage');
+    return statement_id as string;
+  }
+
+  const reviewOf = (statementId: string): Promise<Body> => tool({ action: 'activate', statement_id: statementId });
+  const confirming = (found: Body, more: Args = {}): Args => ({
+    action: 'activate', statement_id: found.statement_id as string, confirm_token: found.confirm_token as string,
+    expected_revision: found.current_revision as number, reason: 'A corrected bill.', idempotency_key: 'r-activate', ...more,
+  });
+  const movedTo = (found: Body): Args => {
+    const [item] = found.items as Body[];
+    return { decisions: [{ link_id: item.link_id as string, entry_id: (item.candidates as Body[])[0].entry_id as string }] };
+  };
+
+  it('keeps the shapes of the review, of each item and of the answer', async () => {
+    const found = await reviewOf(await staged());
+    expect(keys(found)).toEqual([
+      'active', 'blocked_by', 'changes', 'confirm_token', 'current_revision', 'items', 'links', 'next_cursor', 'overlaps', 'sources',
+      'staged', 'statement_id',
+    ]);
+    const versionKeys = [
+      'bank_reference', 'cards', 'entries', 'period_from', 'period_to', 'problems', 'state', 'statement_date', 'version', 'version_id',
+    ];
+    expect([keys(found.active as Body), keys(found.staged as Body)]).toEqual([versionKeys, versionKeys]);
+    const [link, ...others] = found.items as Body[];
+    expect(keys(link)).toEqual([
+      'added_from_statement', 'candidates', 'candidates_total', 'entry', 'kind', 'link_id', 'reasons', 'transaction',
+    ]);
+    expect(others.map(keys)).toEqual([['entry', 'kind'], ['entry', 'kind']]);
+
+    const answer = await tool(confirming(found, movedTo(found)));
+    expect(keys(answer)).toEqual([
+      'dropped', 'kept', 'moved', 'overlaps_confirmed', 'previous_version_id', 'revision', 'statement_id', 'version', 'version_id',
+    ]);
+    expect(keys((answer.moved as Body[])[0])).toEqual([
+      'account_id', 'card_id', 'date', 'entry_id', 'kind', 'link_id', 'link_revision', 'occurred_at', 'old_link_id', 'revision',
+      'transaction_id',
+    ]);
+    const [row] = (await ok('list_transactions', { include_adjustment_history: true })).transactions as Body[];
+    expect((row.adjustment_history as Body[]).map(({ operation }) => operation)).toEqual(['link', 'relink']);
+  });
+
+  it('keeps the shape of a dropped link', async () => {
+    const found = await reviewOf(await staged());
+    const [item] = found.items as Body[];
+    const answer = await tool(confirming(found, { decisions: [{ link_id: item.link_id as string, drop: true }] }));
+    expect(keys((answer.dropped as Body[])[0])).toEqual(['kind', 'link_id', 'revision', 'still_counted', 'transaction_id']);
+  });
+
+  const confirmation = { confirm_token: 't', expected_revision: 1, reason: 'r', idempotency_key: 'k' };
+  const activating = (more: Args): Args => ({ action: 'activate', statement_id: 's', ...confirmation, ...more });
+  const decisions = (...list: unknown[]): Args => activating({ decisions: list });
+
+  it.each<[Args, string]>([
+    [{ action: 'activate' }, 'statement_id'],
+    [{ action: 'activate', statement_id: 's', confirm_token: 't' }, 'expected_revision'],
+    [activating({ reason: undefined }), 'reason'],
+    [activating({ idempotency_key: undefined }), 'idempotency_key'],
+    [activating({ confirm_token: undefined }), 'confirm_token'],
+    [activating({ limit: 5 }), 'limit'],
+    [activating({ cursor: 'c' }), 'cursor'],
+    [{ action: 'activate', statement_id: 's', decisions: [] }, 'decisions'],
+    [{ action: 'activate', statement_id: 's', overlap_ids: ['o'] }, 'overlap_ids'],
+    [activating({ comparison_token: 't' }), 'comparison_token'],
+    [activating({ reason: ' ' }), 'reason'],
+    [activating({ reason: 'r'.repeat(501) }), 'reason'],
+    [activating({ reason: '4111 1111 1111 1111' }), 'reason'],
+    [activating({ decisions: {} }), 'decisions'],
+    [decisions(), 'decisions'],
+    [decisions(...Array.from({ length: 501 }, (_, at) => ({ link_id: `l${at}`, drop: true }))), 'decisions'],
+    [decisions('l'), 'decisions[0]'],
+    [decisions({ drop: true }), 'decisions[0].link_id'],
+    [decisions({ link_id: 'l' }), 'decisions[0].entry_id'],
+    [decisions({ link_id: 'l', drop: false }), 'decisions[0].drop'],
+    [decisions({ link_id: 'l', drop: true }, { link_id: 'm', entry_id: 'e', drop: true }), 'decisions[1].drop'],
+    [decisions({ link_id: 'l', drop: true, note: 'x' }), 'decisions[0].note'],
+    [decisions({ link_id: 'l', drop: true }, { link_id: 'l', drop: true }), 'decisions[1].link_id'],
+    [decisions({ link_id: 'l', entry_id: 'e' }, { link_id: 'm', entry_id: 'e' }), 'decisions[1].entry_id'],
+    [activating({ overlap_ids: [] }), 'overlap_ids'],
+    [activating({ overlap_ids: Array.from({ length: 101 }, (_, at) => `o${at}`) }), 'overlap_ids'],
+    [activating({ overlap_ids: ['o', 'o'] }), 'overlap_ids[1]'],
+  ])('refuses the arguments %j before any fetch and stores nothing', async (args, field) => {
+    await setUp();
+    const fetches = [vi.spyOn(port, 'catchUp'), vi.spyOn(port, 'fetchRange')];
+    const found = await error(args);
+    expect([found.code, found.details]).toEqual(['invalid_argument', { field }]);
+    for (const fetch of fetches) expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps a text of the owner and of the bill out of the answer, the file and the log', async () => {
+    const found = await reviewOf(await staged());
+    const written: unknown[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void written.push(args));
+    const refused = await error(confirming(found, { reason: 'card 4111 1111 1111 1111' }));
+    spy.mockRestore();
+    expect(JSON.stringify([refused, written])).not.toContain('4111');
+    const db = new Database(join(root, 'bank.db'), { readonly: true });
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all() as string[];
+    expect(JSON.stringify(tables.map((name) => db.prepare(`SELECT * FROM "${name}"`).all()))).not.toContain('4111');
+    db.close();
+  });
+
+  it('answers a retried switch the same, and nothing while the writes are off', async () => {
+    const found = await reviewOf(await staged());
+    const args = confirming(found, movedTo(found));
+    const answer = await tool(args);
+    expect(await tool(args)).toEqual(answer);
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    expect(await tool(args)).toEqual(answer);
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error({ ...args, idempotency_key: 'other' })).toMatchObject(off);
+    expect(await error({ action: 'activate', statement_id: found.statement_id as string })).toMatchObject(off);
   });
 });
