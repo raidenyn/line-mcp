@@ -307,6 +307,7 @@ describe('private texts', () => {
   it.each([
     'Payment 4111 1111 1111 1111', '%PDF-1.7', 'JVBERi0xLjQ', '-----BEGIN RSA PRIVATE KEY-----', 'Bearer abcdefghijklmnop1234',
     'password: hunter2', 'PIN: 1234', 'api key=abc', 'CVV=123',
+    'api_key=abcd1234', 'apikey: abcd', 'api-key: x', 'access_token=abc', 'client_secret: abc',
   ])('refuses %s without repeating it', (text) => {
     const error = refusal(() => requirePrivateText(text, 'f'));
     expect([error.code, error.details?.field]).toEqual(['invalid_argument', 'f']);
@@ -318,5 +319,13 @@ describe('private texts', () => {
 
   it.each(['TOKEN COFFEE BANGKOK', 'PIN PIN SHOP', 'x1111', 'Secret Garden'])('accepts %s', (text) => {
     expect(() => requirePrivateText(text, 'f')).not.toThrow();
+  });
+});
+
+describe('an amount too large to store', () => {
+  it('says that it is too large', () => {
+    const error = refusal(() => parseStatement(bill((s) => { first(s).billed_amount = '90071992547409.92'; })));
+    expect(error.details?.field).toBe('statement.sections[0].entries[0].billed_amount');
+    expect(error.message).toContain('not too large');
   });
 });

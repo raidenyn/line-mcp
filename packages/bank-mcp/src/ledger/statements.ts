@@ -247,7 +247,7 @@ function balanceAt(value: unknown, field: string, digits: number): number {
   const text = typeof value === 'string' ? value : '';
   const minor = exactMinor(text.replace(/^-/, ''), digits);
   if (minor === null || minor > MAX_MINOR) {
-    throw invalidArgument(field, `${field} must be a decimal sent as a text, with at most ${digits} digits after the point`);
+    throw invalidArgument(field, `${field} must be a decimal sent as a text, with at most ${digits} digits after the point and not too large to be stored exactly`);
   }
   return Number(text.startsWith('-') ? -minor : minor);
 }
@@ -255,7 +255,7 @@ function balanceAt(value: unknown, field: string, digits: number): number {
 function amountAt(value: unknown, field: string, digits: number): number {
   const minor = typeof value === 'string' ? exactMinor(value, digits) : null;
   if (minor === null || minor <= 0n || minor > MAX_MINOR) {
-    throw invalidArgument(field, `${field} must be a decimal above zero sent as a text, with at most ${digits} digits after the point`);
+    throw invalidArgument(field, `${field} must be a decimal above zero sent as a text, with at most ${digits} digits after the point and not too large to be stored exactly`);
   }
   return Number(minor);
 }

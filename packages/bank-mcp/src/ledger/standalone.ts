@@ -55,7 +55,7 @@ const PRIVATE_SIGNS = [
   /JVBERi0/,
   /-----BEGIN /,
   /\bBearer\s+\S{16,}/i,
-  /\b(?:password|passcode|PIN|CVV|CVC|OTP|secret|token|api key)\s*[:=]\s*\S/i,
+  /(?<![A-Za-z0-9])(?:password|passcode|PIN|CVV|CVC|OTP|secret|token|api[\s_-]?key)\s*[:=]\s*\S/i,
 ];
 
 /** Refuses a free text that holds a card number, a file or a credential, without repeating it. */

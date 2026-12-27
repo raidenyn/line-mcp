@@ -267,7 +267,7 @@ Both images build once with Node 24, ship only their own compiled package closur
 | `LINE_API_BASE_URL` | unset | Tests/local development only: point the LINE client at a different gateway. Production leaves it unset. |
 | `BANK_REGEX_TIMEOUT_MS` | `100` | Composed (`server`) target only: per-regex-operation timeout, clamped to 10-1000 ms. |
 | `BANK_REFRESH_INTERVAL_MS` | `3600000` | Composed (`server`) target only: how often the ledger refreshes itself, held between one minute and one day. |
-| `BANK_RECONCILIATION_WRITES` | `on` | Composed (`server`) target only: `off` refuses new writes for accounts without LINE, and adding adjusting transactions, and saving or deleting statements; everything can still be read. Any other text stops the start. |
+| `BANK_RECONCILIATION_WRITES` | `on` | Composed (`server`) target only: `off` refuses new writes for accounts without LINE, and adding and adjusting transactions, and saving or deleting statements; everything can still be read. Any other text stops the start. |
 
 ### Saved bank statements
 
