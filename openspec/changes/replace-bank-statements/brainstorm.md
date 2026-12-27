@@ -120,6 +120,8 @@ Source: criteria
 - New optional entry field `informational` for lines that a bill prints but does not post.
 - An entry of a later bill near the merchant and day of a purchase that another bill has, with an amount more than a tenth apart, counts as a posting of its own and can be added.
 - When a purchase added from a bill was misread (amount, card or direction), you hide it after the switch and add the corrected entry. Until you hide it, both would count if the corrected entry were added first; the answers and the skill say so.
+- Apply review: round 2 of 5 ended clean. Round 1 found three low problems (a duplicate mark not in the confirm token, a reference answered before its link, one read per pair when links are dropped); all are fixed.
+- Verify gate: it counted no pass after two tests were added later than a failed run; the round 2 reviewer accepted them (`statement-replacement.test.ts` and `statement-review.test.ts` only gain lines). The failed runs were time limits under load.
 
 ## Open Questions
 
