@@ -1,0 +1,121 @@
+import { invalidArgument } from './errors';
+import { holdsCardNumber } from './standalone';
+import { LIST_MAX, normalizeCurrency, optionalChoice, parseDay, requireString } from './validation';
+import { minorDigits } from './money';
+
+/** A payment the owner reports that no bank message does, checked and in stored form. */
+export interface AddedTransaction {
+  account_id: string;
+  card_id: string | null;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** `HH:MM` or `HH:MM:SS`, `null` when only the day is known. */
+  time: string | null;
+  description: string;
+  direction: 'in' | 'out';
+  /** Minor units, above zero. */
+  amount: number;
+  currency: string;
+}
+
+const DIRECTIONS = ['in', 'out'] as const;
+const DESCRIPTION_MAX = 200;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+
+const text = (description: string): object => ({ type: 'string', description });
+
+export const ADDITIONS_SCHEMA = {
+  type: 'array',
+  minItems: 1,
+  maxItems: LIST_MAX,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['account_id', 'date', 'description', 'direction', 'amount', 'currency'],
+    properties: {
+      account_id: text('Account id of manage_accounts list_accounts, with or without LINE.'),
+      card_id: text('Id of a card of that account, when it paid.'),
+      date: text('The day of the payment, YYYY-MM-DD, from 2000-01-01 to tomorrow.'),
+      time: text('HH:MM or HH:MM:SS in the timezone of the account. Leave it out when unknown.'),
+      description: text('What was paid, 1 to 200 characters. Merchants of manage_merchants match it.'),
+      direction: { type: 'string', enum: [...DIRECTIONS], description: '"out" for money paid, "in" for money received.' },
+      amount: text('A decimal above zero as a text, such as "350.00", with at most the digits of the currency.'),
+      currency: text('ISO 4217 code, such as THB.'),
+    },
+  },
+};
+
+/** Minor units of an exact decimal above zero, `null` for anything else. It never rounds. */
+export function exactAmount(value: string, digits: number): number | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value);
+  if (!match) return null;
+  const fraction = match[2] ?? '';
+  if (fraction.length > digits) return null;
+  const minor = BigInt(match[1] + fraction.padEnd(digits, '0'));
+  return minor > 0n && minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
+}
+
+function parseAmount(value: unknown, field: string, currency: string): number {
+  if (typeof value !== 'string') throw invalidArgument(field, `${field} must be a decimal sent as a text, such as "350.00"`);
+  const digits = minorDigits(currency);
+  const amount = exactAmount(value, digits);
+  if (amount === null) {
+    throw invalidArgument(field, `${field} must be a decimal above zero with at most ${digits} digits after the point for ${currency}`);
+  }
+  return amount;
+}
+
+function parseDescription(value: unknown, field: string): string {
+  const description = requireString(value, field).trim().replace(/\s+/g, ' ');
+  if (description === '' || description.length > DESCRIPTION_MAX) {
+    throw invalidArgument(field, `${field} must have 1 to ${DESCRIPTION_MAX} characters`);
+  }
+  if (holdsCardNumber(description)) {
+    throw invalidArgument(field, `${field} must not hold a full card number; its last digits are enough`);
+  }
+  return description;
+}
+
+function parseTime(value: unknown, field: string): string | null {
+  if (value === undefined) return null;
+  const time = requireString(value, field);
+  if (!TIME.test(time)) throw invalidArgument(field, `${field} must be written HH:MM or HH:MM:SS`);
+  return time;
+}
+
+function parseDirection(value: unknown, field: string): 'in' | 'out' {
+  const direction = optionalChoice(value, field, DIRECTIONS);
+  if (direction === undefined) throw invalidArgument(field, `${field} is required`);
+  return direction;
+}
+
+function parseEntry(value: unknown, place: string): AddedTransaction {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidArgument(place, `${place} must be an object`);
+  }
+  const input = value as Record<string, unknown>;
+  const { properties } = ADDITIONS_SCHEMA.items;
+  for (const name of Object.keys(input)) {
+    if (!Object.hasOwn(properties, name)) {
+      throw invalidArgument(`${place}.${name}`, `an entry has no field ${JSON.stringify(name)}`);
+    }
+  }
+  const at = (name: string): string => `${place}.${name}`;
+  const account = requireString(input.account_id, at('account_id'));
+  const card = input.card_id === undefined ? null : requireString(input.card_id, at('card_id'));
+  const date = parseDay(input.date, at('date'));
+  const time = parseTime(input.time, at('time'));
+  const description = parseDescription(input.description, at('description'));
+  const direction = parseDirection(input.direction, at('direction'));
+  const currency = normalizeCurrency(input.currency, at('currency'));
+  const amount = parseAmount(input.amount, at('amount'), currency);
+  return { account_id: account, card_id: card, date, time, description, direction, amount, currency };
+}
+
+/** The `transactions` of `add_transactions`; needs no store. */
+export function parseAdditions(value: unknown): AddedTransaction[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > LIST_MAX) {
+    throw invalidArgument('transactions', `transactions must be a list of 1 to ${LIST_MAX} entries`);
+  }
+  return value.map((entry, index) => parseEntry(entry, `transactions[${index}]`));
+}

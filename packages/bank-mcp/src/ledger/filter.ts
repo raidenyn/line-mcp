@@ -36,8 +36,10 @@ export interface TransactionFilter {
   amount_min?: string;
   amount_max?: string;
   counts_in_totals?: boolean;
-  /** Without it marked duplicates are hidden, see `filterConditions`. */
+  /** Without it marked duplicates are left out, see `visibilityConditions`. */
   marked_duplicate?: boolean;
+  /** Added rows that the owner hid. Without it they are left out, as marked duplicates are. */
+  hidden?: boolean;
   /** `false`: without an account, a card, a merchant, a tag or a comment; a card transaction has an account too. */
   has_account?: boolean;
   has_card?: boolean;
@@ -62,7 +64,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, whatever its date. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, whatever its date. Never a hidden one. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
@@ -70,8 +72,9 @@ export const FILTER_SCHEMA = {
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
-    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates.' },
-    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are hidden, except with needs_review: true when one has a proposed correction, and those named in transaction_ids.' },
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates, or hidden: true for hidden ones.' },
+    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction, and those named in transaction_ids.' },
+    hidden: { type: 'boolean', description: 'true: only added payments that are hidden, marked duplicates included. false: only those that are shown, also among transaction_ids. Without it hidden ones are left out, except those named in transaction_ids.' },
     has_account: { type: 'boolean', description: 'false: only transactions that no account or card of manage_accounts holds. true: only the others.' },
     has_card: { type: 'boolean', description: 'false: only transactions made with no card of manage_accounts, those of an account itself included. true: only the others.' },
     has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
@@ -118,6 +121,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     amount_max: parseDecimal(input.amount_max, 'filter.amount_max'),
     counts_in_totals: optionalBoolean(input.counts_in_totals, 'filter.counts_in_totals'),
     marked_duplicate: optionalBoolean(input.marked_duplicate, 'filter.marked_duplicate'),
+    hidden: optionalBoolean(input.hidden, 'filter.hidden'),
     has_account: optionalBoolean(input.has_account, 'filter.has_account'),
     has_card: optionalBoolean(input.has_card, 'filter.has_card'),
     has_merchant: optionalBoolean(input.has_merchant, 'filter.has_merchant'),

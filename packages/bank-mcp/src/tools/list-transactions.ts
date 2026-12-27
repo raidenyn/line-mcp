@@ -5,21 +5,19 @@ import { encodeAckToken, fingerprint, isReviewList } from '../ledger/acknowledge
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { GROUPS_DEFAULT, summarise, type FigureSummary } from '../ledger/figures';
 import { FILTER_SCHEMA, UNCATEGORISED, comparedFilter, parseFilter, type TransactionFilter } from '../ledger/filter';
-import type { LedgerStore, LedgerTransaction, ListPosition, ResolvedFilter } from '../ledger/ledger-store';
-import { formatAmount, minorDigits, rateText } from '../ledger/money';
+import type { LedgerStore, ListPosition, ResolvedFilter } from '../ledger/ledger-store';
 import type { SourceRefresh } from '../ledger/refresh';
 import { isDay, optionalBoolean, optionalChoice, optionalTexts, parseLimit } from '../ledger/validation';
 import type { BankToolDeps } from './deps';
 import { runTool, transactionsResult } from './envelope';
-import { toFactValues, toLoggedValues } from './logged-values';
 import { PAGING_FIELDS } from './paging';
 import { fetchFields, refuseUnknownArguments, toFigures, toLeftOut, toPeriod } from './query';
-import { truncateRawText } from './raw-text';
+import { toRow } from './transaction-row';
 
 const ORDERS = ['ingest', 'date'] as const;
 
 const DESCRIPTION =
-  'List the stored transactions of the signed-in owner, one row per bank message, after fetching new messages from LINE. ' +
+  'List the stored transactions of the signed-in owner, one row per bank message or added payment, after fetching new messages from LINE. ' +
   '`filter` narrows the list: every field given must match. All filter fields go inside `filter`. ' +
   'Rows come in ingest order, or by transaction date with order "date"; follow next_cursor with the same arguments until it is null. ' +
   'Amounts are exact decimals in the currency of the transaction. base_amount is the amount in base_currency, without a sign; ' +
@@ -33,7 +31,9 @@ const DESCRIPTION =
   'sources gives the last successful catch-up of every LINE source in the query; accounts without LINE are not fetched. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
-  'account and card name the records of manage_accounts that hold the account_identifier of the row, null without one. ' +
+  'account and card name the records of manage_accounts that hold the account_identifier of the row, or that an added payment names, null without one. ' +
+  'origin is line for a row of a bank message and manual for an added payment. revision rises with each change of the facts of the row. ' +
+  'hidden marks an added payment that was hidden. statement_links is empty: no statement is reconciled yet. ' +
   'state is auto when the merchant of the row gave it its category, suggested when the merchant has several, listed in suggested_categories, ' +
   'unidentified when no merchant or more than one matches merchant_code, and checked when the owner answered. ' +
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
@@ -47,14 +47,16 @@ const DESCRIPTION =
   'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'When the owner says that a row is a duplicate, mark it with duplicates of classify_transactions: duplicate_of then names the row that stays. ' +
-  'Marked duplicates are hidden and in no summary, unless filter.marked_duplicate is true or transaction_ids names them; one with a correction is on the needs_review list. ' +
+  'Marked duplicates are left out of lists and in no summary, unless filter.marked_duplicate or filter.hidden is true or transaction_ids names them; one with a correction is on the needs_review list. ' +
+  'Hidden payments are left out of lists, review and summaries, unless filter.hidden is true or transaction_ids names them. ' +
   'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
   'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +
   'include_changes adds the change log of each row, which explains a total that moved. ' +
+  'include_adjustment_history adds adjustment_history: who hid or restored the row, when, why and on what evidence. ' +
   'Bank message text is returned only with include_raw_text and is shortened.';
 
 const INPUT = {
-  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to list. Without it, everything but marked duplicates.' }),
+  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to list. Without it, everything but marked duplicates and hidden transactions.' }),
   transaction_ids: z.unknown().optional().meta({
     type: 'array', items: { type: 'string' }, description: 'Only these transactions, 1 to 100 ids. An unknown id is not_found.',
   }),
@@ -65,6 +67,7 @@ const INPUT = {
     type: 'boolean', description: 'Add summary: figures by category over everything the query matches. One page is enough: it is the same on each.',
   }),
   include_changes: z.unknown().optional().meta({ type: 'boolean', description: 'Add the change log of each row, oldest entry first.' }),
+  include_adjustment_history: z.unknown().optional().meta({ type: 'boolean', description: 'Add the adjustments of each row, oldest first.' }),
   include_raw_text: z.unknown().optional().meta({ type: 'boolean', description: 'Add the shortened bank message to each row.' }),
   ...PAGING_FIELDS,
 };
@@ -85,55 +88,6 @@ function readCursor(value: unknown, query: string, order: (typeof ORDERS)[number
   return { period: [from, to], after };
 }
 
-function toRow(
-  { amount, currency, text, changes, correction, base_amount: baseAmount, fx_rate: rate, ...row }: LedgerTransaction,
-  base: string, withText: boolean, withChanges: boolean,
-): Record<string, unknown> {
-  return {
-    id: row.id,
-    provider: row.provider,
-    source_id: row.source_id,
-    date: row.date,
-    occurred_at: row.occurred_at,
-    first_seen_at: row.first_seen_at,
-    amount: formatAmount(amount, minorDigits(currency)),
-    currency,
-    direction: row.direction,
-    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
-    rate: rate === null ? null : rateText(rate),
-    converted: rate !== null,
-    balance_mismatch: row.balance_mismatch,
-    merchant_code: row.merchant_code,
-    account_identifier: row.account_identifier,
-    account: row.account,
-    card: row.card,
-    state: row.state,
-    merchant: row.merchant,
-    category: row.category,
-    suggested_categories: row.suggested_categories,
-    reversal: row.reversal,
-    refunded: row.refunded,
-    tags: row.tags,
-    comment: row.comment,
-    needs_review: row.needs_review,
-    counts_in_totals: row.counts_in_totals,
-    duplicate_of: row.duplicate_of,
-    possible_duplicates: row.possible_duplicates,
-    correction: correction && {
-      id: correction.id,
-      at: correction.at,
-      old_values: toFactValues(correction.old_values, base),
-      new_values: toFactValues(correction.new_values, base),
-    },
-    ...(withChanges ? {
-      changes: changes.map(({ kind, at, old_values: before, new_values: after }) => ({
-        kind, at, old_values: toLoggedValues(before, base), new_values: toLoggedValues(after, base),
-      })),
-    } : {}),
-    ...(withText ? { raw_text: text === null ? null : truncateRawText(text) } : {}),
-  };
-}
-
 function toSummary({ total, groups, other, left_out: leftOut }: FigureSummary, base: string): Record<string, unknown> {
   return {
     total: toFigures(total, base),
@@ -150,6 +104,7 @@ interface ListRequest {
   order: (typeof ORDERS)[number];
   withText: boolean;
   withChanges: boolean;
+  withAdjustments: boolean;
   withSummary: boolean;
   limit: number;
   query: string;
@@ -164,10 +119,11 @@ function parseRequest(input: Record<string, unknown>): ListRequest {
   const withText = optionalBoolean(input.include_raw_text, 'include_raw_text') ?? false;
   const withChanges = optionalBoolean(input.include_changes, 'include_changes') ?? false;
   const withSummary = optionalBoolean(input.include_summary, 'include_summary') ?? false;
+  const withAdjustments = optionalBoolean(input.include_adjustment_history, 'include_adjustment_history') ?? false;
   const limit = parseLimit(input.limit);
   const query = queryHash({ filter: comparedFilter(filter), ids, order });
   const cursor = readCursor(input.cursor, query, order);
-  return { filter, ids, order, withText, withChanges, withSummary, limit, query, cursor };
+  return { filter, ids, order, withText, withChanges, withAdjustments, withSummary, limit, query, cursor };
 }
 
 type ListedPage = ReturnType<LedgerStore['listTransactions']>;
@@ -185,9 +141,9 @@ function pageAckToken(
 function readAnswer(
   store: LedgerStore, owner: string, request: ListRequest, resolved: ResolvedFilter, refreshed: readonly SourceRefresh[],
 ): Record<string, unknown> {
-  const { ids, order, limit, cursor, query, withText, withChanges, withSummary } = request;
+  const { ids, order, limit, cursor, query, withText, withChanges, withAdjustments, withSummary } = request;
   const page = store.listTransactions(owner, {
-    resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges,
+    resolved, ids, order, limit, after: cursor?.after, text: withText, changes: withChanges, adjustments: withAdjustments,
   });
   const unvalued = store.unvalued(owner, { resolved, ids });
   const summary = withSummary ? summarise(store.figures(owner, { resolved, ids }, ['category']), GROUPS_DEFAULT) : undefined;
@@ -198,7 +154,7 @@ function readAnswer(
   return transactionsResult(base, unvalued, {
     period: toPeriod(resolved),
     ...(summary ? { summary: toSummary(summary, base) } : {}),
-    transactions: page.rows.map((row) => toRow(row, base, withText, withChanges)),
+    transactions: page.rows.map((row) => toRow(row, base, { text: withText, changes: withChanges, adjustments: withAdjustments })),
     classification_revision: classificationRevision,
     next_cursor: page.last === null ? null : encodeCursor('transactions', query, [from, to, ...page.last]),
     ...(ackToken === null ? {} : { ack_token: ackToken }),

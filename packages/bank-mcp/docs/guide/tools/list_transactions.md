@@ -8,7 +8,7 @@
 
 ## Arguments
 
-All are optional. Without any, the answer is the first page of every transaction but the marked duplicates.
+All are optional. Without any, the answer is the first page of every transaction but the marked duplicates and the hidden ones.
 
 | Argument | Meaning |
 |---|---|
@@ -19,6 +19,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `cursor` | The `next_cursor` of the page before. |
 | `include_summary` | `true` adds `summary`: income, outcome, net and count by category over everything the query matches. See [Summary](#summary). |
 | `include_changes` | `true` adds the change log of each row as `changes`. |
+| `include_adjustment_history` | `true` adds the adjustments of each row as `adjustment_history`. See [Adjustment history](#adjustment-history). |
 | `include_raw_text` | `true` adds the bank message as `raw_text`, at most 500 characters; a shortened text ends with `…`. |
 
 ## Filter
@@ -31,15 +32,16 @@ All are optional. Without any, the answer is the first page of every transaction
 | `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
 | `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
-| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. `false`: all others, without marked duplicates. `state: "open"` also returns the older ones. |
-| `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
+| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. A hidden row never needs review. `false`: all others, without marked duplicates and hidden ones. `state: "open"` also returns the older ones. |
+| `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry or an adjustment on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `merchants` | Merchant names of `manage_merchants`, in any case. |
 | `categories` | Category names of `manage_categories`, in any case, such as `["Groceries"]`. `uncategorised` stands for the transactions without a category and can be combined with names. |
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
-| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates. |
-| `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with two exceptions: `needs_review: true` returns one with a `correction`, and `transaction_ids` returns those it names. |
+| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates, with `hidden: true` the hidden rows. |
+| `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with three exceptions: `needs_review: true` returns one with a `correction`, `hidden: true` returns the marked ones among the hidden rows, and `transaction_ids` returns those it names. |
+| `hidden` | `true`: only the added payments that are hidden, marked duplicates included. `false`: only the rows that are shown, also among `transaction_ids`. Without it hidden rows are left out, whatever the other fields, except those that `transaction_ids` names. |
 | `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
 | `has_account` | `false`: only rows with `account: null`. `true`: only the others. |
 | `has_card` | `false`: only rows with `card: null`, those of an account itself included. `true`: only the others. |
@@ -87,6 +89,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "counts_in_totals": true,
       "duplicate_of": null,
       "possible_duplicates": [],
+      "origin": "line",
+      "revision": 1,
+      "statement_links": [],
+      "hidden": false,
       "correction": null
     }
   ],
@@ -106,6 +112,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `account_identifier` is what the message says about its account. `account` and `card` are the records of `manage_accounts` that hold that identifier: `card` is `null` for a transaction of the account itself, both are `null` when nothing holds it. They follow every change made there, for old rows too.
 - `possible_duplicates` holds the ids of other transactions that may be the same payment: the same message text in the same minute, where the ledger could not tell which stored message a new one replaced. It happens after a chat export was imported or the message store was restored. All of them count until the owner decides: show them to the owner (`transaction_ids` fetches them) and do not leave any out on your own. When the owner says that they are one payment, mark the copies with `duplicates` of `classify_transactions`, whose guide has the steps. The flag stays after that.
 - `duplicate_of` is the id of the row that this one is a duplicate of, by the owner's word, else `null`. Such a row has `counts_in_totals: false` and is hidden, see `marked_duplicate` under [Filter](#filter).
+- `origin` is `line` for a row of a bank message and `manual` for an added payment, one that the owner reported and no bank message does, stored by [`add_transactions`](add_transactions.md). An added payment has `account_identifier: null`: it names its `account` and `card` itself.
+- `revision` is 1 for a new row and rises when a new read or an accepted correction changes its facts, when it is valued later, and with each adjustment. Classification, tags, comments and duplicate marks leave it.
+- `statement_links` is always empty: no statement is reconciled yet.
+- `hidden` is `true` for an added payment that was hidden with [`adjust_transactions`](adjust_transactions.md). Such a row has `needs_review: false` and `counts_in_totals: false`, and is left out unless asked for, see `hidden` under [Filter](#filter).
 - `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query. `filter.sources` also takes the `source_id` of an account without LINE, but `sources` and `incomplete` name LINE sources only.
@@ -163,11 +173,29 @@ With `include_summary`, the answer has `summary`, computed over everything that 
 - `groups` names at most 20 categories, the ones with the most money moved in and out first. `uncategorised`, the transactions without a category, comes last and is always named when there are any. Open transactions count with the category they have now.
 - `other` sums the categories beyond those 20 and says how many they are in `categories`; it is `null` when all are named. Narrow the filter with `categories` to see one of them.
 - `total` sums all groups, `other` included.
-- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `duplicate` (marked as the copy of another transaction, only when the query returns marked duplicates), `reversal`, `refunded`, `internal_transfer`.
+- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `hidden` (a hidden added payment, only when the query returns hidden rows), `duplicate` (marked as the copy of another transaction, only when the query returns marked duplicates), `reversal`, `refunded`, `internal_transfer`.
 - The `count` of `total` and those of `left_out` together are the number of transactions that the query matches.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included: report it next to the figures. When a rate arrives, the figures include the transaction.
 
 To see the rows behind a figure, repeat the call with the category in `categories` and `counts_in_totals: true`. Other breakdowns, shares and more than 20 groups come from `analyze_transactions`.
+
+## Adjustment history
+
+With `include_adjustment_history`, each row has `adjustment_history`, oldest first, empty for a row that was never adjusted:
+
+```json
+{ "operation": "hide", "actor": "owner", "reason": "entered twice", "evidence": "the owner said so on 2026-06-05", "at": 1780729560000, "revision": 2, "old_values": { "hidden": false }, "new_values": { "hidden": true } }
+```
+
+| Field | Meaning |
+|---|---|
+| `operation` | `hide` or `restore`. |
+| `actor` | Who did it: `owner`. |
+| `reason` | Why, as given with the adjustment. |
+| `evidence` | What it rests on, as given with the adjustment. |
+| `at` | When, epoch milliseconds. |
+| `revision` | The revision of the row after it. |
+| `old_values`, `new_values` | What it changed. |
 
 ## When LINE cannot be read
 
@@ -207,7 +235,7 @@ The example is shortened: the values are `amount`, `currency`, `direction`, `dat
 
 ## Paging
 
-Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit`, `include_summary`, `include_changes` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it, and a row whose date is revised between two pages can appear twice or be missed, while `ingest` order is not affected. The days of a `period` stay those of the first page.
+Repeat the call with `cursor` set to `next_cursor` and the same `filter`, `transaction_ids` and `order`, until `next_cursor` is `null`; `limit`, `include_summary`, `include_changes`, `include_adjustment_history` and `include_raw_text` may change. In `ingest` order no row is repeated or skipped, and a transaction that arrives meanwhile comes last. In `date` order one that arrives meanwhile can be missed: the next pass shows it, and a row whose date is revised between two pages can appear twice or be missed, while `ingest` order is not affected. The days of a `period` stay those of the first page.
 
 ## Errors
 

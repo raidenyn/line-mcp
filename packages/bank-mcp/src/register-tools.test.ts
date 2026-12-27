@@ -129,13 +129,13 @@ afterEach(async () => {
 });
 
 describe('registerBankTools', () => {
-  it('registers exactly the nine bank tools', () => {
+  it('registers exactly the eleven bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
         'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
-        'manage_merchants', 'analyze_transactions', 'classify_transactions',
+        'manage_merchants', 'analyze_transactions', 'classify_transactions', 'add_transactions', 'adjust_transactions',
       ].sort(),
     );
   });
@@ -343,10 +343,10 @@ describe('registerBankTools', () => {
 describe('registerBankResources', () => {
   const besideSkills = (server: FakeServer): string[] => [...server.resources.keys()].filter((uri) => !uri.startsWith('line://skills'));
 
-  it('registers the shared overview plus nine tool guides by default, and the skills with their index', () => {
+  it('registers the shared overview plus eleven tool guides by default, and the skills with their index', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(besideSkills(server)).toHaveLength(10);
+    expect(besideSkills(server)).toHaveLength(12);
     expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner', 'line://skills/expense-ledger']));
   });
 
@@ -354,7 +354,7 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = besideSkills(server);
-    expect(uris).toHaveLength(9);
+    expect(uris).toHaveLength(11);
     expect(uris).not.toContain('line://guide');
   });
 

@@ -34,14 +34,14 @@ const DESCRIPTION =
   'The transactions without a value are the last group (category "uncategorised", otherwise null). ' +
   'other sums the groups beyond `limit`, never a time bucket: raise limit or narrow the filter to see them. ' +
   'With "tag" a transaction is in the group of each of its tags, so groups may overlap and need not add up to total. ' +
-  'left_out gives what is no income or spending, by reason: duplicate, reversal, refunded and internal_transfer; it is in no other figure. ' +
+  'left_out gives what is no income or spending, by reason: hidden, duplicate, reversal, refunded and internal_transfer; it is in no other figure. ' +
   'Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'To see the rows behind a figure, call list_transactions with the filter of the answer; for a group, first replace in it the fields of the filter of the group, which for a group inside another has the fields of both. ' +
   'sources gives the last successful catch-up of every LINE source in the query; accounts without LINE are not fetched. It waits at most 15 seconds for LINE. ' +
   'When a source could not be caught up, incomplete names it with the error: the figures may not be full, so tell the owner.';
 
 const INPUT = {
-  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to total. Without it, everything but marked duplicates.' }),
+  filter: z.unknown().optional().meta({ ...FILTER_SCHEMA, description: 'What to total. Without it, everything but marked duplicates and hidden transactions.' }),
   group_by: z.unknown().optional().meta({
     type: 'array', items: { type: 'string', enum: [...BREAKDOWNS] }, maxItems: 2,
     description: `The breakdowns, at most two, the first one outside; at most one of ${TIME_BUCKETS.join(', ')}. Without it, only the totals.`,

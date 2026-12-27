@@ -255,7 +255,7 @@ describe('manage_templates: the effect', () => {
       expect(file()).toBe(before);
       expect((await transactions())[0].reversal).toBe(!reversal);
       await confirm(upsert(template));
-      expect(await transactions()).toEqual([{ ...open, reversal, counts_in_totals: !reversal }, kept]);
+      expect(await transactions()).toEqual([{ ...open, reversal, counts_in_totals: !reversal, revision: reversal ? 2 : 3 }, kept]);
     }
   });
 

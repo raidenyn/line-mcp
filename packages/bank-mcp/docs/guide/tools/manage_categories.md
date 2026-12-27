@@ -29,7 +29,7 @@ A category is `{ name, built_in, revision, created_at, updated_at }`, with the t
 
 A tag is `{ name, revision, created_at, updated_at }`. The rules for names, paging and write keys below hold for tags too; a tag may have the name of a category, and there is no built-in one. A tag name that is taken is `conflict`, with the existing tag in `details.tag`.
 
-A rename shows on every transaction with the tag at once. A tag that a transaction carries cannot be deleted: `conflict`, with the number in `details.uses.transactions`, which includes marked duplicates. Rename it, or take it off first: `classify_transactions` with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"] } }, { "remove": ["AI"], "filter": { "tags": ["AI"], "marked_duplicate": true } }]`. A filter without `marked_duplicate` skips marked duplicates.
+A rename shows on every transaction with the tag at once. A tag that a transaction carries cannot be deleted: `conflict`, with the number in `details.uses.transactions`, which includes marked duplicates. Rename it, or take it off first: `classify_transactions` with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"] } }, { "remove": ["AI"], "filter": { "tags": ["AI"], "marked_duplicate": true } }]`. A filter without `marked_duplicate` skips marked duplicates. It also skips hidden rows: when the number is still not zero, send a third call with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"], "hidden": true } }]`.
 
 ## Names
 
@@ -46,7 +46,7 @@ Every owner has `internal transfer` from the start (`built_in: true`), for money
 
 A rename shows on every transaction of the category at once and changes nothing else about them. `new_name` may also be the same name in another case.
 
-A category that a transaction is in, or that a merchant has, cannot be deleted. The answer is `conflict`, with the numbers in `details.uses.transactions` and `details.uses.merchants`; one that is 0 is left out. The number of transactions includes marked duplicates, which `list_transactions` shows with `marked_duplicate: true`. Rename it instead, or take it off the merchants first (`manage_merchants`, `update_merchant`).
+A category that a transaction is in, or that a merchant has, cannot be deleted. The answer is `conflict`, with the numbers in `details.uses.transactions` and `details.uses.merchants`; one that is 0 is left out. The number of transactions includes marked duplicates, which `list_transactions` shows with `marked_duplicate: true`, and hidden rows, which it shows with `hidden: true`. Rename it instead, or take it off the merchants first (`manage_merchants`, `update_merchant`).
 
 ## Write keys
 

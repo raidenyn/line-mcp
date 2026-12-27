@@ -273,7 +273,7 @@ describe('a proposed correction in list_transactions', () => {
     expect(await shops(REVIEW)).toEqual([]);
     expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
     expect((await list({ transaction_ids: [copy.id] })).transactions).toEqual([{
-      ...copy, needs_review: false, correction: null, ...(decision === 'accept' ? { amount: '3.00', base_amount: '3.00' } : {}),
+      ...copy, needs_review: false, correction: null, ...(decision === 'accept' ? { amount: '3.00', base_amount: '3.00', revision: 2 } : {}),
     }]);
     expect(await row('shop')).toEqual(shop);
   });
@@ -362,7 +362,7 @@ describe('decisions on proposed corrections', () => {
     const after = await list();
     expect(after.classification_revision).toBe(revision);
     expect(revision).toBe(4);
-    const taken = { amount: '4.00', base_amount: '4.00' };
+    const taken = { amount: '4.00', base_amount: '4.00', revision: 2 };
     expect(after.transactions).toEqual([{ ...before[0], ...taken }, before[1], { ...before[2], ...taken }, proposed[3], before[4]]);
     expect(before[0]).toMatchObject({ state: 'checked', category: 'Food', refunded: true, tags: ['Trip'], amount: '1.00' });
     expect(await shops(REVIEW)).toEqual(['s3']);

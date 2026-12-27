@@ -144,6 +144,12 @@ describe('composed server — legacy categories table', () => {
     expect(await ok('list_transactions', { filter: { tags: ['Trip'] } })).toContain('"tags":["Trip"]');
     expect(await ok('analyze_transactions', { group_by: ['category'] })).toContain('"reason":"internal_transfer"');
 
+    const { account } = JSON.parse(await ok('manage_accounts', { action: 'add_account', provider: 'standalone', name: 'Cash' }));
+    const payment = { account_id: account.id, date: '2026-06-01', description: 'Cafe', direction: 'out', amount: '1.00', currency: 'THB' };
+    const [added] = JSON.parse(await ok('add_transactions', { transactions: [payment], idempotency_key: 'add' })).transactions;
+    const hide = { transaction_id: added.id, expected_revision: added.revision, operation: 'hide', reason: 'a test', evidence: 'a test' };
+    await ok('adjust_transactions', { adjustments: [hide], idempotency_key: 'hide' });
+
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());
 

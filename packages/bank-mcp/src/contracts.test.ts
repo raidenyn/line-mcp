@@ -201,6 +201,9 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
+    // Their arguments name stored records, so the test fills them in.
+    add_transactions: {},
+    adjust_transactions: {},
     analyze_transactions: { group_by: ['category'] },
     // Its arguments name a stored transaction, so the test fills them in.
     classify_transactions: {},
@@ -218,7 +221,17 @@ describe('contract: Tool envelope', () => {
     expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(TOOLS));
     const [{ id }] = (await ok('list_transactions')).transactions;
     TOOLS.classify_transactions = { answers: [{ transaction_id: id, refunded: true }] };
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    TOOLS.add_transactions = {
+      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '1.00', currency: 'THB' }],
+      idempotency_key: 'add-1',
+    };
     for (const [name, args] of Object.entries(TOOLS)) {
+      if (name === 'adjust_transactions') {
+        const [added] = (await ok('list_transactions')).transactions.slice(-1) as Body[];
+        args.adjustments = [{ transaction_id: added.id, expected_revision: 1, operation: 'hide', reason: 'r', evidence: 'e' }];
+        args.idempotency_key = 'adjust-1';
+      }
       const good = await call(name, args);
       expect(good.isError, name).toBeFalsy();
       expect(good.content, name).toEqual([{ type: 'text', text: JSON.stringify(good.structuredContent) }]);
@@ -523,6 +536,8 @@ describe('contract: Filter set', () => {
       'has_account', 'has_card', 'has_merchant', 'has_tag',
       // Added after M4
       'has_comment',
+      // Manual ledger entries
+      'hidden',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -601,7 +616,7 @@ describe('contract: Filter set', () => {
       sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['food'], state: 'auto', needs_review: true,
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
-      has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true,
+      has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -616,7 +631,7 @@ describe('contract: Filter set', () => {
       period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
-      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false,
+      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
@@ -701,6 +716,7 @@ describe('contract: Analytics', () => {
     amount_max: () => ({ amount_max: '40.00' }), counts_in_totals: () => ({ counts_in_totals: true }), marked_duplicate: () => ({ marked_duplicate: false }),
     has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
     has_tag: () => ({ has_tag: false }), has_comment: () => ({ has_comment: true }),
+    hidden: () => ({ hidden: false }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
@@ -729,8 +745,8 @@ describe('contract: Analytics', () => {
     const filter = FILTERS[field]();
     const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
     expect(summary.total.count).toBeGreaterThan(0);
-    // Without the field marked duplicates are hidden too, so `false` finds what no filter finds; `true` has its own test.
-    if (field !== 'marked_duplicate') {
+    // Without the field marked duplicates and hidden rows are left out too, so `false` finds what no filter finds; `true` has its own test.
+    if (field !== 'marked_duplicate' && field !== 'hidden') {
       expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
     }
     expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);
@@ -794,7 +810,7 @@ describe('contract: Analytics', () => {
 describe('contract: Ledger data model', () => {
   it('gives a row with every field of M1 and M2', async () => {
     await setUp();
-    const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true })).transactions;
+    const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true, include_adjustment_history: true })).transactions;
     expect(Object.keys(row as Body)).toEqual(expect.arrayContaining([
       'id', 'provider', 'source_id', 'date', 'occurred_at', 'first_seen_at', 'amount', 'currency', 'direction', 'base_amount', 'rate',
       'converted', 'balance_mismatch', 'merchant_code', 'account_identifier', 'account', 'card', 'state', 'needs_review',
@@ -803,6 +819,8 @@ describe('contract: Ledger data model', () => {
       'merchant', 'category', 'suggested_categories', 'reversal', 'refunded', 'tags', 'duplicate_of', 'correction',
       // Added after M4
       'comment',
+      // Manual ledger entries
+      'origin', 'revision', 'statement_links', 'hidden', 'adjustment_history',
     ]));
   });
 
@@ -822,7 +840,9 @@ describe('contract: Ledger data model', () => {
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
+      'origin', 'direct_account', 'revision', 'hidden',
     ],
+    ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
       'transaction_id', 'set_by', 'at', 'state', 'merchant', 'category', 'reversal', 'refunded', 'duplicate_of',
@@ -894,7 +914,14 @@ describe('contract: standalone source', () => {
     const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid' });
     const off = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, reconciliationWrites: false });
     // A later task adds each of its writes for accounts without LINE to this list.
+    const entry = {
+      account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
+      amount: 100, currency: 'THB',
+    };
+    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, reason: 'r', evidence: 'e' };
     const writes = [
+      () => off.addTransactions(OWNER, [entry], [], {}),
+      () => off.adjustTransactions(OWNER, [hide], {}),
       () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
       () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
@@ -914,5 +941,40 @@ describe('contract: standalone source', () => {
     const { transactions } = await ok('list_transactions');
     const row = (transactions as Body[]).find((entry) => entry.account_identifier === 'x1')!;
     expect(row.account).toMatchObject({ id: account.id, name: 'Bank' });
+  });
+});
+
+// Contract "added transaction" (statement reconciliation RFC, M1): later tasks match and adjust these rows.
+describe('contract: added transaction', () => {
+  it('has the fields of a row, its account by direct reference and an adjustment history', async () => {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: account.id, name: 'Prepaid' });
+    const entry = {
+      account_id: account.id, card_id: (card as Body).id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '1.00',
+      currency: 'THB',
+    };
+    expect(await call('add_transactions', { transactions: [entry] })).toMatchObject({ isError: true });
+    const [added] = (await ok('add_transactions', { transactions: [entry], idempotency_key: 'k' })).transactions as Body[];
+    const rows = (await ok('list_transactions')).transactions as Body[];
+    const bankRow = rows.find((row) => row.origin === 'line')!;
+    expect(Object.keys(added).sort()).toEqual(Object.keys(bankRow).sort());
+    expect(added).toMatchObject({
+      origin: 'manual', revision: 1, account: { id: account.id }, card: { id: (card as Body).id }, account_identifier: null,
+    });
+
+    const adjust = (operation: string, revision: number): Promise<Body> => ok('adjust_transactions', {
+      adjustments: [{ transaction_id: added.id, expected_revision: revision, operation, reason: 'r', evidence: 'e' }],
+      idempotency_key: `${operation}-${revision}`,
+    });
+    await adjust('hide', 1);
+    await adjust('restore', 2);
+    expect(await call('adjust_transactions', { adjustments: [] })).toMatchObject({ isError: true });
+    const [row] = (await ok('list_transactions', { transaction_ids: [added.id], include_adjustment_history: true })).transactions as Body[];
+    expect(row.revision).toBe(3);
+    for (const step of row.adjustment_history as Body[]) {
+      expect(Object.keys(step).sort()).toEqual(['actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'reason', 'revision']);
+      expect(step.actor).toBe('owner');
+    }
   });
 });

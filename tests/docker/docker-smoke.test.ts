@@ -13,7 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
  * Builds (if not already tagged) and runs each runtime Docker target against a
  * throwaway data root on an ephemeral host port, waits for `/healthz`, and then
  * proves — over a REAL MCP `tools/list` roundtrip, not a byte grep — that the
- * composed `server` target exposes all fourteen tool registrations and the
+ * composed `server` target exposes all sixteen tool registrations and the
  * standalone `line-mcp` target exposes only the five messenger registrations.
  *
  * This is the exact same tool surface asserted in-process by
@@ -155,10 +155,11 @@ const COMPOSED_TOOLS = [
   ...MESSENGER_TOOLS,
   'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
   'manage_merchants', 'analyze_transactions', 'classify_transactions',
+  'add_transactions', 'adjust_transactions',
 ].sort();
 
 /** The skills of the index; `expense-ledger`, the one to install, only leads to it. */
-const SKILLS = ['on-board-owner', 'period-report', 'daily-report', 'identify-merchant'];
+const SKILLS = ['on-board-owner', 'period-report', 'daily-report', 'identify-merchant', 'record-payment'];
 
 describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/list smoke', () => {
   beforeAll(() => {
@@ -166,7 +167,7 @@ describe.skipIf(!dockerAvailable())('Docker runtime targets — real MCP tools/l
     buildIfMissing('line-mcp', STANDALONE_IMAGE);
   }, 900_000);
 
-  it('composed `server` target exposes exactly the fourteen composed tools, and the skills', async () => {
+  it('composed `server` target exposes exactly the sixteen composed tools, and the skills', async () => {
     const c = startContainer(SERVER_IMAGE);
     try {
       await waitForHealthz(c.hostPort, c.id);

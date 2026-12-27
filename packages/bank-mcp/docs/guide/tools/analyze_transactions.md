@@ -68,7 +68,7 @@ All are optional. Without any, the answer totals every transaction but the marke
 - `share` is the part of the `income` and of the `outcome` of `total`, in percent with one digit after the point, `null` when that total is zero. Rounded shares need not add up to 100.
 - `other` sums the groups beyond `limit` and says how many they are in `group_count`; it is `null` when all are named, and time buckets are never in it. Raise `limit` or narrow the filter to see them.
 - With `tag`, a transaction is in the group of each of its tags. The groups may overlap and add up to more than `total`; `other` holds each transaction of the unnamed tags once, also one that a named tag has too. When the filter has `tags`, only these tags have a group.
-- `left_out` holds what is no income or spending and in no other figure, by reason: `duplicate`, `reversal`, `refunded`, `internal_transfer`.
+- `left_out` holds what is no income or spending and in no other figure, by reason: `hidden`, `duplicate`, `reversal`, `refunded`, `internal_transfer`. `hidden` is an added payment that was taken back with `adjust_transactions`; it is here only when the filter returns hidden rows, such as with `hidden: true`, and no other figure has it.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included.
 - `period`, `sources` and `incomplete` are those of `list_transactions`. So an account without LINE can be named in `filter.sources`, and it is in neither of the two.
 

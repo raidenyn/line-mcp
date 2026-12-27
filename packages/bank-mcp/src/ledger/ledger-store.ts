@@ -1,10 +1,13 @@
 import { randomUUID } from 'crypto';
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'fs';
+import { mkdirSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import type { AddedTransaction } from './additions';
+import type { Adjustment, AdjustmentRecord, AdjustResult } from './adjustments';
+import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
 import { commentResult, type CommentEntry } from './comments';
@@ -22,12 +25,12 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import { markResult, type DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
-import { dayAt, dayFinder } from './dates';
+import { dayAt, dayFinder, dayMs, dayText, instantAt } from './dates';
 import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  OPEN_UNMARKED, POSSIBLE_DUPLICATES, TAG_NAMES,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -208,7 +211,45 @@ export interface TransactionQuery {
   text: boolean;
   /** Read the change log too. */
   changes: boolean;
+  /** Read the adjustments too. */
+  adjustments?: boolean;
 }
+
+/** What an addition will store: the facts, the number of its source and the account or card it names. */
+export interface PlannedAddition {
+  source: number;
+  account: string;
+  facts: TransactionFacts;
+}
+
+/** The rows an addition stored, as a list shows them. */
+export interface AddedTransactions {
+  base_currency: string;
+  rows: LedgerTransaction[];
+}
+
+/** What a new row has beside what was read: where it comes from and how it is tied to its account. */
+interface RowExtra {
+  origin: LedgerTransaction['origin'];
+  directAccount: string | null;
+  balanceMismatch: boolean;
+}
+
+/** What a stored row has that an adjustment is checked against. */
+interface AdjustedRow {
+  origin: LedgerTransaction['origin'];
+  revision: number;
+  hidden: number;
+}
+
+/** The entries an adjustment call is refused for, each in the first list that fits it. */
+type AdjustmentRefusals = Record<'not_added' | 'stale' | 'no_change' | 'pointed_to', Array<Record<string, unknown>>>;
+
+/** The tools that add and adjust rows, for the answer of a server that has turned them off. */
+export const ADDING = 'Adding and adjusting transactions';
+const FIRST_ADDED_DAY = '2000-01-01';
+/** A payment may be reported for today and, across timezones, for tomorrow. */
+const DAY_AHEAD_MS = 86_400_000;
 
 /** What a log entry holds of a transaction; entries written before base amounts or reversals existed lack those names. */
 export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state']; reversal?: boolean } & Partial<Valuation>;
@@ -282,6 +323,14 @@ export interface LedgerTransaction extends TransactionFacts {
   balance_mismatch: boolean;
   /** The proposed correction that waits for the owner, only on a checked one. */
   correction: ProposedCorrection | null;
+  /** Where the row comes from: a bank message, or a payment the owner added. */
+  origin: 'line' | 'manual' | 'statement';
+  /** Raised by each change of the facts and by each adjustment. */
+  revision: number;
+  /** Hidden rows are left out of lists, review and figures. */
+  hidden: boolean;
+  /** Oldest first, when asked for. */
+  adjustments: AdjustmentRecord[];
   /** The bank message, when asked for. */
   text: string | null;
   /** The change log, oldest entry first, when asked for. */
@@ -428,6 +477,17 @@ export interface LedgerStoreOptions {
   reconciliationWrites?: boolean;
 }
 
+/** Runs the pending schema steps behind a copy of the ledger; a failed start leaves no copy of its own. */
+function upgrade(db: Database.Database, dbPath: string, steps: readonly SchemaStep[], now: number): void {
+  const copy = copyBeforeSteps(db, dbPath, steps);
+  try {
+    applySchemaSteps(db, steps, now);
+  } catch (error) {
+    if (copy !== null) rmSync(copy, { force: true });
+    throw error;
+  }
+}
+
 /**
  * The owner-scoped ledger on `bank/bank.db`. It owns its own better-sqlite3
  * connection, applies the ordered schema
@@ -457,7 +517,7 @@ export class LedgerStore {
       db.function(MINOR_DIGITS_FUNCTION, { deterministic: true }, (currency) => minorDigits(String(currency)));
       const dayOf = dayFinder();
       db.function(DAY_FUNCTION, { deterministic: true }, (timezone, instant) => dayOf(String(timezone), Number(instant)));
-      applySchemaSteps(db, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
+      upgrade(db, dbPath, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
       this.db = db;
     } catch (error) {
       db.close();
@@ -776,9 +836,9 @@ export class LedgerStore {
   }
 
   /** Throws when the operator has turned the new writes off; every such write calls this first. */
-  requireReconciliationWrites(): void {
+  requireReconciliationWrites(what = 'New writes for accounts without LINE'): void {
     if (this.reconciliationWrites) return;
-    throw new LedgerError('conflict', 'New writes for accounts without LINE are turned off on this server; everything can still be read.', {
+    throw new LedgerError('conflict', `${what} are turned off on this server; everything can still be read.`, {
       action: 'Tell the owner that the operator of the server has turned them off. Do not retry.',
       details: { reason: 'writes_disabled' },
     });
@@ -1054,7 +1114,8 @@ export class LedgerStore {
       if (transactions > 0) {
         throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
           action: 'Take it off with classify_transactions: a tags entry with filter { "tags": [name] }, and a second '
-            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates.',
+            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates, and a third with '
+            + 'filter { "tags": [name], "hidden": true } for hidden payments.',
           details: { uses: { transactions } },
         });
       }
@@ -1354,7 +1415,7 @@ export class LedgerStore {
   private classifyResult(
     owner: string, { changes, again, pages, decisions, marks, comments }: PlannedClassify, accepted: readonly string[], tagged: TagResult[] | undefined,
   ): ClassifyResult {
-    const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_UNMARKED}`;
+    const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_SHOWN}`;
     return {
       checked: changes.length - again + accepted.length,
       changed: again,
@@ -1377,19 +1438,30 @@ export class LedgerStore {
    * Throws when a marked transaction would be the duplicate of a marked one.
    */
   private planMarks(owner: string, entries: readonly DuplicateMark[]): DuplicateMark[] {
-    const find = this.prepared('SELECT duplicate_of FROM ledger_transactions WHERE owner = ? AND id = ?');
-    const stored = (id: string): string | null => {
-      const row = find.get(owner, id) as { duplicate_of: string | null } | undefined;
+    const find = this.prepared('SELECT duplicate_of, hidden FROM ledger_transactions WHERE owner = ? AND id = ?');
+    const stored = (id: string): { duplicate_of: string | null; hidden: number } => {
+      const row = find.get(owner, id) as { duplicate_of: string | null; hidden: number } | undefined;
       if (!row) throw unknownTransaction(id);
-      return row.duplicate_of;
+      return row;
     };
     const wanted = new Map(entries.map(({ transaction_id: id, duplicate_of: of }) => [id, of]));
-    const changed = entries.filter(({ transaction_id: id, duplicate_of: of }) => stored(id) !== of);
+    const changed = entries.filter(({ transaction_id: id, duplicate_of: of }) => stored(id).duplicate_of !== of);
     const marked = entries.flatMap(({ duplicate_of: of }, index) => {
       if (of === null) return [];
-      const next = wanted.has(of) ? wanted.get(of)! : stored(of);
+      const next = wanted.has(of) ? wanted.get(of)! : stored(of).duplicate_of;
       return next === null ? [] : [{ field: `duplicates[${index}].duplicate_of`, transaction_id: of, duplicate_of: next }];
     });
+    const hidden = entries.flatMap(({ duplicate_of: of }, index) => (
+      of !== null && stored(of).hidden === 1 ? [{ field: `duplicates[${index}].duplicate_of`, transaction_id: of }] : []
+    ));
+    this.requireUnmarked(marked, this.pointedTo(owner, entries, wanted), hidden);
+    return changed;
+  }
+
+  /** The transactions a call would mark that others, without an entry of their own, are duplicates of. */
+  private pointedTo(
+    owner: string, entries: readonly DuplicateMark[], wanted: ReadonlyMap<string, string | null>,
+  ): Array<Record<string, unknown>> {
     // A transaction that has an entry itself is in `marked` when it would still point to a marked one.
     const pointing = (this.prepared(`
       SELECT id, duplicate_of FROM ledger_transactions
@@ -1397,19 +1469,21 @@ export class LedgerStore {
     `).all(owner, JSON.stringify([...wanted.keys()])) as Array<{ id: string; duplicate_of: string }>).filter(({ id }) => !wanted.has(id));
     const pointers = new Map<string, string[]>();
     for (const { id, duplicate_of: of } of pointing) pointers.set(of, [...(pointers.get(of) ?? []), id]);
-    const pointedTo = entries.flatMap(({ transaction_id: id, duplicate_of: of }, index) => (
+    return entries.flatMap(({ transaction_id: id, duplicate_of: of }, index) => (
       of !== null && pointers.has(id)
         ? [{ field: `duplicates[${index}].transaction_id`, transaction_id: id, duplicates: pointers.get(id) }]
         : []
     ));
-    if (marked.length + pointedTo.length > 0) {
-      throw new LedgerError('conflict', 'A duplicate must name a transaction that is not marked as a duplicate itself, so nothing was stored.', {
-        action: 'Name the transaction that stays: for details.marked the duplicate_of given there, and for details.pointed_to '
-          + 'also point the listed duplicates to it, or unmark them, in the same call.',
-        details: { field: 'duplicates', marked, pointed_to: pointedTo },
-      });
-    }
-    return changed;
+  }
+
+  private requireUnmarked(marked: unknown[], pointedTo: unknown[], hidden: unknown[]): void {
+    if (marked.length + pointedTo.length + hidden.length === 0) return;
+    throw new LedgerError('conflict', 'A duplicate must name a transaction that is shown and not marked as a duplicate itself, so nothing was stored.', {
+      action: 'Name the transaction that stays: for details.marked the duplicate_of given there, and for details.pointed_to '
+        + 'also point the listed duplicates to it, or unmark them, in the same call. For details.hidden restore that payment '
+        + 'first, or name the transaction that stays.',
+      details: { field: 'duplicates', marked, pointed_to: pointedTo, ...(hidden.length > 0 ? { hidden } : {}) },
+    });
   }
 
   /**
@@ -1575,6 +1649,135 @@ export class LedgerStore {
     return { id, wasChecked, categoryId, refunded };
   }
 
+  /** What each entry of an addition would store, checked against the ledger; it writes nothing. */
+  planAdditions(owner: string, rows: readonly AddedTransaction[]): PlannedAddition[] {
+    this.requireReconciliationWrites(ADDING);
+    this.requireSettings(owner);
+    return rows.map((row, index) => this.planAddition(owner, row, `transactions[${index}]`));
+  }
+
+  private planAddition(owner: string, row: AddedTransaction, place: string): PlannedAddition {
+    const account = this.requireAddedAccount(owner, row.account_id, `${place}.account_id`);
+    const card = this.requireAddedCard(owner, account, row.card_id, `${place}.card_id`);
+    const timezone = this.database.prepare(`
+      SELECT COALESCE(s.timezone, o.timezone) FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
+    `).pluck().get(account.source) as string;
+    const last = dayText(dayMs(dayAt(timezone, this.now())) + DAY_AHEAD_MS);
+    if (row.date < FIRST_ADDED_DAY || row.date > last) {
+      throw invalidArgument(`${place}.date`, `${place}.date must be from ${FIRST_ADDED_DAY} to ${last}`);
+    }
+    return {
+      source: account.source,
+      account: card ?? account.id,
+      facts: {
+        amount: row.amount, currency: row.currency, direction: row.direction, date: row.date,
+        occurred_at: row.time === null ? null : instantAt(timezone, row.date, row.time),
+        account_identifier: null, merchant_code: row.description,
+      },
+    };
+  }
+
+  private requireAddedAccount(owner: string, id: string, field: string): AccountRow {
+    const row = this.findAccount(owner, id);
+    if (row && kindOf(row) === 'card') {
+      throw invalidArgument(field, `${field} names a card; send it as card_id, with the account of the card as account_id`);
+    }
+    return this.requireAccount(owner, 'account', id, field);
+  }
+
+  private requireAddedCard(owner: string, account: AccountRow, id: string | null, field: string): string | null {
+    if (id === null) return null;
+    if (this.requireAccount(owner, 'card', id, field).parent !== account.id) {
+      throw invalidArgument(field, `${field} names a card of another account`);
+    }
+    return id;
+  }
+
+  /** Stores the payments of one call, all or none, in the order of the call. */
+  addTransactions(
+    owner: string, rows: readonly AddedTransaction[], rates: readonly RateAnswer[], keys: WriteKeys,
+  ): AddedTransactions {
+    return this.write(owner, keys, () => {
+      // Planned again: the ledger may have changed while the rates were asked for.
+      const planned = this.planAdditions(owner, rows);
+      const base = this.requireSettings(owner).base_currency;
+      const now = this.now();
+      this.storeRates(owner, base, rates, now);
+      const rules = this.merchantRules(owner);
+      const ids = planned.map(({ source, account, facts }) => this.storeTransaction(
+        owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+        { origin: 'manual', directAccount: account, balanceMismatch: false }, base, rules, now,
+      ));
+      const listed = this.listTransactions(owner, {
+        resolved: this.resolveFilter(owner, {}), ids, order: 'ingest', limit: ids.length, text: false, changes: false,
+      });
+      return { base_currency: base, rows: listed.rows };
+    });
+  }
+
+  /** Hides or restores added payments, all entries or none, and keeps who, why and when. */
+  adjustTransactions(owner: string, adjustments: readonly Adjustment[], keys: WriteKeys): AdjustResult {
+    return this.write(owner, keys, () => {
+      this.requireReconciliationWrites(ADDING);
+      this.requireSettings(owner);
+      const rows = adjustments.map((adjustment) => this.adjustedRow(owner, adjustment.transaction_id));
+      this.requireAdjustable(owner, adjustments, rows);
+      const now = this.now();
+      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], now)) };
+    });
+  }
+
+  private adjustedRow(owner: string, id: string): AdjustedRow {
+    const row = this.prepared('SELECT origin, revision, hidden FROM ledger_transactions WHERE owner = ? AND id = ?')
+      .get(owner, id) as AdjustedRow | undefined;
+    if (!row) throw unknownTransaction(id);
+    return row;
+  }
+
+  /** Every entry is checked on the state before the call, so the call is refused whole. */
+  private requireAdjustable(owner: string, adjustments: readonly Adjustment[], rows: readonly AdjustedRow[]): void {
+    const refused: AdjustmentRefusals = { not_added: [], stale: [], no_change: [], pointed_to: [] };
+    adjustments.forEach((adjustment, index) => {
+      const found = this.refusalOf(owner, adjustment, rows[index]);
+      if (!found) return;
+      const [list, more] = found;
+      refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
+    });
+    const details = Object.fromEntries(Object.entries(refused).filter(([, entries]) => entries.length > 0));
+    if (Object.keys(details).length === 0) return;
+    throw new LedgerError('conflict', 'An adjustment does not fit the ledger, so nothing was changed.', {
+      action: 'Read the transactions again with list_transactions and transaction_ids, show the owner what differs, '
+        + 'and send the call again with a new key only when it still holds.',
+      details,
+    });
+  }
+
+  private refusalOf(
+    owner: string, { transaction_id: id, expected_revision: expected, operation }: Adjustment, row: AdjustedRow,
+  ): [keyof AdjustmentRefusals, Record<string, unknown>] | undefined {
+    if (row.origin === 'line') return ['not_added', {}];
+    if (row.revision !== expected) return ['stale', { current_revision: row.revision }];
+    const hide = operation === 'hide';
+    if ((row.hidden === 1) === hide) return ['no_change', { hidden: hide }];
+    if (!hide) return undefined;
+    const duplicates = this.prepared('SELECT id FROM ledger_transactions WHERE owner = ? AND duplicate_of = ? ORDER BY seq')
+      .pluck().all(owner, id) as string[];
+    return duplicates.length > 0 ? ['pointed_to', { duplicates }] : undefined;
+  }
+
+  private adjust(
+    owner: string, { transaction_id: id, operation, reason, evidence }: Adjustment, row: AdjustedRow, now: number,
+  ): AdjustResult['adjusted'][number] {
+    const hidden = operation === 'hide';
+    const revision = row.revision + 1;
+    this.prepared('UPDATE ledger_transactions SET hidden = ?, revision = ? WHERE id = ?').run(hidden ? 1 : 0, revision, id);
+    this.prepared(`
+      INSERT INTO ledger_adjustments (owner, transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values)
+      VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, ?, ?)
+    `).run(owner, id, operation, reason, evidence, now, revision, JSON.stringify({ hidden: !hidden }), JSON.stringify({ hidden }));
+    return { transaction_id: id, revision, hidden };
+  }
+
   /** Records the classification a transaction has now. Call it in the transaction that set or changed it. */
   private traceClassification(id: string, setBy: 'auto' | 'owner', now: number): void {
     this.prepared(`
@@ -1706,9 +1909,9 @@ export class LedgerStore {
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
-      SELECT COUNT(*) FILTER (WHERE ${OPEN_UNMARKED}) AS open,
+      SELECT COUNT(*) FILTER (WHERE ${OPEN_SHOWN}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
-             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
+             COUNT(*) FILTER (WHERE NOT ${HIDDEN} AND ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?
@@ -1782,7 +1985,7 @@ export class LedgerStore {
   listTransactions(owner: string, query: TransactionQuery): {
     rows: LedgerTransaction[]; last: ListPosition | null; range: { first: number; last: number } | null;
   } {
-    const { resolved, ids, order, limit, after, until, text, changes } = query;
+    const { resolved, ids, order, limit, after, until, text, changes, adjustments } = query;
     const { conditions, params } = this.matching(owner, resolved, ids);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
@@ -1790,7 +1993,7 @@ export class LedgerStore {
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
-             t.balance_mismatch, t.duplicate_of, t.comment,
+             t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
@@ -1812,9 +2015,9 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
-      | 'suggested_categories' | 'tags' | 'correction'
+      | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
@@ -1824,6 +2027,7 @@ export class LedgerStore {
     const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     const corrections = this.pendingCorrections(owner, page);
+    const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
@@ -1839,6 +2043,8 @@ export class LedgerStore {
         tags: JSON.parse(row.tags) as string[],
         correction: corrections.get(row.id) ?? null,
         changes: log?.get(row.id) ?? [],
+        hidden: row.hidden === 1,
+        adjustments: adjusted?.get(row.id) ?? [],
       })),
       last,
       range: end ? { first: page[0].seq, last: end.seq } : null,
@@ -1994,6 +2200,22 @@ export class LedgerStore {
     return log;
   }
 
+  private adjustmentsOf(ids: readonly string[]): Map<string, AdjustmentRecord[]> {
+    const rows = this.database.prepare(`
+      SELECT transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values
+      FROM ledger_adjustments
+      WHERE transaction_id IN (SELECT value FROM json_each(?))
+      ORDER BY id
+    `).all(JSON.stringify(ids)) as Array<
+      Omit<AdjustmentRecord, 'old_values' | 'new_values'> & { transaction_id: string; old_values: string; new_values: string }
+    >;
+    const history = new Map<string, AdjustmentRecord[]>(ids.map((id) => [id, []]));
+    for (const { transaction_id: id, old_values: before, new_values: after, ...entry } of rows) {
+      history.get(id)!.push({ ...entry, old_values: JSON.parse(before) as AdjustmentRecord['old_values'], new_values: JSON.parse(after) as AdjustmentRecord['new_values'] });
+    }
+    return history;
+  }
+
   /** The number of the owner's last stored transaction, 0 before the first. */
   lastSeq(owner: string): number {
     return this.database.prepare('SELECT COALESCE(MAX(seq), 0) FROM ledger_transactions WHERE owner = ?')
@@ -2124,7 +2346,7 @@ export class LedgerStore {
       const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
       if (value.base_amount === null) continue;
       this.database
-        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate WHERE id = @id')
+        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
         .run({ ...value, id });
       this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
     }
@@ -2233,7 +2455,7 @@ export class LedgerStore {
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
              account_identifier = @account_identifier, merchant_code = @merchant_code,
-             base_amount = @base_amount, fx_rate = @fx_rate
+             base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1
        WHERE id = @id
     `).run({ ...after, id });
   }
@@ -2278,6 +2500,15 @@ export class LedgerStore {
   private insertTransaction(
     owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, rules: MerchantRules, now: number,
   ): string {
+    const balanceMismatch = this.crossCheck(sourceNumber, read, recordId, this.value(owner, read, base), base);
+    return this.storeTransaction(
+      owner, sourceNumber, read, { origin: 'line', directAccount: null, balanceMismatch }, base, rules, now,
+    );
+  }
+
+  private storeTransaction(
+    owner: string, sourceNumber: number, read: MessageRead, extra: RowExtra, base: string, rules: MerchantRules, now: number,
+  ): string {
     const id = randomUUID();
     const values = this.newValues(owner, read, base, rules);
     const { merchant, category } = rules.classify(values.merchant_code);
@@ -2285,12 +2516,12 @@ export class LedgerStore {
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
          account_identifier, merchant_code, state, merchant_id, category_id, reversal, base_amount, fx_rate, balance, balance_currency,
-         balance_mismatch)
+         balance_mismatch, origin, direct_account)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch, @origin, @direct_account)
     `).run({
       ...values, id, owner, source: sourceNumber, now,
       merchant_id: merchant?.id ?? null,
@@ -2298,7 +2529,9 @@ export class LedgerStore {
       reversal: read.reversal ? 1 : 0,
       balance: read.account.balance,
       balance_currency: read.account.currency,
-      balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,
+      balance_mismatch: extra.balanceMismatch ? 1 : 0,
+      origin: extra.origin,
+      direct_account: extra.directAccount,
     });
     this.logChange(owner, id, 'new', now, null, values);
     this.traceClassification(id, 'auto', now);

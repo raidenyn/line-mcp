@@ -128,8 +128,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 - Each row keeps its own `comment`, and that of a marked row is hidden with it. When the copy has one and the row that stays has none, send it for the row that stays in the same call ([Comments](#comments)).
 - The mark changes neither state nor category, so it is no answer: unmarked, the row is as it was, and an open one needs review again.
 - `list_transactions` with `marked_duplicate: true` lists the marked rows, and `transaction_ids` finds one by its id. A checked one whose message later gives other facts comes back to the review list with its `correction` until the owner decides.
-- The row that stays must not be marked itself, and a row that others point to cannot be marked. The entries of a call are judged together, so one call can turn a group around: unmark the new one that stays, and point all others to it.
-- Otherwise the whole call is refused with `conflict`. `details.marked` names each entry whose `duplicate_of` is marked itself, with the row that one points to; `details.pointed_to` names each entry whose `transaction_id` has duplicates of its own, and lists them in `duplicates`.
+- The row that stays must not be marked itself or hidden (see [`adjust_transactions`](adjust_transactions.md)), and a row that others point to cannot be marked. The entries of a call are judged together, so one call can turn a group around: unmark the new one that stays, and point all others to it.
+- Otherwise the whole call is refused with `conflict`. `details.marked` names each entry whose `duplicate_of` is marked itself, with the row that one points to; `details.pointed_to` names each entry whose `transaction_id` has duplicates of its own, and lists them in `duplicates`; `details.hidden`, only when there are any, names each entry whose `duplicate_of` is hidden: a hidden row is no payment that stays.
 - About 700 entries fit into one request.
 
 ## Tags
@@ -140,7 +140,7 @@ An entry of `tags`:
 |---|---|
 | `add`, `remove` | Names of tags of `manage_categories`, in any case. One of the two or both, but no tag in both. A tag that does not exist is `not_found`; it is not created. |
 | `transaction_ids` | The transactions, each once. About 2,000 ids fit into one request: use a filter for more. |
-| `filter` | Instead of `transaction_ids`: a filter with the fields of `list_transactions`. The entry is about every stored transaction that the list returns for it, on all its pages. `{}` means every transaction but the marked duplicates. |
+| `filter` | Instead of `transaction_ids`: a filter with the fields of `list_transactions`. The entry is about every stored transaction that the list returns for it, on all its pages. `{}` means every transaction but the marked duplicates and the hidden rows, which only a filter with `hidden: true` returns. |
 
 ```json
 { "tags": [
@@ -189,7 +189,7 @@ A comment keeps what a payment was, when category, merchant and tags cannot say 
 - `checked`: open transactions that this call checked, by an answer or by a token.
 - `changed`: transactions that were checked before and have another answer now, 0 or 1.
 - `open_on_pages`: only when the call has `acknowledge`: how many of the open ones are on the acknowledged pages. These rows have no category yet: ask the owner.
-- `open`: the owner's transactions that are still open, over all sources and dates, without marked duplicates. Those from before the `review_from` of their source count here and do not need review.
+- `open`: the owner's transactions that are still open, over all sources and dates, without marked duplicates and hidden rows. Those from before the `review_from` of their source count here and do not need review.
 - `corrections`: only when the call has `corrections`: `{ "accepted": 2, "rejected": 1 }`. These are counted neither in `checked` nor in `changed`.
 - `duplicates`: only when the call has `duplicates`: `{ "marked": 1, "unmarked": 0 }`. A marked row that was pointed elsewhere counts as marked, an entry that repeats what is stored not at all.
 - `tags`: only when the call has `tags`, one result per entry in the same order. `matched` is the number of transactions it named or its filter matched, `changed` how many of them got or lost a tag by it. A repeated call changes none.
@@ -205,5 +205,5 @@ The call works on the stored ledger and does not read LINE. Answers, comments an
 | `setup_required` | No source exists yet. The `action` field says how to set up. |
 | `invalid_argument` | None of `answers`, `acknowledge`, `corrections`, `duplicates`, `tags` and `comments`, an empty list, a token that is damaged, sent twice or of another account, a transaction or correction named twice, a transaction as a duplicate of itself, a comment without a `text` or over 500 characters, a decision other than `accept` and `reject`, an entry without a category or mark for a transaction that is no reversal, a field or argument that does not exist, or the reserved name `uncategorised`; `details.field` names it, such as `answers[2].category`, `acknowledge[0]` or `tags[0].filter.period`. Also a second checked transaction to change in one call: `details.transaction_ids` names them. |
 | `not_found` | This account has no such transaction (`details.transaction_id`), correction (`details.correction_id`) or category, tag or name in a filter (`details.value`, with the place in `details.field`). |
-| `conflict` | A page that changed after it was read (`details.stale_tokens`), a correction that no longer waits for a decision (`details.not_pending`), a duplicate of a marked transaction or a mark on one that has duplicates (`details.marked`, `details.pointed_to`), a stale `expected_revision`, more than 20 tags on a transaction (`details.transactions` counts them), or an idempotency key reused with other arguments. |
+| `conflict` | A page that changed after it was read (`details.stale_tokens`), a correction that no longer waits for a decision (`details.not_pending`), a duplicate of a marked transaction or a mark on one that has duplicates (`details.marked`, `details.pointed_to`, `details.hidden`), a stale `expected_revision`, more than 20 tags on a transaction (`details.transactions` counts them), or an idempotency key reused with other arguments. |
 | `internal_error` | An unexpected failure; the message is fixed and carries no internals. |

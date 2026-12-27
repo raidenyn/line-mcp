@@ -54,7 +54,7 @@ Read `line://guide/tools/manage_accounts`. Only the first chat of the ledger tak
 
 Leave `review_from` out: the review then starts three months back. The answer has the date. Tell the owner: older payments are stored and counted, but they are not on the list to review. Set another date only when the owner wants one, or after an import, as below.
 
-**Money without a chat.** When the owner names cash, or a bank that sends nothing to LINE, add it as an account without LINE, and tell them that its payments cannot be recorded yet. It can also be the first record of the ledger; then give it the currency and the timezone as for a chat.
+**Money without a chat.** When the owner names cash, or a bank that sends nothing to LINE, add it as an account without LINE, and tell them that its payments are recorded one by one when they report them, as `line://skills/record-payment` describes. It can also be the first record of the ledger; then give it the currency and the timezone as for a chat.
 
 ```json manage_accounts
 { "action": "add_account", "provider": "standalone", "name": "<account name>" }

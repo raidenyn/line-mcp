@@ -21,10 +21,11 @@ const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initia
 const BANK_TOOLS = [
   'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
   'manage_merchants', 'analyze_transactions', 'classify_transactions',
+  'add_transactions', 'adjust_transactions',
 ];
 const MESSENGER_RESOURCES = MESSENGER_TOOLS.map((name) => `line://guide/tools/${name}`).concat('line://guide');
 /** Every skill that the composed server serves; the standalone server has none. */
-const SKILLS = ['period-report', 'daily-report', 'identify-merchant', 'on-board-owner', 'expense-ledger'];
+const SKILLS = ['period-report', 'daily-report', 'identify-merchant', 'on-board-owner', 'record-payment', 'expense-ledger'];
 const COMPOSED_RESOURCES = MESSENGER_RESOURCES.concat(
   BANK_TOOLS.map((name) => `line://guide/tools/${name}`), 'line://skills', SKILLS.map((name) => `line://skills/${name}`),
 );

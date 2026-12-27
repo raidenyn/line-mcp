@@ -743,7 +743,7 @@ describe('refresh: base amount', () => {
     quotes.set(`${DAY} USD`, 33.835);
     now += HALF_HOUR;
     await refresh();
-    expect(whole()).toEqual([{ ...before, base_amount: 33835, fx_rate: 33.835 }]);
+    expect(whole()).toEqual([{ ...before, base_amount: 33835, fx_rate: 33.835, revision: 2 }]);
   });
 
   it('logs only `valued` when the message also changed without other facts', async () => {
@@ -1432,12 +1432,12 @@ describe('refresh: reversals', () => {
     templates.upsert('c-1', HINTED);
     await refresh();
     await refresh();
-    expect(transactions()).toEqual([{ ...before, reversal: 1 }]);
+    expect(transactions()).toEqual([{ ...before, reversal: 1, revision: 2 }]);
     expect(counted()).toEqual([false]);
 
     templates.upsert('c-1', VOID);
     await refresh();
-    expect(transactions()).toEqual([before]);
+    expect(transactions()).toEqual([{ ...before, revision: 3 }]);
     expect(counted()).toEqual([true]);
     expect(logged()).toEqual([
       { kind: 'new', before: null, after: 0 }, { kind: 'revised', before: 0, after: 1 }, { kind: 'revised', before: 1, after: 0 },

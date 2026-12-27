@@ -34,7 +34,7 @@ const DESCRIPTION =
   'When a correction was replaced, withdrawn or decided meanwhile, the whole call is refused with conflict and not_pending names it. ' +
   '`duplicates` marks a row (transaction_id) as the same payment as another one (duplicate_of), when the owner said so: the marked one is hidden from lists, no longer counts and needs no review; ' +
   'the other stays as it is, and duplicate_of: null takes the mark off again. State and category stay. The row that stays must not be marked itself; the entries are judged together, so one call can also point the duplicates of a row elsewhere and mark that row. ' +
-  'Otherwise the whole call is refused with conflict: marked names each duplicate_of that is marked itself, pointed_to each row that others are duplicates of. No token of the call checks a row it marks. ' +
+  'The row that stays must not be a hidden payment either. Otherwise the whole call is refused with conflict: marked names each duplicate_of that is marked itself, pointed_to each row that others are duplicates of, hidden each duplicate_of that is hidden. No token of the call checks a row it marks. ' +
   'Write merchants first, then read the list again, then answer, acknowledge, decide and mark in one call. ' +
   '`tags` has entries that add or remove tags of manage_categories, on the given transaction_ids or on every stored transaction that a filter of list_transactions matches, whatever its number: ' +
   'use one filter instead of many ids. Filters match the state before the call, and entries apply in their order. ' +
@@ -43,7 +43,7 @@ const DESCRIPTION =
   'It fits a transaction in any state and changes no state, category, mark or total. Store only what the owner said or what you know for certain about this payment, never a guess. ' +
   'text replaces the comment that is there, and the old one is gone: do not overwrite it unless the owner corrects it; to add to it, send the old text with the addition. An empty text removes it. ' +
   'The answer gives checked, the number of open transactions that became checked; changed, the number of checked ones with another answer; ' +
-  'open, how many transactions of the owner are still open, without marked duplicates; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with corrections, the numbers accepted and rejected; with duplicates, the numbers marked and unmarked; with tags, for each entry the numbers matched and changed; with comments, the numbers set and removed; and classification_revision. ' +
+  'open, how many transactions of the owner are still open, without marked duplicates and hidden ones; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with corrections, the numbers accepted and rejected; with duplicates, the numbers marked and unmarked; with tags, for each entry the numbers matched and changed; with comments, the numbers set and removed; and classification_revision. ' +
   'It works on the stored ledger and fetches nothing. ' +
   'Accepts idempotency_key and expected_revision, the classification_revision of list_transactions. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
