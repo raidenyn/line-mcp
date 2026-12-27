@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
 import {
-  TOOL, alert, compare, fetched, line, ofA, ok, refused, saved, start, state, stop, type Args, type Body,
+  TOOL, alert, close, compare, fetched, line, ofA, ok, open, refused, saved, sql, start, state, stop, type Args, type Body,
 } from './statement-test-support';
 
 beforeEach(() => start(() => Promise.resolve(null)));
@@ -176,5 +176,244 @@ describe('active version scenario 3: a purchase on two bills', () => {
     const linked = rows.find((row) => row.amount === '3485.00')!.statement_links as Body[];
     expect(linked.map((link) => link.statement_id)).toEqual([first]);
     expect(items(await compare(second))[0].reasons).toEqual(['informational', 'referenced']);
+  });
+});
+
+/** A complete bill of the sections, as a preview would send it again. */
+function sectionsOf(sections: Array<[string, Body[]]>, more: Body = {}): Body {
+  const sum = (entries: Body[]): string => entries.filter((entry) => entry.informational !== true)
+    .reduce((total, entry) => total + (entry.direction === 'debit' ? 1 : -1) * Number(entry.billed_amount), 0).toFixed(2);
+  return {
+    account_id: state.bank, statement_date: '2027-01-05', currency: 'THB', period_from: '2026-12-06', period_to: '2027-01-05',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: sum(sections.flatMap(([, e]) => e)),
+    sections: sections.map(([card_id, entries]) => ({ card_id, opening_balance: '0.00', closing_balance: sum(entries), entries })),
+    ...more,
+  };
+}
+
+async function stageBill(statementId: string, statement: Body): Promise<Body> {
+  const preview = await ok(TOOL, { action: 'preview', statement, statement_id: statementId });
+  return ok(TOOL, {
+    action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
+    validation_token: (preview.replacement as Body).validation_token, idempotency_key: randomUUID(),
+  });
+}
+
+const stageA = (statementId: string, ...entries: Body[]): Promise<Body> => stageBill(statementId, sectionsOf([[state.cardA, entries]]));
+const review = (statementId: string, more: Args = {}): Promise<Body> => ok(TOOL, { action: 'activate', statement_id: statementId, ...more });
+const confirming = (found: Body, more: Args = {}): Args => ({
+  action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+  reason: 'The bank sent a corrected bill.', idempotency_key: randomUUID(), ...more,
+});
+const activate = (found: Body, more: Args = {}): Promise<Body> => ok(TOOL, confirming(found, more));
+const linkItems = (body: Body): Body[] => items(body).filter((item) => item.link_id !== undefined);
+/** The decision about the link of a transaction, taken from a review. */
+const itemOf = (found: Body, transaction: string): Body => linkItems(found).find((item) => (item.transaction as Body).id === transaction)!;
+const moveTo = (found: Body, transaction: string, candidate = 0): Body => {
+  const item = itemOf(found, transaction);
+  return { link_id: item.link_id, entry_id: (item.candidates as Body[])[candidate].entry_id };
+};
+const dropOf = (found: Body, transaction: string): Body => ({ link_id: itemOf(found, transaction).link_id, drop: true });
+const listedRows = async (): Promise<Body[]> => (await ok('list_transactions', { order: 'date' })).transactions as Body[];
+const linksOf = async (): Promise<Array<[unknown, number]>> =>
+  (await listedRows()).map((row) => [row.id, (row.statement_links as Body[]).length]);
+const current = async (statementId: string): Promise<Body> => (await ok(TOOL, { action: 'get', statement_id: statementId })).statement as Body;
+const total = async (): Promise<string> =>
+  (await listedRows()).reduce((sum, row) => sum + Number(row.amount), 0).toFixed(2);
+
+/** A bill of linked payments of the amounts, one entry each; the statement and the transactions in the order given. */
+async function linkedBill(amounts: string[]): Promise<{ id: string; transactions: string[] }> {
+  for (const amount of amounts) alert(amount);
+  const id = await ofA(...amounts.map((amount) => line(amount)));
+  const paid = await fetched();
+  const transactions = amounts.map((amount) => paid.find((row) => row.amount === Number(amount) * 100)!.id as string);
+  const before = await compare(id);
+  for (const [index, amount] of amounts.entries()) await linkEntry(id, entryIdOf(before, amount), transactions[index]);
+  return { id, transactions };
+}
+
+describe('active version scenario 1: the review', () => {
+  it('has two cards, equal entries, the decisions and an overlap that the call confirms', async () => {
+    const day = { transaction_date: '2026-12-06', posting_date: '2026-12-06' };
+    const { id, transactions: [coffee, tea] } = await linkedBill(['120.00', '130.00']);
+    await stageBill(id, sectionsOf([
+      [state.cardA, [line('120.00'), line('130.00', 'Starbucks Silom', { posting_date: '2026-12-12' })]],
+      [state.cardB, [line('7.00', 'Bus'), line('7.00', 'Bus'), line('7.00', 'Bus')]],
+    ], { period_from: '2026-12-06' }));
+    const other = await saved([[state.cardA, [line('70.00', 'Grocer', day)]]], {
+      statement_date: '2026-12-06', period_from: '2026-11-06', period_to: '2026-12-06',
+    });
+    const found = await review(id);
+    expect(found).toMatchObject({
+      changes: { unchanged: 1, removed: 1, added: 4 }, links: { kept: 1, to_review: 1 }, blocked_by: [],
+      overlaps: [{ statement_id: other }], next_cursor: null,
+    });
+    expect(items(found).map((item) => item.kind)).toEqual(['link', 'entry_added', 'entry_added', 'entry_added', 'entry_added']);
+    expect(await refused(TOOL, confirming(found, { decisions: [moveTo(found, tea)] })))
+      .toMatchObject({ details: { reason: 'overlap_unreviewed', statement_ids: [other] } });
+    const answer = await activate(found, { decisions: [moveTo(found, tea)], overlap_ids: [other] });
+    expect(answer).toMatchObject({ kept: 1, moved: [{ transaction_id: tea }], dropped: [], overlaps_confirmed: [other] });
+    expect(await current(id)).toMatchObject({ version: 2, overlaps: [{ reviewed: true }] });
+    expect((await linksOf()).filter(([, count]) => count === 1).map(([row]) => row).sort()).toEqual([coffee, tea].sort());
+  });
+
+  it.each<[string, (id: string) => Promise<unknown>, Body]>([
+    ['a link', async (id) => {
+      alert('300.00');
+      await fetched();
+      const paid = (await listedRows()).find((row) => row.amount === '300.00')!;
+      await linkEntry(id, entryIdOf(await compare(id), '300.00'), paid.id as string);
+    }, { reason: 'stale_token' }],
+    ['a change of a linked transaction', async () => {
+      sql((db) => db.prepare("UPDATE ledger_transactions SET amount = amount + 1 WHERE merchant_code = 'Starbucks'").run());
+    }, { reason: 'stale_token' }],
+    // Another staged version has raised the revision of the statement, which is answered first.
+    ['another staged version', (id) => stageA(id, line('120.00'), line('90.00', 'Cake')), { current_revision: 3 }],
+  ])('is stale after %s, and the version in force and its links stay', async (_name, change, reason) => {
+    alert('120.00');
+    const id = await ofA(line('120.00'), line('300.00'));
+    const [paid] = await fetched();
+    await linkEntry(id, entryIdOf(await compare(id), '120.00'), paid.id as string);
+    await stageA(id, line('120.00'), line('90.00', 'Bakery'));
+    const found = await review(id);
+    await change(id);
+    const links = await linksOf();
+    const error = await refused(TOOL, confirming(found));
+    expect(error.details).toMatchObject(reason);
+    expect(await current(id)).toMatchObject({ version: 1 });
+    expect(await linksOf()).toEqual(links);
+  });
+
+  it('gives each item of several pages once, and refuses the next page after a change', async () => {
+    const { id } = await linkedBill(['120.00', '130.00', '140.00']);
+    await stageA(id, line('121.00'), line('131.00'), line('141.00'));
+    const seen: unknown[] = [];
+    let cursor: unknown;
+    let page = await review(id, { limit: 2 });
+    for (;;) {
+      seen.push(...items(page).map((item) => [item.kind, entryOf(item).entry_id]));
+      cursor = page.next_cursor;
+      if (cursor === null) break;
+      page = await review(id, { limit: 2, cursor });
+    }
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen.map((one) => JSON.stringify(one))).size).toBe(6);
+    const first = await review(id, { limit: 2 });
+    await stageA(id, line('122.00'));
+    expect(await refused(TOOL, { action: 'activate', statement_id: id, limit: 2, cursor: first.next_cursor }))
+      .toMatchObject({ details: { reason: 'stale_token' } });
+  });
+});
+
+describe('active version scenario 2: the switch', () => {
+  async function switched() {
+    const { id, transactions: [coffee, tea, gone] } = await linkedBill(['120.00', '130.00', '140.00']);
+    await stageA(id, line('120.00'), line('130.00', 'Starbucks Silom', { posting_date: '2026-12-12' }), line('50.00', 'Bakery'));
+    const found = await review(id);
+    const call = confirming(found, { decisions: [moveTo(found, tea), dropOf(found, gone)] });
+    return { id, coffee, tea, gone, call, count: (await listedRows()).length, sum: await total() };
+  }
+
+  it('moves, keeps and drops, and leaves the payments and the total', async () => {
+    const { id, coffee, tea, gone, call, count, sum } = await switched();
+    const answer = await ok(TOOL, call);
+    expect(answer).toMatchObject({
+      statement_id: id, version: 2, kept: 1, moved: [{ kind: 'link', transaction_id: tea }],
+      dropped: [{ kind: 'link', transaction_id: gone, still_counted: false }],
+    });
+    expect(Object.fromEntries(await linksOf())).toEqual({ [coffee]: 1, [tea]: 1, [gone]: 0 });
+    expect([(await listedRows()).length, await total()]).toEqual([count, sum]);
+  });
+
+  it('answers a repeat with its key the same, also after a restart, and refuses a new key', async () => {
+    const { call } = await switched();
+    const answer = await ok(TOOL, call);
+    expect(await ok(TOOL, call)).toEqual(answer);
+    await close();
+    await open();
+    expect(await ok(TOOL, call)).toEqual(answer);
+    expect(await refused(TOOL, { ...call, idempotency_key: 'another' }))
+      .toMatchObject({ details: { current_revision: answer.revision } });
+  });
+
+  it('adds nothing again for an old entry id, and answers a repeat of an addition with its key', async () => {
+    const day = { transaction_date: '2026-12-08', posting_date: '2026-12-09' };
+    const id = await ofA(line('90.00', 'Bakery', day));
+    const before = await compare(id);
+    const addition = {
+      statement_id: id, comparison_token: before.comparison_token, entries: [{ entry_id: entryIdOf(before, '90.00') }],
+      idempotency_key: 'add-1',
+    };
+    const added = await ok('add_transactions', addition);
+    await stageA(id, line('90.00', 'Bakery', day), line('10.00', 'Water', day));
+    await activate(await review(id));
+    expect(await ok('add_transactions', addition)).toEqual(added);
+    expect(await refused('add_transactions', { ...addition, idempotency_key: 'add-2' }))
+      .toMatchObject({ code: 'not_found' });
+    expect(await listedRows()).toHaveLength(1);
+  });
+});
+
+describe('active version scenario 3: a message read anew and a misread bill', () => {
+  const changed = async (): Promise<{ id: string; transaction: string }> => {
+    const { id, transactions: [transaction] } = await linkedBill(['120.00']);
+    await stageA(id, line('120.00'), line('50.00', 'Bakery'));
+    sql((db) => db.prepare('UPDATE ledger_transactions SET amount = 9900 WHERE id = ?').run(transaction));
+    return { id, transaction };
+  };
+
+  it('needs the owner for the new amount, who drops the link', async () => {
+    const { id, transaction } = await changed();
+    const found = await review(id);
+    expect(linkItems(found)).toMatchObject([{ reasons: ['evidence_changed'] }]);
+    expect(await activate(found, { decisions: [dropOf(found, transaction)] })).toMatchObject({ dropped: [{}] });
+  });
+
+  it('refuses a move to an entry of another amount', async () => {
+    const { id, transaction } = await changed();
+    const found = await review(id);
+    const other = (await review(id)).items as Body[];
+    const target = entryOf(other.find((item) => item.kind === 'entry_added')!).entry_id;
+    expect(await refused(TOOL, confirming(found, { decisions: [{ link_id: itemOf(found, transaction).link_id, entry_id: target }] })))
+      .toMatchObject({ details: { refused: [{ reason: 'amount_differs' }] } });
+  });
+
+  it('keeps a purchase that the corrected bill misread until the owner hides it, then adds the corrected one', async () => {
+    const id = await ofA(line('1000.00', 'Bakery'));
+    const misread = ((await addEntry(id, entryIdOf(await compare(id), '1000.00'))).transactions as Body[])[0].id as string;
+    await stageA(id, line('100.00', 'Bakery'));
+    const found = await review(id);
+    expect(linkItems(found)).toMatchObject([{ added_from_statement: true, candidates_total: 1 }]);
+    const answer = await activate(found, { decisions: [dropOf(found, misread)] });
+    expect(answer).toMatchObject({ dropped: [{ still_counted: true }] });
+    expect(await total()).toBe('1000.00');
+    await ok('adjust_transactions', {
+      adjustments: [{
+        transaction_id: misread, expected_revision: (answer.dropped as Body[])[0].revision, operation: 'hide', reason: 'misread',
+        evidence: 'bill',
+      }], idempotency_key: 'h-1',
+    });
+    const [item] = items(await compare(id));
+    expect(item).toMatchObject({ result: 'statement_only' });
+    await addEntry(id, entryOf(item).entry_id as string);
+    expect(await total()).toBe('100.00');
+  });
+
+  it('refuses to move a purchase to another card, and after the drop and a hide its entry is statement_only', async () => {
+    const id = await ofA(line('100.00', 'Bakery'));
+    const added = ((await addEntry(id, entryIdOf(await compare(id), '100.00'))).transactions as Body[])[0].id as string;
+    await stageBill(id, sectionsOf([[state.cardB, [line('100.00', 'Bakery')]]]));
+    const found = await review(id);
+    const target = entryOf(items(found).find((item) => item.kind === 'entry_added')!).entry_id;
+    expect(await refused(TOOL, confirming(found, { decisions: [{ link_id: itemOf(found, added).link_id, entry_id: target }] })))
+      .toMatchObject({ details: { refused: [{ reason: 'wrong_account' }] } });
+    const answer = await activate(found, { decisions: [dropOf(found, added)] });
+    await ok('adjust_transactions', {
+      adjustments: [{
+        transaction_id: added, expected_revision: (answer.dropped as Body[])[0].revision, operation: 'hide', reason: 'misread',
+        evidence: 'bill',
+      }], idempotency_key: 'h-2',
+    });
+    expect(items(await compare(id))[0]).toMatchObject({ result: 'statement_only' });
   });
 });
