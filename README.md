@@ -46,8 +46,8 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `analyze_transactions` | Total the ledger's transactions by the same filter: income, outcome, net and count in the base currency, with up to two breakdowns by category, source, account, card, merchant, currency, tag, day, week, month, quarter or year, the share of each group, the figures of the period before, the average per day, and the filter that lists the rows behind it |
 | `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. One call also accepts the automatic categories of all pages the owner saw, and accepts or rejects any number of proposed corrections. It marks a transaction as a duplicate of another one, or unmarks it. Also puts tags on transactions or takes them off, by id or for everything a filter matches, and keeps the owner's own comment on a transaction |
 | `add_transactions` | Add payments that no bank message reports, such as cash, to an account with or without LINE, when the owner says so |
-| `adjust_transactions` | Undo an added payment (`hide`), or bring it back (`restore`), with a reason and the evidence; nothing is deleted |
-| `reconcile_transactions` | Check a bank statement or card bill that the owner gives to the agent, save it, compare it with the ledger, read it again and delete it, so that it can be continued later. It changes no transaction and no figure |
+| `adjust_transactions` | Undo an added payment (`hide`), or bring it back (`restore`), put a payment of no account under a card (`assign`), or take that and a date of a statement back (`revert`), with a reason and the evidence; nothing is deleted |
+| `reconcile_transactions` | Check a bank statement or card bill that the owner gives to the agent, save it, compare it with the ledger, link its entries to payments that are there (`link`, `unlink`), read it again and delete it, so that it can be continued later. No payment is added or removed; a link can change the shown date and card of one, never an amount |
 
 > **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). Figures come from `analyze_transactions`. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
@@ -267,7 +267,7 @@ Both images build once with Node 24, ship only their own compiled package closur
 | `LINE_API_BASE_URL` | unset | Tests/local development only: point the LINE client at a different gateway. Production leaves it unset. |
 | `BANK_REGEX_TIMEOUT_MS` | `100` | Composed (`server`) target only: per-regex-operation timeout, clamped to 10-1000 ms. |
 | `BANK_REFRESH_INTERVAL_MS` | `3600000` | Composed (`server`) target only: how often the ledger refreshes itself, held between one minute and one day. |
-| `BANK_RECONCILIATION_WRITES` | `on` | Composed (`server`) target only: `off` refuses new writes for accounts without LINE, and adding and adjusting transactions, and saving or deleting statements; everything can still be read. Any other text stops the start. |
+| `BANK_RECONCILIATION_WRITES` | `on` | Composed (`server`) target only: `off` refuses new writes for accounts without LINE, and adding and adjusting transactions, and saving, linking, unlinking or deleting statements; everything can still be read. Any other text stops the start. |
 
 ### Saved bank statements
 
@@ -277,13 +277,13 @@ The composed server accepts a request of up to 1 MB, so that a whole statement f
 
 ### Turning off new writes
 
-To stop new writes for accounts without LINE (cash, a bank that sends nothing to LINE), to stop adding and adjusting transactions on every account, and to stop saving and deleting bank statements, set `BANK_RECONCILIATION_WRITES=off` and restart the composed server. Everything stored can still be read, and the ledger of the LINE chats goes on as before. Remove the variable and restart to turn the writes on again.
+To stop new writes for accounts without LINE (cash, a bank that sends nothing to LINE), to stop adding and adjusting transactions on every account, and to stop saving, linking and deleting bank statements, set `BANK_RECONCILIATION_WRITES=off` and restart the composed server. Everything stored can still be read, and the ledger of the LINE chats goes on as before. Remove the variable and restart to turn the writes on again.
 
 Prefer this to going back to an older version: an older version takes an account without LINE for a chat and reports an error for it, and it shows hidden payments again. To go back all the same, see the next section.
 
 ### The copy before an upgrade
 
-When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` in the `bank/` folder of the data root, where `<n>` is the first schema step that it runs (the version that compares statements adds step 16, so a ledger of the version before it is copied as `bank.db.before-step-16`). A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
+When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` in the `bank/` folder of the data root, where `<n>` is the first schema step that it runs (the version that compares statements adds step 16, and the version that links their entries adds step 17, so a ledger of the version before that one is copied as `bank.db.before-step-17`). A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
 
 To go back to the older version:
 
