@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'fs';
+import { mkdirSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
 import { commentResult, type CommentEntry } from './comments';
@@ -428,6 +429,17 @@ export interface LedgerStoreOptions {
   reconciliationWrites?: boolean;
 }
 
+/** Runs the pending schema steps behind a copy of the ledger; a failed start leaves no copy of its own. */
+function upgrade(db: Database.Database, dbPath: string, steps: readonly SchemaStep[], now: number): void {
+  const copy = copyBeforeSteps(db, dbPath, steps);
+  try {
+    applySchemaSteps(db, steps, now);
+  } catch (error) {
+    if (copy !== null) rmSync(copy, { force: true });
+    throw error;
+  }
+}
+
 /**
  * The owner-scoped ledger on `bank/bank.db`. It owns its own better-sqlite3
  * connection, applies the ordered schema
@@ -457,7 +469,7 @@ export class LedgerStore {
       db.function(MINOR_DIGITS_FUNCTION, { deterministic: true }, (currency) => minorDigits(String(currency)));
       const dayOf = dayFinder();
       db.function(DAY_FUNCTION, { deterministic: true }, (timezone, instant) => dayOf(String(timezone), Number(instant)));
-      applySchemaSteps(db, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
+      upgrade(db, dbPath, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
       this.db = db;
     } catch (error) {
       db.close();

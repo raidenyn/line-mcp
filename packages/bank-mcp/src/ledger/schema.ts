@@ -367,6 +367,34 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
     step: 13,
     sql: 'ALTER TABLE ledger_transactions ADD COLUMN comment TEXT NULL;',
   },
+  {
+    // Step 14: where a row comes from, and what its adjustments did to it.
+    // `direct_account` is the card or account id of a row that no identifier can
+    // place, NULL for a row of a bank message. `operation` and `actor` have no
+    // CHECK: later tasks add values, and SQLite cannot change a CHECK without
+    // rebuilding the table.
+    step: 14,
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN origin TEXT NOT NULL DEFAULT 'line' CHECK (origin IN ('line', 'manual', 'statement'));
+      ALTER TABLE ledger_transactions ADD COLUMN direct_account TEXT NULL REFERENCES ledger_accounts(id);
+      ALTER TABLE ledger_transactions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE ledger_transactions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1));
+      CREATE TABLE ledger_adjustments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        operation TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        old_values TEXT NOT NULL,
+        new_values TEXT NOT NULL
+      );
+      CREATE INDEX ledger_adjustments_transaction ON ledger_adjustments (transaction_id);
+    `,
+  },
 ];
 
 /**
