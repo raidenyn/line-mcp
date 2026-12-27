@@ -68,16 +68,17 @@ Source: criteria
 - Downstream cost: holds — each decision concerns a paragraph of a text.
 - Reversible: holds — texts, two schema descriptions and tests; no removed or renamed requirement, no migration.
 - No staged review required: holds — no policy row marks the planned work Ask or Stop, and no owner instruction asks for a staged review.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 
 ## Decided without you
 
 - Review mode: `batch`.
-- Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 2 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - The review is taught in the skill `save-statement`, not in a new skill.
 - The agent now works out a year that a bill leaves out, and asks only when period, posting day and order do not settle it.
 - Planning review round 1: two high findings (a wrong rule for when `MM-DD` makes a draft, a test pattern that could not match) and three low ones, all fixed. Round 2: one low finding (a hidden payment looks settled in the report), fixed.
