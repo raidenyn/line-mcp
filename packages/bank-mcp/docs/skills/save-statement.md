@@ -15,9 +15,10 @@ You read the file; the ledger gets only what you write down as structured data. 
 7. Link what fits, see [Link](#link).
 8. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
 9. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
-10. Say what is left, see [Report what is left](#report-what-is-left).
+10. Settle the credits, see [Credits of the bill](#credits-of-the-bill).
+11. Say what is left, see [Report what is left](#report-what-is-left).
 
-To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To remove one, see [Delete](#delete).
+To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To undo a link or an addition, or to remove a statement, see [Unlink, hide or delete](#unlink-hide-or-delete).
 
 ## Before you send anything
 
@@ -229,6 +230,31 @@ Then compare again. An entry that was linked or added is `prior_decision` with t
 { "action": "compare", "statement_id": "<statement id>", "include_raw_text": true }
 ```
 
+## Credits of the bill
+
+A credit lowers what is owed, but not every credit is income. Ask the owner what it is unless the bill and the owner's earlier words leave no doubt:
+
+- **A repayment of the bill** moves money between the owner's own accounts. After a yes, store it as `internal transfer`. The payment that the paying account shows is a row of its own with the same category. It is evidence that the bill was paid, and never the posting of the card: do not link this entry to it, and mark neither as a duplicate.
+- **Points or cash back** are income of their own once the owner confirms them, with a category that the owner names. The purchase stays an expense in full: never pair the two, and never mark the purchase as `refunded`.
+- **A full refund** gives back the whole amount of one purchase. Show both rows and pair them only after a yes, see below.
+- **A part of a purchase, or a credit that fits several purchases or none:** ask what it is. A part cannot be paired, so the purchase and the credit both go on counting. Say so, and list it in the report while there is no answer.
+
+A hold is no credit and no posting: a payment with the reason `authorization_hold` comes from a message that only reserves money. It may never be charged, or be charged with another amount. It alone does not show that an entry is paid: link it only when the owner says that the entry is this purchase and the amounts are the same. With another amount it cannot be linked: report it as an amount conflict.
+
+To confirm a full refund, take the `id` and `revision` of both rows from `list_transactions`:
+
+```json adjust_transactions
+{
+  "adjustments": [{
+    "transaction_id": "<purchase id>", "expected_revision": "<purchase revision>", "operation": "pair_refund",
+    "refund_id": "<refund id>", "refund_revision": "<refund revision>", "reason": "<reason>", "evidence": "<evidence>"
+  }],
+  "idempotency_key": "<new key>"
+}
+```
+
+Then say what reports show. With a purchase in November and its refund in December, a report of November alone has the purchase as spending, a report of December alone has the refund as income, and a report of both has neither. The period that the owner asks for decides, not the period of the bill. Both entries stay linked, and both bills still add up. To undo a pair, see `line://skills/daily-report`.
+
 ## Report what is left
 
 End every review with this report, from all pages of the last comparison:
@@ -378,6 +404,16 @@ When the owner does not want the corrected bill, discard it and say that the sav
 ```json reconcile_transactions
 { "action": "discard", "statement_id": "<statement id>", "version_id": "<version id>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }
 ```
+
+## Unlink, hide or delete
+
+| What the owner means | What to do | What happens |
+|---|---|---|
+| "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone. The payment stays, still counts, and has its own day and account again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. |
+| "This payment was never made", about one added from the bill | `hide` of `adjust_transactions` | The payment is in no list and no total, and can be restored. The bill stays, its entry still shows as `linked`, and the difference does not change: name it in the report. |
+| "Do not keep this statement." | `delete`, see [Delete](#delete) | The statement, its entries and its links are gone. Every payment stays with its total, also the added ones, and a later import of the bill is not recognised as a repeat. |
+
+Neither unlinking nor deleting removes a payment. A bill that was read wrong is replaced, see [Replace a saved bill](#replace-a-saved-bill).
 
 ## Delete
 

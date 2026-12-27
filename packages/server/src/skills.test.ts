@@ -731,6 +731,51 @@ describe('skills', () => {
     expect(report).toMatch(/left for later/);
   });
 
+  it('agent procedure scenario 4: tells the credits of a bill apart', async () => {
+    const text = await read('line://skills/save-statement');
+    const { ask, raw } = await reviewer('u-skill-credits');
+    const { account } = await accountAndCard(ask);
+    const row = (description: string, direction: string, amount: string, date: string): Record<string, unknown> =>
+      ({ account_id: account, date, description, direction, amount, currency: 'THB' });
+    const { transactions: [shoes, shoesBack, , bag, bagBack] } = await ask('add_transactions', {
+      transactions: [
+        row('SHOES', 'out', '40.00', '2025-11-12'), row('SHOES REFUND', 'in', '40.00', '2025-12-02'), row('POINTS', 'in', '5.00', '2025-12-31'),
+        row('BAG', 'out', '30.00', '2025-10-05'), row('BAG REFUND', 'in', '12.00', '2025-10-20'),
+      ],
+      idempotency_key: 'credits-rows',
+    });
+    const [pair] = callsUnder(text, 'Credits of the bill');
+    const call = (purchase: typeof shoes, refund: typeof shoes, key: string): Call => {
+      const { args, missing } = fillIn(pair.body, {
+        'purchase id': purchase.id, 'purchase revision': purchase.revision, 'refund id': refund.id, 'refund revision': refund.revision,
+        reason: 'The owner said so', evidence: 'The owner said so', 'new key': key,
+      });
+      expect(missing).toEqual([]);
+      return { tool: pair.tool, args };
+    };
+    const paired = call(shoes, shoesBack, 'credits-shoes');
+    await ask(paired.tool, paired.args);
+
+    const total = async (date_from: string, date_to: string): Promise<unknown> =>
+      (await ask('analyze_transactions', { filter: { date_from, date_to } })).total;
+    expect(await total('2025-11-01', '2025-11-30')).toMatchObject({ outcome: '40.00', income: '0.00' });
+    expect(await total('2025-12-01', '2025-12-31')).toMatchObject({ outcome: '0.00', income: '45.00' });
+    // The points stay income when the pair counts for nothing.
+    expect(await total('2025-11-01', '2025-12-31')).toMatchObject({ outcome: '0.00', income: '5.00' });
+
+    expect(await raw(call(bag, bagBack, 'credits-bag'))).toMatchObject({ code: 'conflict' });
+    expect(await total('2025-10-01', '2025-10-31')).toMatchObject({ outcome: '30.00', income: '12.00' });
+
+    const credits = partOf(text, 'Credits of the bill');
+    for (const rule of [
+      /internal transfer/, /[Pp]oints/, /never pair/, /part of/, /authorization_hold/, /alone/, /both/, /not the (cycle|period) of the bill/,
+    ]) expect(credits).toMatch(rule);
+    expect(credits).toContain('line://skills/daily-report');
+    const undo = partOf(text, 'Unlink, hide or delete');
+    for (const tool of ['unlink', 'hide', 'delete']) expect(undo).toMatch(new RegExp(`^\\|.*\\| .*\\b${tool}\\b.*\\|`, 'm'));
+    expect(undo).toMatch(/[Nn]either .* removes a payment/);
+  });
+
   const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;
   it.each([
     ['a tool in a call', block('sum_transactions', {}), 'sum_transactions'],
