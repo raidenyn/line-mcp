@@ -1,0 +1,66 @@
+import { it, expect } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import Database from 'better-sqlite3';
+import { startMockLineServer, reserveFreePort, createTemporaryDataRoot, startApplication, connectMcp } from '../support/process-harness';
+import { buildMockFixtures, MOCK_LEDGER_MID } from '../support/mock-line-server/fixtures';
+import { prepareSeededDataRoot } from '../support/seeded-data-root';
+import { confirmWrite } from '../support/confirm-write';
+const ROOT = path.resolve(__dirname, '..', '..');
+const TEMPLATE = {
+  name: 'pay', amount_sign: 'debit',
+  pattern: '<(?<account>\\S+)> PAY (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+?) on (?<date>[0-9-]+)',
+};
+it('records', async () => {
+  const mock = await startMockLineServer(ROOT);
+  const epochSeconds = Math.floor(Date.now() / 1000);
+  await mock.reset();
+  await mock.configure({ scenarioId: 'r', mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {} } as never);
+  await mock.deliver(MOCK_LEDGER_MID, [
+    { id: 'm1-grocer', createdAtMs: Date.UTC(2026, 6, 18, 5), text: '<x1111> PAY 120.00 THB at Grocer on 2026-07-18' },
+    { id: 'm1-bookshop', createdAtMs: Date.UTC(2026, 6, 19, 5), text: '<x1111> PAY 35.00 USD at Bookshop on 2026-07-19' },
+    { id: 'm1-kiosk', createdAtMs: Date.UTC(2026, 6, 20, 5), text: '<x2222> PAY 700 JPY at Kiosk on 2026-07-20' },
+  ]);
+  const port = await reserveFreePort();
+  const dataRoot = createTemporaryDataRoot('record-');
+  const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures: buildMockFixtures({ origin: mock.origin, epochSeconds }) });
+  const app = await startApplication({ target: 'composed', projectRoot: ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: {
+    NODE_OPTIONS: '--require ' + JSON.stringify(path.join(ROOT, 'tests/support/offline-rates.cjs')), OFFLINE_RATES_WITHOUT: 'JPY' } });
+  const { client, close } = await connectMcp(app.mcpUrl, bearer);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const call = async (name: string, args: any = {}): Promise<any> => {
+    const r = await client.callTool({ name, arguments: args });
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+    return r.structuredContent;
+  };
+  await call('manage_accounts', { action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-07-18' });
+  await confirmWrite((args) => client.callTool({ name: 'manage_templates', arguments: args }), { chatMid: MOCK_LEDGER_MID, action: 'upsert', template: TEMPLATE });
+  const { account } = await call('manage_accounts', { action: 'add_account', provider: 'line', source_id: MOCK_LEDGER_MID, name: 'Bank' });
+  for (const [name, identifier] of [['Visa', 'x1111'], ['Partner', 'x2222']]) await call('manage_accounts', { action: 'add_card', account_id: account.id, name, identifier });
+  await call('manage_categories', { action: 'add_category', name: 'Food' });
+  await call('manage_categories', { action: 'add_tag', name: 'Home' });
+  await call('manage_merchants', { action: 'add_merchant', name: 'Grocer', patterns: ['grocer'], categories: ['Food'] });
+  const { transactions } = await call('list_transactions');
+  const [grocer] = transactions;
+  await call('classify_transactions', {
+    answers: [{ transaction_id: grocer.id, category: 'Food' }], tags: [{ add: ['Home'], transaction_ids: [grocer.id] }],
+    comments: [{ transaction_id: grocer.id, text: 'обед с Никой' }], idempotency_key: 'v1.1.0',
+  });
+  const listed = await call('list_transactions');
+  console.log(JSON.stringify(listed, null, 1));
+  await close(); await app.stop(); await mock.shutdown();
+  const [gen] = fs.readdirSync(path.join(dataRoot, 'persistence-generations'));
+  const file = path.join(dataRoot, 'persistence-generations', gen, 'bank', 'bank.db');
+  fs.copyFileSync(file, path.join(process.env.OUT!, 'v110.db'));
+  const db = new Database(file, { readonly: true });
+  const q = (v: unknown): string => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+  const out: string[] = [`PRAGMA user_version = ${db.pragma('user_version', { simple: true })};`];
+  const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all() as Array<{ name: string; sql: string }>;
+  for (const { sql } of tables) out.push(`${sql};`);
+  for (const { name } of tables) for (const row of db.prepare(`SELECT * FROM ${name}`).all() as Array<Record<string, unknown>>) {
+    out.push(`INSERT INTO ${name} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`);
+  }
+  for (const s of db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY rowid").pluck().all()) out.push(`${s};`);
+  fs.writeFileSync(path.join(process.env.OUT!, 'ledger-v1.1.0.sql'), out.join('\n') + '\n');
+  fs.cpSync(path.join(dataRoot, 'templates'), path.join(process.env.OUT!, 'templates'), { recursive: true });
+}, 60_000);
