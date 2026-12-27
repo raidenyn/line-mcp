@@ -78,6 +78,7 @@ Source: criteria
 - Re-check: holds (apply)
 - Batched review: 3 rounds, clean
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
 - Defect found and repaired here: the review of `activate` showed amounts in internal units. The guide and the RFC ask for decimals, and the action is unreleased, so no released answer changes.
 - The rehearsal with the real v1.1.0 was run once by hand and is recorded in `prototype/`, not in CI.
