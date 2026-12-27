@@ -133,10 +133,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
-  /** Takes steps 14 and 15 out of a ledger, which gives the file that the release before this one left. */
-  const removeSteps14And15 = (file: string): void => {
+  /** Takes steps 14 to 16 out of a ledger, which gives the file that the release before this one left. */
+  const removeSteps14To16 = (file: string): void => {
     const db = new Database(file);
     db.exec(`
+      DROP TABLE ledger_statement_matches;
+      ALTER TABLE ledger_sources DROP COLUMN unread_since;
       DROP TABLE ledger_statement_entries;
       DROP TABLE ledger_statement_sections;
       DROP TABLE ledger_statement_versions;
@@ -146,7 +148,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       ALTER TABLE ledger_transactions DROP COLUMN revision;
       ALTER TABLE ledger_transactions DROP COLUMN direct_account;
       ALTER TABLE ledger_transactions DROP COLUMN origin;
-      DELETE FROM ledger_schema_steps WHERE step IN (14, 15);
+      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16);
     `);
     db.close();
   };
@@ -194,7 +196,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { transactions } = await call!('list_transactions');
     expect(transactions).toMatchObject([{ amount: '100.00' }]);
     await stop();
-    removeSteps14And15(paths!.bankDbPath);
+    removeSteps14To16(paths!.bankDbPath);
     const old = oldRows(paths!.bankDbPath);
     expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
 

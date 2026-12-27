@@ -332,6 +332,43 @@ describe('refresh: failed reads', () => {
   });
 });
 
+/** From when on the last refresh of the source left messages unread. */
+const unreadSince = (): number | null => db.prepare('SELECT unread_since FROM ledger_sources WHERE source_id = ?')
+  .pluck().get('c-1') as number | null;
+
+describe('refresh: messages left unread', () => {
+  it('keeps the time of the oldest message it did not reach', async () => {
+    const all = Array.from({ length: 7 }, (_, index) => message(`m${index}`, `PAY ${index} THB`, index + 1));
+    for (const { text } of all) regex.failing.set(text, 'timeout');
+    stored.set('c-1', all);
+    await refresh();
+    expect(unreadSince()).toBe(6);
+    regex.failing.clear();
+    await refresh();
+    await refresh();
+    expect(unreadSince()).toBeNull();
+  });
+
+  it('counts everything as unread when the templates cannot be loaded', async () => {
+    writeFileSync(join(dir, 'templates', 'c-1.json'), '{ broken');
+    stored.set('c-1', [message('m1', 'PAY 1 THB', 1)]);
+    await refresh();
+    expect(unreadSince()).toBe(0);
+    rmSync(join(dir, 'templates', 'c-1.json'));
+    templates.upsert('c-1', TEMPLATE);
+    await refresh();
+    expect(unreadSince()).toBeNull();
+  });
+
+  it('leaves nothing unread when it reads all, also with a failed read', async () => {
+    stored.set('c-1', [message('m1', 'PAY 1 THB', 1), message('m2', 'PAY 2 THB', 2)]);
+    regex.failing.set('PAY 1 THB', 'timeout');
+    await refresh();
+    expect(failedIds()).toEqual(['m1']);
+    expect(unreadSince()).toBeNull();
+  });
+});
+
 /** The values of a transaction that a re-read may replace. */
 interface FactsRow { id: string; seq: number; amount: number; occurred_at: number | null; first_seen_at: number; state: string }
 const facts = (): FactsRow[] =>

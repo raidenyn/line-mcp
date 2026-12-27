@@ -1,0 +1,524 @@
+/**
+ * Compares a saved statement with the transactions and messages of its source. It reads only: the pairing, why
+ * nothing may act on an entry by itself, the arithmetic of the linked transactions and a token of all of it.
+ */
+import { createHash } from 'crypto';
+import { dayAt, dayMs, instantAt, startOfDay } from './dates';
+import { LedgerError } from './errors';
+import { ACCOUNT_JOIN } from './filter-sql';
+import type { LedgerSource } from './ledger-store';
+import { significantWords } from './merchant-words';
+import { isHold, statesAmount } from './message-evidence';
+import { formatAmount, minorDigits } from './money';
+import { canonicalJson } from './request-hash';
+import {
+  addDays, type Days, type EntryFacts, type EntryResult, matchStatement, nearEnd, rejectionKey, type RowFacts, searchDays,
+  type StatementResult,
+} from './statement-match';
+import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
+import { checkStatement, type Statement, type StatementEntry } from './statements';
+import { isDay } from './validation';
+
+/** In the order of the answer. */
+const CODES = [
+  'draft', 'overlap', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read', 'near_cutoff',
+  'unparsed_message', 'card_unidentified', 'outside_period',
+] as const;
+export type BlockCode = typeof CODES[number];
+type Action = 'link' | 'add';
+
+export interface ComparisonRow {
+  id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
+  base_amount: string | null; merchant_code: string | null; account_id: string | null; card_id: string | null;
+  origin: RowFacts['origin']; revision: number; hidden: boolean; duplicate_of: string | null;
+  /** The whole text of its message, `null` without one. */
+  raw_text: string | null;
+  /** Its pending correction, which only the token reads. */
+  correction_id: string | null;
+}
+
+export interface ComparisonMessage { message_id: string; sent_at: number; read: 'failed' | 'deferred' | 'unparsed'; raw_text: string }
+
+export interface ComparisonItem {
+  result: StatementResult;
+  reasons: string[];
+  entry: StatementEntryRecord | null;
+  transactions: ComparisonRow[];
+  transactions_total: number;
+  settlement: { billed_amount: string; base_amount: string | null; difference: string | null } | null;
+  messages: ComparisonMessage[];
+  messages_total: number;
+  automatic_action: { action: Action | null; allowed: boolean; blocked_by: BlockCode[] } | null;
+}
+
+export interface Comparison {
+  /** The answer without token, items and cursor. */
+  head: Record<string, unknown>;
+  token: string;
+  items: ComparisonItem[];
+}
+
+interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant'> {
+  hidden: number; raw_text: string | null; identifier: string | null;
+  correction_id: string | null; next_date: string; next_amount: number; next_currency: string; next_direction: 'in' | 'out';
+  next_merchant_code: string | null; next_identifier: string | null;
+}
+
+interface Message extends ComparisonMessage { transaction_id: string | null; date: string }
+
+/** An entry with what was printed, in minor units. */
+interface Entry { record: StatementEntryRecord; printed: StatementEntry; facts: EntryFacts }
+
+/** Everything a comparison reads. */
+interface Read {
+  current: CurrentStatement;
+  source: LedgerSource;
+  base: string;
+  period: Days | null;
+  window: Days | null;
+  unreadSince: number | null;
+  entries: Entry[];
+  rows: Map<string, RowFacts>;
+  texts: Map<string, string | null>;
+  corrections: Map<string, string | null>;
+  messages: Message[];
+  /** Each row as it is answered, made once: many entries can name it. */
+  answered: Map<string, ComparisonRow>;
+}
+
+const digitsOf = (currency: string): number => minorDigits(currency);
+const money = (amount: number | null, currency: string): string | null =>
+  (amount === null ? null : formatAmount(amount, digitsOf(currency)));
+const completeDay = (day: string | null): string | null => (day !== null && isDay(day) ? day : null);
+
+/** The billed amounts are in the currency of the statement, the original ones in their own. */
+function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: ReadContext): EntryFacts {
+  const transaction_date = completeDay(printed.transaction_date);
+  const abroad = printed.original_amount !== null && printed.original_currency !== null;
+  return {
+    entry_id: record.entry_id, section: record.section, card_id: record.card_id,
+    transaction_date, transaction_time: printed.transaction_time, posting_date: completeDay(printed.posting_date),
+    occurred_at: transaction_date !== null && printed.transaction_time !== null
+      ? instantAt(read.timezone, transaction_date, printed.transaction_time) : null,
+    description: printed.description, direction: printed.direction === 'debit' ? 'out' : 'in', billed: printed.billed_amount,
+    amount: abroad ? printed.original_amount! : printed.billed_amount,
+    currency: abroad ? printed.original_currency! : read.currency,
+    merchant: read.merchantOf(printed.description),
+  };
+}
+
+interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
+
+/** The entries with what was sent of them: both lists are in the order of saving. */
+function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
+  const taken = current.statement.sections.map(() => 0);
+  return current.entries.map((record) => {
+    const printed = current.statement.sections[record.section].entries[taken[record.section]++];
+    return { record, printed, facts: factsOf(record, printed, context) };
+  });
+}
+
+function periodOf({ period_from, period_to }: Statement): Days | null {
+  return period_from === null || period_to === null ? null : { from: period_from, to: period_to };
+}
+
+/** The days that are searched: those of every entry and the period. */
+function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
+  const spans = [...entries.map(({ facts }) => searchDays(facts)), period].filter((days) => days !== null);
+  if (spans.length === 0) return null;
+  return {
+    from: spans.map(({ from }) => from).sort()[0],
+    to: spans.map(({ to }) => to).sort().at(-1)!,
+  };
+}
+
+const ROWS = `
+  SELECT t.id, t.seq, t.date, t.occurred_at, t.amount, t.currency, t.direction, t.base_amount, t.merchant_code, t.origin,
+    t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
+    CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
+    CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
+    (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
+    c.id AS correction_id, c.date AS next_date, c.amount AS next_amount, c.currency AS next_currency,
+    c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier
+  FROM ledger_transactions t
+  LEFT JOIN ledger_messages m ON m.transaction_id = t.id
+  LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
+  ${ACCOUNT_JOIN}
+  WHERE t.owner = @owner AND t.source = @source AND (
+    t.date BETWEEN @from AND @to OR c.date BETWEEN @from AND @to
+    OR t.id IN (SELECT transaction_id FROM ledger_statement_matches WHERE owner = @owner AND entry IN (SELECT value FROM json_each(@entries)))
+  )
+  ORDER BY t.seq`;
+
+function correctionOf(row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts['correction'] {
+  if (row.correction_id === null) return null;
+  return {
+    id: row.correction_id, date: row.next_date, amount: row.next_amount, currency: row.next_currency,
+    direction: row.next_direction, merchant_code: row.next_merchant_code, merchant: merchantOf(row.next_merchant_code),
+    same_account: row.next_identifier === row.identifier,
+  };
+}
+
+const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts => ({
+  id: row.id, seq: row.seq, date: row.date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
+  direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
+  account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
+  duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
+  linked_entry: row.linked_entry,
+});
+
+const MESSAGE = `
+  SELECT message_id, transaction_id, created_at_ms AS sent_at, text AS raw_text,
+    CASE WHEN read_failed_at IS NOT NULL OR reread_failed_at IS NOT NULL THEN 'failed'
+         WHEN reread_due = 1 THEN 'deferred' ELSE 'unparsed' END AS read
+  FROM ledger_messages WHERE source = @source`;
+const NOT_READ = '(read_failed_at IS NOT NULL OR reread_failed_at IS NOT NULL OR reread_due = 1';
+/** Sent in the searched days and failed, due or of no transaction. */
+const SENT_IN = `${MESSAGE} AND created_at_ms >= @from AND created_at_ms < @until AND ${NOT_READ} OR transaction_id IS NULL)`;
+/** The failed and due messages of the read transactions, whenever they were sent. */
+const OF_ROWS = `${MESSAGE} AND transaction_id IN (SELECT value FROM json_each(@rows)) AND ${NOT_READ})`;
+
+const startOf = (timezone: string, day: string): number => startOfDay(timezone, dayMs(day));
+const endOf = (timezone: string, day: string): number => startOf(timezone, addDays(day, 1));
+
+/** Where an action would be taken, and why it may not be. */
+interface Blocked { codes: BlockCode[]; messages: Message[] }
+
+const ACTIONS: Partial<Record<StatementResult, Action>> = {
+  matched: 'link', settlement_difference: 'link', statement_only: 'add',
+};
+const PAIRED = new Set<StatementResult>(['matched', 'settlement_difference', 'description_difference']);
+
+const inDays = (day: string, days: Days | null): boolean => days !== null && day >= days.from && day <= days.to;
+
+/** The row of a single pair, when the entry has one. */
+function pairRow(read: Read, outcome: EntryResult): RowFacts | null {
+  return PAIRED.has(outcome.result) ? read.rows.get(outcome.rows[0])! : null;
+}
+
+/** Whether a message no template reads could be the alert of the entry. */
+function plausible(read: Read, { facts, printed }: Entry, text: string): boolean {
+  const amounts: Array<[number, string]> = [[printed.billed_amount, read.current.statement.currency]];
+  if (printed.original_amount !== null) amounts.push([printed.original_amount, printed.original_currency!]);
+  if (amounts.some(([minor, currency]) => statesAmount(text, minor, digitsOf(currency)))) return true;
+  const plain = text.normalize('NFKC').toLowerCase();
+  return significantWords(facts.description).some((word) => plain.includes(word));
+}
+
+/** The messages that stand in the way of an entry, by how they were read. */
+function messagesOf(read: Read, entry: Entry, row: RowFacts | null) {
+  const days = searchDays(entry.facts);
+  const sent = read.messages.filter(({ date }) => inDays(date, days));
+  const own = row === null ? [] : read.messages.filter(({ transaction_id }) => transaction_id === row.id);
+  const notRead = (how: Message['read']) => [...new Set([...sent, ...own])].filter((message) => message.read === how);
+  return {
+    failed_read: notRead('failed'),
+    deferred_read: notRead('deferred'),
+    unparsed_message: sent.filter((message) => message.read === 'unparsed' && plausible(read, entry, message.raw_text)),
+  };
+}
+
+/** Whether the alert of a pair could be that of a posting on the next or the last bill. */
+function nearCutoff(read: Read, { facts }: Entry, row: RowFacts | null): boolean {
+  if (row === null || row.date === facts.transaction_date) return false;
+  return read.period === null || !inDays(row.date, read.period) || nearEnd(row.date, read.period);
+}
+
+function unreadMessages(read: Read, { facts }: Entry): boolean {
+  const days = searchDays(facts);
+  return days !== null && read.unreadSince !== null && read.unreadSince < endOf(read.source.timezone, days.to);
+}
+
+function outsidePeriod(read: Read, { facts }: Entry): boolean {
+  const day = facts.posting_date ?? facts.transaction_date;
+  return day === null || !inDays(day, read.period);
+}
+
+interface Records { identified(cardId: string | null): boolean }
+
+/** What holds for one entry, whatever its action. */
+function entryBlockers(read: Read, records: Records, entry: Entry, outcome: EntryResult) {
+  const row = pairRow(read, outcome);
+  const messages = messagesOf(read, entry, row);
+  const holds: Partial<Record<BlockCode, boolean>> = {
+    unread_messages: unreadMessages(read, entry),
+    failed_read: messages.failed_read.length > 0,
+    deferred_read: messages.deferred_read.length > 0,
+    near_cutoff: nearCutoff(read, entry, row),
+    unparsed_message: messages.unparsed_message.length > 0,
+    card_unidentified: read.source.provider === 'line' && !records.identified(entry.record.card_id),
+    outside_period: outsidePeriod(read, entry),
+  };
+  return { holds: CODES.filter((code) => holds[code]), messages };
+}
+
+type EntryBlockers = ReturnType<typeof entryBlockers>;
+
+const APPLIES: Record<Action, readonly BlockCode[]> = {
+  link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff'],
+  add: ['unread_messages', 'failed_read', 'deferred_read', 'unparsed_message', 'card_unidentified', 'outside_period'],
+};
+
+/** What stands in the way of the action of an entry, with the messages that are the evidence. */
+function blockedFor(action: Action, all: readonly BlockCode[], own: EntryBlockers): Blocked {
+  const codes = own.holds.filter((code) => APPLIES[action].includes(code));
+  const evidence = (['failed_read', 'deferred_read', 'unparsed_message'] as const)
+    .filter((code) => APPLIES[action].includes(code)).flatMap((code) => own.messages[code]);
+  return { codes: [...all, ...codes], messages: [...new Set(evidence)].sort((a, b) => a.sent_at - b.sent_at) };
+}
+
+function notCaughtUp(read: Read, now: number): boolean {
+  const { provider, last_caught_up_at: at, timezone } = read.source;
+  if (provider !== 'line') return false;
+  if (at === null) return true;
+  const day = dayAt(timezone, at);
+  return day < dayAt(timezone, now) && (read.window === null || day < read.window.to);
+}
+
+/** What blocks every action on the statement. */
+function statementBlockers(read: Read, now: number): BlockCode[] {
+  const holds: Partial<Record<BlockCode, boolean>> = {
+    refresh_failed: read.source.last_error !== null,
+    not_caught_up: notCaughtUp(read, now),
+  };
+  return [...read.current.blocked, ...CODES.filter((code) => holds[code])];
+}
+
+/** Every condition that holds for any entry, but those of the statement as it was saved. */
+function gapsOf(read: Read, all: readonly BlockCode[], blockers: ReadonlyArray<{ entry: Entry; own: EntryBlockers }>) {
+  const held = new Set([...all, ...blockers.flatMap(({ own }) => own.holds)]);
+  const counted = (code: 'failed_read' | 'deferred_read' | 'unparsed_message') =>
+    ({ code, messages: new Set(blockers.flatMap(({ own }) => own.messages[code])).size });
+  const cards = () => [...new Set(blockers.filter(({ own }) => own.holds.includes('card_unidentified'))
+    .map(({ entry }) => entry.record.card_id))].map((card_id) => ({ code: 'card_unidentified', card_id }));
+  return CODES.filter((code) => held.has(code) && code !== 'draft' && code !== 'overlap').flatMap((code): object[] => {
+    if (code === 'failed_read' || code === 'deferred_read' || code === 'unparsed_message') return [counted(code)];
+    if (code === 'card_unidentified') return cards();
+    return [code === 'unread_messages' ? { code, since: read.unreadSince } : { code }];
+  });
+}
+
+function rowOf(read: Read, id: string): ComparisonRow {
+  let answered = read.answered.get(id);
+  if (!answered) read.answered.set(id, answered = answerRow(read, id));
+  return answered;
+}
+
+function answerRow(read: Read, id: string): ComparisonRow {
+  const row = read.rows.get(id)!;
+  return {
+    id: row.id, date: row.date, occurred_at: row.occurred_at, amount: money(row.amount, row.currency)!, currency: row.currency,
+    direction: row.direction, base_amount: money(row.base_amount, read.base), merchant_code: row.merchant_code,
+    account_id: row.account, card_id: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden,
+    duplicate_of: row.duplicate_of, raw_text: read.texts.get(id)!, correction_id: read.corrections.get(id)!,
+  };
+}
+
+/** For the one transaction an entry is paired or linked with. */
+function settlementOf(read: Read, { printed }: Entry, outcome: EntryResult): ComparisonItem['settlement'] {
+  if (!PAIRED.has(outcome.result) && !outcome.reasons.includes('linked')) return null;
+  const { base_amount } = read.rows.get(outcome.rows[0])!;
+  return {
+    billed_amount: money(printed.billed_amount, read.base)!,
+    base_amount: money(base_amount, read.base),
+    difference: base_amount === null ? null : money(base_amount - printed.billed_amount, read.base),
+  };
+}
+
+function entryItem(read: Read, all: readonly BlockCode[], entry: Entry, outcome: EntryResult, own: EntryBlockers): ComparisonItem {
+  const action = ACTIONS[outcome.result] ?? null;
+  const blocked = action === null ? { codes: [], messages: [] } : blockedFor(action, all, own);
+  return {
+    result: outcome.result, reasons: outcome.reasons, entry: entry.record,
+    transactions: outcome.rows.map((id) => rowOf(read, id)), transactions_total: outcome.rows.length,
+    settlement: settlementOf(read, entry, outcome),
+    messages: blocked.messages.map(({ message_id, sent_at, read: how, raw_text }) => ({ message_id, sent_at, read: how, raw_text })),
+    messages_total: blocked.messages.length,
+    automatic_action: { action, allowed: action !== null && blocked.codes.length === 0, blocked_by: blocked.codes },
+  };
+}
+
+const RESULTS: readonly StatementResult[] = [
+  'matched', 'settlement_difference', 'description_difference', 'amount_difference', 'ambiguous', 'statement_only', 'ledger_only',
+  'prior_decision',
+];
+
+const countsOf = (items: readonly ComparisonItem[]): Record<string, number> =>
+  Object.fromEntries(RESULTS.map((result) => [result, items.filter((item) => item.result === result).length]));
+
+/** A linked transaction as an entry, for the arithmetic of a section. */
+function linkedEntry(printed: StatementEntry, row: RowFacts): StatementEntry {
+  return { ...printed, billed_amount: row.base_amount!, direction: row.direction === 'out' ? 'debit' : 'credit' };
+}
+
+/** The same balances with the linked transactions in place of the entries. */
+function arithmeticOf(read: Read) {
+  const byEntry = new Map([...read.rows.values()].filter((row) => row.linked_entry !== null).map((row) => [row.linked_entry, row]));
+  const linked = read.entries.flatMap((entry) => {
+    const row = byEntry.get(entry.record.entry_id);
+    return row ? [{ entry, row }] : [];
+  });
+  const statement: Statement = {
+    ...read.current.statement,
+    sections: read.current.statement.sections.map((section, index) => ({
+      ...section,
+      entries: linked.filter(({ entry, row }) => entry.record.section === index && row.base_amount !== null)
+        .map(({ entry, row }) => linkedEntry(entry.printed, row)),
+    })),
+  };
+  return {
+    extracted: checkStatement(read.current.statement).checks,
+    linked: checkStatement(statement).checks,
+    entries: read.entries.length,
+    linked_entries: linked.length,
+    unvalued: linked.filter(({ row }) => row.base_amount === null).length,
+  };
+}
+
+function scopeOf({ current, window }: Read) {
+  const cards = current.statement.sections.map(({ card_id }) => card_id);
+  return {
+    account_id: current.account.id,
+    cards: cards.filter((card) => card !== null),
+    covers_account: cards.includes(null),
+    from: window?.from ?? null,
+    to: window?.to ?? null,
+  };
+}
+
+function statementHead({ record }: CurrentStatement) {
+  const { statement_id, version_id, version, revision, state, period_from, period_to } = record;
+  return { statement_id, version_id, version, revision, state, period_from, period_to };
+}
+
+const sha256 = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+/** The items with a digest in place of each row, which is worked out once however many items name the row. */
+function digested(items: readonly ComparisonItem[]): object[] {
+  const known = new Map<ComparisonRow, string>();
+  const digest = (row: ComparisonRow): string => {
+    let found = known.get(row);
+    if (!found) known.set(row, found = sha256(row));
+    return found;
+  };
+  return items.map((item) => ({ ...item, transactions: item.transactions.map(digest) }));
+}
+
+export class StatementComparison {
+  constructor(
+    private readonly host: StatementHost,
+    private readonly statements: { current(owner: string, statementId: string): CurrentStatement },
+  ) {}
+
+  /** The source to fetch before a comparison; throws `setup_required` and `not_found`. */
+  source(owner: string, statementId: string): LedgerSource {
+    return this.host.source(this.statements.current(owner, statementId).account.source);
+  }
+
+  compare(owner: string, statementId: string): Comparison {
+    return this.host.read(() => this.work(owner, statementId));
+  }
+
+  /** Throws `conflict` when `token` is not that of the comparison of the ledger as it is now. */
+  requireCurrent(owner: string, statementId: string, token: string): Comparison {
+    const comparison = this.compare(owner, statementId);
+    if (comparison.token !== token) {
+      throw new LedgerError('conflict', 'The comparison has changed since it was read.', {
+        action: 'Compare again and show the owner what differs.',
+        details: { reason: 'stale_comparison' },
+      });
+    }
+    return comparison;
+  }
+
+  private work(owner: string, statementId: string): Comparison {
+    const read = this.gather(owner, statementId);
+    const found = matchStatement({
+      account: read.current.account.id,
+      sections: read.current.statement.sections.map(({ card_id }) => ({ card_id })),
+      period: read.period,
+      entries: read.entries.map(({ facts }) => facts),
+      rows: [...read.rows.values()],
+      rejected: this.rejected(owner, read.entries),
+    });
+    const records = this.records(owner, read.current);
+    const all = statementBlockers(read, this.host.now());
+    const entries = read.entries.map((entry, index) => {
+      const outcome = found.entries[index];
+      return { entry, outcome, own: entryBlockers(read, records, entry, outcome) };
+    });
+    const items = [
+      ...entries.map(({ entry, outcome, own }) => entryItem(read, all, entry, outcome, own)),
+      ...found.left.map(({ row, result, reasons }): ComparisonItem => ({
+        result, reasons, entry: null, transactions: [rowOf(read, row)], transactions_total: 1, settlement: null, messages: [],
+        messages_total: 0, automatic_action: null,
+      })),
+    ];
+    const head = {
+      statement: statementHead(read.current),
+      base_currency: read.base,
+      automatic_actions: { allowed: all.length === 0, blocked_by: all },
+      scope: scopeOf(read),
+      counts: countsOf(items),
+      gaps: gapsOf(read, all, entries),
+      arithmetic: arithmeticOf(read),
+    };
+    return { head, items, token: this.tokenOf(owner, read.current, head, items) };
+  }
+
+  private tokenOf(owner: string, current: CurrentStatement, head: object, items: readonly ComparisonItem[]): string {
+    const { statement_id, revision } = current.record;
+    const overlaps = current.overlaps.map(({ id, revision: at }) => [id, at]).sort();
+    const about = ['comparison', owner, statement_id, revision, current.versionId, overlaps, head, digested(items)];
+    return sha256(about);
+  }
+
+  private gather(owner: string, statementId: string): Read {
+    const current = this.statements.current(owner, statementId);
+    const source = this.host.source(current.account.source);
+    const merchantOf = this.host.merchantOf(owner);
+    const entries = entriesOf(current, { timezone: source.timezone, currency: current.statement.currency, merchantOf });
+    const period = periodOf(current.statement);
+    const window = windowOf(entries, period);
+    const rows = this.host.prepared(ROWS).all({
+      owner, source: current.account.source, from: window?.from ?? null, to: window?.to ?? null,
+      entries: JSON.stringify(entries.map(({ record }) => record.entry_id)),
+    }) as DbRow[];
+    return {
+      current, source, period, window, entries,
+      base: this.host.settings(owner).base_currency,
+      unreadSince: this.host.prepared('SELECT unread_since FROM ledger_sources WHERE id = ?')
+        .pluck().get(current.account.source) as number | null,
+      rows: new Map(rows.map((row) => [row.id, rowFacts(row, merchantOf)])),
+      texts: new Map(rows.map((row) => [row.id, row.raw_text])),
+      corrections: new Map(rows.map((row) => [row.id, row.correction_id])),
+      messages: this.messages(current.account.source, source.timezone, window, rows),
+      answered: new Map(),
+    };
+  }
+
+  /** Each message once, with its day in the timezone of the source. */
+  private messages(source: number, timezone: string, window: Days | null, rows: readonly DbRow[]): Message[] {
+    type Found = Omit<Message, 'date'>;
+    const sent = window === null ? [] : this.host.prepared(SENT_IN)
+      .all({ source, from: startOf(timezone, window.from), until: endOf(timezone, window.to) }) as Found[];
+    const own = this.host.prepared(OF_ROWS).all({ source, rows: JSON.stringify(rows.map(({ id }) => id)) }) as Found[];
+    const once = new Map([...sent, ...own].map((message) => [message.message_id, message]));
+    return [...once.values()].map((message) => ({ ...message, date: dayAt(timezone, message.sent_at) }));
+  }
+
+  private rejected(owner: string, entries: readonly Entry[]): Set<string> {
+    const found = this.host.prepared(`
+      SELECT entry, transaction_id FROM ledger_statement_matches
+      WHERE owner = ? AND state = 'rejected' AND entry IN (SELECT value FROM json_each(?))
+    `).all(owner, JSON.stringify(entries.map(({ record }) => record.entry_id))) as Array<{ entry: string; transaction_id: string }>;
+    return new Set(found.map(({ entry, transaction_id }) => rejectionKey(entry, transaction_id)));
+  }
+
+  /** Whether the card of a section, or the account of a section without one, has an identifier. */
+  private records(owner: string, { account }: CurrentStatement): Records {
+    return {
+      identified: (cardId) => (cardId === null ? account : this.host.account(owner, 'card', cardId, 'card_id')).identifier !== null,
+    };
+  }
+}

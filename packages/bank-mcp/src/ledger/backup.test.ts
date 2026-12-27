@@ -63,7 +63,7 @@ describe('the copy before a schema step', () => {
     const copy = inspect(join(dir, FIRST));
     expect(copy).toMatchObject({ steps: 13, rows: ['t-1'], integrity: 'ok' });
     expect(copy.columns).not.toContain('origin');
-    expect(inspect(path)).toMatchObject({ steps: 15, rows: ['t-1'] });
+    expect(inspect(path)).toMatchObject({ steps: 16, rows: ['t-1'] });
   });
 
   it('copies a ledger of step 14 as before-step-15', () => {
@@ -76,6 +76,21 @@ describe('the copy before a schema step', () => {
     const copy = new Database(join(dir, 'bank.db.before-step-15'), { readonly: true });
     try {
       expect(copy.prepare('SELECT COUNT(*) FROM ledger_schema_steps').pluck().get()).toBe(14);
+    } finally {
+      copy.close();
+    }
+  });
+
+  it('copies a ledger of step 15 as before-step-16', () => {
+    const db = new Database(path);
+    applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 15), NOW);
+    db.close();
+    open();
+    open();
+    expect(files()).toEqual(['bank.db', 'bank.db.before-step-16']);
+    const copy = new Database(join(dir, 'bank.db.before-step-16'), { readonly: true });
+    try {
+      expect(copy.prepare('SELECT COUNT(*) FROM ledger_schema_steps').pluck().get()).toBe(15);
     } finally {
       copy.close();
     }

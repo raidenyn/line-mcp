@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { invalidArgument } from '../ledger/errors';
 
-type FieldType = 'string' | 'integer' | ['string', 'null'];
+type FieldType = 'string' | 'integer' | 'boolean' | ['string', 'null'];
 
 /** An argument that `tools/list` shows with its type and that only the handler checks. */
 export function field(description: string, type: FieldType): z.ZodOptional<z.ZodUnknown> {

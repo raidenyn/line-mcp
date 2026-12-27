@@ -1,0 +1,493 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import Database from 'better-sqlite3';
+
+import { LedgerError } from './errors';
+import { type IngestOutcome, type LedgerSource, LedgerStore, type RateAnswer } from './ledger-store';
+import type { Statement, StatementEntry, StatementSection } from './statements';
+import type { Comparison, ComparisonItem } from './statement-comparison';
+import { addDays } from './statement-match';
+
+const NOW = Date.parse('2027-01-10T05:00:00Z');
+const ALICE = 'u-alice';
+const BOB = 'u-bob';
+const ZONE = 'Asia/Bangkok';
+
+let dir: string;
+let path: string;
+let store: LedgerStore;
+let db: Database.Database;
+let source: LedgerSource;
+let account: string;
+let cardA: string;
+let cardB: string;
+
+/** The first instant of noon in Bangkok of a day. */
+const noon = (day: string): number => Date.parse(`${day}T12:00:00+07:00`);
+
+function chat(owner: string, chatId: string): LedgerSource {
+  store.addSource(owner, {
+    provider: 'line', source_id: chatId, base_currency: 'THB', owner_timezone: ZONE, review_from: '2026-01-01',
+  }, {});
+  return store.listSources(owner).sources.at(-1)!;
+}
+
+const newAccount = (owner: string, chatId: string, name: string): string =>
+  store.addAccount(owner, { source_id: chatId, name, identifier: null }, {}).account.id;
+
+const newCard = (owner: string, accountId: string, name: string, identifier: string): string =>
+  store.addCard(owner, { account_id: accountId, name, identifier }, {}).card.id;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'comparison-'));
+  path = join(dir, 'bank.db');
+  store = new LedgerStore(path, { now: () => NOW });
+  db = new Database(path);
+  source = chat(ALICE, 'c-1');
+  account = newAccount(ALICE, 'c-1', 'Bank');
+  cardA = newCard(ALICE, account, 'A', 'x1111');
+  cardB = newCard(ALICE, account, 'B', 'x2222');
+  caughtUp(NOW);
+});
+
+afterEach(() => {
+  db.close();
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const caughtUp = (at: number): void => {
+  db.prepare('UPDATE ledger_sources SET last_caught_up_at = ? WHERE source_id = ?').run(at, 'c-1');
+};
+
+interface Publish {
+  owner?: string; to?: LedgerSource; at?: number; text?: string; rates?: RateAnswer[];
+  result?: 'failed' | null;
+}
+
+interface Payment extends Publish {
+  date?: string; code?: string | null; account?: string | null; occurred_at?: number | null; currency?: string;
+  direction?: 'in' | 'out';
+}
+
+function publish(id: string, result: IngestOutcome['result'], { owner = ALICE, to = source, at = NOW, text = `PAY ${id}`, rates = [] }: Publish): void {
+  store.publishRefresh(owner, [], [{
+    source: to, message: { id, createdAtMs: at, text, imported: false }, record: null, possibleDuplicates: [], result,
+  }], [], rates, [to]);
+}
+
+/** A transaction read from a message of its day; its id. */
+function pay(id: string, amount: number, more: Payment = {}): string {
+  const { date = '2026-12-10', code = 'Starbucks', account: identifier = 'x1111', currency = 'THB', direction = 'out' } = more;
+  const facts = {
+    amount, currency, direction, date, occurred_at: more.occurred_at ?? null, account_identifier: identifier, merchant_code: code,
+  };
+  publish(id, { facts, account: { amount: null, currency: null, balance: null }, reversal: false }, { at: noon(date), ...more });
+  return transactionOf(id);
+}
+
+const transactionOf = (messageId: string): string =>
+  db.prepare('SELECT transaction_id FROM ledger_messages WHERE message_id = ?').pluck().get(messageId) as string;
+
+/** A message that no template reads, or one that failed. */
+const unread = (id: string, day: string, text: string, more: Publish = {}): void =>
+  publish(id, more.result ?? null, { at: noon(day), text, ...more });
+
+const line = (amount: number, more: Partial<StatementEntry> = {}): StatementEntry => ({
+  page: 1, transaction_date: '2026-12-10', transaction_time: null, posting_date: '2026-12-11', description: 'Starbucks Silom',
+  direction: 'debit', billed_amount: amount, original_amount: null, original_currency: null, ...more,
+});
+
+const section = (card_id: string | null, ...entries: StatementEntry[]): StatementSection =>
+  ({ card_id, opening_balance: 0, closing_balance: entries.reduce((sum, e) => sum + (e.direction === 'debit' ? 1 : -1) * e.billed_amount, 0), entries });
+
+function bill(sections: StatementSection[], more: Partial<Statement> = {}): Statement {
+  return {
+    account_id: account, statement_date: '2027-01-05', currency: 'THB', bank_reference: null,
+    period_from: '2026-12-06', period_to: '2027-01-05', period_basis: 'statement', page_count: 1, pages: [1],
+    opening_balance: 0, closing_balance: sections.reduce((sum, s) => sum + s.closing_balance!, 0), sections, ...more,
+  };
+}
+
+/** Saves a statement and returns its id; a draft that is there is saved over. */
+function save(statement: Statement, statementId?: string): string {
+  const preview = store.bankStatements.preview(ALICE, statement, statementId);
+  return store.bankStatements.save(ALICE, statement, {
+    validationToken: preview.validation_token!, statementId, expectedRevision: preview.current_revision ?? undefined,
+  }, {}).statement_id;
+}
+
+const ofA = (...entries: StatementEntry[]): string => save(bill([section(cardA, ...entries)]));
+const compare = (id: string): Comparison => store.bankStatements.comparison.compare(ALICE, id);
+const items = (id: string): ComparisonItem[] => compare(id).items;
+const blocked = (id: string): string[] => items(id)[0].automatic_action!.blocked_by;
+const gaps = (id: string): unknown => compare(id).head.gaps;
+
+const entryId = (id: string, index = 0): string => items(id)[index].entry!.entry_id;
+
+function match(entry: string, transaction: string, state: 'active' | 'rejected' = 'active'): void {
+  db.prepare(`
+    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)
+  `).run(ALICE, entry, transaction, state);
+}
+
+function correction(transaction: string, change: { amount?: number; date?: string; identifier?: string } = {}): void {
+  const { amount = 12000, date = '2026-12-10', identifier = 'x1111' } = change;
+  db.prepare(`
+    INSERT INTO ledger_corrections (id, owner, transaction_id, proposed_at, amount, currency, direction, date, account_identifier, merchant_code)
+    VALUES (?, ?, ?, 1, ?, 'THB', 'out', ?, ?, 'Starbucks')
+  `).run(`p-${transaction}`, ALICE, transaction, amount, date, identifier);
+}
+
+const setTransaction = (id: string, change: string): void => {
+  db.prepare(`UPDATE ledger_transactions SET ${change} WHERE id = ?`).run(id);
+};
+
+const setSource = (change: string): void => {
+  db.prepare(`UPDATE ledger_sources SET ${change} WHERE source_id = 'c-1'`).run();
+};
+
+const ERROR = `last_error = '{"code":"unavailable","message":"offline","at":1}'`;
+
+describe('reads one source of one owner', () => {
+  it('leaves other owners and sources out', () => {
+    const bobs = chat(BOB, 'c-bob');
+    newAccount(BOB, 'c-bob', 'Bank');
+    pay('b1', 12000, { owner: BOB, to: bobs });
+    const second = chat(ALICE, 'c-2');
+    newCard(ALICE, newAccount(ALICE, 'c-2', 'Savings'), 'S', 'x1111');
+    pay('s1', 12000, { to: second });
+    const id = ofA(line(12000));
+    expect(items(id).map((item) => [item.result, item.transactions.length])).toEqual([['statement_only', 0]]);
+    expect(compare(id).head.scope).toEqual({
+      account_id: account, cards: [cardA], covers_account: false, from: '2026-12-05', to: '2027-01-05',
+    });
+  });
+
+  it('has no days without a complete one and a period', () => {
+    const id = ofA(line(12000, { transaction_date: '12-10', posting_date: null }));
+    const statement = bill([section(cardA, line(12000, { transaction_date: '12-10', posting_date: null }))],
+      { period_from: null, period_to: null, period_basis: null, statement_date: '2027-01-04' });
+    expect(compare(save(statement)).head.scope).toMatchObject({ from: null, to: null });
+    expect(compare(id).head.scope).toMatchObject({ from: '2026-12-06', to: '2027-01-05' });
+  });
+
+  it('refuses an unknown statement, also of another owner', () => {
+    const id = ofA(line(12000));
+    chat(BOB, 'c-bob');
+    expect(() => store.bankStatements.comparison.compare(BOB, id)).toThrow(expect.objectContaining({ code: 'not_found' }));
+    expect(() => store.bankStatements.comparison.source(BOB, id)).toThrow(expect.objectContaining({ code: 'not_found' }));
+    expect(store.bankStatements.comparison.source(ALICE, id)).toMatchObject({ source_id: 'c-1' });
+  });
+});
+
+describe('blocks the whole statement', () => {
+  const head = (id: string) => compare(id).head.automatic_actions;
+
+  it('is free after a catch-up past the last day', () => {
+    caughtUp(noon('2027-01-06'));
+    expect(head(ofA(line(12000)))).toEqual({ allowed: true, blocked_by: [] });
+  });
+
+  it('a draft', () => {
+    const id = save(bill([section(cardA, line(12000))], { page_count: 2 }));
+    expect(head(id)).toEqual({ allowed: false, blocked_by: ['draft'] });
+    expect(blocked(id)).toEqual(['draft']);
+  });
+
+  it('an overlap', () => {
+    const id = ofA(line(12000));
+    save(bill([section(cardA, line(500))], { statement_date: '2027-01-04' }));
+    expect(head(id)).toEqual({ allowed: false, blocked_by: ['overlap'] });
+  });
+
+  it('a failed refresh', () => {
+    const id = ofA(line(12000));
+    setSource(ERROR);
+    expect(head(id)).toEqual({ allowed: false, blocked_by: ['refresh_failed'] });
+  });
+
+  it.each([null, noon('2027-01-04')])('a last catch-up of %s', (at) => {
+    const id = ofA(line(12000));
+    setSource(`last_caught_up_at = ${at}`);
+    expect(head(id)).toEqual({ allowed: false, blocked_by: ['not_caught_up'] });
+    expect(gaps(id)).toContainEqual({ code: 'not_caught_up' });
+  });
+});
+
+describe('blocks an entry', () => {
+  it('for a message that failed, or waits to be read again, in the days of the search', () => {
+    const id = ofA(line(12000));
+    unread('f', '2026-12-15', 'anything', { result: 'failed' });
+    expect(blocked(id)).toEqual(['failed_read']);
+    expect(items(id)[0].messages).toEqual([{ message_id: 'f', sent_at: noon('2026-12-15'), read: 'failed', raw_text: 'anything' }]);
+    db.prepare("UPDATE ledger_messages SET read_failed_at = NULL, reread_due = 1 WHERE message_id = 'f'").run();
+    expect(blocked(id)).toEqual(['deferred_read']);
+  });
+
+  it('for the failed re-read of the own message of a pair, whenever it was sent', () => {
+    const transaction = pay('m1', 12000, { at: noon('2026-10-11') });
+    db.prepare("UPDATE ledger_messages SET reread_failed_at = 1 WHERE transaction_id = ?").run(transaction);
+    const id = ofA(line(12000));
+    expect(items(id)[0].result).toBe('matched');
+    expect(blocked(id)).toEqual(['failed_read']);
+  });
+
+  it.each<[string, string, string[]]>([
+    ['the billed amount', 'ใช้จ่าย 120.00 บาท', ['unparsed_message']],
+    ['a word of the description', 'your silom receipt', ['unparsed_message']],
+    ['neither', 'a new offer for you', []],
+  ])('for an unread message with %s', (_, text, codes) => {
+    const id = ofA(line(12000));
+    unread('u', '2026-12-10', text);
+    expect(items(id)[0].result).toBe('statement_only');
+    expect(blocked(id)).toEqual(codes);
+    expect(items(id)[0].messages_total).toBe(codes.length);
+  });
+
+  it('for the original amount of a purchase abroad', () => {
+    const id = ofA(line(349500, { original_amount: 1000, original_currency: 'USD', description: 'Kiosk' }));
+    unread('u', '2026-12-10', 'spent USD 10.00');
+    expect(blocked(id)).toEqual(['unparsed_message']);
+  });
+
+  it('for a card without an identifier', () => {
+    store.updateCard(ALICE, cardA, { identifier: null }, {});
+    expect(blocked(ofA(line(12000)))).toEqual(['card_unidentified']);
+  });
+
+  it('for a posting outside the period', () => {
+    expect(blocked(ofA(line(12000, { transaction_date: '2026-12-03', posting_date: '2026-12-04' })))).toEqual(['outside_period']);
+  });
+
+  it('for a link near the end of the period, unless the day is the printed one', () => {
+    pay('m1', 12000, { date: '2026-12-31' });
+    pay('m2', 5000, { date: '2027-01-01' });
+    const id = ofA(line(12000, { transaction_date: '2026-12-30', posting_date: '2026-12-31' }),
+      line(5000, { transaction_date: '2027-01-01', posting_date: '2027-01-02' }));
+    expect(items(id).map((item) => [item.result, item.automatic_action])).toEqual([
+      ['matched', { action: 'link', allowed: false, blocked_by: ['near_cutoff'] }],
+      ['matched', { action: 'link', allowed: true, blocked_by: [] }],
+    ]);
+  });
+
+  it('for messages unread up to the last millisecond of the last search day', () => {
+    const id = ofA(line(12000));
+    const end = Date.parse('2026-12-16T00:00:00+07:00') - 1;
+    setSource(`unread_since = ${end}`);
+    expect(blocked(id)).toEqual(['unread_messages']);
+    setSource(`unread_since = ${end + 1}`);
+    expect(blocked(id)).toEqual([]);
+  });
+
+  it('places a message on the day of the source', () => {
+    const id = ofA(line(12000));
+    unread('f', '2026-12-10', 'x', { result: 'failed', at: Date.parse('2026-12-15T17:30:00Z') });
+    expect(blocked(id)).toEqual([]);
+  });
+
+  it('says of a standalone account only what can apply', () => {
+    const own = store.addStandaloneAccount(ALICE, { name: 'Cash', identifier: null }, {}).account.id;
+    const id = save(bill([section(null, line(12000, { posting_date: '2026-12-01' }))], { account_id: own }));
+    expect(compare(id).head.automatic_actions).toEqual({ allowed: true, blocked_by: [] });
+    expect(blocked(id)).toEqual(['outside_period']);
+    expect(gaps(id)).toEqual([{ code: 'outside_period' }]);
+  });
+});
+
+describe('lists the gaps whatever the result', () => {
+  it('for ambiguous entries', () => {
+    store.updateCard(ALICE, cardA, { identifier: null }, {});
+    pay('m1', 12000, { account: null });
+    unread('f', '2026-12-10', 'x', { result: 'failed' });
+    unread('g', '2026-12-11', 'y', { result: 'failed' });
+    setSource(`unread_since = ${noon('2026-12-10')}`);
+    const id = ofA(line(12000), line(12000));
+    expect(items(id).map(({ result }) => result)).toEqual(['ambiguous', 'ambiguous']);
+    expect(gaps(id)).toEqual([
+      { code: 'unread_messages', since: noon('2026-12-10') }, { code: 'failed_read', messages: 2 },
+      { code: 'card_unidentified', card_id: cardA },
+    ]);
+  });
+});
+
+describe('does the arithmetic of the links only', () => {
+  it('adds up the linked transactions of each section', () => {
+    const spent = pay('m1', 11500);
+    pay('m2', 5000);
+    const unvalued = pay('m3', 300, { currency: 'USD', date: '2026-12-12' });
+    const id = ofA(line(12000), line(5000), line(10000, { description: 'Abroad', transaction_date: '2026-12-12' }));
+    match(entryId(id, 0), spent);
+    match(entryId(id, 2), unvalued);
+    const arithmetic = compare(id).head.arithmetic as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect([arithmetic.entries, arithmetic.linked_entries, arithmetic.unvalued]).toEqual([3, 2, 1]);
+    expect(arithmetic.linked[0]).toMatchObject({ place: 'sections[0]', debits: '115.00', expected_closing_balance: '115.00' });
+    expect(arithmetic.extracted).toEqual((store.bankStatements.version(ALICE, id, store.bankStatements.versionId(ALICE, id), 50)
+      .version as { checks: unknown }).checks);
+  });
+
+  it('gives the difference to the billed amount and keeps the base amount', () => {
+    const transaction = pay('m1', 1000, { currency: 'USD', rates: [{ date: '2026-12-10', currency: 'USD', rate: 34.5 }] });
+    const id = ofA(line(35000, { original_amount: 1000, original_currency: 'USD' }));
+    expect(items(id)[0]).toMatchObject({
+      result: 'settlement_difference', settlement: { billed_amount: '350.00', base_amount: '345.00', difference: '-5.00' },
+    });
+    expect(db.prepare('SELECT base_amount FROM ledger_transactions WHERE id = ?').pluck().get(transaction)).toBe(34500);
+  });
+});
+
+describe('the comparison token', () => {
+  const token = (id: string): string => compare(id).token;
+
+  /** A statement with one candidate, and what each change does to it. */
+  const setUp = () => {
+    pay('m0', 12000);
+    return ofA(line(12000, { transaction_date: '2026-12-10' }), line(777, { description: 'Kiosk' }));
+  };
+
+  it.each<[string, (id: string) => void]>([
+    ['a new alert that fits', () => { pay('n', 12000); }],
+    ['one that is ledger_only', () => { pay('n', 999, { date: '2026-12-25' }); }],
+    ['hide', () => setTransaction(transactionOf('m0'), 'hidden = 1')],
+    ['a raised revision', () => setTransaction(transactionOf('m0'), 'revision = 2')],
+    ['a link', (id) => match(entryId(id), transactionOf('m0'))],
+    ['a rejection', (id) => match(entryId(id), transactionOf('m0'), 'rejected')],
+    ['a pending correction', () => correction(transactionOf('m0'))],
+    ['an overlap', () => { save(bill([section(cardA, line(500))], { statement_date: '2027-01-04' })); }],
+    ['last_error', () => setSource(ERROR)],
+    ['unread_since', () => setSource(`unread_since = ${noon('2026-12-10')}`)],
+    ['an identifier given to a card', () => { store.updateCard(ALICE, cardA, { identifier: null }, {}); }],
+  ])('changes with %s', (_, change) => {
+    const id = setUp();
+    const before = token(id);
+    change(id);
+    expect(token(id)).not.toBe(before);
+  });
+
+  it('changes with a second version of a draft and with the eleventh candidate', () => {
+    const draft = bill([section(cardA, line(12000))], { page_count: 2 });
+    const id = save(draft);
+    const before = token(id);
+    save({ ...draft, page_count: 3 }, id);
+    expect(token(id)).not.toBe(before);
+    for (let index = 0; index < 10; index += 1) pay(`c${index}`, 12000);
+    const ten = token(id);
+    pay('c10', 12000);
+    expect(token(id)).not.toBe(ten);
+  });
+
+  it('stays with what is no part of a comparison', () => {
+    const id = setUp();
+    const before = token(id);
+    expect(token(id)).toBe(before);
+    setTransaction(transactionOf('m0'), "comment = 'mine', category_id = 1, state = 'checked'");
+    db.prepare('INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, 1, 1)').run(ALICE, 't', 't');
+    pay('o', 12000, { to: chat(ALICE, 'c-2') });
+    store.close();
+    store = new LedgerStore(path, { now: () => NOW });
+    expect(token(id)).toBe(before);
+  });
+
+  it('refuses a stale one inside a write', () => {
+    const id = setUp();
+    const current = token(id);
+    const write = (value: string) => store.write(ALICE, {}, () => store.bankStatements.comparison.requireCurrent(ALICE, id, value));
+    expect(write(current).token).toBe(current);
+    const before = db.prepare('SELECT * FROM ledger_statements').all();
+    expect(() => write('old')).toThrow(LedgerError);
+    expect(() => write('old')).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'stale_comparison' } }));
+    expect(db.prepare('SELECT * FROM ledger_statements').all()).toEqual(before);
+  });
+});
+
+describe('the rest', () => {
+  const tables = (): unknown[] => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ledger%' ORDER BY name")
+    .pluck().all() as string[]).map((name) => db.prepare(`SELECT * FROM ${name}`).all());
+
+  it('changes nothing', () => {
+    pay('m1', 12000);
+    unread('u', '2026-12-10', '120.00');
+    const id = ofA(line(12000), line(777));
+    const before = tables();
+    compare(id);
+    expect(tables()).toEqual(before);
+  });
+
+  it('deletes the matches of a statement with it', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000), line(12000));
+    const other = save(bill([section(cardB, line(1))], { statement_date: '2027-01-04' }));
+    match(entryId(id, 0), transaction);
+    match(entryId(id, 1), transaction, 'rejected');
+    match(entryId(other), transaction, 'rejected');
+    const kept = db.prepare('SELECT * FROM ledger_transactions').all();
+    const plan = store.bankStatements.planDeletion(ALICE, id);
+    store.bankStatements.delete(ALICE, id, { token: plan.confirm_token, expectedRevision: plan.current_revision }, {});
+    expect(db.prepare('SELECT entry FROM ledger_statement_matches').pluck().all()).toEqual([entryId(other)]);
+    expect(db.prepare('SELECT * FROM ledger_transactions').all()).toEqual(kept);
+  });
+
+  it('uses the merchants of the owner', () => {
+    pay('m1', 12000, { code: 'Landlord' });
+    const id = ofA(line(12000, { description: 'ACME HOLDINGS' }));
+    expect(items(id)[0].result).toBe('description_difference');
+    store.addMerchant(ALICE, { name: 'Rent', patterns: ['ACME*', 'Landlord'], categories: [] }, {});
+    expect(items(id)[0].result).toBe('matched');
+  });
+
+  it('keeps the rows of a card that was moved to another account', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000));
+    store.updateCard(ALICE, cardA, { account_id: newAccount(ALICE, 'c-1', 'Other') }, {});
+    expect(items(id)[0]).toMatchObject({ result: 'matched', transactions: [{ id: transaction, card_id: cardA }] });
+  });
+
+  it('shows a transaction with its facts and its text', () => {
+    const transaction = pay('m1', 12000, { occurred_at: noon('2026-12-10'), text: 'PAY 120' });
+    const [item] = items(ofA(line(12000)));
+    expect(item.transactions).toEqual([{
+      id: transaction, date: '2026-12-10', occurred_at: noon('2026-12-10'), amount: '120.00', currency: 'THB', direction: 'out',
+      base_amount: '120.00', merchant_code: 'Starbucks', account_id: account, card_id: cardA, origin: 'line', revision: 1,
+      hidden: false, duplicate_of: null, raw_text: 'PAY 120', correction_id: null,
+    }]);
+    expect(item.transactions_total).toBe(1);
+  });
+
+  it('counts the results and lists what is left after the entries', () => {
+    pay('m1', 12000);
+    pay('m2', 900, { date: '2026-12-25', code: 'Tops' });
+    const answer = compare(ofA(line(12000), line(777, { description: 'Kiosk' })));
+    expect(answer.head.counts).toEqual({
+      matched: 1, settlement_difference: 0, description_difference: 0, amount_difference: 0, ambiguous: 0, statement_only: 1,
+      ledger_only: 1, prior_decision: 0,
+    });
+    expect(answer.items.map((item) => [item.result, item.entry === null, item.automatic_action?.action ?? null]))
+      .toEqual([['matched', false, 'link'], ['statement_only', false, 'add'], ['ledger_only', true, null]]);
+  });
+
+  it('stays quick on a large ledger', () => {
+    const day = (index: number) => addDays('2026-11-01', index % 60);
+    const insert = db.prepare(`
+      INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier,
+        merchant_code, state, base_amount)
+      VALUES (?, ?, 1, ?, 1, ?, 'THB', 'out', ?, 'x1111', ?, 'unidentified', ?)
+    `);
+    db.transaction(() => {
+      for (let index = 0; index < 5000; index += 1) {
+        const amount = 100 * (index % 30 + 1);
+        insert.run(`t${index}`, ALICE, index + 1, amount, day(index), `Shop number${index % 20}`, amount);
+      }
+    })();
+    const id = ofA(...Array.from({ length: 500 }, (_, index) => line(100 * (index % 30 + 1),
+      { transaction_date: day(index), posting_date: day(index), description: `Shop number${index % 20}` })));
+    const timed = (): number => {
+      const started = performance.now();
+      compare(id);
+      return performance.now() - started;
+    };
+    // The faster of two: the other test files run at the same time.
+    expect(Math.min(timed(), timed())).toBeLessThan(2000);
+  });
+});

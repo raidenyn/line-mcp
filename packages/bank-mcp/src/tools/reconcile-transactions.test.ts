@@ -584,7 +584,11 @@ describe('saved version scenario 3: refusals', () => {
 
   it.each<[Args, string]>([
     [{}, 'action'],
-    [{ action: 'compare' }, 'action'],
+    [{ action: 'link' }, 'action'],
+    [{ action: 'compare' }, 'statement_id'],
+    [{ action: 'compare', statement_id: 's', version_id: 'v' }, 'version_id'],
+    [{ action: 'compare', statement_id: 's', include_raw_text: 'yes' }, 'include_raw_text'],
+    [{ action: 'compare', statement_id: 's', limit: 0 }, 'limit'],
     [{ action: 'preview' }, 'statement'],
     [{ action: 'preview', statement: {}, expected_revision: 1 }, 'expected_revision'],
     [{ action: 'save', statement: {}, idempotency_key: 'k' }, 'validation_token'],
@@ -600,8 +604,10 @@ describe('saved version scenario 3: refusals', () => {
 
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
-    expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual(['"delete"', '"get"', '"list"', '"preview"', '"save"']);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, list, get, delete.' });
+    expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
+      '"compare"', '"delete"', '"get"', '"list"', '"preview"', '"save"',
+    ]);
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, list, get, delete.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {
@@ -609,8 +615,12 @@ describe('saved version scenario 3: refusals', () => {
     const saved = await ok(TOOL, args);
     const unchanged = await saving(draftBill());
     const before = [await listed(), await got(saved.statement_id), await preview(bill(), { statement_id: saved.statement_id })];
+    const comparisonToken = async (): Promise<unknown> =>
+      (await ok(TOOL, { action: 'compare', statement_id: saved.statement_id })).comparison_token;
+    const token = await comparisonToken();
     await restart({ reconciliationWrites: false });
     expect([await listed(), await got(saved.statement_id), await preview(bill(), { statement_id: saved.statement_id })]).toEqual(before);
+    expect(await comparisonToken()).toBe(token);
     const error = await refused(TOOL, unchanged);
     expect(error.details).toEqual({ reason: 'writes_disabled' });
     expect(await ok(TOOL, args)).toEqual(saved);
@@ -771,15 +781,16 @@ describe('saved version scenario 4: deletion', () => {
     expect(await listed()).toEqual([]);
   });
 
-  it.each(['compare', 'link', 'replace'])('has no action %s', async (action) => {
+  it.each(['link', 'replace'])('has no action %s', async (action) => {
     const error = await refused(TOOL, { action });
     expect([error.code, error.details]).toEqual(['invalid_argument', { field: 'action' }]);
-    expect(error.message).toContain('preview, save, list, get, delete');
+    expect(error.message).toContain('preview, save, compare, list, get, delete');
   });
 });
 
 describe('statements before setup', () => {
   it.each<Args>([
+    { action: 'compare', statement_id: 's' },
     { action: 'list' }, { action: 'get', statement_id: 's' }, { action: 'delete', statement_id: 's' },
     { action: 'delete', statement_id: 's', confirm_token: 't', expected_revision: 1, idempotency_key: 'k' },
     { action: 'preview', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
