@@ -996,10 +996,12 @@ describe('contract: standalone source', () => {
       account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
       amount: 100, currency: 'THB',
     };
-    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, reason: 'r', evidence: 'e' };
+    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, target: null, reason: 'r', evidence: 'e' };
     const writes = [
       () => off.addTransactions(OWNER, [entry], [], {}),
       () => off.adjustTransactions(OWNER, [hide], {}),
+      () => off.adjustTransactions(OWNER, [{ ...hide, operation: 'assign', target: { kind: 'account', id: added.account.id as string } }], {}),
+      () => off.adjustTransactions(OWNER, [{ ...hide, operation: 'revert' }], {}),
       () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
       () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
@@ -1015,6 +1017,21 @@ describe('contract: standalone source', () => {
       expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));
     }
     off.close();
+  });
+
+  it.each(['account_id', 'card_id'])('answers the %s of another owner like one that nobody has', async (name) => {
+    await setUp();
+    const [{ id }] = (await ok('list_transactions')).transactions as Body[];
+    store.addSource('u-bob', { provider: 'line', source_id: BANK, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
+    const account = store.addAccount('u-bob', { source_id: BANK, name: 'Bank', identifier: null }, {}).account.id;
+    const card = store.addCard('u-bob', { account_id: account, name: 'Card', identifier: 'x7' }, {}).card.id;
+    const answer = async (target: string): Promise<unknown> => (await call('adjust_transactions', {
+      adjustments: [{ transaction_id: id, expected_revision: 1, operation: 'assign', [name]: target, reason: 'r', evidence: 'e' }],
+      idempotency_key: target,
+    })).structuredContent;
+    const theirs = await answer(name === 'card_id' ? card : account);
+    expect(theirs).toEqual(await answer('nobody'));
+    expect(theirs).toMatchObject({ error: { code: 'not_found', details: { field: `adjustments[0].${name}` } } });
   });
 
   it('leaves a LINE row with the account of its identifier', async () => {

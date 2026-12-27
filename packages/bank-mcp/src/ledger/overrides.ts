@@ -165,3 +165,41 @@ export function evidenceOf(account: string, own: OwnFacts, days: Days | null): E
   const { amount, currency, direction, date } = own;
   return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null };
 }
+
+/** Why an assignment or a revert does not fit, with what `details` says beside the entry. */
+export type Refusal = [list: 'not_line' | 'stale' | 'linked' | 'has_account' | 'wrong_source' | 'no_change', more: Record<string, unknown>];
+
+const linkedRefusal = ({ link }: DecidedRow): Refusal | undefined =>
+  (link === null ? undefined : ['linked', { link_id: link.link_id, statement_id: link.statement_id }]);
+
+const staleRefusal = ({ revision }: DecidedRow, expected: number): Refusal | undefined =>
+  (revision === expected ? undefined : ['stale', { current_revision: revision }]);
+
+/** An assignment is for a transaction of a message that no account holds, within its own source. */
+export function refuseAssign(row: DecidedRow, expected: number, target: { source: number }): Refusal | undefined {
+  if (row.origin !== 'line') return ['not_line', {}];
+  const found = staleRefusal(row, expected) ?? linkedRefusal(row);
+  if (found) return found;
+  if (row.account !== null) return ['has_account', { account_id: row.account, card_id: row.card }];
+  return target.source === row.source ? undefined : ['wrong_source', {}];
+}
+
+/** Over an added transaction only a date can lie: its account is the one it was added with. */
+const hasOverride = ({ origin, override }: DecidedRow): boolean =>
+  override.purchase_date !== null || (origin === 'line' && override.direct_account !== null);
+
+export function refuseRevert(row: DecidedRow, expected: number): Refusal | undefined {
+  return staleRefusal(row, expected) ?? linkedRefusal(row) ?? (hasOverride(row) ? undefined : ['no_change', {}]);
+}
+
+const ASSIGNED_ONLY = { amount: null, currency: null, direction: null, date: null, day_from: null, day_to: null };
+
+/** The account and the evidence of an assignment; evidence of an earlier link keeps its other columns. */
+export function assigned({ override }: DecidedRow, account: string): Override {
+  return { ...override, direct_account: account, evidence: { ...(override.evidence ?? ASSIGNED_ONLY), account } };
+}
+
+/** What a transaction has once nothing lies over it any more. */
+export function reverted({ origin, override }: DecidedRow): Override {
+  return { purchase_date: null, purchase_at: null, direct_account: origin === 'line' ? null : override.direct_account, evidence: null };
+}

@@ -15,6 +15,7 @@ import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage, SourcePort } from '../ledger/source-port';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
+import { type Override, writeOverride } from '../ledger/overrides';
 import { TemplateStore } from '../template-store';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
@@ -934,7 +935,10 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     ['an entry that is no object', [null], 'adjustments[0]'],
     ['a missing id', [{ transaction_id: undefined }], 'adjustments[0].transaction_id'],
     ['an unknown field', [{ extra: 1 }], 'adjustments[0].extra'],
-    ['the operation revert', [{ operation: 'revert' }], 'adjustments[0].operation'],
+    ['assign without a target', [{ operation: 'assign' }], 'adjustments[0].account_id'],
+    ['assign with both targets', [{ operation: 'assign', account_id: 'a', card_id: 'c' }], 'adjustments[0].card_id'],
+    ['hide with account_id', [{ account_id: 'a' }], 'adjustments[0].account_id'],
+    ['revert with card_id', [{ operation: 'revert', card_id: 'c' }], 'adjustments[0].card_id'],
     ['the operation set_settlement', [{ operation: 'set_settlement' }], 'adjustments[0].operation'],
     ['the operation correct', [{ operation: 'correct' }], 'adjustments[0].operation'],
     ['a revision 0', [{ expected_revision: 0 }], 'adjustments[0].expected_revision'],
@@ -957,14 +961,14 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     expect(await one(row.id)).toMatchObject({ hidden: false, revision: 1 });
   });
 
-  it('requires a key and shows two operations', async () => {
+  it('requires a key and shows four operations', async () => {
     const { accountId } = await addWallet(SETUP);
     const row = await addOne(accountId);
     expect(await refused('adjust_transactions', { adjustments: [adjustment('hide', row)] }))
       .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Args> } }>;
-    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore']);
+    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert']);
   });
 
   it('answers another owner like an unknown id', async () => {
@@ -1028,5 +1032,141 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     expect(await ids({ hidden: true })).toEqual([row.id]);
     expect(await historyOf(row.id)).toHaveLength(1);
     expect(await ok('adjust_transactions', args)).toEqual(stored);
+  });
+});
+
+describe('assign and revert', () => {
+  let account: string;
+  let cardA: string;
+  let cardB: string;
+  /** An alert of a card that no record holds. */
+  let alert: Body;
+
+  beforeEach(async () => {
+    await addBank();
+    account = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank' })).account.id as string;
+    const card = async (name: string, identifier: string): Promise<string> =>
+      (await accounts({ action: 'add_card', provider: 'line', account_id: account, name, identifier })).card.id as string;
+    cardA = await card('A', 'x1111');
+    cardB = await card('B', 'x2222');
+    hold('m1', 'PAY 10 THB at Shop| x9');
+    [alert] = await list();
+  });
+
+  const assign = (row: Body, target: Args = { card_id: cardA }): Promise<Body> => adjust('assign', row, target);
+  const conflict = async (operation: string, row: Body, more?: Args): Promise<Body> =>
+    (await adjustRefused([adjustment(operation, row, more)])).details;
+  const lay = (id: string, override: Partial<Override>): void => sql((db) => writeOverride((text) => db.prepare(text), principal.subject, id, {
+    purchase_date: null, purchase_at: null, direct_account: null, evidence: null, ...override,
+  }));
+  const evidence = (card: string, row: Body): Override['evidence'] => ({
+    account: card, amount: 1000, currency: 'THB', direction: 'out', date: row.date as string, day_from: null, day_to: null,
+  });
+
+  it('puts an alert of an unknown card under a card, and keeps who said so', async () => {
+    const answer = await assign(alert);
+    const values = { date: '2026-05-31', occurred_at: alert.occurred_at, account_id: account, card_id: cardA };
+    expect(answer).toEqual({ adjusted: [{ transaction_id: alert.id, revision: 2, hidden: false, ...values }] });
+    const row = await one(alert.id, { include_adjustment_history: true });
+    expect(row).toMatchObject({
+      amount: alert.amount, date: alert.date, category: alert.category, account_identifier: 'x9', account: { id: account }, card: { id: cardA },
+      revision: 2, evidence_changed: false, overrides: { purchase: null, assigned: true },
+    });
+    expect(row.adjustment_history).toEqual([{
+      operation: 'assign', actor: 'owner', reason: expect.any(String), evidence: expect.any(String), at: NOW, revision: 2,
+      old_values: { ...values, account_id: null, card_id: null }, new_values: values,
+    }]);
+    expect(await ids({ changed_since: '2026-05-31' })).toContain(alert.id);
+    expect(await ids({ cards: [cardA] })).toEqual([alert.id]);
+  });
+
+  it('puts it under an account without a card', async () => {
+    await assign(alert, { account_id: account });
+    expect(await one(alert.id)).toMatchObject({ account: { id: account }, card: null });
+  });
+
+  it('keeps the card when another one gets the identifier, and says that the evidence changed', async () => {
+    await assign(alert);
+    await accounts({ action: 'update_card', card_id: cardB, identifier: 'x9' });
+    expect(await one(alert.id)).toMatchObject({ card: { id: cardA }, evidence_changed: true, needs_review: true });
+  });
+
+  it('takes the date, the account and the evidence back', async () => {
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    await ok('classify_transactions', {
+      answers: [{ transaction_id: alert.id, category: 'Food' }], comments: [{ transaction_id: alert.id, text: 'lunch' }],
+    });
+    lay(alert.id, { purchase_date: '2026-05-20', direct_account: cardA, evidence: evidence(cardB, alert) });
+    const before = await one(alert.id);
+    expect(before).toMatchObject({ date: '2026-05-20', occurred_at: null, card: { id: cardA }, evidence_changed: true });
+    const values = { date: alert.date, occurred_at: alert.occurred_at, account_id: null, card_id: null };
+    expect(await adjust('revert', before)).toEqual({
+      adjusted: [{ transaction_id: alert.id, revision: before.revision + 1, hidden: false, ...values }],
+    });
+    expect(await one(alert.id)).toMatchObject({
+      date: values.date, occurred_at: values.occurred_at, account: null, card: null, evidence_changed: false,
+      overrides: { purchase: null, assigned: false }, category: 'Food', comment: 'lunch',
+    });
+  });
+
+  it('leaves an added payment its account, with the date it was added with', async () => {
+    const { sourceId, accountId, id } = await walletRow();
+    lay(id, { purchase_date: '2026-05-20', direct_account: accountId });
+    await adjust('revert', await one(id));
+    expect(await one(id)).toMatchObject({ date: '2026-05-30', account: { id: accountId }, source_id: sourceId });
+  });
+
+  it('refuses both while a link is active', async () => {
+    const statement = {
+      account_id: account, statement_date: '2026-05-31', currency: 'THB', page_count: 1, pages: [1],
+      sections: [{ card_id: cardA, entries: [{ page: 1, posting_date: '2026-05-31', description: 'Shop', direction: 'debit', billed_amount: '10.00' }] }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const saved = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'bill' });
+    sql((db) => db.prepare(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id)
+      SELECT owner, id, ?, 'active', 1, 1, 'l-1' FROM ledger_statement_entries
+    `).run(alert.id));
+    const linked = { field: 'adjustments[0]', transaction_id: alert.id, link_id: 'l-1', statement_id: saved.statement_id };
+    expect(await conflict('assign', alert, { card_id: cardA })).toEqual({ linked: [linked] });
+    expect(await conflict('revert', alert)).toEqual({ linked: [linked] });
+    expect(await one(alert.id)).toMatchObject({ revision: 1, card: null });
+  });
+
+  it('refuses a revert that saw an older revision, or that has nothing to take back', async () => {
+    expect(await conflict('revert', alert)).toEqual({ no_change: [{ field: 'adjustments[0]', transaction_id: alert.id }] });
+    lay(alert.id, { purchase_date: '2026-05-20' });
+    expect(await conflict('revert', alert, { expected_revision: 9 }))
+      .toEqual({ stale: [{ field: 'adjustments[0]', transaction_id: alert.id, current_revision: 1 }] });
+    expect((await one(alert.id)).date).toBe('2026-05-20');
+  });
+
+  it('assigns only an unassigned transaction of a message, within its own source', async () => {
+    const { accountId, id } = await walletRow();
+    expect(await conflict('assign', await one(id), { account_id: accountId }))
+      .toEqual({ not_line: [{ field: 'adjustments[0]', transaction_id: id }] });
+    expect(await conflict('assign', alert, { account_id: accountId }))
+      .toEqual({ wrong_source: [{ field: 'adjustments[0]', transaction_id: alert.id }] });
+    await assign(alert);
+    expect(await conflict('assign', await one(alert.id), { card_id: cardB }))
+      .toEqual({ has_account: [{ field: 'adjustments[0]', transaction_id: alert.id, account_id: account, card_id: cardA }] });
+  });
+
+  it('refuses a target that is not there, without the id', async () => {
+    const error = await adjustRefused([adjustment('assign', alert, { card_id: 'nobody' })]);
+    expect(error).toMatchObject({ code: 'not_found', details: { field: 'adjustments[0].card_id' } });
+    expect(JSON.stringify(error)).not.toContain('nobody');
+  });
+
+  it('does all of a call or nothing, and answers a repeated key with the stored answer', async () => {
+    const added = await addOne(account);
+    const assigning = adjustment('assign', alert, { card_id: cardA });
+    const stale = await adjustRefused([adjustment('hide', added, { expected_revision: 9 }), assigning]);
+    expect(Object.keys(stale.details)).toEqual(['stale']);
+    expect(await one(alert.id)).toMatchObject({ revision: 1, card: null });
+    const args = adjustArgs([assigning, adjustment('hide', added)], 'k-both');
+    const first = await ok('adjust_transactions', args);
+    expect(await ok('adjust_transactions', args)).toEqual(first);
+    expect(await historyOf(alert.id)).toHaveLength(1);
   });
 });
