@@ -17,6 +17,7 @@ import { StatementAdditions } from './statement-additions';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
 import { StatementOverlaps, type Covered } from './statement-overlaps';
+import { StatementReplacement } from './statement-replacement';
 import {
   cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
   type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
@@ -83,6 +84,40 @@ export interface StagedVersion {
   state: string;
   problems: Array<Problem['code']>;
   created_at: number;
+}
+
+/** A version with its entries, for a review. */
+export interface VersionContent {
+  version_id: string;
+  statement: Statement;
+  entries: StatementEntryRecord[];
+  state: string;
+  problems: Array<Problem['code']>;
+  summary: VersionSummary;
+}
+
+export interface VersionSummary {
+  version_id: string;
+  version: number;
+  state: string;
+  problems: Array<Problem['code']>;
+  statement_date: string;
+  bank_reference: string | null;
+  period_from: string | null;
+  period_to: string | null;
+  cards: Named[];
+  entries: number;
+}
+
+/** A statement with its version in force and its staged one. */
+export interface StagedContent {
+  record: StatementRecord;
+  accountId: string;
+  active: VersionContent;
+  next: VersionContent;
+  /** Of the staged version. */
+  coverage: Coverage;
+  overlaps: Array<{ shown: Overlap; revision: number; coverage: Coverage }>;
 }
 
 export interface StageTarget {
@@ -442,12 +477,14 @@ export class StatementStore {
   readonly links: StatementLinks;
   readonly additions: StatementAdditions;
   readonly overlapReviews: StatementOverlaps;
+  readonly replacement: StatementReplacement;
 
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
+    this.replacement = new StatementReplacement(host, this);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -471,6 +508,54 @@ export class StatementStore {
         id: other.id, revision: other.revision, reviewed: reviewed.has(other.id), coverage: coverageOf(other),
       })),
       blocked: blockers(row.state, unreviewed(found, reviewed)),
+    };
+  }
+
+  content(owner: string, accountId: string, versionId: string): VersionContent {
+    const row = this.versionRow(owner, versionId);
+    const sections = this.sections(owner, versionId);
+    const entries = this.entryRows(owner, versionId);
+    const problems = problemCodes(JSON.parse(row.problems) as Problem[]);
+    return {
+      version_id: row.id, state: row.state, problems,
+      statement: statementOf(accountId, row, sections, entries),
+      entries: entries.map((entry) => entryRecord(entry, sections.find(({ id }) => id === entry.section)!, row.currency)),
+      summary: {
+        version_id: row.id, version: row.version, state: row.state, problems, statement_date: row.statement_date,
+        bank_reference: row.bank_reference, period_from: row.period_from, period_to: row.period_to,
+        cards: sections.flatMap(({ card }) => (card === null ? [] : [this.named(owner, 'card', card)])),
+        entries: entries.length,
+      },
+    };
+  }
+
+  /** Both versions of a statement; throws `setup_required`, `not_found` and `nothing_staged`. */
+  staged(owner: string, statementId: string): StagedContent {
+    this.host.settings(owner);
+    const all = this.rows(owner);
+    const row = this.require(all, statementId);
+    const staged = this.stagedRow(owner, row);
+    if (!staged) {
+      throw new LedgerError('conflict', 'Nothing is staged for this statement.', {
+        action: 'Stage the changed statement with action stage.',
+        details: { reason: 'nothing_staged' },
+      });
+    }
+    const next = this.content(owner, row.account, staged.version_id);
+    const { statement } = next;
+    const coverage = {
+      account: row.account, cards: cardsOf(statement), statement_date: statement.statement_date,
+      period_from: statement.period_from, period_to: statement.period_to,
+    };
+    const found = overlapping(all, coverage, row.id);
+    const reviewed = this.reviewedOf(owner, { id: row.id, coverage }, found);
+    return {
+      record: this.record(owner, row, all),
+      accountId: row.account,
+      active: this.content(owner, row.account, row.version_id),
+      next,
+      coverage,
+      overlaps: found.map((other) => ({ shown: overlapOf(other, reviewed), revision: other.revision, coverage: coverageOf(other) })),
     };
   }
 
