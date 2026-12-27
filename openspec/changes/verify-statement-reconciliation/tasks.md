@@ -1,6 +1,6 @@
 ## 1. The review in decimals
 
-- [ ] 1.1 Return the transaction of a link to review as `list_transactions` returns it, in `packages/bank-mcp/src/tools/reconcile-transactions.ts` with the types of `packages/bank-mcp/src/ledger/statement-replacement.ts`, and say so in the guide `packages/bank-mcp/docs/guide/tools/reconcile_transactions.md`. Test "shows the transaction of a link to review as the list does, with decimal amounts" in `packages/bank-mcp/src/contracts.test.ts` (spec Review of a staged version).
+- [x] 1.1 Return the transaction of a link to review as `list_transactions` returns it, in `packages/bank-mcp/src/tools/reconcile-transactions.ts` with the types of `packages/bank-mcp/src/ledger/statement-replacement.ts`, and say so in the guide `packages/bank-mcp/docs/guide/tools/reconcile_transactions.md`. Test "shows the transaction of a link to review as the list does, with decimal amounts" in `packages/bank-mcp/src/contracts.test.ts` (spec Review of a staged version). (evidence: ./verify at 113e1cb)
   Verify: `./verify`
 
 ## 2. The proof of M1
