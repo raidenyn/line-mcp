@@ -283,7 +283,7 @@ describe('contract: Tool envelope', () => {
       writes: ['upsert', 'deactivate', 'reactivate', 'delete', 'upsert_alias', 'delete_alias', 'apply_preset'],
     },
     reconcile_transactions: {
-      reads: ['preview', 'get'],
+      reads: ['preview', 'compare', 'get'],
       lists: ['list'],
       writes: ['save', 'delete'],
     },
@@ -1072,5 +1072,47 @@ describe('contract: saved version', () => {
 
     const other = { ...whole, statement_date: '2026-05-02', bank_reference: 'second' };
     expect((await tool({ action: 'preview', statement: other })).automatic_actions).toEqual({ allowed: false, blocked_by: ['draft', 'overlap'] });
+  });
+});
+
+// Contract "comparison" (statement reconciliation RFC, M1): later tasks read these keys and the token.
+describe('contract: comparison', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+
+  it('keeps the shape of an answer and refuses an old token inside a write', async () => {
+    await setUp();
+    const [{ id }] = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' })
+      .then((body) => [body.account])) as Body[];
+    const entry = { page: 1, posting_date: '2026-06-01', description: 'lunch', direction: 'debit', billed_amount: '100.00' };
+    const statement = {
+      account_id: id as string, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '100.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '100.00', entries: [entry] }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'c' });
+    const answer = await ok('reconcile_transactions', { action: 'compare', statement_id });
+    expect(keys(answer)).toEqual([
+      'arithmetic', 'automatic_actions', 'base_currency', 'comparison_token', 'counts', 'gaps', 'items', 'next_cursor', 'scope', 'sources',
+      'statement',
+    ]);
+    const items = answer.items as Body[];
+    const [own] = items.filter((item) => item.entry !== null);
+    const itemKeys = [
+      'automatic_action', 'entry', 'messages', 'messages_total', 'reasons', 'result', 'settlement', 'transactions', 'transactions_total',
+    ];
+    expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);
+    expect(keys((own.transactions as Body[])[0])).toEqual([
+      'account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'direction', 'duplicate_of', 'hidden', 'id', 'merchant_code',
+      'occurred_at', 'origin', 'revision',
+    ]);
+    expect(keys(own.automatic_action as Body)).toEqual(['action', 'allowed', 'blocked_by']);
+    for (const item of items.filter((one) => one.entry !== null)) {
+      expect([typeof item.result, typeof (item.automatic_action as Body).allowed]).toEqual(['string', 'boolean']);
+    }
+    const current = (token: string) => () => store.write(OWNER, {}, () =>
+      store.bankStatements.comparison.requireCurrent(OWNER, statement_id as string, token));
+    expect(current(answer.comparison_token as string)).not.toThrow();
+    expect(current('old')).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'stale_comparison' } }));
   });
 });
