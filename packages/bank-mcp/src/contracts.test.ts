@@ -15,6 +15,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { LineNotAuthenticatedError, type LineReadResult, type Message } from '@raidenyn/line-client';
 import { confirmWrite } from '../../../tests/support/confirm-write';
+import { parseStatement } from './ledger/statements';
 import { LedgerStore } from './ledger/ledger-store';
 import { LedgerRefresher } from './ledger/refresh';
 import type { SourcePort } from './ledger/source-port';
@@ -213,6 +214,7 @@ describe('contract: Tool envelope', () => {
     manage_categories: { action: 'list_categories' },
     manage_merchants: { action: 'list_merchants' },
     manage_templates: { chatMid: BANK, action: 'list' },
+    reconcile_transactions: { action: 'list' },
     sample_messages: { chatMid: BANK },
   };
 
@@ -258,7 +260,7 @@ describe('contract: Tool envelope', () => {
     expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
   });
 
-  /** Every action of the four tools that have them, by what the contract asks of it. */
+  /** Every action of the five tools that have them, by what the contract asks of it. */
   const ACTIONS = {
     manage_accounts: {
       reads: ['get_source', 'get_settings', 'request_range'],
@@ -280,6 +282,11 @@ describe('contract: Tool envelope', () => {
       lists: ['list', 'list_aliases', 'list_presets'],
       writes: ['upsert', 'deactivate', 'reactivate', 'delete', 'upsert_alias', 'delete_alias', 'apply_preset'],
     },
+    reconcile_transactions: {
+      reads: ['preview', 'get'],
+      lists: ['list'],
+      writes: ['save'],
+    },
   };
 
   it('sorts every action into reads, lists and writes', async () => {
@@ -290,6 +297,22 @@ describe('contract: Tool envelope', () => {
       expect(named.sort(), name).toEqual([...reads, ...lists, ...writes].sort());
     }
   });
+
+  /** Two statements of one account with two entries each; the id of the first. */
+  async function saveTwoStatements(): Promise<string> {
+    const [{ id: accountId }] = (await accounts({ action: 'list_accounts' })).accounts as Body[];
+    const entry = { page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' };
+    const ids: string[] = [];
+    for (const date of ['2026-05-02', '2026-05-03']) {
+      const statement = {
+        account_id: accountId as string, statement_date: date, currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [entry, entry] }],
+      };
+      const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+      const saved = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: date });
+      ids.push(saved.statement_id as string);
+    }
+    return ids[0];
+  }
 
   it('gives every list a cursor that continues after the last row', async () => {
     await setUp();
@@ -305,6 +328,7 @@ describe('contract: Tool envelope', () => {
     }
     for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
+    const statementId = await saveTwoStatements();
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
       ['ledger_status', {}, (body) => body, 'sources'],
@@ -321,6 +345,8 @@ describe('contract: Tool envelope', () => {
       ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
       ['manage_templates', effect, (body) => body.effect.changed_transactions, 'items'],
       ['sample_messages', { chatMid: BANK, since: '2026-01-01' }, (body) => body, 'messages'],
+      ['reconcile_transactions', { action: 'list' }, (body) => body, 'statements'],
+      ['reconcile_transactions', { action: 'get', statement_id: statementId }, (body) => body, 'entries'],
     ];
     expect(lists.filter(([name]) => name === 'manage_accounts').map(([, { action }]) => action)).toEqual(ACTIONS.manage_accounts.lists);
     for (const [name, args, pick, rows] of lists) {
@@ -939,6 +965,9 @@ describe('contract: standalone source', () => {
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
       () => off.addCard(OWNER, { provider: 'standalone', account_id: added.account.id, name: 'Gift', identifier: null }, {}),
       () => off.updateCard(OWNER, (card as Body).id, { name: 'Other' }, {}),
+      () => off.bankStatements.save(OWNER, parseStatement({
+        account_id: added.account.id as string, statement_date: '2026-06-01', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }],
+      }), { validationToken: 't' }, {}),
     ];
     for (const write of writes) {
       expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));

@@ -39,6 +39,7 @@ import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceProvider, SourceRef } from './source-port';
 import { holdsCardNumber } from './standalone';
+import { StatementStore, type StatementHost } from './statement-store';
 import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
@@ -488,6 +489,16 @@ function upgrade(db: Database.Database, dbPath: string, steps: readonly SchemaSt
   }
 }
 
+/** A refusal of `check` with the field only: its details may repeat what was sent. */
+function withoutValue<T>(field: string, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    if (!(error instanceof LedgerError) || error.code !== 'not_found') throw error;
+    throw new LedgerError(error.code, error.message, { details: { field } });
+  }
+}
+
 /**
  * The owner-scoped ledger on `bank/bank.db`. It owns its own better-sqlite3
  * connection, applies the ordered schema
@@ -504,6 +515,8 @@ export class LedgerStore {
   private readonly reconciliationWrites: boolean;
   private readonly running = new Map<string, Promise<unknown>>();
   private readonly statements = new Map<string, Database.Statement>();
+  /** Saved bank statements, on the same connection. */
+  readonly bankStatements = new StatementStore(this.statementHost());
 
   constructor(dbPath: string, options: LedgerStoreOptions = {}) {
     if (dbPath !== ':memory:') {
@@ -525,6 +538,20 @@ export class LedgerStore {
       db.close();
       throw error;
     }
+  }
+
+  /** What the statement store may use of the ledger. */
+  private statementHost(): StatementHost {
+    return {
+      prepared: (sql) => this.prepared(sql),
+      now: () => this.now(),
+      write: (owner, keys, work) => this.write(owner, keys, work),
+      settings: (owner) => this.requireSettings(owner),
+      requireWrites: () => this.requireReconciliationWrites('Saving and deleting statements'),
+      // A sent id may be a printed card number, so a refusal does not repeat it.
+      account: (owner, kind, id, field) => withoutValue(field, () => this.requireAccount(owner, kind, id, field)),
+      lastDay: (source) => this.lastDay(source),
+    };
   }
 
   /** The open connection. Throws if the store has been closed. */
@@ -1661,10 +1688,8 @@ export class LedgerStore {
   private planAddition(owner: string, row: AddedTransaction, place: string): PlannedAddition {
     const account = this.requireAddedAccount(owner, row.account_id, `${place}.account_id`);
     const card = this.requireAddedCard(owner, account, row.card_id, `${place}.card_id`);
-    const timezone = this.database.prepare(`
-      SELECT COALESCE(s.timezone, o.timezone) FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
-    `).pluck().get(account.source) as string;
-    const last = dayText(dayMs(dayAt(timezone, this.now())) + DAY_AHEAD_MS);
+    const timezone = this.timezoneOf(account.source);
+    const last = this.lastDay(account.source);
     if (row.date < FIRST_ADDED_DAY || row.date > last) {
       throw invalidArgument(`${place}.date`, `${place}.date must be from ${FIRST_ADDED_DAY} to ${last}`);
     }
@@ -1677,6 +1702,17 @@ export class LedgerStore {
         account_identifier: null, merchant_code: row.description,
       },
     };
+  }
+
+  private timezoneOf(source: number): string {
+    return this.database.prepare(`
+      SELECT COALESCE(s.timezone, o.timezone) FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
+    `).pluck().get(source) as string;
+  }
+
+  /** Tomorrow in the timezone of a source: the last day a payment of it can have. */
+  private lastDay(source: number): string {
+    return dayText(dayMs(dayAt(this.timezoneOf(source), this.now())) + DAY_AHEAD_MS);
   }
 
   private requireAddedAccount(owner: string, id: string, field: string): AccountRow {
