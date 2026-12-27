@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/258-link-existing-purchases-and-undo-incorre`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/275`
+- **Archive**: `openspec/changes/archive/2026-12-27-link-existing-purchases/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-258-link-existing--1145b7f12fd992a8`
