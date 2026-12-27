@@ -201,8 +201,9 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
-    // Its arguments name an account, so the test fills them in.
+    // Their arguments name stored records, so the test fills them in.
     add_transactions: {},
+    adjust_transactions: {},
     analyze_transactions: { group_by: ['category'] },
     // Its arguments name a stored transaction, so the test fills them in.
     classify_transactions: {},
@@ -226,6 +227,11 @@ describe('contract: Tool envelope', () => {
       idempotency_key: 'add-1',
     };
     for (const [name, args] of Object.entries(TOOLS)) {
+      if (name === 'adjust_transactions') {
+        const [added] = (await ok('list_transactions')).transactions.slice(-1) as Body[];
+        args.adjustments = [{ transaction_id: added.id, expected_revision: 1, operation: 'hide', reason: 'r', evidence: 'e' }];
+        args.idempotency_key = 'adjust-1';
+      }
       const good = await call(name, args);
       expect(good.isError, name).toBeFalsy();
       expect(good.content, name).toEqual([{ type: 'text', text: JSON.stringify(good.structuredContent) }]);
@@ -912,8 +918,10 @@ describe('contract: standalone source', () => {
       account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
       amount: 100, currency: 'THB',
     };
+    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, reason: 'r', evidence: 'e' };
     const writes = [
       () => off.addTransactions(OWNER, [entry], [], {}),
+      () => off.adjustTransactions(OWNER, [hide], {}),
       () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
       () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
@@ -933,5 +941,40 @@ describe('contract: standalone source', () => {
     const { transactions } = await ok('list_transactions');
     const row = (transactions as Body[]).find((entry) => entry.account_identifier === 'x1')!;
     expect(row.account).toMatchObject({ id: account.id, name: 'Bank' });
+  });
+});
+
+// Contract "added transaction" (statement reconciliation RFC, M1): later tasks match and adjust these rows.
+describe('contract: added transaction', () => {
+  it('has the fields of a row, its account by direct reference and an adjustment history', async () => {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: account.id, name: 'Prepaid' });
+    const entry = {
+      account_id: account.id, card_id: (card as Body).id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '1.00',
+      currency: 'THB',
+    };
+    expect(await call('add_transactions', { transactions: [entry] })).toMatchObject({ isError: true });
+    const [added] = (await ok('add_transactions', { transactions: [entry], idempotency_key: 'k' })).transactions as Body[];
+    const rows = (await ok('list_transactions')).transactions as Body[];
+    const bankRow = rows.find((row) => row.origin === 'line')!;
+    expect(Object.keys(added).sort()).toEqual(Object.keys(bankRow).sort());
+    expect(added).toMatchObject({
+      origin: 'manual', revision: 1, account: { id: account.id }, card: { id: (card as Body).id }, account_identifier: null,
+    });
+
+    const adjust = (operation: string, revision: number): Promise<Body> => ok('adjust_transactions', {
+      adjustments: [{ transaction_id: added.id, expected_revision: revision, operation, reason: 'r', evidence: 'e' }],
+      idempotency_key: `${operation}-${revision}`,
+    });
+    await adjust('hide', 1);
+    await adjust('restore', 2);
+    expect(await call('adjust_transactions', { adjustments: [] })).toMatchObject({ isError: true });
+    const [row] = (await ok('list_transactions', { transaction_ids: [added.id], include_adjustment_history: true })).transactions as Body[];
+    expect(row.revision).toBe(3);
+    for (const step of row.adjustment_history as Body[]) {
+      expect(Object.keys(step).sort()).toEqual(['actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'reason', 'revision']);
+      expect(step.actor).toBe('owner');
+    }
   });
 });

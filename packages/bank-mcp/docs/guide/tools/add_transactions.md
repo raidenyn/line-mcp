@@ -47,7 +47,7 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 - Two equal entries are two payments. The server does not look for a double, so look first.
 - The category comes from the owner's merchants, as for a bank message: `auto`, `suggested` or `unidentified`. A row dated before the review start of its account is not on the review list: classify it by its id.
 - **Value:** an amount in the base currency is its own base amount. Another one is converted at the published rate of its day; without a rate the row is stored with `base_amount: null` and valued later, as any other.
-- **Undo:** an added row has no editor. Hide a wrong one and add it again; `list_transactions` shows hidden rows with `filter: { "hidden": true }`.
+- **Undo:** an added row has no editor. Hide a wrong one with [`adjust_transactions`](adjust_transactions.md) and add it again; `list_transactions` shows hidden rows with `filter: { "hidden": true }`.
 - It works on the stored ledger and does not ask LINE.
 
 ## Errors

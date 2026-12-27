@@ -34,7 +34,7 @@ const DESCRIPTION =
   'When a correction was replaced, withdrawn or decided meanwhile, the whole call is refused with conflict and not_pending names it. ' +
   '`duplicates` marks a row (transaction_id) as the same payment as another one (duplicate_of), when the owner said so: the marked one is hidden from lists, no longer counts and needs no review; ' +
   'the other stays as it is, and duplicate_of: null takes the mark off again. State and category stay. The row that stays must not be marked itself; the entries are judged together, so one call can also point the duplicates of a row elsewhere and mark that row. ' +
-  'Otherwise the whole call is refused with conflict: marked names each duplicate_of that is marked itself, pointed_to each row that others are duplicates of. No token of the call checks a row it marks. ' +
+  'The row that stays must not be a hidden payment either. Otherwise the whole call is refused with conflict: marked names each duplicate_of that is marked itself, pointed_to each row that others are duplicates of, hidden each duplicate_of that is hidden. No token of the call checks a row it marks. ' +
   'Write merchants first, then read the list again, then answer, acknowledge, decide and mark in one call. ' +
   '`tags` has entries that add or remove tags of manage_categories, on the given transaction_ids or on every stored transaction that a filter of list_transactions matches, whatever its number: ' +
   'use one filter instead of many ids. Filters match the state before the call, and entries apply in their order. ' +

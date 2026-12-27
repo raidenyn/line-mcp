@@ -792,3 +792,241 @@ describe('added transaction scenario 3: classification and value', () => {
     expect(count('ledger_transactions')).toBe(1);
   });
 });
+
+const adjustment = (operation: string, row: Body, more: Args = {}): Args => ({
+  transaction_id: row.id, expected_revision: row.revision, operation, reason: 'entered twice', evidence: 'the owner said so', ...more,
+});
+const adjustArgs = (adjustments: Args[], key: string = randomUUID()): Args => ({ adjustments, idempotency_key: key });
+const adjust = (operation: string, row: Body, more?: Args): Promise<Body> =>
+  ok('adjust_transactions', adjustArgs([adjustment(operation, row, more)]));
+const adjustRefused = (adjustments: Args[]): Promise<Body> => refused('adjust_transactions', adjustArgs(adjustments));
+const historyOf = async (id: string): Promise<Body[]> => (await one(id, { include_adjustment_history: true })).adjustment_history as Body[];
+const mark_ = (id: string, of: string | null): Promise<Body> =>
+  ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: of }] });
+
+describe('added transaction scenario 4: hide, restore and history', () => {
+  const views = async (): Promise<Body[]> => [
+    (await ok('list_transactions', { include_summary: true })).summary,
+    { rows: await list({ filter: { needs_review: true } }) },
+    { rows: await list({ filter: { state: 'open' } }) },
+    { counts: ((await ok('ledger_status')).sources as Body[]).map(({ transactions }) => transactions as Body) },
+    (await ok('analyze_transactions')).total,
+    { rows: await list() },
+  ];
+
+  it('hides and restores', async () => {
+    const { accountId } = await addWallet(SETUP);
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    await ok('manage_categories', { action: 'add_tag', name: 'Trip' });
+    const kept = await addOne(accountId, { amount: '1.00' });
+    const empty = await views();
+    const { id } = await addOne(accountId);
+    await ok('classify_transactions', {
+      answers: [{ transaction_id: id, category: 'Food' }], tags: [{ add: ['Trip'], transaction_ids: [id] }],
+      comments: [{ transaction_id: id, text: 'обед' }],
+    });
+    const row = await one(id);
+    const before = await views();
+
+    expect(await adjust('hide', row)).toEqual({ adjusted: [{ transaction_id: id, revision: 2, hidden: true }] });
+    const hidden = await views();
+    expect(hidden).toEqual(empty);
+    expect(await ids({ hidden: true })).toEqual([id]);
+
+    expect(await adjust('restore', await one(id))).toEqual({ adjusted: [{ transaction_id: id, revision: 3, hidden: false }] });
+    expect(await one(id)).toEqual({ ...row, revision: 3 });
+    const after = await views();
+    expect([after[0], after[3], after[4]]).toEqual([before[0], before[3], before[4]]);
+    expect(kept.id).not.toBe(id);
+
+    await restart();
+    const entry = { actor: 'owner', reason: 'entered twice', evidence: 'the owner said so', at: NOW };
+    expect(await historyOf(id)).toEqual([
+      { operation: 'hide', ...entry, revision: 2, old_values: { hidden: false }, new_values: { hidden: true } },
+      { operation: 'restore', ...entry, revision: 3, old_values: { hidden: true }, new_values: { hidden: false } },
+    ]);
+    expect(changeKinds(id)).toEqual(['new']);
+  });
+
+  it('hides one and restores another in one call', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const first = await addOne(accountId);
+    const second = await addOne(accountId);
+    await adjust('hide', second);
+    const answer = await ok('adjust_transactions', adjustArgs([adjustment('hide', first), adjustment('restore', await one(second.id))]));
+    expect(answer).toEqual({
+      adjusted: [{ transaction_id: first.id, revision: 2, hidden: true }, { transaction_id: second.id, revision: 3, hidden: false }],
+    });
+  });
+
+  it('keeps the comment out of the answer and the record', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const { id } = await addOne(accountId);
+    await ok('classify_transactions', { comments: [{ transaction_id: id, text: 'secret words' }] });
+    const answer = await ok('adjust_transactions', adjustArgs([adjustment('hide', await one(id))], 'k-comment'));
+    expect(JSON.stringify(answer)).not.toContain('secret words');
+    const stored = sql((db) => db.prepare("SELECT response FROM ledger_idempotency WHERE key = 'k-comment'").pluck().get() as string);
+    expect(stored).not.toContain('secret words');
+    await adjust('restore', await one(id));
+    expect((await one(id)).comment).toBe('secret words');
+  });
+
+  it('returns the stored answer', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    const args = adjustArgs([adjustment('hide', row)], 'k-hide');
+    const first = await ok('adjust_transactions', args);
+    await adjust('restore', await one(row.id));
+    expect(await ok('adjust_transactions', args)).toEqual(first);
+    expect(await one(row.id)).toMatchObject({ hidden: false, revision: 3 });
+    expect(await historyOf(row.id)).toHaveLength(2);
+  });
+
+  it('refuses what does not fit', async () => {
+    const { cash, bank } = await setUpAccounts();
+    hold('m1', 'PAY 10 THB');
+    const [line] = await list();
+    const stale = await addOne(cash);
+    const hidden = await addOne(cash);
+    const pointed = await addOne(cash);
+    const pointer = await addOne(cash);
+    const valid = await addOne(bank);
+    await adjust('hide', hidden);
+    await adjust('hide', stale);
+    await adjust('restore', await one(stale.id));
+    await mark_(pointer.id, pointed.id);
+    const before = await list({ include_adjustment_history: true, filter: { hidden: false } });
+    const error = await adjustRefused([
+      adjustment('hide', valid), adjustment('hide', stale), adjustment('hide', line), adjustment('hide', await one(hidden.id)),
+      adjustment('hide', pointed),
+    ]);
+    expect(error.code).toBe('conflict');
+    expect(error.action).toContain('list_transactions');
+    expect(error.details).toEqual({
+      stale: [{ field: 'adjustments[1]', transaction_id: stale.id, current_revision: 3 }],
+      not_added: [{ field: 'adjustments[2]', transaction_id: line.id }],
+      no_change: [{ field: 'adjustments[3]', transaction_id: hidden.id, hidden: true }],
+      pointed_to: [{ field: 'adjustments[4]', transaction_id: pointed.id, duplicates: [pointer.id] }],
+    });
+    expect(await list({ include_adjustment_history: true, filter: { hidden: false } })).toEqual(before);
+    expect((await adjustRefused([adjustment('hide', line, { expected_revision: 9 })])).details)
+      .toEqual({ not_added: [{ field: 'adjustments[0]', transaction_id: line.id }] });
+    expect((await adjustRefused([adjustment('hide', hidden)])).details)
+      .toEqual({ stale: [{ field: 'adjustments[0]', transaction_id: hidden.id, current_revision: 2 }] });
+  });
+
+  it('hides after the mark was taken off', async () => {
+    const { bank } = await setUpAccounts();
+    hold('m1', 'PAY 10 THB');
+    const [line] = await list();
+    const added = await addOne(bank);
+    await mark_(line.id, added.id);
+    expect((await adjustRefused([adjustment('hide', added)])).details)
+      .toEqual({ pointed_to: [{ field: 'adjustments[0]', transaction_id: added.id, duplicates: [line.id] }] });
+    await mark_(line.id, null);
+    await adjust('hide', added);
+    expect((await one(added.id)).hidden).toBe(true);
+  });
+
+  it.each<[string, unknown, string]>([
+    ['no entry', [], 'adjustments'],
+    ['101 entries', Array(101).fill({}), 'adjustments'],
+    ['an entry that is no object', [null], 'adjustments[0]'],
+    ['a missing id', [{ transaction_id: undefined }], 'adjustments[0].transaction_id'],
+    ['an unknown field', [{ extra: 1 }], 'adjustments[0].extra'],
+    ['the operation revert', [{ operation: 'revert' }], 'adjustments[0].operation'],
+    ['the operation set_settlement', [{ operation: 'set_settlement' }], 'adjustments[0].operation'],
+    ['the operation correct', [{ operation: 'correct' }], 'adjustments[0].operation'],
+    ['a revision 0', [{ expected_revision: 0 }], 'adjustments[0].expected_revision'],
+    ['a revision that is a text', [{ expected_revision: '1' }], 'adjustments[0].expected_revision'],
+    ['a blank reason', [{ reason: '   ' }], 'adjustments[0].reason'],
+    ['a long reason', [{ reason: 'x'.repeat(501) }], 'adjustments[0].reason'],
+    ['no evidence', [{ evidence: undefined }], 'adjustments[0].evidence'],
+    ['one transaction twice', [{}, {}], 'adjustments[1].transaction_id'],
+    ['a card number in the reason', [{ reason: 'card 4111 1111 1111 1111' }], 'adjustments[0].reason'],
+    ['a card number in the evidence', [{ evidence: '4111111111111111' }], 'adjustments[0].evidence'],
+  ])('refuses %s', async (_name, changes, field) => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    const entries = (changes as Array<Args | null>).map((change) => (
+      change === null || field === 'adjustments' ? change : adjustment('hide', row, change)
+    ));
+    const error = await adjustRefused(entries as Args[]);
+    expect(error).toMatchObject({ code: 'invalid_argument', details: { field } });
+    expect(JSON.stringify(error)).not.toContain('4111');
+    expect(await one(row.id)).toMatchObject({ hidden: false, revision: 1 });
+  });
+
+  it('requires a key and shows two operations', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    expect(await refused('adjust_transactions', { adjustments: [adjustment('hide', row)] }))
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
+    const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Args> } }>;
+    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore']);
+  });
+
+  it('answers another owner like an unknown id', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    asOwner('u-bob');
+    expect(await adjustRefused([adjustment('hide', row)])).toMatchObject({ code: 'setup_required' });
+    await addWallet(SETUP);
+    expect(await adjustRefused([adjustment('hide', row)])).toMatchObject({ code: 'not_found', details: { transaction_id: row.id } });
+    asOwner('u-alice');
+    expect(await one(row.id)).toMatchObject({ hidden: false, revision: 1 });
+  });
+
+  it('marks no duplicate of a hidden one', async () => {
+    const { accountId } = await addWallet(SETUP);
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    const [shown, hidden, other] = [await addOne(accountId), await addOne(accountId), await addOne(accountId)];
+    await adjust('hide', hidden);
+    const error = await refused('classify_transactions', {
+      answers: [{ transaction_id: other.id, category: 'Food' }], duplicates: [{ transaction_id: shown.id, duplicate_of: hidden.id }],
+    });
+    expect(error.code).toBe('conflict');
+    expect(error.details.hidden).toEqual([{ field: 'duplicates[0].duplicate_of', transaction_id: hidden.id }]);
+    expect(await one(shown.id)).toMatchObject({ duplicate_of: null });
+    expect((await one(other.id)).category).toBeNull();
+
+    await mark_(hidden.id, shown.id);
+    await adjust('restore', await one(hidden.id));
+    expect(await one(hidden.id)).toMatchObject({ duplicate_of: shown.id, counts_in_totals: false });
+
+    await mark_(other.id, shown.id);
+    const marked = await refused('classify_transactions', { duplicates: [{ transaction_id: shown.id, duplicate_of: other.id }] });
+    expect(Object.keys(marked.details as Body).sort()).toEqual(['field', 'marked', 'pointed_to']);
+  });
+
+  it('frees a tag that a hidden row carries', async () => {
+    const { accountId } = await addWallet(SETUP);
+    await ok('manage_categories', { action: 'add_tag', name: 'Trip' });
+    const [shown, hidden, marked] = [await addOne(accountId), await addOne(accountId), await addOne(accountId)];
+    await mark_(marked.id, shown.id);
+    await ok('classify_transactions', { tags: [{ add: ['Trip'], transaction_ids: [shown.id, hidden.id, marked.id] }] });
+    await adjust('hide', hidden);
+    await adjust('hide', marked);
+    const refusal = await refused('manage_categories', { action: 'delete_tag', name: 'Trip' });
+    expect(refusal.code).toBe('conflict');
+    expect(refusal.action).toContain('"hidden": true');
+    for (const more of [{}, { marked_duplicate: true }, { hidden: true }]) {
+      await ok('classify_transactions', { tags: [{ remove: ['Trip'], filter: { tags: ['Trip'], ...more } }] });
+    }
+    await ok('manage_categories', { action: 'delete_tag', name: 'Trip' });
+  });
+
+  it('refuses while the writes are off', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    const args = adjustArgs([adjustment('hide', row)], 'k-off');
+    const stored = await ok('adjust_transactions', args);
+    await restart({ reconciliationWrites: false });
+    const error = await adjustRefused([adjustment('restore', await one(row.id))]);
+    expect(error).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    expect(await ids({ hidden: true })).toEqual([row.id]);
+    expect(await historyOf(row.id)).toHaveLength(1);
+    expect(await ok('adjust_transactions', args)).toEqual(stored);
+  });
+});

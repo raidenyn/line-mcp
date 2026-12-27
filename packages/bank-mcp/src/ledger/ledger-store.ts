@@ -6,7 +6,7 @@ import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
 import type { AddedTransaction } from './additions';
-import type { AdjustmentRecord } from './adjustments';
+import type { Adjustment, AdjustmentRecord, AdjustResult } from './adjustments';
 import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
@@ -234,6 +234,16 @@ interface RowExtra {
   directAccount: string | null;
   balanceMismatch: boolean;
 }
+
+/** What a stored row has that an adjustment is checked against. */
+interface AdjustedRow {
+  origin: LedgerTransaction['origin'];
+  revision: number;
+  hidden: number;
+}
+
+/** The entries an adjustment call is refused for, each in the first list that fits it. */
+type AdjustmentRefusals = Record<'not_added' | 'stale' | 'no_change' | 'pointed_to', Array<Record<string, unknown>>>;
 
 /** The tools that add and adjust rows, for the answer of a server that has turned them off. */
 export const ADDING = 'Adding and adjusting transactions';
@@ -1104,7 +1114,8 @@ export class LedgerStore {
       if (transactions > 0) {
         throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
           action: 'Take it off with classify_transactions: a tags entry with filter { "tags": [name] }, and a second '
-            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates.',
+            + 'one with filter { "tags": [name], "marked_duplicate": true } for marked duplicates, and a third with '
+            + 'filter { "tags": [name], "hidden": true } for hidden payments.',
           details: { uses: { transactions } },
         });
       }
@@ -1427,19 +1438,30 @@ export class LedgerStore {
    * Throws when a marked transaction would be the duplicate of a marked one.
    */
   private planMarks(owner: string, entries: readonly DuplicateMark[]): DuplicateMark[] {
-    const find = this.prepared('SELECT duplicate_of FROM ledger_transactions WHERE owner = ? AND id = ?');
-    const stored = (id: string): string | null => {
-      const row = find.get(owner, id) as { duplicate_of: string | null } | undefined;
+    const find = this.prepared('SELECT duplicate_of, hidden FROM ledger_transactions WHERE owner = ? AND id = ?');
+    const stored = (id: string): { duplicate_of: string | null; hidden: number } => {
+      const row = find.get(owner, id) as { duplicate_of: string | null; hidden: number } | undefined;
       if (!row) throw unknownTransaction(id);
-      return row.duplicate_of;
+      return row;
     };
     const wanted = new Map(entries.map(({ transaction_id: id, duplicate_of: of }) => [id, of]));
-    const changed = entries.filter(({ transaction_id: id, duplicate_of: of }) => stored(id) !== of);
+    const changed = entries.filter(({ transaction_id: id, duplicate_of: of }) => stored(id).duplicate_of !== of);
     const marked = entries.flatMap(({ duplicate_of: of }, index) => {
       if (of === null) return [];
-      const next = wanted.has(of) ? wanted.get(of)! : stored(of);
+      const next = wanted.has(of) ? wanted.get(of)! : stored(of).duplicate_of;
       return next === null ? [] : [{ field: `duplicates[${index}].duplicate_of`, transaction_id: of, duplicate_of: next }];
     });
+    const hidden = entries.flatMap(({ duplicate_of: of }, index) => (
+      of !== null && stored(of).hidden === 1 ? [{ field: `duplicates[${index}].duplicate_of`, transaction_id: of }] : []
+    ));
+    this.requireUnmarked(marked, this.pointedTo(owner, entries, wanted), hidden);
+    return changed;
+  }
+
+  /** The transactions a call would mark that others, without an entry of their own, are duplicates of. */
+  private pointedTo(
+    owner: string, entries: readonly DuplicateMark[], wanted: ReadonlyMap<string, string | null>,
+  ): Array<Record<string, unknown>> {
     // A transaction that has an entry itself is in `marked` when it would still point to a marked one.
     const pointing = (this.prepared(`
       SELECT id, duplicate_of FROM ledger_transactions
@@ -1447,19 +1469,21 @@ export class LedgerStore {
     `).all(owner, JSON.stringify([...wanted.keys()])) as Array<{ id: string; duplicate_of: string }>).filter(({ id }) => !wanted.has(id));
     const pointers = new Map<string, string[]>();
     for (const { id, duplicate_of: of } of pointing) pointers.set(of, [...(pointers.get(of) ?? []), id]);
-    const pointedTo = entries.flatMap(({ transaction_id: id, duplicate_of: of }, index) => (
+    return entries.flatMap(({ transaction_id: id, duplicate_of: of }, index) => (
       of !== null && pointers.has(id)
         ? [{ field: `duplicates[${index}].transaction_id`, transaction_id: id, duplicates: pointers.get(id) }]
         : []
     ));
-    if (marked.length + pointedTo.length > 0) {
-      throw new LedgerError('conflict', 'A duplicate must name a transaction that is not marked as a duplicate itself, so nothing was stored.', {
-        action: 'Name the transaction that stays: for details.marked the duplicate_of given there, and for details.pointed_to '
-          + 'also point the listed duplicates to it, or unmark them, in the same call.',
-        details: { field: 'duplicates', marked, pointed_to: pointedTo },
-      });
-    }
-    return changed;
+  }
+
+  private requireUnmarked(marked: unknown[], pointedTo: unknown[], hidden: unknown[]): void {
+    if (marked.length + pointedTo.length + hidden.length === 0) return;
+    throw new LedgerError('conflict', 'A duplicate must name a transaction that is shown and not marked as a duplicate itself, so nothing was stored.', {
+      action: 'Name the transaction that stays: for details.marked the duplicate_of given there, and for details.pointed_to '
+        + 'also point the listed duplicates to it, or unmark them, in the same call. For details.hidden restore that payment '
+        + 'first, or name the transaction that stays.',
+      details: { field: 'duplicates', marked, pointed_to: pointedTo, ...(hidden.length > 0 ? { hidden } : {}) },
+    });
   }
 
   /**
@@ -1689,6 +1713,69 @@ export class LedgerStore {
       });
       return { base_currency: base, rows: listed.rows };
     });
+  }
+
+  /** Hides or restores added payments, all entries or none, and keeps who, why and when. */
+  adjustTransactions(owner: string, adjustments: readonly Adjustment[], keys: WriteKeys): AdjustResult {
+    return this.write(owner, keys, () => {
+      this.requireReconciliationWrites(ADDING);
+      this.requireSettings(owner);
+      const rows = adjustments.map((adjustment) => this.adjustedRow(owner, adjustment.transaction_id));
+      this.requireAdjustable(owner, adjustments, rows);
+      const now = this.now();
+      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], now)) };
+    });
+  }
+
+  private adjustedRow(owner: string, id: string): AdjustedRow {
+    const row = this.prepared('SELECT origin, revision, hidden FROM ledger_transactions WHERE owner = ? AND id = ?')
+      .get(owner, id) as AdjustedRow | undefined;
+    if (!row) throw unknownTransaction(id);
+    return row;
+  }
+
+  /** Every entry is checked on the state before the call, so the call is refused whole. */
+  private requireAdjustable(owner: string, adjustments: readonly Adjustment[], rows: readonly AdjustedRow[]): void {
+    const refused: AdjustmentRefusals = { not_added: [], stale: [], no_change: [], pointed_to: [] };
+    adjustments.forEach((adjustment, index) => {
+      const found = this.refusalOf(owner, adjustment, rows[index]);
+      if (!found) return;
+      const [list, more] = found;
+      refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
+    });
+    const details = Object.fromEntries(Object.entries(refused).filter(([, entries]) => entries.length > 0));
+    if (Object.keys(details).length === 0) return;
+    throw new LedgerError('conflict', 'An adjustment does not fit the ledger, so nothing was changed.', {
+      action: 'Read the transactions again with list_transactions and transaction_ids, show the owner what differs, '
+        + 'and send the call again with a new key only when it still holds.',
+      details,
+    });
+  }
+
+  private refusalOf(
+    owner: string, { transaction_id: id, expected_revision: expected, operation }: Adjustment, row: AdjustedRow,
+  ): [keyof AdjustmentRefusals, Record<string, unknown>] | undefined {
+    if (row.origin === 'line') return ['not_added', {}];
+    if (row.revision !== expected) return ['stale', { current_revision: row.revision }];
+    const hide = operation === 'hide';
+    if ((row.hidden === 1) === hide) return ['no_change', { hidden: hide }];
+    if (!hide) return undefined;
+    const duplicates = this.prepared('SELECT id FROM ledger_transactions WHERE owner = ? AND duplicate_of = ? ORDER BY seq')
+      .pluck().all(owner, id) as string[];
+    return duplicates.length > 0 ? ['pointed_to', { duplicates }] : undefined;
+  }
+
+  private adjust(
+    owner: string, { transaction_id: id, operation, reason, evidence }: Adjustment, row: AdjustedRow, now: number,
+  ): AdjustResult['adjusted'][number] {
+    const hidden = operation === 'hide';
+    const revision = row.revision + 1;
+    this.prepared('UPDATE ledger_transactions SET hidden = ?, revision = ? WHERE id = ?').run(hidden ? 1 : 0, revision, id);
+    this.prepared(`
+      INSERT INTO ledger_adjustments (owner, transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values)
+      VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, ?, ?)
+    `).run(owner, id, operation, reason, evidence, now, revision, JSON.stringify({ hidden: !hidden }), JSON.stringify({ hidden }));
+    return { transaction_id: id, revision, hidden };
   }
 
   /** Records the classification a transaction has now. Call it in the transaction that set or changed it. */

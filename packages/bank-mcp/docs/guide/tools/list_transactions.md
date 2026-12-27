@@ -115,7 +115,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `origin` is `line` for a row of a bank message and `manual` for an added payment, one that the owner reported and no bank message does, stored by [`add_transactions`](add_transactions.md). An added payment has `account_identifier: null`: it names its `account` and `card` itself.
 - `revision` is 1 for a new row and rises when a new read or an accepted correction changes its facts, when it is valued later, and with each adjustment. Classification, tags, comments and duplicate marks leave it.
 - `statement_links` is always empty: no statement is reconciled yet.
-- `hidden` is `true` for an added payment that was hidden. Such a row has `needs_review: false` and `counts_in_totals: false`, and is left out unless asked for, see `hidden` under [Filter](#filter).
+- `hidden` is `true` for an added payment that was hidden with [`adjust_transactions`](adjust_transactions.md). Such a row has `needs_review: false` and `counts_in_totals: false`, and is left out unless asked for, see `hidden` under [Filter](#filter).
 - `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
 - `sources` holds the last successful catch-up of every source in the query. `filter.sources` also takes the `source_id` of an account without LINE, but `sources` and `incomplete` name LINE sources only.
