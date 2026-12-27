@@ -15,11 +15,12 @@
 
 - `./verify task-end` — passed on the clean checkout at `d06ce43` (lint, strict OpenSpec validation, instructions, rules, tests)
 - `pnpm run verify` — passed at `beaf7d0`: 123 test files, 3120 tests
+- Whole-branch apply review: 2 rounds; 2 highs fixed in `cbf7efc`, round 2 left 1 low
 - `Dockerfile`, `docker-compose.yml` and line-client packaging are unchanged, so `verify:all` is not required
 
 ## Remaining
 
-- The whole-branch apply review, `apply.md`, `verify.md`, then finalize with one pull request that closes #257
+- `verify.md`, then finalize with one pull request that closes #257
 
 ## Risks
 

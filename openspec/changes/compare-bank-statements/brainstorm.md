@@ -112,6 +112,7 @@ Source: criteria
 
 - Review mode: `per-artifact`, because of the schema step.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
 - Schema step 16 creates the table of links and rejected pairings, which `compare` reads and only m1/5 will write.
 - Schema step 16 also records from when on a refresh left messages unread, since that was nowhere to be seen.
