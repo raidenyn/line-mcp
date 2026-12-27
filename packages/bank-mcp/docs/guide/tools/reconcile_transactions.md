@@ -1,6 +1,6 @@
 # reconcile_transactions
 
-**When to use:** To check a bank statement or card bill of the owner, to save it, and to read saved ones again. You read the bill; the ledger gets structured data only. Saving changes no transaction and no figure, and the ledger does not yet compare a statement with its transactions.
+**When to use:** To check a bank statement or card bill of the owner, to save it, to read saved ones again and to delete one. You read the bill; the ledger gets structured data only. Saving changes no transaction and no figure, and the ledger does not yet compare a statement with its transactions.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -16,6 +16,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `save` | `statement`, `validation_token`, `idempotency_key`; `statement_id` and `expected_revision` for a correction | Stores what was previewed. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
+| `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
 
 ## The statement
 
@@ -95,15 +96,21 @@ A statement is one for its account, statement date, cards and bank reference. Se
 
 **A draft** is corrected by previewing with its `statement_id` and saving with `statement_id` and `expected_revision` (its current `revision`). That makes the next version; the older ones stay readable. The correction may change the date, the reference or the cards, but not the account.
 
-**An open statement** is never replaced. Tell the owner what differs.
+**An open statement** is never replaced. Tell the owner what differs; when the new one is right, the owner can have the old one deleted and save again.
 
-**A card that was moved** to another account after the statement was saved is refused like any card of another account. The saved statement stays readable.
+**A card that was moved** to another account after the statement was saved is refused like any card of another account. The saved statement stays readable. Delete it and save it under the new account.
 
 **Overlaps:** statements that share a card (or are of one account where one has a section for the account itself) and have the same date or a common day. Show them to the owner; they do not stop a save. `automatic_actions` is not allowed while a statement is a draft (`draft`) or has an overlap (`overlap`).
 
 ## Reading
 
 `list` answers `statements` and `next_cursor`. `get` answers `statement` (the current state), `version`, `versions`, `entries` and `next_cursor`; a cursor belongs to one version. `section` of an entry is the index that `place` uses.
+
+## Deleting
+
+Only when the owner says so. `{ "action": "delete", "statement_id": "…" }` changes nothing and answers `would_delete` (the date and the numbers of versions and entries), `warnings`, `confirm_token` and `current_revision`. Show these to the owner. Then send the same `statement_id` with `confirm_token`, `expected_revision` (the `current_revision`) and an `idempotency_key`; the three come together. All versions and entries are removed and `bank.db` is overwritten there.
+
+The two warnings: copies and backups of the ledger may still hold the statement, and the server no longer knows that it was saved, so a later import is not recognised as a repeat. Transactions and totals stay as they are.
 
 ## What is never sent
 

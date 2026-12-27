@@ -20,23 +20,26 @@ const DESCRIPTION =
   'action "preview" checks it and writes nothing: pages, period, dates and balances, with a problem for each thing that is wrong. ' +
   '"save" stores what was previewed, with its validation_token and an idempotency_key; a statement with a problem is kept as a draft. ' +
   'A draft is corrected by saving it again with statement_id and expected_revision; an open statement is never replaced. ' +
-  '"list" and "get" return saved statements. Saving changes no transaction and no figure, and nothing is compared with the ledger. ' +
-  'When the server has turned these writes off, save answers conflict: tell the owner and do not retry. ' +
+  '"list" and "get" return saved statements. ' +
+  '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
+  'Saving changes no transaction and no figure, and nothing is compared with the ledger. ' +
+  'When the server has turned these writes off, save and delete answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const INPUT = {
-  action: field('One of preview, save, list, get.', 'string'),
+  action: field('One of preview, save, list, get, delete.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview and save: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for get, and for a correction of a draft with preview and save.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected.', 'integer'),
+  statement_id: field('A saved statement: for get and delete, and for a correction of a draft with preview and save.', 'string'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For the confirming delete: the current_revision of the first call.', 'integer'),
   version_id: field('For get: an earlier version. The current one without it.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
   validation_token: field('For save: the validation_token of the preview.', 'string'),
-  idempotency_key: field('For save: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  confirm_token: field('For the confirming delete: the confirm_token of the first call.', 'string'),
+  idempotency_key: field('For save and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'list', 'get'] as const;
+const ACTIONS = ['preview', 'save', 'list', 'get', 'delete'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -47,7 +50,11 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   },
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
+  delete: { allowed: ['statement_id', 'confirm_token', 'expected_revision', 'idempotency_key'], required: ['statement_id'] },
 };
+
+/** The arguments of the confirming call of a deletion, which come together. */
+const CONFIRMATION = ['confirm_token', 'expected_revision', 'idempotency_key'] as const;
 
 interface Call<P extends Principal> {
   owner: string;
@@ -92,7 +99,21 @@ function get<P extends Principal>({ owner, input, deps }: Call<P>): Record<strin
     (limit, after) => statements.version(owner, statementId, versionId, limit, after))();
 }
 
-const WORK = { preview, save, list, get };
+function remove<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const statements = deps.ledger.bankStatements;
+  const statementId = requireString(input.statement_id, 'statement_id');
+  if (CONFIRMATION.every((name) => input[name] === undefined)) return { ...statements.planDeletion(owner, statementId) };
+  const missing = CONFIRMATION.find((name) => input[name] === undefined);
+  if (missing !== undefined) throw invalidArgument(missing, `a confirming delete needs ${missing}`);
+  const confirm = {
+    token: requireString(input.confirm_token, 'confirm_token'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+  };
+  const keys: WriteKeys = { tool: TOOL, idempotencyKey: optionalIdempotencyKey(input.idempotency_key), requestHash: requestHash(input) };
+  return { ...statements.delete(owner, statementId, confirm, keys) };
+}
+
+const WORK = { preview, save, list, get, delete: remove };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {

@@ -285,7 +285,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'get'],
       lists: ['list'],
-      writes: ['save'],
+      writes: ['save', 'delete'],
     },
   };
 
@@ -968,6 +968,8 @@ describe('contract: standalone source', () => {
       () => off.bankStatements.save(OWNER, parseStatement({
         account_id: added.account.id as string, statement_date: '2026-06-01', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }],
       }), { validationToken: 't' }, {}),
+      () => off.bankStatements.planDeletion(OWNER, 's'),
+      () => off.bankStatements.delete(OWNER, 's', { token: 't', expectedRevision: 1 }, {}),
     ];
     for (const write of writes) {
       expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));
@@ -1017,5 +1019,57 @@ describe('contract: added transaction', () => {
       expect(Object.keys(step).sort()).toEqual(['actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'reason', 'revision']);
       expect(step.actor).toBe('owner');
     }
+  });
+});
+
+// Contract "saved version" (statement reconciliation RFC, M1): later tasks read these ids and keys.
+describe('contract: saved version', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const tool = (args: Args): Promise<Body> => ok('reconcile_transactions', args);
+
+  it('keeps the ids of a version and refuses a save that names too little', async () => {
+    await setUp();
+    const [{ id }] = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank' }).then((body) => [body.account])) as Body[];
+    const entry = { page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' };
+    const statement = {
+      account_id: id as string, statement_date: '2026-05-02', currency: 'THB', page_count: 2, pages: [1], sections: [{ entries: [entry] }],
+    };
+    const preview = await tool({ action: 'preview', statement });
+    expect(keys(preview)).toEqual([
+      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'save_as', 'state', 'statement_id',
+      'validation_token', 'warnings',
+    ]);
+    const args = { action: 'save', statement, validation_token: preview.validation_token as string };
+    expect(await call('reconcile_transactions', args)).toMatchObject({ isError: true });
+    expect(await call('reconcile_transactions', { action: 'save', statement, idempotency_key: 'k' })).toMatchObject({ isError: true });
+    const saved = await tool({ ...args, idempotency_key: 'k' });
+    expect(keys(saved)).toEqual(['overlaps', 'problems', 'reused', 'revision', 'state', 'statement_id', 'version', 'version_id']);
+
+    const read = await tool({ action: 'get', statement_id: saved.statement_id as string });
+    expect(keys(read.statement as Body)).toEqual([
+      'account', 'automatic_actions', 'bank_reference', 'cards', 'covers_account', 'created_at', 'currency', 'entries', 'overlaps',
+      'period_basis', 'period_from', 'period_to', 'problems', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
+      'version', 'version_id',
+    ]);
+    expect(keys(read.version as Body)).toEqual([
+      'bank_reference', 'checks', 'created_at', 'currency', 'page_count', 'pages', 'period_basis', 'period_from', 'period_to',
+      'problems', 'state', 'statement_date', 'version', 'version_id', 'warnings',
+    ]);
+    expect(keys((read.entries as Body[])[0])).toEqual([
+      'billed_amount', 'card_id', 'description', 'direction', 'entry_id', 'original_amount', 'original_currency', 'page', 'posting_date',
+      'section', 'transaction_date', 'transaction_time',
+    ]);
+
+    const whole = { ...statement, pages: [1, 2] };
+    const correction = { action: 'preview', statement: whole, statement_id: saved.statement_id as string };
+    const { validation_token } = await tool(correction);
+    const named = { action: 'save', statement: whole, statement_id: saved.statement_id as string, validation_token: validation_token as string };
+    expect(await call('reconcile_transactions', { ...named, idempotency_key: 'k2' })).toMatchObject({ isError: true });
+    await tool({ ...named, expected_revision: 1, idempotency_key: 'k3' });
+    const older = await tool({ action: 'get', statement_id: saved.statement_id as string, version_id: saved.version_id as string });
+    expect(older.entries).toEqual(read.entries);
+
+    const other = { ...whole, statement_date: '2026-05-02', bank_reference: 'second' };
+    expect((await tool({ action: 'preview', statement: other })).automatic_actions).toEqual({ allowed: false, blocked_by: ['draft', 'overlap'] });
   });
 });

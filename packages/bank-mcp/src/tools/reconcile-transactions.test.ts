@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
@@ -600,8 +600,8 @@ describe('saved version scenario 3: refusals', () => {
 
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
-    expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual(['"get"', '"list"', '"preview"', '"save"']);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, list, get.' });
+    expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual(['"delete"', '"get"', '"list"', '"preview"', '"save"']);
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, list, get, delete.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {
@@ -618,9 +618,170 @@ describe('saved version scenario 3: refusals', () => {
   });
 });
 
+describe('saved version scenario 4: deletion', () => {
+  beforeEach(setUp);
+
+  const remove = (statementId: string, more: Args = {}): Args => ({ action: 'delete', statement_id: statementId, ...more });
+
+  /** The arguments of the second call of a deletion, after its first. */
+  async function confirming(statementId: string, more: Args = {}): Promise<Args> {
+    const plan = await ok(TOOL, remove(statementId));
+    return remove(statementId, {
+      confirm_token: plan.confirm_token, expected_revision: plan.current_revision, idempotency_key: randomUUID(), ...more,
+    });
+  }
+
+  it('says first what would be deleted and changes nothing', async () => {
+    const draft = await saveNew(draftBill());
+    await saveNew(draftBill(otherAmount), { statement_id: draft.statement_id, expected_revision: 1 });
+    const rows = counts();
+    const plan = await ok(TOOL, remove(draft.statement_id));
+    expect(plan).toEqual({
+      would_delete: { statement_id: draft.statement_id, statement_date: '2027-01-05', versions: 2, entries: 12 },
+      warnings: [expect.stringContaining('ackups') as string, expect.stringContaining('not recognised as a repeat') as string],
+      confirm_token: expect.any(String) as string, current_revision: 2,
+    });
+    expect(counts()).toEqual(rows);
+  });
+
+  it('deletes every row of the statement and no other', async () => {
+    const draft = await saveNew(draftBill());
+    const kept = await saveNew(single(cardC, (s) => { s.account_id = other; }));
+    const args = await confirming(draft.statement_id);
+    const answer = await ok(TOOL, args);
+    expect(answer).toEqual({ deleted: draft.statement_id, versions: 1, entries: 6, warnings: expect.any(Array) as string[] });
+    expect((await refused(TOOL, { action: 'get', statement_id: draft.statement_id })).code).toBe('not_found');
+    expect((await listed()).map((row) => row.statement_id)).toEqual([kept.statement_id]);
+    expect(counts().slice(0, 4)).toEqual([1, 1, 1, 1]);
+    expect(await ok(TOOL, args)).toEqual(answer);
+    const reused = await refused(TOOL, { ...args, statement_id: kept.statement_id });
+    expect(reused.details).toEqual({ reason: 'idempotency_key_reused' });
+    expect((await listed())).toHaveLength(1);
+  });
+
+  it('keeps a statement that changed between the calls, or whose token is not its own', async () => {
+    const draft = await saveNew(draftBill());
+    const args = await confirming(draft.statement_id);
+    const wrong = await refused(TOOL, { ...args, confirm_token: 'x', idempotency_key: 'wrong' });
+    expect(wrong.details).toEqual({ reason: 'stale_token' });
+    await saveNew(draftBill(otherAmount), { statement_id: draft.statement_id, expected_revision: 1 });
+    expect((await refused(TOOL, args)).details).toEqual({ current_revision: 2 });
+    expect(await listed()).toHaveLength(1);
+  });
+
+  it.each<[Args, string]>([
+    [{ confirm_token: 't' }, 'expected_revision'],
+    [{ expected_revision: 1 }, 'confirm_token'],
+    [{ idempotency_key: 'k' }, 'confirm_token'],
+    [{ confirm_token: 't', expected_revision: 1 }, 'idempotency_key'],
+  ])('refuses the incomplete confirmation %j', async (more, field) => {
+    const saved = await saveNew(bill());
+    const error = await refused(TOOL, remove(saved.statement_id, more));
+    expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
+    expect(await listed()).toHaveLength(1);
+  });
+
+  it('leaves no text in the file', async () => {
+    const saved = await saveNew(bill());
+    const texts = ['Payment received', 'Refund shoes', 'REF-77'];
+    const held = async (): Promise<boolean[]> => {
+      await close();
+      const bytes = readFileSync(dbPath);
+      await open();
+      return texts.map((text) => bytes.includes(text));
+    };
+    expect(await held()).toEqual([true, true, true]);
+    await ok(TOOL, await confirming(saved.statement_id));
+    expect(await held()).toEqual([false, false, false]);
+  });
+
+  it('does not store a deleted statement again for a repeat of its save', async () => {
+    const args = await saving(bill(), { idempotency_key: 'late' });
+    const saved = await ok(TOOL, args);
+    await ok(TOOL, await confirming(saved.statement_id));
+    expect(await ok(TOOL, args)).toEqual(saved);
+    expect(await listed()).toEqual([]);
+  });
+
+  it('frees the other statement of its overlap', async () => {
+    const one = await saveNew(single(cardA));
+    const two = await saveNew(single(cardA, (s) => { s.bank_reference = 'REF-78'; }));
+    await ok(TOOL, await confirming(one.statement_id));
+    expect((await listed())[0]).toMatchObject({
+      statement_id: two.statement_id, overlaps: [], automatic_actions: { allowed: true, blocked_by: [] },
+    });
+  });
+
+  it('refuses the statement of another owner', async () => {
+    const saved = await saveNew(bill());
+    const args = await confirming(saved.statement_id);
+    asOwner('u-bob');
+    await setUp();
+    for (const call of [remove(saved.statement_id), args]) {
+      const error = await refused(TOOL, call);
+      expect([error.code, error.details]).toEqual(['not_found', { field: 'statement_id' }]);
+    }
+    asOwner('u-alice');
+    expect(await listed()).toHaveLength(1);
+  });
+
+  it('refuses both calls with the writes turned off', async () => {
+    const saved = await saveNew(bill());
+    const args = await confirming(saved.statement_id);
+    await restart({ reconciliationWrites: false });
+    const rows = counts();
+    for (const call of [remove(saved.statement_id), args]) {
+      expect((await refused(TOOL, call)).details).toEqual({ reason: 'writes_disabled' });
+    }
+    expect(counts()).toEqual(rows);
+  });
+
+  it('changes no transaction and no figure', async () => {
+    await accounts({ action: 'add_source', provider: 'line', source_id: BANK });
+    templates.upsert(BANK, { name: 'pay', pattern: 'PAY (?<original_amount>\\S+) (?<original_currency>\\S+)', amount_sign: 'debit' });
+    lineMessages = [{ id: 'm1', text: 'PAY 10 THB', createdAtMs: NOW - 1000, imported: false }];
+    const payment = { account_id: bank, date: '2027-01-02', description: 'Lunch', direction: 'out', amount: '1.00', currency: 'THB' };
+    const [added] = (await ok('add_transactions', { transactions: [payment], idempotency_key: 'add' })).transactions as Body[];
+    await ok('classify_transactions', { answers: [{ transaction_id: added.id, category: 'internal transfer' }], comments: [{ transaction_id: added.id, text: 'own money' }] });
+    const before = await spending();
+    expect(before[0].transactions).toHaveLength(2);
+    const draft = await saveNew(draftBill());
+    expect(await spending()).toEqual(before);
+    await saveNew(bill(), { statement_id: draft.statement_id, expected_revision: 1 });
+    expect(await spending()).toEqual(before);
+    await ok(TOOL, await confirming(draft.statement_id));
+    expect(await spending()).toEqual(before);
+  });
+
+  it('survives a card that was moved', async () => {
+    await accounts({ action: 'add_source', provider: 'line', source_id: BANK });
+    const [from, to] = [
+      (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'From' })).account.id as string,
+      (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'To' })).account.id as string,
+    ];
+    const moved = (await accounts({ action: 'add_card', provider: 'line', account_id: from, name: 'Visa', identifier: 'x1' })).card.id as string;
+    const statement = single(moved, (s) => { s.account_id = from; });
+    const saved = await saveNew(statement);
+    await accounts({ action: 'update_card', card_id: moved, account_id: to });
+    expect((await listed())[0]).toMatchObject({ account: { id: from }, cards: [{ id: moved, name: 'Visa' }] });
+    expect((await got(saved.statement_id)).entries).toHaveLength(1);
+    const error = await refused(TOOL, { action: 'preview', statement });
+    expect(error.details).toEqual({ field: 'statement.sections[0].card_id' });
+    await ok(TOOL, await confirming(saved.statement_id));
+    expect(await listed()).toEqual([]);
+  });
+
+  it.each(['compare', 'link', 'replace'])('has no action %s', async (action) => {
+    const error = await refused(TOOL, { action });
+    expect([error.code, error.details]).toEqual(['invalid_argument', { field: 'action' }]);
+    expect(error.message).toContain('preview, save, list, get, delete');
+  });
+});
+
 describe('statements before setup', () => {
   it.each<Args>([
-    { action: 'list' }, { action: 'get', statement_id: 's' },
+    { action: 'list' }, { action: 'get', statement_id: 's' }, { action: 'delete', statement_id: 's' },
+    { action: 'delete', statement_id: 's', confirm_token: 't', expected_revision: 1, idempotency_key: 'k' },
     { action: 'preview', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
     { action: 'save', validation_token: 't', idempotency_key: 'k', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
   ])('answers setup_required for %j', async (args) => {

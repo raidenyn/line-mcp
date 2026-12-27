@@ -65,6 +65,20 @@ export interface StatementPreview {
   validation_token: string | null;
 }
 
+export interface DeletionPlan {
+  would_delete: { statement_id: string; statement_date: string; versions: number; entries: number };
+  warnings: string[];
+  confirm_token: string;
+  current_revision: number;
+}
+
+export interface DeletedStatement {
+  deleted: string;
+  versions: number;
+  entries: number;
+  warnings: string[];
+}
+
 export interface SavedStatement {
   statement_id: string;
   version_id: string;
@@ -145,6 +159,14 @@ interface StatementRow {
   content_hash: string;
   problems: string;
 }
+
+const DELETION_WARNINGS = [
+  'Copies and backups of the ledger may still hold this statement.',
+  'The server will no longer know that it was saved: a later import of it is compared from the start and is not recognised as a repeat.',
+];
+
+const deletionToken = (owner: string, { id, revision }: StatementRow): string =>
+  createHash('sha256').update(canonicalJson(['delete', owner, id, revision])).digest('hex');
 
 interface VersionRow {
   id: string;
@@ -368,6 +390,59 @@ export class StatementStore {
     const all = this.rows(owner);
     const row = this.require(all, statementId);
     return blockers(row.state, overlapping(all, coverageOf(row), row.id).length);
+  }
+
+  /** What a deletion would remove, and the token that confirms it. It writes nothing. */
+  planDeletion(owner: string, statementId: string): DeletionPlan {
+    this.host.requireWrites();
+    this.host.settings(owner);
+    const row = this.require(this.rows(owner), statementId);
+    return {
+      would_delete: { statement_id: row.id, statement_date: row.statement_date, ...this.sizeOf(owner, row.id) },
+      warnings: [...DELETION_WARNINGS],
+      confirm_token: deletionToken(owner, row),
+      current_revision: row.revision,
+    };
+  }
+
+  /** Removes a statement with all its versions, sections and entries. */
+  delete(owner: string, statementId: string, confirm: { token: string; expectedRevision: number }, keys: WriteKeys): DeletedStatement {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites();
+      this.host.settings(owner);
+      const row = this.require(this.rows(owner), statementId);
+      if (confirm.expectedRevision !== row.revision) throw stale(row.revision);
+      if (confirm.token !== deletionToken(owner, row)) {
+        throw new LedgerError('conflict', 'The confirm_token is not that of this statement as it is now.', {
+          action: 'Ask delete with the statement_id only and show the owner what would be deleted.',
+          details: { reason: 'stale_token' },
+        });
+      }
+      const size = this.sizeOf(owner, row.id);
+      this.remove(owner, row.id);
+      return { deleted: row.id, ...size, warnings: [...DELETION_WARNINGS] };
+    });
+  }
+
+  private sizeOf(owner: string, statementId: string): { versions: number; entries: number } {
+    return this.host.prepared(`
+      SELECT COUNT(DISTINCT v.id) AS versions, COUNT(e.seq) AS entries
+      FROM ledger_statement_versions v LEFT JOIN ledger_statement_entries e ON e.version = v.id
+      WHERE v.owner = ? AND v.statement = ?
+    `).get(owner, statementId) as { versions: number; entries: number };
+  }
+
+  /** The rows that point to others first. */
+  private remove(owner: string, statementId: string): void {
+    const ofVersions = 'owner = ? AND version IN (SELECT id FROM ledger_statement_versions WHERE statement = ?)';
+    for (const sql of [
+      `DELETE FROM ledger_statement_entries WHERE ${ofVersions}`,
+      `DELETE FROM ledger_statement_sections WHERE ${ofVersions}`,
+      'DELETE FROM ledger_statement_versions WHERE owner = ? AND statement = ?',
+      'DELETE FROM ledger_statements WHERE owner = ? AND id = ?',
+    ]) {
+      this.host.prepared(sql).run(owner, statementId);
+    }
   }
 
   /** Every statement of an owner in the order of saving. */
