@@ -730,6 +730,9 @@ describe('skills', () => {
     for (const word of ['`counts`', '`revision`', '`arithmetic`', '`settlement`', '`unvalued`', '`hidden: true`']) expect(report).toContain(word);
     expect(report).toMatch(/never say .*(closed|reconciled)/i);
     expect(report).toMatch(/left for later/);
+    expect(report).toMatch(/`difference` is not zero/);
+    expect(report).toMatch(/added payment without a category/);
+    expect(report).toMatch(/credit .*has not answered/);
   });
 
   it('agent procedure scenario 4: tells the credits of a bill apart', async () => {
@@ -775,6 +778,7 @@ describe('skills', () => {
     const undo = partOf(text, 'Unlink, hide or delete');
     for (const tool of ['unlink', 'hide', 'delete']) expect(undo).toMatch(new RegExp(`^\\|.*\\| .*\\b${tool}\\b.*\\|`, 'm'));
     expect(undo).toMatch(/[Nn]either .* removes a payment/);
+    expect(undo).toMatch(/added from the bill .*hide it too.*both count/);
   });
 
   it('leads an owner\'s bill to save-statement', async () => {

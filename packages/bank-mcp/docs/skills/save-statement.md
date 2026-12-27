@@ -262,8 +262,8 @@ End every review with this report, from all pages of the last comparison:
 - **The statement:** its date and cards, its `version` and `revision`, and whether it is open or a draft.
 - **The numbers:** `counts` in plain words, and how many of the `entries` of `arithmetic` are linked (`linked_entries`).
 - **The differences:** `difference` of `linked` in `arithmetic`, for each card and for the whole. It is what the linked payments do not explain. Name it as it is, never explain it away, and never set two differences off against each other. Payments without a value are left out of it: `unvalued` counts them.
-- **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not.
-- **Other values:** every `settlement` with a `difference` or without a `base_amount`, also of an entry that is `linked`. The ledger keeps its own value.
+- **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
+- **Other values:** every `settlement` whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`. The ledger keeps its own value.
 
 Two things are left for later, because the server cannot do them yet: taking over the final value of a purchase in another currency, and opening an investigation of an amount. Say so, and offer no way round it, such as hiding a payment and adding it again with another amount.
 
@@ -409,7 +409,7 @@ When the owner does not want the corrected bill, discard it and say that the sav
 
 | What the owner means | What to do | What happens |
 |---|---|---|
-| "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone. The payment stays, still counts, and has its own day and account again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. |
+| "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone. The payment stays, still counts, and has its own day and account again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. When the payment was added from the bill and the entry is another payment of the ledger, ask whether to hide it too, since both count otherwise. |
 | "This payment was never made", about one added from the bill | `hide` of `adjust_transactions` | The payment is in no list and no total, and can be restored. The bill stays, its entry still shows as `linked`, and the difference does not change: name it in the report. |
 | "Do not keep this statement." | `delete`, see [Delete](#delete) | The statement, its entries and its links are gone. Every payment stays with its total, also the added ones, and a later import of the bill is not recognised as a repeat. |
 
