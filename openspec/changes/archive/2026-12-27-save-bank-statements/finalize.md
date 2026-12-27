@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/256-validate-and-resume-a-saved-statement`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/273`
+- **Archive**: `openspec/changes/archive/2026-12-27-save-bank-statements/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-256-validate-and-r-e69449164e31b2fc`
