@@ -39,7 +39,7 @@
 
 | Capability | Sync status | Notes |
 |---|---|---|
-| agent-skills | ✗ pending sync | 13 added and 1 modified requirement; the archive syncs them |
+| agent-skills | ✗ pending sync | 14 added and 1 modified requirement; the archive syncs them |
 
 ---
 
