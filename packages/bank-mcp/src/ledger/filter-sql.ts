@@ -10,8 +10,10 @@ const DAY_MS = 86_400_000;
 export const OPEN = `t.state <> 'checked'`;
 /** The owner marked it as a duplicate of another transaction. */
 const MARKED_DUPLICATE = 't.duplicate_of IS NOT NULL';
-/** What counts as open for the owner: a list of open transactions shows no marked duplicate. */
-export const OPEN_UNMARKED = `(${OPEN} AND NOT ${MARKED_DUPLICATE})`;
+/** The owner hid an added transaction: it is as if it did not exist, unless a query asks for it. */
+export const HIDDEN = 't.hidden = 1';
+/** What counts as open for the owner: a list of open transactions shows no marked duplicate and no hidden row. */
+export const OPEN_SHOWN = `(${OPEN} AND NOT ${MARKED_DUPLICATE} AND NOT ${HIDDEN})`;
 /** The transaction was made from a message that a re-request of a time range found. */
 const FOUND = `EXISTS (
   SELECT 1 FROM ledger_messages m
@@ -20,26 +22,29 @@ const FOUND = `EXISTS (
 /** A read of the message of a checked transaction gave other facts, and the owner has not decided yet. */
 export const HAS_CORRECTION = `EXISTS (
   SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
-/** A proposed correction needs review whatever the date, also on a marked duplicate. */
-export const NEEDS_REVIEW = `((${OPEN_UNMARKED} AND (t.date >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION})`;
-/** False for each mark and for the built-in category, internal transfer, whatever the state. */
-export const COUNTS_IN_TOTALS = `(t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
+/** A proposed correction needs review whatever the date, also on a marked duplicate; a hidden row never does. */
+export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (t.date >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}))`;
+/** False for a hidden row, for each mark and for the built-in category, internal transfer, whatever the state. */
+export const COUNTS_IN_TOTALS = `(NOT ${HIDDEN} AND t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
 /** Why a transaction is in no total, as one of `LEFT_OUT_REASONS`; null exactly when it counts. */
 export const LEFT_OUT_REASON = `CASE
   WHEN ${COUNTS_IN_TOTALS} THEN NULL
+  WHEN ${HIDDEN} THEN 'hidden'
   WHEN ${MARKED_DUPLICATE} THEN 'duplicate'
   WHEN t.reversal = 1 THEN 'reversal'
   WHEN t.refunded = 1 THEN 'refunded'
   ELSE 'internal_transfer' END`;
 
 /**
- * Ties a transaction `t` to the record `a` of its source that holds its account
- * identifier, compared exactly. `a` is an account or a card; `p` is the account
- * of a card. A transaction without a match has neither.
+ * Ties a transaction `t` to its record `a`: the one an added row names itself,
+ * or else the record of its source that holds its account identifier, compared
+ * exactly. `a` is an account or a card; `p` is the account of a card. A
+ * transaction without a match has neither.
  */
 export const ACCOUNT_JOIN = `
-  LEFT JOIN ledger_accounts a ON a.source = t.source AND a.identifier = t.account_identifier
+  LEFT JOIN ledger_accounts a ON a.id = COALESCE(t.direct_account,
+    (SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier))
   LEFT JOIN ledger_accounts p ON p.id = a.parent`;
 
 /** Ties a transaction `t` to its category `g`; one without a category has none. */
@@ -125,12 +130,27 @@ export interface SqlConditions {
 }
 
 /**
+ * Which hidden rows and marked duplicates a query leaves out. A query that names
+ * its transactions by id (`named`) finds both. A hidden row is otherwise found
+ * only with `hidden: true`, which finds marked ones too. A marked duplicate with
+ * a proposed correction is on the review list.
+ */
+export function visibilityConditions(filter: TransactionFilter, named: boolean): string[] {
+  const where: string[] = [];
+  const { hidden, marked_duplicate: marked } = filter;
+  if (hidden !== undefined) where.push(hidden ? HIDDEN : `NOT (${HIDDEN})`);
+  else if (!named) where.push(`NOT (${HIDDEN})`);
+  if (marked !== undefined) where.push(marked ? MARKED_DUPLICATE : `NOT ${MARKED_DUPLICATE}`);
+  else if (!named && filter.needs_review !== true && hidden !== true) where.push(`NOT ${MARKED_DUPLICATE}`);
+  return where;
+}
+
+/**
  * The conditions of a filter whose names were already resolved, over a
  * transaction `t`, its source `s` and `ACCOUNT_JOIN`. A transaction
  * belongs to the day of its instant in the owner's timezone; one that states
- * only a day belongs to that day. Marked duplicates are hidden unless the filter
- * asks for them, `named` says that the query names its transactions by id, or a
- * proposed correction puts them on the review list.
+ * only a day belongs to that day. `visibilityConditions` leaves marked
+ * duplicates and hidden rows out.
  */
 export function filterConditions(
   filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null, tags: readonly number[] | null,
@@ -184,14 +204,11 @@ export function filterConditions(
   }
   if (filter.needs_review !== undefined) where.push(filter.needs_review ? NEEDS_REVIEW : `NOT ${NEEDS_REVIEW}`);
   if (filter.counts_in_totals !== undefined) where.push(filter.counts_in_totals ? COUNTS_IN_TOTALS : `NOT ${COUNTS_IN_TOTALS}`);
-  if (filter.marked_duplicate !== undefined) {
-    where.push(filter.marked_duplicate ? MARKED_DUPLICATE : `NOT ${MARKED_DUPLICATE}`);
-  } else if (!named && filter.needs_review !== true) {
-    where.push(`NOT ${MARKED_DUPLICATE}`);
-  }
+  where.push(...visibilityConditions(filter, named));
   where.push(...presenceConditions(filter));
   if (filter.changed_since !== undefined) {
-    where.push('EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)');
+    where.push(`(EXISTS (SELECT 1 FROM ledger_changes c WHERE c.transaction_id = t.id AND c.at >= @changed_since_ms)
+      OR EXISTS (SELECT 1 FROM ledger_adjustments j WHERE j.transaction_id = t.id AND j.at >= @changed_since_ms))`);
     params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));
   }
   if (filter.currency !== undefined) {

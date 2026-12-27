@@ -43,7 +43,7 @@ const DESCRIPTION =
   'It fits a transaction in any state and changes no state, category, mark or total. Store only what the owner said or what you know for certain about this payment, never a guess. ' +
   'text replaces the comment that is there, and the old one is gone: do not overwrite it unless the owner corrects it; to add to it, send the old text with the addition. An empty text removes it. ' +
   'The answer gives checked, the number of open transactions that became checked; changed, the number of checked ones with another answer; ' +
-  'open, how many transactions of the owner are still open, without marked duplicates; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with corrections, the numbers accepted and rejected; with duplicates, the numbers marked and unmarked; with tags, for each entry the numbers matched and changed; with comments, the numbers set and removed; and classification_revision. ' +
+  'open, how many transactions of the owner are still open, without marked duplicates and hidden ones; with acknowledge, open_on_pages, how many of those are on the acknowledged pages; with corrections, the numbers accepted and rejected; with duplicates, the numbers marked and unmarked; with tags, for each entry the numbers matched and changed; with comments, the numbers set and removed; and classification_revision. ' +
   'It works on the stored ledger and fetches nothing. ' +
   'Accepts idempotency_key and expected_revision, the classification_revision of list_transactions. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';

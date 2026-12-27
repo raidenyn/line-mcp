@@ -523,6 +523,8 @@ describe('contract: Filter set', () => {
       'has_account', 'has_card', 'has_merchant', 'has_tag',
       // Added after M4
       'has_comment',
+      // Manual ledger entries
+      'hidden',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -601,7 +603,7 @@ describe('contract: Filter set', () => {
       sources: [BANK], accounts: [own.account], cards: [own.card], categories: ['food'], state: 'auto', needs_review: true,
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
-      has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true,
+      has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -616,7 +618,7 @@ describe('contract: Filter set', () => {
       period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
-      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false,
+      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
@@ -701,6 +703,7 @@ describe('contract: Analytics', () => {
     amount_max: () => ({ amount_max: '40.00' }), counts_in_totals: () => ({ counts_in_totals: true }), marked_duplicate: () => ({ marked_duplicate: false }),
     has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
     has_tag: () => ({ has_tag: false }), has_comment: () => ({ has_comment: true }),
+    hidden: () => ({ hidden: false }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
@@ -729,8 +732,8 @@ describe('contract: Analytics', () => {
     const filter = FILTERS[field]();
     const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
     expect(summary.total.count).toBeGreaterThan(0);
-    // Without the field marked duplicates are hidden too, so `false` finds what no filter finds; `true` has its own test.
-    if (field !== 'marked_duplicate') {
+    // Without the field marked duplicates and hidden rows are left out too, so `false` finds what no filter finds; `true` has its own test.
+    if (field !== 'marked_duplicate' && field !== 'hidden') {
       expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
     }
     expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);
@@ -794,7 +797,7 @@ describe('contract: Analytics', () => {
 describe('contract: Ledger data model', () => {
   it('gives a row with every field of M1 and M2', async () => {
     await setUp();
-    const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true })).transactions;
+    const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true, include_adjustment_history: true })).transactions;
     expect(Object.keys(row as Body)).toEqual(expect.arrayContaining([
       'id', 'provider', 'source_id', 'date', 'occurred_at', 'first_seen_at', 'amount', 'currency', 'direction', 'base_amount', 'rate',
       'converted', 'balance_mismatch', 'merchant_code', 'account_identifier', 'account', 'card', 'state', 'needs_review',
@@ -803,6 +806,8 @@ describe('contract: Ledger data model', () => {
       'merchant', 'category', 'suggested_categories', 'reversal', 'refunded', 'tags', 'duplicate_of', 'correction',
       // Added after M4
       'comment',
+      // Manual ledger entries
+      'origin', 'revision', 'statement_links', 'hidden', 'adjustment_history',
     ]));
   });
 

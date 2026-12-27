@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import type { AdjustmentRecord } from './adjustments';
 import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
@@ -28,7 +29,7 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  OPEN_UNMARKED, POSSIBLE_DUPLICATES, TAG_NAMES,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, TAG_NAMES,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -209,6 +210,8 @@ export interface TransactionQuery {
   text: boolean;
   /** Read the change log too. */
   changes: boolean;
+  /** Read the adjustments too. */
+  adjustments?: boolean;
 }
 
 /** What a log entry holds of a transaction; entries written before base amounts or reversals existed lack those names. */
@@ -283,6 +286,14 @@ export interface LedgerTransaction extends TransactionFacts {
   balance_mismatch: boolean;
   /** The proposed correction that waits for the owner, only on a checked one. */
   correction: ProposedCorrection | null;
+  /** Where the row comes from: a bank message, or a payment the owner added. */
+  origin: 'line' | 'manual' | 'statement';
+  /** Raised by each change of the facts and by each adjustment. */
+  revision: number;
+  /** Hidden rows are left out of lists, review and figures. */
+  hidden: boolean;
+  /** Oldest first, when asked for. */
+  adjustments: AdjustmentRecord[];
   /** The bank message, when asked for. */
   text: string | null;
   /** The change log, oldest entry first, when asked for. */
@@ -1366,7 +1377,7 @@ export class LedgerStore {
   private classifyResult(
     owner: string, { changes, again, pages, decisions, marks, comments }: PlannedClassify, accepted: readonly string[], tagged: TagResult[] | undefined,
   ): ClassifyResult {
-    const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_UNMARKED}`;
+    const open = `SELECT COUNT(*) FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN_SHOWN}`;
     return {
       checked: changes.length - again + accepted.length,
       changed: again,
@@ -1718,9 +1729,9 @@ export class LedgerStore {
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
     return this.database.prepare(`
-      SELECT COUNT(*) FILTER (WHERE ${OPEN_UNMARKED}) AS open,
+      SELECT COUNT(*) FILTER (WHERE ${OPEN_SHOWN}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
-             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
+             COUNT(*) FILTER (WHERE NOT ${HIDDEN} AND ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?
@@ -1794,7 +1805,7 @@ export class LedgerStore {
   listTransactions(owner: string, query: TransactionQuery): {
     rows: LedgerTransaction[]; last: ListPosition | null; range: { first: number; last: number } | null;
   } {
-    const { resolved, ids, order, limit, after, until, text, changes } = query;
+    const { resolved, ids, order, limit, after, until, text, changes, adjustments } = query;
     const { conditions, params } = this.matching(owner, resolved, ids);
     const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
@@ -1802,7 +1813,7 @@ export class LedgerStore {
     const found = this.database.prepare(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
              t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
-             t.balance_mismatch, t.duplicate_of, t.comment,
+             t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
@@ -1824,9 +1835,9 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
-      | 'suggested_categories' | 'tags' | 'correction'
+      | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments'
     > & {
-      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number;
+      seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
     const page = found.slice(0, limit);
@@ -1836,6 +1847,7 @@ export class LedgerStore {
     const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     const corrections = this.pendingCorrections(owner, page);
+    const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
         ...row,
@@ -1851,6 +1863,8 @@ export class LedgerStore {
         tags: JSON.parse(row.tags) as string[],
         correction: corrections.get(row.id) ?? null,
         changes: log?.get(row.id) ?? [],
+        hidden: row.hidden === 1,
+        adjustments: adjusted?.get(row.id) ?? [],
       })),
       last,
       range: end ? { first: page[0].seq, last: end.seq } : null,
@@ -2006,6 +2020,22 @@ export class LedgerStore {
     return log;
   }
 
+  private adjustmentsOf(ids: readonly string[]): Map<string, AdjustmentRecord[]> {
+    const rows = this.database.prepare(`
+      SELECT transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values
+      FROM ledger_adjustments
+      WHERE transaction_id IN (SELECT value FROM json_each(?))
+      ORDER BY id
+    `).all(JSON.stringify(ids)) as Array<
+      Omit<AdjustmentRecord, 'old_values' | 'new_values'> & { transaction_id: string; old_values: string; new_values: string }
+    >;
+    const history = new Map<string, AdjustmentRecord[]>(ids.map((id) => [id, []]));
+    for (const { transaction_id: id, old_values: before, new_values: after, ...entry } of rows) {
+      history.get(id)!.push({ ...entry, old_values: JSON.parse(before) as AdjustmentRecord['old_values'], new_values: JSON.parse(after) as AdjustmentRecord['new_values'] });
+    }
+    return history;
+  }
+
   /** The number of the owner's last stored transaction, 0 before the first. */
   lastSeq(owner: string): number {
     return this.database.prepare('SELECT COALESCE(MAX(seq), 0) FROM ledger_transactions WHERE owner = ?')
@@ -2136,7 +2166,7 @@ export class LedgerStore {
       const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
       if (value.base_amount === null) continue;
       this.database
-        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate WHERE id = @id')
+        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
         .run({ ...value, id });
       this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
     }
@@ -2245,7 +2275,7 @@ export class LedgerStore {
       UPDATE ledger_transactions
          SET amount = @amount, currency = @currency, direction = @direction, date = @date, occurred_at = @occurred_at,
              account_identifier = @account_identifier, merchant_code = @merchant_code,
-             base_amount = @base_amount, fx_rate = @fx_rate
+             base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1
        WHERE id = @id
     `).run({ ...after, id });
   }

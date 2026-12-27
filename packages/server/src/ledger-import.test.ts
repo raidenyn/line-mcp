@@ -86,7 +86,7 @@ describe('ledger over an imported chat export', () => {
     expect(recordedIds()).toEqual([expect.stringMatching(/^export-/)]);
 
     served = [fetched('4711', '2026-06-01T02:30:12Z')];
-    expect(await list()).toEqual([{ ...before, occurred_at: Date.parse('2026-06-01T02:30:12Z') }]);
+    expect(await list()).toEqual([{ ...before, occurred_at: Date.parse('2026-06-01T02:30:12Z'), revision: 2 }]);
     expect(recordedIds()).toEqual(['4711']);
   });
 
@@ -131,7 +131,7 @@ describe('ledger over an imported chat export', () => {
       const [before] = await list();
       expect(before).toMatchObject({ merchant_code: null });
       served = [flex('4711', 'EXAMPLE SHOP')];
-      expect(await list()).toEqual([{ ...before, merchant_code: 'EXAMPLE SHOP' }]);
+      expect(await list()).toEqual([{ ...before, merchant_code: 'EXAMPLE SHOP', revision: 2 }]);
       expect(recordedIds()).toEqual(['4711']);
     });
 
