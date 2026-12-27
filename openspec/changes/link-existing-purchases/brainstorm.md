@@ -132,6 +132,10 @@ Source: criteria
 - `unlink` needs the current comparison token too, as the RFC asks of statement actions.
 - A deletion writes one history entry for each linked transaction and raises its revision.
 - `link` fetches new messages before it writes.
+- `ledger/statement-links.test.ts` was written after the code, against the plan's order; its tests were checked by breaking the source and seeing them fail.
+- After a confirmed link a row whose identifier belongs to another card or account keeps `evidence_changed`, as "Changed evidence" says; the guide names how it ends.
+- The verify gate twice refused to count a pass after a new test file changed following a failed run; a reviewer that edited nothing accepted each change (unused code and an equivalent assertion; an unused import).
+- Tests were added after verify for eight scenarios that were only partly pinned. Five small gaps in their assertions stay.
 
 ## Open Questions
 
