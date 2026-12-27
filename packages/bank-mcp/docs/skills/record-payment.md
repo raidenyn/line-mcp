@@ -28,6 +28,8 @@ A hidden row is on no list, so search again for these:
 { "filter": { "date_from": "<first day>", "date_to": "<last day>", "amount_min": "<amount>", "amount_max": "<amount>", "hidden": true }, "limit": 50 }
 ```
 
+When an answer has `incomplete`, LINE could not be read and the bank's message may still arrive: say so, and ask before you add anything.
+
 When one of the lists has a payment of this amount, show it and ask whether it is the same one, before you add anything. A hidden one that the owner means is restored, see [Undo](#undo), and not added again.
 
 ## Ask for what is missing
@@ -59,7 +61,7 @@ When more than one account fits, ask which one it is. When the owner names an ac
 
 Show the stored row from the answer: its day, amount, account and what was paid, and that the owner added it. When its `base_amount` is missing, say that its value in the base currency is not known yet.
 
-When the row has no category, settle it now by its id, also when its day is before the review start: then it comes on no review list. For an unknown merchant use `line://skills/identify-merchant`. Store what the owner said, and what they explained about the payment as its comment:
+When the row has no category, settle it now by its id, also when its day is before the review start: then it comes on no review list. The `merchant_code` of an added row is the owner's own words. Use `line://skills/identify-merchant` for it only when it is the name of a shop or a service; else ask the owner for the category, and never search for those words. Store what the owner said, and what they explained about the payment as its comment:
 
 ```json classify_transactions
 { "answers": [{ "transaction_id": "<added transaction id>", "category": "<category>" }], "idempotency_key": "<new key>" }
@@ -79,12 +81,12 @@ Only when the owner says so. Take the `revision` that the list shows for the row
 A hidden payment is in no list, review or total. To bring it back, send the same call with the operation `restore` and its current `revision`.
 
 - A payment that a bank message reports cannot be hidden.
-- A wrong amount, day or account: hide the added row with this reason, and add a new one with the right facts, see [Add it](#add-it).
+- A wrong amount, day or account: hide the added row with this reason, and add a new one with the right facts, see [Add it](#add-it). Give the new row the category, the comment, the tags and the refunded mark that the old one has.
 - When the answer is `conflict` because the revision changed, read the row again, show what differs, and ask again only when that matters to the owner.
 
 ## The bank reports it too
 
 When a bank message for an added payment is stored later, both rows count. Show both, and ask whether they are one payment. Only when the owner says so:
 
-1. Give the row of the bank message the category and the comment that only the added one has, with `classify_transactions`. When both have a comment and they differ, ask the owner which text the row of the bank message should have.
+1. Give the row of the bank message the category, the comment, the tags and the refunded mark that only the added one has, with `classify_transactions`, so that no total loses them. When both have a comment and they differ, ask the owner which text the row of the bank message should have.
 2. Hide the added one, see [Undo](#undo). Do not mark a duplicate: a row that others are marked as duplicates of cannot be hidden.

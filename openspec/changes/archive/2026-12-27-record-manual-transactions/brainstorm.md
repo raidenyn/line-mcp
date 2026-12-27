@@ -118,6 +118,7 @@ Source: criteria
 - `legacy-categories.test.ts` also calls the two new tools, because it asserts that every bank tool is called; the plan did not name it.
 - An unused helper was removed from `added-transactions.test.ts` after a lint failure; a reviewer that edits nothing accepted the change to the gate.
 - Apply, whole-branch review: one low finding fixed (a sentence of `ledger_status.md`); deferred: a time that a midnight clock change skips (America/Santiago, America/Havana) lands on the previous day, and no test makes `VACUUM INTO` itself fail.
+- Head review: four low findings in skill and guide text fixed (tags and the refunded mark when an added row is replaced, a list with `incomplete`, hidden rows in the count of a category in use, the owner's words never searched on the web).
 
 ## Open Questions
 

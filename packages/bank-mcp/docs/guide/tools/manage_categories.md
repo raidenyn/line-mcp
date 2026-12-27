@@ -46,7 +46,7 @@ Every owner has `internal transfer` from the start (`built_in: true`), for money
 
 A rename shows on every transaction of the category at once and changes nothing else about them. `new_name` may also be the same name in another case.
 
-A category that a transaction is in, or that a merchant has, cannot be deleted. The answer is `conflict`, with the numbers in `details.uses.transactions` and `details.uses.merchants`; one that is 0 is left out. The number of transactions includes marked duplicates, which `list_transactions` shows with `marked_duplicate: true`. Rename it instead, or take it off the merchants first (`manage_merchants`, `update_merchant`).
+A category that a transaction is in, or that a merchant has, cannot be deleted. The answer is `conflict`, with the numbers in `details.uses.transactions` and `details.uses.merchants`; one that is 0 is left out. The number of transactions includes marked duplicates, which `list_transactions` shows with `marked_duplicate: true`, and hidden rows, which it shows with `hidden: true`. Rename it instead, or take it off the merchants first (`manage_merchants`, `update_merchant`).
 
 ## Write keys
 
