@@ -240,7 +240,6 @@ interface RowExtra {
   balanceMismatch: boolean;
 }
 
-/** What a stored row has that an adjustment is checked against. */
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0], Array<Record<string, unknown>>>;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];

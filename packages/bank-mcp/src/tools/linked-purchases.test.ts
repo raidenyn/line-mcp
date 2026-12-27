@@ -335,6 +335,32 @@ describe('links through the tool', () => {
     expect(links()).toEqual([]);
   });
 
+  it('refuses a link when the fetch before it fails', async () => {
+    alert('120.00');
+    const [id] = await ids();
+    const statementId = await ofA(line('120.00'));
+    const args = await linkArgs(statementId, { entry: 0, transaction: id });
+    state.lineDown = true;
+    expect(await refused(TOOL, args)).toMatchObject({ code: 'conflict', details: { reason: 'stale_comparison' } });
+    expect(links()).toEqual([]);
+  });
+
+  it('matches the only other purchase that fits once a link is taken back', async () => {
+    alert('120.00');
+    alert('120.00', { sentAt: Date.parse('2026-12-10T06:00:00Z') });
+    const [first, second] = await ids();
+    const statementId = await ofA(line('120.00'));
+    const [linked] = await link(statementId, { entry: 0, transaction: first, confirmed: 'Mine.' });
+    await unlink(statementId, linked);
+
+    const [item] = (await entries(statementId)).items;
+    expect(item).toMatchObject({ result: 'matched', automatic_action: { action: 'link', allowed: true } });
+    expect((item.transactions as Body[]).map((found) => found.id)).toEqual([second]);
+    expect(await refused(TOOL, await linkArgs(statementId, { entry: 0, transaction: first }))).toMatchObject({
+      code: 'conflict', details: { refused: [{ reason: 'not_certain' }] },
+    });
+  });
+
   it('keeps the links of one owner from another', async () => {
     alert('120.00');
     const [theirs] = await ids();
