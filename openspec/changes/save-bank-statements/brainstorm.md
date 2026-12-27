@@ -116,6 +116,10 @@ Source: criteria
 - A posting date outside the period is a warning and does not make a draft.
 - The composed server accepts JSON bodies up to 1 MB, through a new option of the host in `mcp-runtime`.
 - The skill is a new one, `save-statement`.
+- The credential sign also takes `api_key`, `apikey`, `api-key` and a listed word after an underscore (whole-branch review).
+- The changed inventory tests and the added credential cases were accepted for the verify gate by a reviewer that edited nothing.
+- Deferred, low: camelCase spellings such as `accessToken=` pass the credential check; an amount refusal of added payments names only the
+  digits after the point; `docs/ARCHITECTURE.md` says a later statement makes a token stale, which holds only for an overlapping one.
 
 ## Open Questions
 
