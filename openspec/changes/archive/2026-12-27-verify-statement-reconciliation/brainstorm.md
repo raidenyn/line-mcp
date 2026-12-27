@@ -89,6 +89,7 @@ Source: criteria
 - Planning review round 3: one low finding (the cost in time was that of the file, not of the suite), fixed.
 - Apply review: 1 of 5 rounds, 0 critical, 0 high, 4 low. Deferred low findings: `README.md` names the folder of the copy as `bank/`, while it is `persistence-generations/<id>/bank/` (older wording); three `conflict` checks of the smoke file assert the code and not the reason; the copy of the rehearsal test stays when an assertion there fails; the smoke file reuses one port for every server start.
 - Task-start of Superpowers reads whole task numbers only; the plan was read directly. The two breaks of task 2.1 ran on copies of the worktree.
+- Head review round 1: 0 critical, 0 high, 5 low. Fixed: the folder of the copy in `README.md`, and the pointer for late rates in the PR (they are shown by the upgrade test of "scenario 1"). The three others stay deferred.
 
 ## Open Questions
 
