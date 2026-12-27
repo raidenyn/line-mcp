@@ -283,7 +283,7 @@ Prefer this to going back to an older version: an older version takes an account
 
 ### The copy before an upgrade
 
-When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` in the `bank/` folder of the data root, where `<n>` is the first schema step that it runs (the version that compares statements adds step 16, the version that links their entries adds step 17, the version that adds their missing entries adds step 18, and the version that replaces statements adds step 19, so a ledger of the version before that one is copied as `bank.db.before-step-19`). A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
+When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` beside it, in `persistence-generations/<id>/bank/` of the data root (`persistence-current.json` there names the `<id>`), where `<n>` is the first schema step that it runs (the version that compares statements adds step 16, the version that links their entries adds step 17, the version that adds their missing entries adds step 18, and the version that replaces statements adds step 19, so a ledger of the version before that one is copied as `bank.db.before-step-19`). A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
 
 To go back to the older version:
 
@@ -292,7 +292,11 @@ To go back to the older version:
 3. Put the copy in its place as `bank.db`.
 4. Start the older version.
 
-Payments, answers and messages stored since the copy are not in it. The messages are read again from LINE, as far as LINE still has them; added payments and the owner's answers since then are lost. A version before step 19 that opens the file without the copy does not know informational entries or confirmed overlaps: it offers to add an informational entry as a purchase, and the overlap blocks again.
+Payments, answers and messages stored since the copy are not in it. The messages are read again from LINE, as far as LINE still has them; added payments and the owner's answers since then are lost, and so are accounts without LINE, saved statements with their links, refund pairs and hidden payments, when the copy is older than they are. A statement can be saved and compared again after the next upgrade.
+
+Try it on a copy first: stop the server, copy the whole data root, do steps 2 and 3 in the copy, and start the older version with `DATA_DIR` set to it. Two servers must never use one data root. The copy holds your LINE sign-in too. Stop the trial before you start the real server again. If LINE renewed the sign-in during the trial, the new one is only in the copy, and the real server may ask you to sign in again. Delete the copy afterwards.
+
+Without the copy an older version opens the new file but its totals can be wrong. A version that knows no refund pairs, v1.1.0 for example, counts both sides of a pair and shows added payments without their account. A version before step 19 that opens the file without the copy does not know informational entries or confirmed overlaps: it offers to add an informational entry as a purchase, and the overlap blocks again.
 
 ### Behind a reverse proxy
 

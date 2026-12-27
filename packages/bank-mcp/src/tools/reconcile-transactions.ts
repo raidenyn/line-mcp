@@ -9,7 +9,7 @@ import { requestHash } from '../ledger/request-hash';
 import type { Comparison, ComparisonItem } from '../ledger/statement-comparison';
 import { LINK_WRITES, type LinkPair, type Target } from '../ledger/statement-links';
 import { STATEMENT_SCHEMA, parseStatement } from '../ledger/statements';
-import type { Decision } from '../ledger/statement-replacement';
+import type { Decision, ReviewItem } from '../ledger/statement-replacement';
 import { REPLACING } from '../ledger/statement-store';
 import { optionalBoolean, optionalIdempotencyKey, optionalRevision, parseLimit, requireString } from '../ledger/validation';
 import { field, parseAction, refuseUnusedFields } from './actions';
@@ -18,6 +18,7 @@ import { runTool } from './envelope';
 import { PAGING_FIELDS, planListPage } from './paging';
 import { fetchFields, refuseUnknownArguments } from './query';
 import { truncateRawText } from './raw-text';
+import { toRow } from './transaction-row';
 
 const TOOL = 'reconcile_transactions';
 
@@ -374,6 +375,10 @@ function parseDecisions(value: unknown): Decision[] {
   return decisions;
 }
 
+/** An item of the review with its transaction as every list shows it. */
+const toReviewItem = (item: ReviewItem, base: string): Record<string, unknown> =>
+  ('transaction' in item ? { ...item, transaction: toRow(item.transaction, base) } : { ...item });
+
 /** A page of the review of the staged version; a later page is of the review the cursor was made of. */
 async function reviewPage<P extends Principal>({ owner, input, deps }: Call<P>, statementId: string): Promise<Record<string, unknown>> {
   const limit = parseLimit(input.limit);
@@ -387,9 +392,10 @@ async function reviewPage<P extends Principal>({ owner, input, deps }: Call<P>, 
   }
   const found = position === undefined ? replacement.review(owner, statementId) : replacement.requireCurrent(owner, statementId, position[0]);
   const from = position?.[1] ?? 0;
+  const base = deps.ledger.getSettings(owner).base_currency;
   return {
     ...found.head,
-    items: found.items.slice(from, from + limit),
+    items: found.items.slice(from, from + limit).map((item) => toReviewItem(item, base)),
     confirm_token: found.blocked_by.length > 0 ? null : found.token,
     next_cursor: from + limit < found.items.length ? encodeCursor('activation', query, [found.token, from + limit]) : null,
     ...fetched,

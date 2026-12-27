@@ -1,0 +1,28 @@
+import { it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import { startMockLineServer, reserveFreePort, createTemporaryDataRoot, startApplication, connectMcp } from '../support/process-harness';
+import { MOCK_ACCOUNT_MID, MOCK_LEDGER_MID } from '../support/mock-line-server/fixtures';
+import { createTokenCodec } from '@raidenyn/mcp-runtime';
+const ROOT = path.resolve(__dirname, '..', '..');
+it.each(['restored', 'upgraded'])('%s', async (kind) => {
+  const mock = await startMockLineServer(ROOT);
+  await mock.configure({ scenarioId: 'r', mode: 'seeded', epochSeconds: Math.floor(Date.now() / 1000), expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: {} } as never);
+  const port = await reserveFreePort();
+  const dataRoot = createTemporaryDataRoot('rb-');
+  fs.cpSync(process.env.KEEP!, dataRoot, { recursive: true });
+  const [gen] = fs.readdirSync(path.join(dataRoot, 'persistence-generations'));
+  const file = path.join(dataRoot, 'persistence-generations', gen, 'bank', 'bank.db');
+  if (kind === 'restored') { fs.rmSync(file + '-wal', { force: true }); fs.rmSync(file + '-shm', { force: true }); fs.copyFileSync(file + '.before-step-14', file); }
+  const app = await startApplication({ target: 'composed', projectRoot: ROOT, dataRoot, port, lineApiBaseUrl: 'http://127.0.0.1:9' });
+  const bearer = createTokenCodec({ secret: 'mock-mcp-signing-secret', issuer: `http://localhost:${port}`, audience: `http://localhost:${port}/mcp` }).issueAccessToken({ subject: MOCK_ACCOUNT_MID, scopes: ['line'], ttlSeconds: 3600 });
+  const { client, close } = await connectMcp(app.mcpUrl, bearer);
+  for (const [name, args] of [['list_transactions', {}], ['analyze_transactions', { filter: { date_from: '2026-07-01', date_to: '2026-08-31' } }], ['manage_accounts', { action: 'list_accounts' }]] as const) {
+    const r = await client.callTool({ name, arguments: args });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = r.structuredContent as any;
+    console.log(kind, name, JSON.stringify(s?.transactions?.map((t: any) => [t.source_id, t.date, t.amount, t.merchant_code, t.state, t.comment, t.account?.name, t.card?.name]) ?? s?.total ?? s ?? r.content));
+    console.log(JSON.stringify(s?.incomplete ?? null));
+  }
+  await close(); await app.stop(); await mock.shutdown(); void MOCK_LEDGER_MID;
+}, 60_000);

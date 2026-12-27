@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import { EVIDENCE_CHANGED } from './filter-sql';
-import type { WriteKeys } from './ledger-store';
+import type { LedgerTransaction, WriteKeys } from './ledger-store';
 import { readDecided, shownValues, writeOverride, type DecidedRow, type Override } from './overrides';
 import { canonicalJson } from './request-hash';
 import { entryFactsOf } from './statement-comparison';
@@ -35,7 +35,7 @@ export interface ReviewedMatch {
 
 export type ReviewItem =
   | {
-    kind: 'link' | 'reference'; link_id: string; reasons: ReviewReason[]; entry: StatementEntryRecord; transaction: unknown;
+    kind: 'link' | 'reference'; link_id: string; reasons: ReviewReason[]; entry: StatementEntryRecord; transaction: LedgerTransaction;
     added_from_statement: boolean; candidates: StatementEntryRecord[]; candidates_total: number;
   }
   | { kind: 'entry_removed' | 'entry_added'; entry: StatementEntryRecord };
@@ -159,7 +159,7 @@ function compared(staged: StagedContent, rows: MatchRow[]): Compared {
 }
 
 /** The matches to decide, then the entries that disappear without one of them, then the new ones. */
-function itemsOf({ correspondence, matches, rows, before, after }: Compared, transactions: ReadonlyMap<string, unknown>): ReviewItem[] {
+function itemsOf({ correspondence, matches, rows, before, after }: Compared, transactions: ReadonlyMap<string, LedgerTransaction>): ReviewItem[] {
   const decided = matches.filter(({ reasons }) => reasons.length > 0);
   const named = new Set(decided.map(({ entry_id }) => entry_id));
   const row = new Map(rows.map((one) => [one.link_id, one]));
@@ -168,7 +168,7 @@ function itemsOf({ correspondence, matches, rows, before, after }: Compared, tra
       const { origin, hidden, duplicate_of } = row.get(match.link_id)!;
       return {
         kind: match.kind, link_id: match.link_id, reasons: match.reasons, entry: before.get(match.entry_id)!,
-        transaction: transactions.get(match.transaction_id),
+        transaction: transactions.get(match.transaction_id)!,
         added_from_statement: origin === 'statement' && hidden === 0 && duplicate_of === null,
         candidates: match.candidates.slice(0, CANDIDATES_SHOWN).map((id) => after.get(id)!),
         candidates_total: match.candidates.length,
