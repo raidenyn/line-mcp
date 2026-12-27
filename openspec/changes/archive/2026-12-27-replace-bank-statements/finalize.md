@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/260-replace-a-statement-without-double-count`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/277`
+- **Archive**: `openspec/changes/archive/2026-12-27-replace-bank-statements/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-260-replace-a-stat-ad2248d571cfeda3`
