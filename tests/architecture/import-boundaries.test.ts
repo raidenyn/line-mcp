@@ -208,7 +208,29 @@ interface BoundaryViolation {
 /** Every module specifier of an import, export-from, dynamic import or require. */
 function importSpecifiers(content: string): string[] {
   const { importedFiles } = ts.preProcessFile(content, true, true);
-  return [...new Set(importedFiles.map(({ fileName }) => fileName))];
+  // The quick scan misses some forms, such as `export * as name from`. Text that looks like more of them
+  // than it found, comments and strings included, is parsed in full.
+  const looksLike = content.match(/\b(?:from|import|require)\b(?:\s|\/\*[^]*?\*\/|\/\/.*|\?\.|\()*['"`]/g) ?? [];
+  return importedFiles.length >= looksLike.length ? importedFiles.map(({ fileName }) => fileName) : parsedSpecifiers(content);
+}
+
+function parsedSpecifiers(content: string): string[] {
+  const found: string[] = [];
+  const add = (expression: ts.Expression | undefined): void => {
+    if (expression !== undefined && ts.isStringLiteralLike(expression)) found.push(expression.text);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      add(node.moduleSpecifier);
+    } else if (ts.isCallExpression(node)) {
+      const { expression } = node;
+      const loads = expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(expression) && expression.text === 'require');
+      if (loads) add(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('source.ts', content, ts.ScriptTarget.Latest));
+  return found;
 }
 
 function resolveRelative(fromFile: string, specifier: string): string | undefined {
@@ -282,6 +304,21 @@ describe('bank-mcp ledger import boundary', () => {
     {
       label: 'a subpath import',
       files: { 'checked/a.ts': "import '@raidenyn/line-client/dist/client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a namespace re-export',
+      files: { 'checked/a.ts': "export * as line from '@raidenyn/line-client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a require inside a template literal',
+      files: { 'checked/a.ts': "const x = `${require('@raidenyn/line-client')}`;\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'an import after a pattern with a backtick',
+      files: { 'checked/a.ts': "const tick = /`/;\nimport '@raidenyn/line-client';\n" },
       expected: 'a.ts',
     },
     {

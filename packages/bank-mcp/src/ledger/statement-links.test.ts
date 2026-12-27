@@ -593,6 +593,28 @@ describe('after the same bill is saved again', () => {
   });
 });
 
+describe('takes the longest call', () => {
+  it('links 500 pairs', () => {
+    const amounts = Array.from({ length: 500 }, (_, index) => 1000 + index);
+    store.publishRefresh(ALICE, [], amounts.map((amount): IngestOutcome => ({
+      source, message: { id: `n${amount}`, createdAtMs: noon('2026-12-10'), text: `PAY ${amount}`, imported: false }, record: null,
+      possibleDuplicates: [],
+      result: {
+        facts: {
+          amount, currency: 'THB', direction: 'out', date: '2026-12-10', occurred_at: null,
+          account_identifier: 'x1111', merchant_code: 'Starbucks',
+        },
+        account: { amount: null, currency: null, balance: null }, reversal: false,
+      },
+    })), [], [], [source]);
+    const id = ofA(...amounts.map((amount) => line(amount)));
+    const wanted = items(id).filter((item) => item.entry).map((item) => ({
+      entry_id: item.entry!.entry_id, transaction_id: item.transactions[0].id, owner_confirmed: false, reason: null,
+    }));
+    expect(links().link(ALICE, target(id), wanted, {}).linked).toHaveLength(500);
+  });
+});
+
 describe('keeps one link for an entry and for a transaction', () => {
   it('and crosses two pairs after one is taken back', () => {
     const first = pay('m1', 12000);

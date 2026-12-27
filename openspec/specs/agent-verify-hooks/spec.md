@@ -40,7 +40,7 @@ pass.
 ### Requirement: Task and turn-end checks are the fast rung
 `scripts/verify-changed.mjs` SHALL be the repository's fast rung, whatever `VERIFY_TRIGGER` says. It MUST check the files
 that `VERIFY_PENDING_FILES` lists, else those that differ from the merge-base with `origin/main` (else `main`, else
-`HEAD` with a warning): lint the JS/TS files, rebuild with `tsc -b` when package sources changed, then run the affected
+`HEAD` with a warning): lint the JS/TS files, build with `tsc -b`, then run the affected
 unit tests.
 
 #### Scenario: One file changed since the last pass

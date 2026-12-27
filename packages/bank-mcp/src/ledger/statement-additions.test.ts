@@ -505,3 +505,8 @@ describe('refuses with the writes off', () => {
     });
   });
 });
+
+it('adds the 100 entries of the longest call', () => {
+  const id = ofA(...Array.from({ length: 100 }, (_, index) => line(1000 + index)));
+  expect(addEntries(id, entryIds(id).map((entry) => named(entry))).rows).toHaveLength(100);
+});

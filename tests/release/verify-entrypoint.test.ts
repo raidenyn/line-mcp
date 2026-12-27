@@ -216,6 +216,10 @@ describe('verify:changed selection', () => {
     expect(selectReaders(['openspec/changes/x/tasks.md'], [])).toEqual({ run: ['tests/release/openspec-tasks.test.ts'], skip: [complexity] });
     expect(selectReaders(['packages/server/docs/guide/overview.md'], []).run).toContain('packages/server/src/skills.test.ts');
     expect(selectReaders(['packages/line-client/assets/ltsm/provenance.json'], []).run).toContain('packages');
+    // The sweep for old commands reads every file of the repository.
+    for (const file of ['packages/a/src/x.ts', 'packages/a/docs/x.md']) {
+      expect(selectReaders([file], []).run).toContain('tests/release/npm-sweep.test.ts');
+    }
     // A file that no line names.
     expect(selectReaders(['some/new.file'], []).run).toEqual(['tests/architecture', 'tests/harness', 'tests/release']);
     // The slow complexity test runs only for what it reads.
@@ -257,7 +261,7 @@ describe('verify:changed selection', () => {
     expect(shared.exclude).toEqual(expect.arrayContaining(own.include));
   });
 
-  it('rebuilds dist only for changed package sources, not tests or scripts', () => {
+  it('tells package sources from tests and scripts', () => {
     expect(
       selectPackageSources([
         'packages/line-client/src/client.ts',

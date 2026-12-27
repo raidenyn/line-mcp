@@ -67,7 +67,7 @@ const LIMITS_TEST = 'tests/release/complexity-limits.test.ts';
 const READERS = [
   // Task files change at every tick.
   { reads: /^openspec\/changes\//, tests: ['tests/release/openspec-tasks.test.ts'] },
-  { reads: /^packages\/[^/]+\/src\//, tests: ['tests/architecture', 'tests/release/package-manager.test.ts'] },
+  { reads: /^packages\/[^/]+\/src\//, tests: ['tests/architecture', 'tests/release/npm-sweep.test.ts', 'tests/release/package-manager.test.ts'] },
   {
     reads: /^packages\/[^/]+\/docs\//,
     tests: [
@@ -75,6 +75,7 @@ const READERS = [
       'packages/line-mcp/src/standalone.test.ts',
       'packages/server/src/composition.test.ts',
       'packages/server/src/skills.test.ts',
+      'tests/release/npm-sweep.test.ts',
     ],
   },
   // Assets, presets, scripts and manifests.
@@ -215,12 +216,10 @@ async function lint(files) {
 
 /** Builds what the tests load from `dist` and runs the affected ones. Gives the exit status. */
 function test(files) {
-  // Tests load other packages from `dist`, which a source change makes stale.
-  if (selectPackageSources(files).length > 0) {
-    console.log('verify:changed: package sources changed; rebuilding dist (tsc -b)');
-    const built = run('pnpm', ['exec', 'tsc', '-b']);
-    if (built !== 0) return built;
-  }
+  // Tests load other packages from `dist`. A source that was changed back is not in `files`, while `dist`
+  // still holds the change, so this always builds; it takes a second when nothing is stale.
+  const built = run('pnpm', ['exec', 'tsc', '-b']);
+  if (built !== 0) return built;
   const frozen = (readJson('biome.json').overrides ?? []).flatMap((entry) => entry.includes);
   const { run: readers, skip } = selectReaders(files, frozen);
   const seeds = [...files, ...selectEntries(files, packageDependencies()), ...testFilesIn(readers)];

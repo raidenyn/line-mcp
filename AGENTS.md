@@ -101,7 +101,7 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 
 | Rung | Command | When | Measured wall time |
 | --- | --- | --- | --- |
-| 0 | `./verify` (`pnpm run verify:changed`) | Each logical step (`./verify` adds the complexity check): for the files that changed since the last pass, at first those that differ from `origin/main`: lint, `tsc -b` when package sources changed, then the affected tests | 30–50 s for a source of `bank-mcp` or a whole branch, less for others; the limit is 60 s; ~0.3 s with no changes |
+| 0 | `./verify` (`pnpm run verify:changed`) | Each logical step (`./verify` adds the complexity check): for the files that changed since the last pass, at first those that differ from `origin/main`: lint, `tsc -b`, then the affected tests | 30–50 s for a source of `bank-mcp` or a whole branch, less for others; the limit is 60 s; ~0.3 s with no changes |
 | 1 | `./verify task-end` | Before opening or updating a PR | ~40–65 s (warm cache) |
 | 2 | `pnpm run verify:all` | `Dockerfile`/`docker-compose.yml` or line-client packaging/vendoring/`assets` changed | Always rebuilds both images (fails without a daemon), then runs the smoke and pack checks; pack rung ~35 s |
 | 3 | `pnpm run test:e2e` | Manual, pre-release only (needs `.line-auth.json`) | not measured |
