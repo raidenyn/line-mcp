@@ -551,7 +551,19 @@ export class LedgerStore {
       // A sent id may be a printed card number, so a refusal does not repeat it.
       account: (owner, kind, id, field) => withoutValue(field, () => this.requireAccount(owner, kind, id, field)),
       lastDay: (source) => this.lastDay(source),
+      source: (number) => this.sourceByNumber(number),
+      merchantOf: (owner) => {
+        const rules = this.merchantRules(owner);
+        return (text) => rules.classify(text).merchant?.id ?? null;
+      },
+      read: (work) => this.database.transaction(work)(),
     };
+  }
+
+  private sourceByNumber(number: number): LedgerSource {
+    return toSource(this.prepared(`
+      SELECT ${SOURCE_COLUMNS} FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
+    `).get(number) as SourceRow);
   }
 
   /** The open connection. Throws if the store has been closed. */

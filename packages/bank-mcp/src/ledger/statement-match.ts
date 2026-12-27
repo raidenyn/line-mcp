@@ -3,7 +3,7 @@
  * transactions give the same result in any order.
  */
 import { dayMs, dayText } from './dates';
-import { type Fit, merchantFit } from './merchant-words';
+import { type Fit, merchantComparer } from './merchant-words';
 
 export interface EntryFacts {
   entry_id: string; section: number; card_id: string | null;
@@ -53,15 +53,25 @@ export const addDays = (day: string, days: number): string => dayText(dayMs(day)
 
 const around = (day: string, before: number, after: number): Days => ({ from: addDays(day, -before), to: addDays(day, after) });
 
-export function pairDays(entry: EntryFacts): Days | null {
+/** Worked out once for each entry: they are asked for every transaction. */
+const perEntry = (work: (entry: EntryFacts) => Days | null): ((entry: EntryFacts) => Days | null) => {
+  const known = new WeakMap<EntryFacts, Days | null>();
+  return (entry) => {
+    let days = known.get(entry);
+    if (days === undefined) known.set(entry, days = work(entry));
+    return days;
+  };
+};
+
+export const pairDays = perEntry((entry) => {
   if (entry.transaction_date !== null) return around(entry.transaction_date, 1, 1);
   return entry.posting_date === null ? null : around(entry.posting_date, 5, 1);
-}
+});
 
-export function searchDays(entry: EntryFacts): Days | null {
+export const searchDays = perEntry((entry) => {
   if (entry.transaction_date !== null) return around(entry.transaction_date, 5, 5);
   return entry.posting_date === null ? null : around(entry.posting_date, 45, 5);
-}
+});
 
 /** Whether a day is on or after the fifth day before the last day of the period. */
 export const nearEnd = (day: string, period: Days): boolean => day >= addDays(period.to, -5);
@@ -80,8 +90,13 @@ function relationOf(row: RowFacts, cardId: string | null, account: string): Rela
 /** The facts of a transaction that a proposed correction can change. */
 type Facts = Pick<RowFacts, 'date' | 'amount' | 'currency' | 'direction' | 'merchant_code' | 'merchant'>;
 
-const fitOf = (entry: EntryFacts, facts: Facts): Fit => merchantFit(
-  { text: entry.description, merchant: entry.merchant }, { text: facts.merchant_code, merchant: facts.merchant });
+type FitOf = (entry: EntryFacts, facts: Facts) => Fit;
+
+function fitter(): FitOf {
+  const compare = merchantComparer();
+  return (entry, facts) => compare(
+    { text: entry.description, merchant: entry.merchant }, { text: facts.merchant_code, merchant: facts.merchant });
+}
 
 const exact = (entry: EntryFacts, facts: Facts): boolean => facts.direction === entry.direction
   && facts.currency === entry.currency && facts.amount === entry.amount;
@@ -91,9 +106,10 @@ const fits = (entry: EntryFacts, facts: Facts): boolean => exact(entry, facts) &
 
 interface State {
   input: MatchInput;
+  fitOf: FitOf;
   rows: Map<string, RowFacts>;
   byDay: Map<string, RowFacts[]>; // by the stored day and by the proposed one
-  rejectedRows: Map<string, RowFacts[]>; // by entry
+  rejectedRows: Map<string, Set<RowFacts>>; // by entry
   versionEntries: Set<string>;
   results: Map<string, { result: StatementResult; reasons: string[]; rows: RowFacts[] }>;
   settled: Set<string>; // linked rows of the version and rows of the pairs that step 2 kept
@@ -108,7 +124,7 @@ const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
 
 function start(input: MatchInput): State {
   const state: State = {
-    input, rows: new Map(input.rows.map((row) => [row.id, row])), byDay: new Map(), rejectedRows: new Map(),
+    input, fitOf: fitter(), rows: new Map(input.rows.map((row) => [row.id, row])), byDay: new Map(), rejectedRows: new Map(),
     versionEntries: new Set(input.entries.map((entry) => entry.entry_id)), results: new Map(), settled: new Set(), grouped: new Set(),
   };
   for (const row of input.rows) {
@@ -118,7 +134,7 @@ function start(input: MatchInput): State {
   for (const key of input.rejected) {
     const [entryId, rowId] = key.split(' ');
     const row = state.rows.get(rowId);
-    if (row) push(state.rejectedRows, entryId, row);
+    if (row) state.rejectedRows.set(entryId, (state.rejectedRows.get(entryId) ?? new Set()).add(row));
   }
   return state;
 }
@@ -127,14 +143,14 @@ function start(input: MatchInput): State {
 function rowsIn(state: State, days: Days | null): RowFacts[] {
   if (days === null) return [];
   const found = new Set<RowFacts>();
-  for (let day = days.from; day <= days.to; day = addDays(day, 1)) {
-    for (const row of state.byDay.get(day) ?? []) found.add(row);
+  for (const [day, rows] of state.byDay) {
+    if (within(day, days)) for (const row of rows) found.add(row);
   }
   return [...found];
 }
 
 const isRejected = (state: State, entry: EntryFacts, row: RowFacts): boolean =>
-  state.input.rejected.has(rejectionKey(entry.entry_id, row.id));
+  state.rejectedRows.get(entry.entry_id)?.has(row) ?? false;
 
 const relation = (state: State, row: RowFacts, entry: EntryFacts): Relation =>
   relationOf(row, entry.card_id, state.input.account);
@@ -207,8 +223,8 @@ function groupsOf(edges: Edges): Group[] {
 /** Step 2 asks for the same merchant; step 3 takes any. */
 interface Round { sameMerchant: boolean }
 
-const merchantAllows = (round: Round, entry: EntryFacts, facts: Facts): boolean =>
-  !round.sameMerchant || fitOf(entry, facts) !== 'other';
+const merchantAllows = (state: State, round: Round, entry: EntryFacts, facts: Facts): boolean =>
+  !round.sameMerchant || state.fitOf(entry, facts) !== 'other';
 
 function edgesOf(state: State, round: Round): Edges {
   const edges: Edges = new Map();
@@ -216,7 +232,7 @@ function edgesOf(state: State, round: Round): Edges {
     if (state.results.has(entry.entry_id)) continue;
     const rows = rowsIn(state, pairDays(entry)).filter((row) => fits(entry, row) && relation(state, row, entry) === 'own'
       && undecided(state, entry, row) && row.correction === null && !state.grouped.has(row.id)
-      && (!round.sameMerchant || fitOf(entry, row) === 'same'));
+      && (!round.sameMerchant || state.fitOf(entry, row) === 'same'));
     if (rows.length > 0) edges.set(entry, rows);
   }
   return edges;
@@ -233,14 +249,14 @@ function isRival(state: State, round: Round, entry: EntryFacts, row: RowFacts): 
   if (!undecided(state, entry, row)) return false;
   const readings = [{ facts: row as Facts, relation: relation(state, row, entry) }, proposed(state, entry, row)];
   return readings.some((reading) => reading !== null && reading.relation !== null && fits(entry, reading.facts)
-    && merchantAllows(round, entry, reading.facts));
+    && merchantAllows(state, round, entry, reading.facts));
 }
 
 /** Whether the row of a pair could be of another section, for another entry. */
 function unsureElsewhere(state: State, round: Round, { entry, row }: Pair): boolean {
   return state.input.entries.some((other) => other !== entry && state.results.get(other.entry_id)?.result !== 'prior_decision'
     && relation(state, row, other) === 'unsure' && fits(other, row) && !isRejected(state, other, row)
-    && merchantAllows(round, other, row));
+    && merchantAllows(state, round, other, row));
 }
 
 function falls(state: State, round: Round, group: Group, paired: ReadonlySet<string>): boolean {
@@ -275,8 +291,8 @@ function samePair({ entry, row, reason }: Pair): { result: StatementResult; reas
   return { result: settled ? 'settlement_difference' : 'matched', reasons: present([reason, settled]) };
 }
 
-function otherPair({ entry, row }: Pair): { result: StatementResult; reasons: string[] } {
-  const merchant = fitOf(entry, row) === 'other' ? 'merchant_differs' : 'merchant_missing';
+function otherPair(state: State, { entry, row }: Pair): { result: StatementResult; reasons: string[] } {
+  const merchant = state.fitOf(entry, row) === 'other' ? 'merchant_differs' : 'merchant_missing';
   return { result: 'description_difference', reasons: present([merchant, settlement(entry, row)]) };
 }
 
@@ -286,7 +302,7 @@ function record(state: State, round: Round, group: Group): void {
     return;
   }
   for (const pair of group.pairs) {
-    const outcome = round.sameMerchant ? samePair(pair) : otherPair(pair);
+    const outcome = round.sameMerchant ? samePair(pair) : otherPair(state, pair);
     state.results.set(pair.entry.entry_id, { ...outcome, rows: [pair.row] });
     if (round.sameMerchant) state.settled.add(pair.row.id);
   }
@@ -318,11 +334,11 @@ interface Candidate { row: RowFacts; reasons: string[]; decided: boolean }
 const near = (value: number, of: number): boolean => Math.abs(value - of) * 10 <= of;
 
 /** Whether the facts of a transaction with a base amount make it a candidate of the entry. */
-function isCandidate(entry: EntryFacts, facts: Facts, baseAmount: number | null): boolean {
+function isCandidate(state: State, entry: EntryFacts, facts: Facts, baseAmount: number | null): boolean {
   if (facts.direction !== entry.direction || !within(facts.date, searchDays(entry))) return false;
   if (exact(entry, facts)) return true;
   const nearDays = within(facts.date, entry.transaction_date === null ? searchDays(entry) : pairDays(entry));
-  const same = fitOf(entry, facts) === 'same';
+  const same = state.fitOf(entry, facts) === 'same';
   if (facts.currency === entry.currency) {
     return (same && within(facts.date, pairDays(entry))) || (nearDays && near(facts.amount, entry.amount));
   }
@@ -330,8 +346,8 @@ function isCandidate(entry: EntryFacts, facts: Facts, baseAmount: number | null)
 }
 
 /** How the stored facts differ from the entry. */
-function differences(entry: EntryFacts, row: RowFacts): Array<string | null> {
-  const fit = fitOf(entry, row);
+function differences(state: State, entry: EntryFacts, row: RowFacts): Array<string | null> {
+  const fit = state.fitOf(entry, row);
   const sameCurrency = row.currency === entry.currency;
   return [
     within(row.date, pairDays(entry)) ? null : 'date_differs',
@@ -360,14 +376,14 @@ const unclear = (row: RowFacts, of: Relation): string | null => {
 /** A row as a candidate by its stored facts, or by its proposed ones, or `null`. */
 function candidate(state: State, entry: EntryFacts, row: RowFacts): Candidate | null {
   const stored = relation(state, row, entry);
-  const byStored = stored !== null && isCandidate(entry, row, row.base_amount);
+  const byStored = stored !== null && isCandidate(state, entry, row, row.base_amount);
   const next = proposed(state, entry, row);
-  const byProposal = !byStored && next !== null && next.relation !== null && isCandidate(entry, next.facts, null);
+  const byProposal = !byStored && next !== null && next.relation !== null && isCandidate(state, entry, next.facts, null);
   if (!byStored && !byProposal) return null;
   const decided = decisions(state, row);
   const reasons = new Set(present([
     ...decided, row.hold ? 'authorization_hold' : null, row.correction ? 'correction_pending' : null,
-    unclear(row, byStored ? stored : next!.relation), ...(byStored ? differences(entry, row) : []),
+    unclear(row, byStored ? stored : next!.relation), ...(byStored ? differences(state, entry, row) : []),
   ]));
   return { row, reasons: ordered(reasons), decided: present(decided).length > 0 };
 }
@@ -382,7 +398,7 @@ function withoutDoubles(found: readonly Candidate[]): Candidate[] {
 
 // Step 4.
 function candidatesOf(state: State, entry: EntryFacts): Candidate[] {
-  const rejected = state.rejectedRows.get(entry.entry_id) ?? [];
+  const rejected = [...state.rejectedRows.get(entry.entry_id) ?? []];
   const others = rowsIn(state, searchDays(entry))
     .filter((row) => !state.settled.has(row.id) && !isRejected(state, entry, row))
     .map((row) => candidate(state, entry, row)).filter((one) => one !== null);

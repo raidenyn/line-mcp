@@ -7,9 +7,10 @@ import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { AccountKind, AccountRow } from './accounts';
 import { LedgerError, invalidArgument } from './errors';
-import type { LedgerSettings, WriteKeys } from './ledger-store';
+import type { LedgerSettings, LedgerSource, WriteKeys } from './ledger-store';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
+import { StatementComparison } from './statement-comparison';
 import {
   cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
   type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
@@ -28,6 +29,23 @@ export interface StatementHost {
   account(owner: string, kind: AccountKind, id: string, field: string): AccountRow;
   /** The last day a payment of a source can have: tomorrow in its timezone. */
   lastDay(source: number): string;
+  /** A source by the ledger's own number of it. */
+  source(number: number): LedgerSource;
+  /** Which of the owner's merchants a text is, as their patterns are now. */
+  merchantOf(owner: string): (text: string | null) => number | null;
+  /** One database transaction, nested in a running one. */
+  read<T>(work: () => T): T;
+}
+
+/** A saved statement as it is compared: its current version with its ids. */
+export interface CurrentStatement {
+  record: StatementRecord;
+  account: AccountRow;
+  versionId: string;
+  statement: Statement;
+  entries: StatementEntryRecord[];
+  overlaps: Array<{ id: string; revision: number }>;
+  blocked: BlockedBy;
 }
 
 export interface SaveTarget {
@@ -310,8 +328,43 @@ function entryRecord(
 
 const sentEntry = ({ seq: _seq, id: _id, section: _section, ...entry }: EntryRow): StatementEntry => entry;
 
+/** A version as it was sent. */
+function statementOf(accountId: string, row: VersionRow, sections: readonly SectionRow[], entries: readonly EntryRow[]): Statement {
+  return {
+    ...row, account_id: accountId, pages: JSON.parse(row.pages) as number[],
+    sections: sections.map((section) => ({
+      card_id: section.card, opening_balance: section.opening_balance, closing_balance: section.closing_balance,
+      entries: entries.filter((entry) => entry.section === section.id).map(sentEntry),
+    })),
+  };
+}
+
 export class StatementStore {
-  constructor(private readonly host: StatementHost) {}
+  readonly comparison: StatementComparison;
+
+  constructor(private readonly host: StatementHost) {
+    this.comparison = new StatementComparison(host, this);
+  }
+
+  /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
+  current(owner: string, statementId: string): CurrentStatement {
+    this.host.settings(owner);
+    const all = this.rows(owner);
+    const row = this.require(all, statementId);
+    const version = this.versionRow(owner, row.version_id);
+    const sections = this.sections(owner, row.version_id);
+    const entries = this.entryRows(owner, row.version_id);
+    const found = overlapping(all, coverageOf(row), row.id);
+    return {
+      record: this.record(owner, row, all),
+      account: this.host.account(owner, 'account', row.account, 'account_id'),
+      versionId: row.version_id,
+      statement: statementOf(row.account, version, sections, entries),
+      entries: entries.map((entry) => entryRecord(entry, sections.find(({ id }) => id === entry.section)!, version.currency)),
+      overlaps: found.map(({ id, revision }) => ({ id, revision })),
+      blocked: blockers(row.state, found.length),
+    };
+  }
 
   preview(owner: string, statement: Statement, statementId?: string): StatementPreview {
     const plan = this.plan(owner, statement, statementId);
@@ -367,10 +420,9 @@ export class StatementStore {
   ): StatementVersionPage & { last: number | null } {
     const all = this.rows(owner);
     const current = this.require(all, statementId);
-    const row = this.host.prepared('SELECT * FROM ledger_statement_versions WHERE owner = ? AND id = ?')
-      .get(owner, versionId) as VersionRow;
+    const row = this.versionRow(owner, versionId);
     const sections = this.sections(owner, versionId);
-    const entries = this.host.prepared(`${ENTRY_ROWS} ORDER BY seq`).all(owner, versionId) as EntryRow[];
+    const entries = this.entryRows(owner, versionId);
     const rest = entries.filter((entry) => entry.seq > after);
     const shown = rest.slice(0, limit);
     return {
@@ -436,6 +488,7 @@ export class StatementStore {
   private remove(owner: string, statementId: string): void {
     const ofVersions = 'owner = ? AND version IN (SELECT id FROM ledger_statement_versions WHERE statement = ?)';
     for (const sql of [
+      `DELETE FROM ledger_statement_matches WHERE entry IN (SELECT id FROM ledger_statement_entries WHERE ${ofVersions})`,
       `DELETE FROM ledger_statement_entries WHERE ${ofVersions}`,
       `DELETE FROM ledger_statement_sections WHERE ${ofVersions}`,
       'DELETE FROM ledger_statement_versions WHERE owner = ? AND statement = ?',
@@ -590,6 +643,15 @@ export class StatementStore {
     });
   }
 
+  private versionRow(owner: string, versionId: string): VersionRow {
+    return this.host.prepared('SELECT * FROM ledger_statement_versions WHERE owner = ? AND id = ?')
+      .get(owner, versionId) as VersionRow;
+  }
+
+  private entryRows(owner: string, versionId: string): EntryRow[] {
+    return this.host.prepared(`${ENTRY_ROWS} ORDER BY seq`).all(owner, versionId) as EntryRow[];
+  }
+
   private sections(owner: string, version: string): SectionRow[] {
     return this.host.prepared(`
       SELECT id, position, card, opening_balance, closing_balance FROM ledger_statement_sections
@@ -601,14 +663,8 @@ export class StatementStore {
   private describe(
     accountId: string, row: VersionRow, sections: readonly SectionRow[], entries: readonly EntryRow[],
   ): Record<string, unknown> {
-    const pages = JSON.parse(row.pages) as number[];
-    const statement: Statement = {
-      ...row, account_id: accountId, pages,
-      sections: sections.map((section) => ({
-        card_id: section.card, opening_balance: section.opening_balance, closing_balance: section.closing_balance,
-        entries: entries.filter((entry) => entry.section === section.id).map(sentEntry),
-      })),
-    };
+    const statement = statementOf(accountId, row, sections, entries);
+    const { pages } = statement;
     return {
       version_id: row.id, version: row.version, state: row.state, created_at: row.created_at,
       statement_date: row.statement_date, bank_reference: row.bank_reference, period_from: row.period_from,
