@@ -54,7 +54,7 @@ const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
 ];
 
-/** Registers the bank overview (optional), the nine bank tool guides, and the skills with their index. */
+/** Registers the bank overview (optional), the eleven bank tool guides, and the skills with their index. */
 export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
   const { includeOverview = true } = options;
 

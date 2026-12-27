@@ -29,7 +29,7 @@ A category is `{ name, built_in, revision, created_at, updated_at }`, with the t
 
 A tag is `{ name, revision, created_at, updated_at }`. The rules for names, paging and write keys below hold for tags too; a tag may have the name of a category, and there is no built-in one. A tag name that is taken is `conflict`, with the existing tag in `details.tag`.
 
-A rename shows on every transaction with the tag at once. A tag that a transaction carries cannot be deleted: `conflict`, with the number in `details.uses.transactions`, which includes marked duplicates. Rename it, or take it off first: `classify_transactions` with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"] } }, { "remove": ["AI"], "filter": { "tags": ["AI"], "marked_duplicate": true } }]`. A filter without `marked_duplicate` skips marked duplicates.
+A rename shows on every transaction with the tag at once. A tag that a transaction carries cannot be deleted: `conflict`, with the number in `details.uses.transactions`, which includes marked duplicates. Rename it, or take it off first: `classify_transactions` with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"] } }, { "remove": ["AI"], "filter": { "tags": ["AI"], "marked_duplicate": true } }]`. A filter without `marked_duplicate` skips marked duplicates. It also skips hidden rows: when the number is still not zero, send a third call with `tags: [{ "remove": ["AI"], "filter": { "tags": ["AI"], "hidden": true } }]`.
 
 ## Names
 
