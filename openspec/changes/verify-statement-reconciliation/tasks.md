@@ -5,7 +5,7 @@
 
 ## 2. The proof of M1
 
-- [ ] 2.1 Add `tests/smoke/statement-reconciliation.test.ts` with the ledger `tests/support/ledger-v1.1.0.sql` and the preloaded scripts `tests/support/crash-in-write.cjs` and `tests/support/shifted-clock.cjs`: verified M1 scenarios 1 to 4 on the compiled server, 17 tests, and describe it in the smoke tests of `docs/ARCHITECTURE.md` (specs Interrupted work on a statement, Review of a staged version; acceptance criteria 1 to 4).
+- [x] 2.1 Add `tests/smoke/statement-reconciliation.test.ts` with the ledger `tests/support/ledger-v1.1.0.sql` and the preloaded scripts `tests/support/crash-in-write.cjs` and `tests/support/shifted-clock.cjs`: verified M1 scenarios 1 to 4 on the compiled server, 17 tests, and describe it in the smoke tests of `docs/ARCHITECTURE.md` (specs Interrupted work on a statement, Review of a staged version; acceptance criteria 1 to 4). (evidence: ./verify, smoke file 17/17 at 3ae921a; both breaks of plan step 4 fail it)
   Verify: `./verify && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts && grep -q 'statement-reconciliation.test.ts' docs/ARCHITECTURE.md`
 
 ## 3. The way back
