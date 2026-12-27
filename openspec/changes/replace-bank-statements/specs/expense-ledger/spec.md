@@ -638,7 +638,7 @@ A statement, a version, an entry, a link or an overlapping statement that this o
 
 #### Scenario: Records of another owner
 - **WHEN** owner B names a statement, a staged version, a link, an entry or an overlap of owner A in one of the four actions
-- **THEN** the answer is `not_found`, as for an id that nobody has, and both ledgers are unchanged
+- **THEN** the answer is the one for an id that nobody has and both ledgers are unchanged: `not_found`, but `conflict` with `nothing_staged` for a `version_id` given to `discard` with a statement of B
 
 ### Requirement: Invalid replacements
 These SHALL be `invalid_argument` with the place in `details.field`, before any fetch, and store nothing: a missing argument or one that the action does not use; only some of the four arguments of a confirming `activate`; `decisions` or `overlap_ids` without them, and `limit` or `cursor` with them; and a reason that is empty, above 500 characters or holds a full card number.

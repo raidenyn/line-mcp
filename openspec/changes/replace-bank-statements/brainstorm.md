@@ -110,6 +110,7 @@ Source: criteria
 - Replacing is `stage` and `activate`; `save` still refuses to change an open statement.
 - Every replacement needs your yes with a reason, also one that changes no link.
 - A dropped link leaves the payment visible and counted, also one that was added from the bill; you hide it when it was wrong.
+- A `version_id` that is not the staged one answers `nothing_staged` also when it is another owner's, as for an id that nobody has; the scenario Records of another owner says so.
 - Proposal review: round 3 of 5 ended clean; its two low findings (a rejected pairing for a payment without a card yet, a hidden payment on the account instead of a card) are fixed.
 - Design review: round 2 of 5 ended clean; its two low findings (a marked double of a purchase on another bill, a rejected reference that would have become a rejected posting) are fixed.
 - Specs review: round 1 of 5 ended clean; its five low findings (wording, exceptions between requirements) are fixed.
