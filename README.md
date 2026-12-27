@@ -47,7 +47,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `classify_transactions` | Store the owner's answers: the category of each transaction, `internal transfer` included, or a full refund. An answered transaction is `checked`, and only another answer changes its category or mark. One call also accepts the automatic categories of all pages the owner saw, and accepts or rejects any number of proposed corrections. It marks a transaction as a duplicate of another one, or unmarks it. Also puts tags on transactions or takes them off, by id or for everything a filter matches, and keeps the owner's own comment on a transaction |
 | `add_transactions` | Add payments that no bank message reports, such as cash, to an account with or without LINE, when the owner says so |
 | `adjust_transactions` | Undo an added payment (`hide`), or bring it back (`restore`), with a reason and the evidence; nothing is deleted |
-| `reconcile_transactions` | Check a bank statement or card bill that the owner gives to the agent, save it, read it again and delete it, so that it can be continued later. It changes no transaction and no figure, and does not compare the statement with the ledger |
+| `reconcile_transactions` | Check a bank statement or card bill that the owner gives to the agent, save it, compare it with the ledger, read it again and delete it, so that it can be continued later. It changes no transaction and no figure |
 
 > **Removed:** `get_transactions` and `summarize_transactions` are gone without an alias; use the expense ledger (`list_transactions`). Figures come from `analyze_transactions`. `manage_categories` keeps its name but has a new contract: categories belong to one LINE account and hold no regex. Categories saved with the old one stay in `bank/bank.db`, unread.
 
@@ -104,7 +104,7 @@ The server also serves skills, texts that tell an agent how to do one job with y
 | `period-report` | Answers the weekly report and every question about a period, a category or a trip, without calculating a figure itself. |
 | `identify-merchant` | Finds out by a web search what an unknown merchant code is, and asks you before it stores anything. |
 | `record-payment` | Stores a payment that you report and no bank message does, such as cash, and undoes one on your word. |
-| `save-statement` | Takes a bank statement or card bill that you give it, checks it and saves it, so that it can be continued or corrected later. |
+| `save-statement` | Takes a bank statement or card bill that you give it, checks it, saves it and says what of it the ledger has, so that it can be continued or corrected later. |
 
 A small skill, `expense-ledger`, lets the agent find them by itself. The first time an agent without it uses the ledger, it offers to install it, and writes the file only after your yes. The server
 keeps no record of the offer.
@@ -283,7 +283,7 @@ Prefer this to going back to an older version: an older version takes an account
 
 ### The copy before an upgrade
 
-When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` in the `bank/` folder of the data root, where `<n>` is the first schema step that it runs. A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
+When a new version changes the schema of an existing ledger, it first copies the file as `bank.db.before-step-<n>` in the `bank/` folder of the data root, where `<n>` is the first schema step that it runs (the version that compares statements adds step 16, so a ledger of the version before it is copied as `bank.db.before-step-16`). A ledger that is new or already current gets no copy, and an earlier copy is never overwritten. The server does not start when it cannot write the copy, for example without free room for a second file of the size of `bank.db`. The copy holds the same private data as `bank.db`, so protect it the same way. Delete it when the new version has proved itself.
 
 To go back to the older version:
 

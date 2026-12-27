@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The owner-scoped expense ledger behind the bank tools: the owner's base currency and timezone, the LINE chats that feed the ledger, the accounts without LINE, the accounts of a chat with the cards under them, the owner's categories, tags, merchants, answers and comments, each source's review start and freshness, the ingest of their bank messages as stored transactions through a source port, the payments that the owner adds and can hide again, the bank statements that the owner has saved, without effect on the figures, structured tool results with typed errors, idempotent writes with optimistic revisions, ordered ledger schema steps in `bank/bank.db`, and the rule that the ledger module never imports `@raidenyn/line-client`.
+The owner-scoped expense ledger behind the bank tools: the owner's base currency and timezone, the LINE chats that feed the ledger, the accounts without LINE, the accounts of a chat with the cards under them, the owner's categories, tags, merchants, answers and comments, each source's review start and freshness, the ingest of their bank messages as stored transactions through a source port, the payments that the owner adds and can hide again, the bank statements that the owner has saved, without effect on the figures, the comparison of a saved statement with the ledger, structured tool results with typed errors, idempotent writes with optimistic revisions, ordered ledger schema steps in `bank/bank.db`, and the rule that the ledger module never imports `@raidenyn/line-client`.
 
 ## Requirements
 
