@@ -482,7 +482,7 @@ export class StatementComparison {
 
   private tokenOf(owner: string, current: CurrentStatement, head: object, items: readonly ComparisonItem[]): string {
     const { statement_id, revision } = current.record;
-    const overlaps = current.overlaps.map(({ id, revision: at }) => [id, at]).sort();
+    const overlaps = current.overlaps.map(({ id, revision: at, reviewed }) => [id, at, reviewed]).sort();
     const about = ['comparison', owner, statement_id, revision, current.versionId, overlaps, head, digested(items)];
     return sha256(about);
   }

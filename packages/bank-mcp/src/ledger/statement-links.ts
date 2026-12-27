@@ -207,7 +207,7 @@ export class StatementLinks {
   private requireUnblocked({ blocked }: CurrentStatement): void {
     if (blocked.length === 0) return;
     throw new LedgerError('conflict', 'Nothing of this statement can be linked.', {
-      action: 'Tell the owner what blocks it: a draft is completed first, and of two overlapping statements one is deleted.',
+      action: 'Tell the owner what blocks it: a draft is completed first; two overlapping statements that are two bills are confirmed with confirm_overlap, and of one bill saved twice one is deleted.',
       details: { reason: 'blocked', blocked_by: blocked },
     });
   }

@@ -22,6 +22,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
 | `stage` | `statement`, `statement_id`, `expected_revision`, `validation_token`, `idempotency_key` | Keeps a changed bill of an open statement beside the one in force. |
 | `discard` | `statement_id`, `version_id`, `expected_revision`, `idempotency_key` | Takes a staged version away. |
+| `confirm_overlap` | `statement_id`, `comparison_token`, `overlap_ids`, `reason`, `idempotency_key` | Records that overlapping statements are two bills. |
 
 ## The statement
 
@@ -107,7 +108,17 @@ A statement is one for its account, statement date, cards and bank reference. Se
 
 **A card that was moved** to another account after the statement was saved is refused like any card of another account. The saved statement stays readable. Delete it and save it under the new account.
 
-**Overlaps:** statements that share a card (or are of one account where one has a section for the account itself) and have the same date or a common day. Show them to the owner; they do not stop a save. `automatic_actions` is not allowed while a statement is a draft (`draft`) or has an overlap (`overlap`).
+**Overlaps:** statements that share a card (or are of one account where one has a section for the account itself) and have the same date or a common day. Show them to the owner; they do not stop a save. `automatic_actions` is not allowed while a statement is a draft (`draft`) or has an overlap that the owner has not confirmed (`overlap`).
+
+### Two bills that overlap
+
+When the owner looked at both and says they are different bills, `compare` one of them and send `confirm_overlap` with that `comparison_token`, the ids of the others and the reason in the words of the owner:
+
+```json
+{ "action": "confirm_overlap", "statement_id": "9d2b…", "comparison_token": "41c7…", "overlap_ids": ["71aa…"], "reason": "The bank issued a second bill for the new card.", "idempotency_key": "overlap-1" }
+```
+
+It answers `statement_id`, `confirmed` and `automatic_actions`. A confirmed overlap is still shown, with `reviewed: true`, and blocks neither statement. It holds only while both cover what they covered then (account, cards, statement date and period); corrected entries or links do not end it. It cannot be taken back: a wrong confirmation is settled by deleting or replacing one of the two. A bill saved twice is deleted and not confirmed.
 
 ## Replacing an open statement
 
@@ -180,7 +191,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | Code | Blocks | What to do |
 |---|---|---|
 | `draft` | all | Correct the draft. |
-| `overlap` | all | Show the overlapping statements. |
+| `overlap` | all | Show the overlapping statements; when they are two bills, `confirm_overlap`. |
 | `refresh_failed` | all | The fetch failed; see `ledger_status` and compare again. |
 | `not_caught_up` | all | The last fetch is older than the statement's days; compare again. |
 | `unread_messages` | link, add | The refresh did not reach all messages; compare again. |

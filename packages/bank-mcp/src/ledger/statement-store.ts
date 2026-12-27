@@ -16,6 +16,7 @@ import type { Valuation } from './valuation';
 import { StatementAdditions } from './statement-additions';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
+import { StatementOverlaps, type Covered } from './statement-overlaps';
 import {
   cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
   type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
@@ -68,7 +69,8 @@ export interface CurrentStatement {
   versionId: string;
   statement: Statement;
   entries: StatementEntryRecord[];
-  overlaps: Array<{ id: string; revision: number }>;
+  coverage: Coverage;
+  overlaps: Array<{ id: string; revision: number; reviewed: boolean; coverage: Coverage }>;
   blocked: BlockedBy;
 }
 
@@ -116,6 +118,8 @@ export interface Overlap {
   period_from: string | null;
   period_to: string | null;
   state: string;
+  /** There when the owner confirmed that the two are different bills. */
+  reviewed?: true;
 }
 
 export interface AutomaticActions {
@@ -308,6 +312,7 @@ interface Plan {
   overlaps: StatementRow[];
   saveAs: StatementPreview['save_as'];
   token: string | null;
+  coverage: Coverage;
 }
 
 /** A staged version with the content that a stage is compared against. */
@@ -320,9 +325,17 @@ const coverageOf = (row: StatementRow): Coverage => ({
   period_from: row.period_from, period_to: row.period_to,
 });
 
-const overlapOf = ({ id, statement_date, period_from, period_to, state }: StatementRow): Overlap => ({
-  statement_id: id, statement_date, period_from, period_to, state,
+const overlapOf = (
+  { id, statement_date, period_from, period_to, state }: StatementRow, reviewed: ReadonlySet<string>,
+): Overlap => ({
+  statement_id: id, statement_date, period_from, period_to, state, ...(reviewed.has(id) ? { reviewed: true as const } : {}),
 });
+
+const coveredOf = (row: StatementRow): Covered => ({ id: row.id, coverage: coverageOf(row) });
+
+/** How many overlaps still block. */
+const unreviewed = (found: readonly StatementRow[], reviewed: ReadonlySet<string>): number =>
+  found.filter(({ id }) => !reviewed.has(id)).length;
 
 /** The statements of `rows` that overlap `own`, which is never one of them. */
 function overlapping(rows: readonly StatementRow[], own: Coverage, ownId: string | undefined): StatementRow[] {
@@ -421,11 +434,13 @@ export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
   readonly additions: StatementAdditions;
+  readonly overlapReviews: StatementOverlaps;
 
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
+    this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -437,27 +452,33 @@ export class StatementStore {
     const sections = this.sections(owner, row.version_id);
     const entries = this.entryRows(owner, row.version_id);
     const found = overlapping(all, coverageOf(row), row.id);
+    const reviewed = this.reviewedOf(owner, coveredOf(row), found);
     return {
       record: this.record(owner, row, all),
+      coverage: coverageOf(row),
       account: this.host.account(owner, 'account', row.account, 'account_id'),
       versionId: row.version_id,
       statement: statementOf(row.account, version, sections, entries),
       entries: entries.map((entry) => entryRecord(entry, sections.find(({ id }) => id === entry.section)!, version.currency)),
-      overlaps: found.map(({ id, revision }) => ({ id, revision })),
-      blocked: blockers(row.state, found.length),
+      overlaps: found.map((other) => ({
+        id: other.id, revision: other.revision, reviewed: reviewed.has(other.id), coverage: coverageOf(other),
+      })),
+      blocked: blockers(row.state, unreviewed(found, reviewed)),
     };
   }
 
   preview(owner: string, statement: Statement, statementId?: string): StatementPreview {
     const plan = this.plan(owner, statement, statementId);
+    const reviewed = plan.matched
+      ? this.reviewedOf(owner, { id: plan.matched.id, coverage: plan.coverage }, plan.overlaps) : new Set<string>();
     return {
       save_as: plan.saveAs,
       statement_id: plan.matched?.id ?? null,
       current_revision: plan.matched?.revision ?? null,
       state: plan.state,
       ...plan.checked,
-      overlaps: plan.overlaps.map(overlapOf),
-      automatic_actions: automatic(blockers(plan.state, plan.overlaps.length)),
+      overlaps: plan.overlaps.map((row) => overlapOf(row, reviewed)),
+      automatic_actions: automatic(blockers(plan.state, unreviewed(plan.overlaps, reviewed))),
       entries: statement.sections.reduce((sum, section) => sum + section.entries.length, 0),
       validation_token: plan.token,
       replacement: this.replacementOf(owner, plan),
@@ -617,7 +638,8 @@ export class StatementStore {
   blockedBy(owner: string, statementId: string): BlockedBy {
     const all = this.rows(owner);
     const row = this.require(all, statementId);
-    return blockers(row.state, overlapping(all, coverageOf(row), row.id).length);
+    const found = overlapping(all, coverageOf(row), row.id);
+    return blockers(row.state, unreviewed(found, this.reviewedOf(owner, coveredOf(row), found)));
   }
 
   /** What a deletion would remove, and the token that confirms it. It writes nothing. */
@@ -735,13 +757,14 @@ export class StatementStore {
     const checked = checkStatement(statement);
     const hash = contentHash(statement);
     const state = stateOf(checked.problems);
-    const found = overlapping(rows, {
+    const coverage = {
       account: statement.account_id, cards: cardsOf(statement), statement_date: statement.statement_date,
       period_from: statement.period_from, period_to: statement.period_to,
-    }, matched?.id);
+    };
+    const found = overlapping(rows, coverage, matched?.id);
     const saveAs = saveAsOf(matched, hash, state);
     return {
-      account, matched, hash, checked, state, overlaps: found, saveAs,
+      account, matched, hash, checked, state, overlaps: found, saveAs, coverage,
       token: saveAs === null ? null : tokenOf('statement', owner, hash, matched, found),
     };
   }
@@ -865,6 +888,7 @@ export class StatementStore {
     `).get(owner, row.version_id) as Pick<VersionRow, 'bank_reference' | 'period_basis' | 'currency'>;
     const cards = this.sections(owner, row.version_id).map(({ card }) => card);
     const found = overlapping(all, coverageOf(row), row.id);
+    const reviewed = this.reviewedOf(owner, coveredOf(row), found);
     return {
       statement_id: row.id,
       account: this.named(owner, 'account', row.account),
@@ -881,12 +905,16 @@ export class StatementStore {
       entries: this.host.prepared('SELECT COUNT(*) FROM ledger_statement_entries WHERE owner = ? AND version = ?')
         .pluck().get(owner, row.version_id) as number,
       problems: problemCodes(JSON.parse(row.problems) as Problem[]),
-      overlaps: found.map(overlapOf),
-      automatic_actions: automatic(blockers(row.state, found.length)),
+      overlaps: found.map((other) => overlapOf(other, reviewed)),
+      automatic_actions: automatic(blockers(row.state, unreviewed(found, reviewed))),
       created_at: row.created_at,
       updated_at: row.updated_at,
       ...this.stagedField(owner, row),
     };
+  }
+
+  private reviewedOf(owner: string, own: Covered, found: readonly StatementRow[]): Set<string> {
+    return this.overlapReviews.reviewed(owner, own, found.map(coveredOf));
   }
 
   /** `staged` is there only while a version is staged. */

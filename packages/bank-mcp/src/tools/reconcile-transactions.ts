@@ -27,6 +27,7 @@ const DESCRIPTION =
   'A draft is corrected by saving it again with statement_id and expected_revision. ' +
   'An open statement is never replaced by "save". "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
   '"discard" takes it away again. The version in force stays in force for comparisons, links and additions. ' +
+  '"confirm_overlap" records, when the owner says so, that overlapping statements are two bills, so that they no longer block each other. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
   'It changes nothing; add_transactions adds the entries that may be added. ' +
@@ -35,10 +36,11 @@ const DESCRIPTION =
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink, delete, stage and discard answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, delete, stage, discard and confirm_overlap answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
+const OVERLAPS_MAX = 100;
 const PAIR_FIELDS = ['entry_id', 'transaction_id', 'owner_confirmed', 'reason'];
 
 const LINKS_SCHEMA = {
@@ -56,7 +58,7 @@ const LINKS_SCHEMA = {
 };
 
 const INPUT = {
-  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, discard.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, discard, confirm_overlap.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
   statement_id: field('A saved statement: for compare, link, unlink, get, delete, stage and discard, and for preview and save of a statement that changed.', 'string'),
   expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard: the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
@@ -65,15 +67,19 @@ const INPUT = {
   validation_token: field('For save: the validation_token of the preview. For stage: replacement.validation_token of the preview.', 'string'),
   confirm_token: field('For the confirming delete: the confirm_token of the first call.', 'string'),
   include_raw_text: field('For compare: with the raw message text of the transactions, shortened.', 'boolean'),
-  comparison_token: field('For link and unlink: the comparison_token of compare.', 'string'),
+  comparison_token: field('For link, unlink and confirm_overlap: the comparison_token of compare.', 'string'),
   links: z.unknown().optional().meta({ ...LINKS_SCHEMA, description: 'For link: the pairs, 1 to 500, no entry and no transaction twice.' }),
+  overlap_ids: z.unknown().optional().meta({
+    type: 'array', items: { type: 'string' },
+    description: 'For confirm_overlap: the ids of the overlapping statements that the owner says are other bills, 1 to 100, none twice.',
+  }),
   link_id: field('For unlink: the link_id of the link.', 'string'),
-  reason: field('For unlink: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
-  idempotency_key: field('For save, link, unlink, stage, discard and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  reason: field('For unlink and confirm_overlap: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
+  idempotency_key: field('For save, link, unlink, stage, discard, confirm_overlap and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'discard'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'discard', 'confirm_overlap'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -101,6 +107,10 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   discard: {
     allowed: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
     required: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
+  },
+  confirm_overlap: {
+    allowed: ['statement_id', 'comparison_token', 'overlap_ids', 'reason', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'overlap_ids', 'reason', 'idempotency_key'],
   },
 };
 
@@ -289,7 +299,24 @@ function remove<P extends Principal>({ owner, input, deps }: Call<P>): Record<st
   return { ...statements.delete(owner, statementId, confirm, keysOf(input)) };
 }
 
-const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, discard };
+/** The `overlap_ids` of a call, none twice. */
+function parseOverlapIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > OVERLAPS_MAX) {
+    throw invalidArgument('overlap_ids', `overlap_ids must be a list of 1 to ${OVERLAPS_MAX} statement ids`);
+  }
+  const ids = value.map((id, index) => requireString(id, `overlap_ids[${index}]`));
+  ids.forEach((id, index) => {
+    if (ids.indexOf(id) !== index) throw invalidArgument(`overlap_ids[${index}]`, 'overlap_ids names one statement twice');
+  });
+  return ids;
+}
+
+function confirmOverlap<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const call = { ids: parseOverlapIds(input.overlap_ids), reason: parseProof(input.reason, 'reason') };
+  return { ...deps.ledger.bankStatements.overlapReviews.confirm(owner, targetOf(input), call, keysOf(input)) };
+}
+
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, discard, confirm_overlap: confirmOverlap };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {

@@ -89,6 +89,39 @@ describe('active version scenario 1: staging', () => {
   });
 });
 
+describe('active version scenario 1: two bills that share a day', () => {
+  it('blocks both until the owner confirms them, and then links and adds on each', async () => {
+    alert('120.00');
+    const day = { transaction_date: '2026-12-06', posting_date: '2026-12-06' };
+    const first = await ofA(line('120.00'), line('90.00', 'Bakery'));
+    const second = await saved([[state.cardA, [line('70.00', 'Grocer', day)]]], {
+      statement_date: '2026-12-06', period_from: '2026-11-06', period_to: '2026-12-06',
+    });
+    const [paid] = await fetched();
+    const before = await compare(first);
+    const pair = { entry_id: entryIdOf(before, '120.00'), transaction_id: paid.id };
+    const linking: Args = {
+      action: 'link', statement_id: first, comparison_token: before.comparison_token, links: [pair], idempotency_key: 'k-1',
+    };
+    expect(await refused(TOOL, linking)).toMatchObject({ details: { reason: 'blocked', blocked_by: ['overlap'] } });
+
+    const confirm: Args = {
+      action: 'confirm_overlap', statement_id: first, comparison_token: before.comparison_token, overlap_ids: [second],
+      reason: 'The bank issued two bills.', idempotency_key: 'c-1',
+    };
+    const answer = await ok(TOOL, confirm);
+    expect(answer).toEqual({ statement_id: first, confirmed: [second], automatic_actions: { allowed: true, blocked_by: [] } });
+    expect(await ok(TOOL, confirm)).toEqual(answer);
+    const after = await compare(first);
+    await ok(TOOL, { ...linking, comparison_token: after.comparison_token, idempotency_key: 'k-2' });
+    await addEntry(first, entryIdOf(after, '90.00'));
+    await addEntry(second, entryIdOf(await compare(second), '70.00'));
+    for (const { overlaps } of (await ok(TOOL, { action: 'list' })).statements as Array<{ overlaps: Body[] }>) {
+      expect(overlaps).toMatchObject([{ reviewed: true }]);
+    }
+  });
+});
+
 describe('active version scenario 3: an adjustment on the next bill', () => {
   it('adds the posted adjustment and keeps the purchase on its own bill', async () => {
     alert('3485.00', { date: '2026-12-04' });
