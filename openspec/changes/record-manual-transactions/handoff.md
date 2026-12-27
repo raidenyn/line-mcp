@@ -7,20 +7,33 @@
 
 ## State
 
-- Current task: `1.1 Schema step 14 and the copy` (not started; planning is complete)
+- Current task: `3.1 Gate`; after it the ship flow of the schema (review, receipt, verify, finalize)
 - Head commit: the commit that adds this file, on `feat/255-record-and-undo-manual-ledger-entries`
-- Tasks: `0` of `7` complete
+- Tasks: `7` of `7` complete once the gate below passes
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — 14 passed, 0 failed
-- Planning reviews of the proposal, the design, the specs, the tasks and the plan — each ended without a critical or high finding
+Per acceptance criterion of the task:
+
+- Added transaction scenarios 1 to 4: `pnpm exec vitest run packages/bank-mcp/src/tools/added-transactions.test.ts` — pass
+- Skill check, two owners, rollback to the release before and the compiled server:
+  `pnpm exec vitest run packages/server/src packages/bank-mcp/src tests/smoke/mock-line-smoke.test.ts` — 1787 passed
+- Gate: `./verify task-end` and `pnpm run verify:all` run on the clean checkout of this commit; the result goes into the pull request
+
+No complexity limit was raised; the one of `ledger/filter-sql.ts` in `biome.json` fell from 30 to 25.
+
+What later tasks can use:
+
+- `storeTransaction` and the write methods of `ledger/ledger-store.ts`
+- the table `ledger_adjustments` and the column `revision`
+- `visibilityConditions` of `ledger/filter-sql.ts`
+- `requireReconciliationWrites(what)` for a further write of this kind
+- `copyBeforeSteps` of `ledger/backup.ts`, which every later schema step gets by being a step
 
 ## Remaining
 
-- Tasks 1.1 to 3.1 of `tasks.md` by `plan.md`, then the ship flow of the schema
+- Whole-branch review, `apply.md`, `verify.md`, archive and pull request
 
 ## Risks
 
-- Between 1.3 and 2.1 the inventories and the skill check of `packages/server` fail; `./verify` does not run them, so run `pnpm run verify` at the end of 2.1 and push nothing before.
-- 2.2 edits comments of `Dockerfile` and `docker-compose.yml`, so the gate needs `pnpm run verify:all` and a Docker daemon.
+- The Docker smoke and the live e2e were only edited by task 2.1; `verify:all` and the check `docker` run the first, the second is manual.
