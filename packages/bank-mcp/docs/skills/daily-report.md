@@ -32,7 +32,7 @@ Put everything into one message:
 - **The questions**, numbered, only about these rows:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
-  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays;
+  - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays. When one of them was added from a statement (`origin` `statement`) and the other is a later bank alert, the added row stays, since it has the value of the bill, and the alert is its duplicate; when they are two payments, nothing is marked;
   - a row with `evidence_changed: true`: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
 
   A `comment` of the row is what the owner said about it before. When it answers a question already, offer that answer instead of asking what the payment was.
@@ -49,6 +49,32 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 
 - When the owner says no, take it back after the one write of the report and before the final list, since both make a page token stale. A row with `statement_links` is unlinked as `line://skills/save-statement` says; a row without one gets `revert` of `adjust_transactions`.
 - When the owner says that the tie is still right, take back and revert nothing. Say that the row stays on the review list while its message does not fit.
+
+## Pair a refund
+
+When the owner says that a payment was refunded in full and the ledger has the credit, pair them after the one write of the report and before the final list: find the credit by its amount and day, and take the `revision` of each row from `list_transactions`. When several credits fit, ask which one; when the amounts or currencies differ, say that a part cannot be paired. Never pair by yourself.
+
+```json adjust_transactions
+{
+  "adjustments": [{
+    "transaction_id": "<purchase id>", "expected_revision": "<purchase revision>", "operation": "pair_refund",
+    "refund_id": "<refund id>", "refund_revision": "<refund revision>", "reason": "<reason>", "evidence": "<evidence>"
+  }],
+  "idempotency_key": "<new key>"
+}
+```
+
+Say which days have the purchase and the refund: when they are in different periods, each period keeps its own side, and a report over both has neither. When the owner says that a pair is wrong, undo it with the current `revision` of one side:
+
+```json adjust_transactions
+{
+  "adjustments": [{
+    "transaction_id": "<purchase id>", "expected_revision": "<purchase revision>", "operation": "unpair_refund",
+    "reason": "<reason>", "evidence": "<evidence>"
+  }],
+  "idempotency_key": "<new key>"
+}
+```
 
 ## Merchants first
 
@@ -84,7 +110,7 @@ One call has all of it. Leave out the arguments that have nothing.
 
 What else the owner may say goes into the same call. Only one row that was `checked` before can change its answer in one call: send each further one in a call of its own, with its own key.
 
-- **"That was refunded", or "they cancelled that charge":** an answer with `refunded` for the payment itself. The message of the bank about a cancelled charge is a row of its own with `reversal`: when it has no category, an answer with only its id checks it. A refund of only a part cannot be stored: say so.
+- **"That was refunded", or "they cancelled that charge":** when the ledger has the credit of the refund, pair the two instead, see [Pair a refund](#pair-a-refund), and send no `refunded`. Without the credit, an answer with `refunded` for the payment itself. The message of the bank about a cancelled charge is a row of its own with `reversal`: when it has no category, an answer with only its id checks it. A refund of only a part cannot be stored or paired: say so.
 - **A tag, such as a trip:** an entry of `tags` with `add` and the ids of the rows. A tag that does not exist yet is added first, with `manage_categories`.
 - **"I recorded this one by hand"** about a listed row that the bank reported: it is no entry of `duplicates`. Follow `line://skills/record-payment` for this pair.
 - **"That is always Food":** this holds for the merchant and not only for the row. Change it with `manage_merchants` before the call, and read the list again as after [Merchants first](#merchants-first).

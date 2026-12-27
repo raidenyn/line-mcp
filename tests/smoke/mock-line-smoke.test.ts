@@ -490,6 +490,60 @@ describe.sequential('mock-backed LINE smoke', () => {
       await call('adjust_transactions', hide(current));
       expect((await call('list_transactions')).transactions).toEqual(rowsBefore);
 
+      // An entry that the ledger lacks is added and paired with its refund, and read with the writes turned off.
+      const lacking = {
+        account_id: added.account.id, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-03', period_to: '2026-06-30',
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '30.00',
+        sections: [{
+          card_id: card.id, opening_balance: '0.00', closing_balance: '30.00',
+          entries: [{ page: 1, transaction_date: '2026-06-10', description: 'Bookshop', direction: 'debit', billed_amount: '30.00' }],
+        }],
+      };
+      const lackingChecked = await call('reconcile_transactions', { action: 'preview', statement: lacking });
+      const lackingSaved = await call('reconcile_transactions', {
+        action: 'save', statement: lacking, validation_token: lackingChecked.validation_token, idempotency_key: 'smoke-statement-lacking',
+      });
+      const lackingBill = { statement_id: lackingSaved.statement_id };
+      const lackingCompared = await call('reconcile_transactions', { action: 'compare', ...lackingBill });
+      const addition = (key: string): Record<string, unknown> => ({
+        ...lackingBill, comparison_token: lackingCompared.comparison_token, idempotency_key: key,
+        entries: [{ entry_id: lackingCompared.items[0].entry.entry_id }],
+      });
+      const [bought] = (await call('add_transactions', addition('smoke-add-entry'))).transactions;
+      const [back] = (await call('add_transactions', {
+        transactions: [{
+          account_id: added.account.id, card_id: card.id, date: '2026-06-12', description: 'Bookshop', direction: 'in', amount: '30.00',
+          currency: 'THB',
+        }],
+        idempotency_key: 'smoke-add-back',
+      })).transactions;
+      const pairing = (operation: string, revision: number, key: string): Record<string, unknown> => ({
+        adjustments: [{
+          transaction_id: bought.id, expected_revision: revision, operation, reason: 'Sent back', evidence: 'The owner said so',
+          ...(operation === 'pair_refund' ? { refund_id: back.id, refund_revision: back.revision } : {}),
+        }],
+        idempotency_key: key,
+      });
+      const [paired] = (await call('adjust_transactions', pairing('pair_refund', bought.revision, 'smoke-pair'))).adjusted;
+      expect(paired).toMatchObject({ transaction_id: bought.id, refund: { transaction_id: back.id } });
+      const readPaired = async (): Promise<unknown[]> =>
+        [(await call('list_transactions')).transactions, (await call('analyze_transactions')).total];
+      const withPair = await readPaired();
+
+      await start('off');
+      expect(await readPaired()).toEqual(withPair);
+      for (const [tool, args] of [
+        ['add_transactions', addition('smoke-add-entry-off')],
+        ['adjust_transactions', pairing('pair_refund', paired.revision, 'smoke-pair-off')],
+        ['adjust_transactions', pairing('unpair_refund', paired.revision, 'smoke-unpair-off')],
+      ] as const) {
+        expect((await call(tool, args)).error.details).toEqual({ reason: 'writes_disabled' });
+      }
+
+      await start('on');
+      expect((await call('adjust_transactions', pairing('unpair_refund', paired.revision, 'smoke-unpair'))).adjusted)
+        .toMatchObject([{ transaction_id: bought.id, refund: { transaction_id: back.id } }]);
+
       const report = await mock.report();
       expect(report.verificationErrors).toEqual([]);
       expect(report.ok).toBe(true);

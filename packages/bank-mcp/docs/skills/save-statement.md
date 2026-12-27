@@ -2,7 +2,7 @@
 
 **When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, says that an entry was matched to the wrong payment, asks which statements are saved, or wants one deleted.
 
-You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount.
+You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Adding a missing entry makes a new payment of the ledger. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount.
 
 ## Order of work
 
@@ -13,6 +13,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 5. Save, see [Save](#save).
 6. Compare it with the ledger, see [Compare](#compare).
 7. Link what fits, see [Link](#link).
+8. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
 
 To go on with a statement, see [Go on later](#go-on-later). To remove one, see [Delete](#delete).
 
@@ -49,12 +50,13 @@ Match the card the bill prints by its last digits. When the account or a card is
   "statement": {
     "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
     "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
-    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "130.00",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
     "sections": [{
-      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "130.00",
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
       "entries": [
         { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE BANGKOK", "direction": "debit", "billed_amount": "50.00" },
-        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" }
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-26", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
       ]
     }]
   }
@@ -75,12 +77,13 @@ Send the same `statement` as in the preview, with its `validation_token`:
   "statement": {
     "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
     "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
-    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "130.00",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
     "sections": [{
-      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "130.00",
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
       "entries": [
         { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE BANGKOK", "direction": "debit", "billed_amount": "50.00" },
-        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" }
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-26", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
       ]
     }]
   },
@@ -110,7 +113,7 @@ Tell the owner in plain words, with the day, description and amount of each:
 - **What was decided before:** `prior_decision`.
 - **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
 
-The comparison changed nothing. No tool adds from a statement yet, so do not add a missing entry by yourself, and never settle what is not clear by guessing.
+The comparison changed nothing. Only an entry whose `automatic_action` is an allowed `add` is added from the bill, see [Add what is missing](#add-what-is-missing), and what is not clear is never settled by guessing.
 
 ## Link
 
@@ -147,6 +150,30 @@ Unlink only when the owner says that a match is wrong, with the token of a compa
 
 Say that the pair is not linked by itself again, and compare to show what the entry has now.
 
+## Add what is missing
+
+Link first, then compare again. Then add every entry whose `automatic_action` is `add` with `allowed: true`, without asking, at most 100 in one call, with a new comparison before each call. Add no other entry from the bill, also not at the owner's word: for one that is not allowed, say why from `blocked_by`, `result` and `reasons`.
+
+```json reconcile_transactions
+{ "action": "compare", "statement_id": "<statement id>" }
+```
+
+```json add_transactions
+{
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "entries": [{ "entry_id": "<missing entry id>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+- An entry that prints only a posting day needs `date`, the day of the purchase: ask the owner for it, and never take the posting day.
+- When you do not know whether the call arrived, send the same call again: each posting is stored once.
+- With `stale_comparison`, something changed in between: compare again and add what is still allowed. The guide `line://guide/tools/add_transactions` lists the refusals.
+- Say what was added, with day, description and amount. Then settle the categories of the added rows as `line://skills/daily-report` says.
+- To undo an addition, `hide` it with `adjust_transactions`, only when the owner says so.
+- A row added from a statement and a later bank alert that name each other in `possible_duplicates` may be one payment: ask the owner. For one payment mark the alert as the duplicate of the added row, which has the value of the bill, with `duplicates` of `classify_transactions`; for two, mark nothing. An added row that you unlink so that its alert can take the entry is hidden as well, with the owner's yes, since both count otherwise.
+
 ## Go on later
 
 Find the statement, then read it:
@@ -169,7 +196,7 @@ Only when the owner says so. The first call changes nothing:
 { "action": "delete", "statement_id": "<statement id>" }
 ```
 
-Tell the owner what would be deleted and every one of the `warnings`: backups may still hold the statement, a later import of it is not recognised as a repeat, and, when it has links, the linked payments keep the date and account of the bill. Only after a yes:
+Tell the owner what would be deleted and every one of the `warnings`: backups may still hold the statement, a later import of it is not recognised as a repeat, and, when it has links, the linked payments keep the date and account of the bill. The payments that were added from it stay, with their descriptions and totals. Only after a yes:
 
 ```json reconcile_transactions
 { "action": "delete", "statement_id": "<statement id>", "confirm_token": "<confirm token>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }

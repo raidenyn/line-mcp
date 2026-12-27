@@ -86,7 +86,7 @@ A hidden payment is in no list, review or total. To bring it back, send the same
 
 ## The bank reports it too
 
-When a bank message for an added payment is stored later, both rows count. Show both, and ask whether they are one payment. Only when the owner says so:
+This is for a payment that the owner recorded by hand (`origin` `manual`); for one added from a statement, `line://skills/save-statement` says what to do. When a bank message for an added payment is stored later, both rows count. Show both, and ask whether they are one payment. Only when the owner says so:
 
 1. Give the row of the bank message the category, the comment, the tags and the refunded mark that only the added one has, with `classify_transactions`, so that no total loses them. When both have a comment and they differ, ask the owner which text the row of the bank message should have.
 2. Hide the added one, see [Undo](#undo). Do not mark a duplicate: a row that others are marked as duplicates of cannot be hidden.
