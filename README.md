@@ -292,7 +292,11 @@ To go back to the older version:
 3. Put the copy in its place as `bank.db`.
 4. Start the older version.
 
-Payments, answers and messages stored since the copy are not in it. The messages are read again from LINE, as far as LINE still has them; added payments and the owner's answers since then are lost. A version before step 19 that opens the file without the copy does not know informational entries or confirmed overlaps: it offers to add an informational entry as a purchase, and the overlap blocks again.
+Payments, answers and messages stored since the copy are not in it. The messages are read again from LINE, as far as LINE still has them; added payments and the owner's answers since then are lost, and so are accounts without LINE, saved statements with their links, refund pairs and hidden payments, when the copy is older than they are. A statement can be saved and compared again after the next upgrade.
+
+Try it on a copy first: stop the server, copy the whole data root, do steps 2 and 3 in the copy, and start the older version with `DATA_DIR` set to it. Two servers must never use one data root. The copy holds your LINE sign-in too. Stop the trial before you start the real server again. If LINE renewed the sign-in during the trial, the new one is only in the copy, and the real server may ask you to sign in again. Delete the copy afterwards.
+
+Without the copy an older version opens the new file but its totals can be wrong. A version that knows no refund pairs, v1.1.0 for example, counts both sides of a pair and shows added payments without their account. A version before step 19 that opens the file without the copy does not know informational entries or confirmed overlaps: it offers to add an informational entry as a purchase, and the overlap blocks again.
 
 ### Behind a reverse proxy
 
