@@ -115,6 +115,9 @@ Source: criteria
 - A transaction that others are duplicates of cannot be hidden, and none can be marked as a duplicate of a hidden one.
 - Hidden rows get a left-out reason of their own, `hidden`.
 - The skill for both tools is a new one, `record-payment`.
+- `legacy-categories.test.ts` also calls the two new tools, because it asserts that every bank tool is called; the plan did not name it.
+- An unused helper was removed from `added-transactions.test.ts` after a lint failure; a reviewer that edits nothing accepted the change to the gate.
+- Apply, whole-branch review: one low finding fixed (a sentence of `ledger_status.md`); deferred: a time that a midnight clock change skips (America/Santiago, America/Havana) lands on the previous day, and no test makes `VACUUM INTO` itself fail.
 
 ## Open Questions
 
