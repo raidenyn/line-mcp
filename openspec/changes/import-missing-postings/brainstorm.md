@@ -103,6 +103,7 @@ Source: criteria
 
 - Review mode: `per-artifact`, because of the schema step.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
 - An entry that is unclear or blocked cannot be added from the bill, also not with your confirmation.
 - An entry for which the bill prints no purchase day needs the day from you; the posting day is not used in its place.
