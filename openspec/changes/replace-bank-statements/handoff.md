@@ -8,15 +8,15 @@
 
 ## State
 
-- Current task: `3.1 Gate`; then the ship flow of the schema
+- Current task: the apply reviews of the ship flow
 - Head commit: the commit that holds this file, on `feat/260-replace-a-statement-without-double-count`
-- Tasks: `9` of `10` complete; `3.1` is ticked after its gate passed
+- Tasks: `10` of `10` complete
 
 ## Verified
 
 - The `Verify:` command of each task of `tasks.md` — passed, at the commits its evidence names
 - `pnpm exec openspec validate --all --strict` — passed
-- `./verify task-end` — passed at `189d0f3`; it runs again on the commit that holds this file, with its result in the pull request
+- `./verify task-end` — passed at `9fa883d`
 
 ## Remaining
 
