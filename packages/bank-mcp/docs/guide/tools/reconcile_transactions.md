@@ -1,12 +1,12 @@
 # reconcile_transactions
 
-**When to use:** To check a bank statement or card bill of the owner, to save it, to compare a saved one with the ledger, to read saved ones again and to delete one. You read the bill; the ledger gets structured data only. Saving and comparing change no transaction and no figure.
+**When to use:** To check a bank statement or card bill of the owner, to save it, to compare a saved one with the ledger, to link its entries to payments that are there, to read saved ones again and to delete one. You read the bill; the ledger gets structured data only. Saving and comparing change no transaction and no figure; linking changes the shown date of a payment and, on one of no account, its card. No action adds or removes a payment.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
 **Prerequisites:** The account and its cards, from [`manage_accounts`](manage_accounts.md) `list_accounts` and `list_cards`. Only a statement in the base currency can be saved.
 
-**Next steps:** `compare` says what of a saved statement the ledger has. `list` and `get` show what is saved, also in a later session.
+**Next steps:** `compare` says what of a saved statement the ledger has; `link` ties its entries to those payments. `list` and `get` show what is saved, also in a later session.
 
 ## Actions
 
@@ -15,6 +15,8 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `preview` | `statement`; `statement_id` for a correction | Checks the statement and writes nothing. |
 | `save` | `statement`, `validation_token`, `idempotency_key`; `statement_id` and `expected_revision` for a correction | Stores what was previewed. |
 | `compare` | `statement_id`; `include_raw_text`, `limit`, `cursor` optional | Compares a saved statement with the ledger and changes nothing. |
+| `link` | `statement_id`, `comparison_token`, `links`, `idempotency_key` | Ties entries to payments that are there. |
+| `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
@@ -146,10 +148,11 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `hidden`, `marked_duplicate`, `linked_elsewhere`, `pairing_rejected`, `linked` | A decision made before. |
 | `date_incomplete` | The entry has no complete date. |
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
+| `evidence_changed` | The message of a linked payment no longer says what it said when it was linked. Show both, and ask whether the link still holds. |
 
 ### What could be done with an entry
 
-`automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. **No tool links or adds yet**: show the owner what would be possible and why not. `automatic_actions` of the answer lists what blocks the whole statement.
+`automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; **no tool adds yet**: show the owner what would be possible to add and why not. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
 
 | Code | Blocks | What to do |
 |---|---|---|
@@ -161,6 +164,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `failed_read` | link, add | A message could not be read; show it and check the templates. |
 | `deferred_read` | link, add | A message waits to be read again; compare again. |
 | `near_cutoff` | link | The alert may be of a posting on the next or the last bill; ask the owner. |
+| `evidence_changed` | link | The message changed since an earlier link of this payment; show it and link with `owner_confirmed` when the owner says so. |
 | `unparsed_message` | add | No template reads a message with the amount or the merchant; show it. |
 | `card_unidentified` | add | Give the card or account its identifier with `manage_accounts`. |
 | `outside_period` | add | The entry is posted outside the period, or the period is not known. |
@@ -175,11 +179,58 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 
 `comparison_token` is the same as long as nothing that the comparison shows has changed; a category, tag or comment changes nothing. Later pages take `cursor` with the same `statement_id` and `include_raw_text`, and fetch nothing. When something changed in between, they answer `conflict` with `details.reason` `stale_comparison`: compare again without a cursor.
 
+## Linking
+
+A link says that one entry of a saved statement is one payment of the ledger. Compare first; `link` takes the `comparison_token` of that comparison.
+
+```json
+{ "action": "link", "statement_id": "9d2b…", "comparison_token": "41c7…", "idempotency_key": "link-1", "links": [
+  { "entry_id": "77aa…", "transaction_id": "e10f…" },
+  { "entry_id": "02bc…", "transaction_id": "6d21…", "owner_confirmed": true, "reason": "Paid at the hotel, the owner has the receipt." }
+] }
+```
+
+`links` has 1 to 500 pairs, no entry and no transaction twice. Without `owner_confirmed` a pair is linked only when the comparison has for that entry the action `link`, allowed, with this transaction. With `owner_confirmed: true` and a `reason` the owner can link a pair that is ambiguous, was rejected before, differs in merchant, day or currency, or that a gap blocks. `reason` is refused without `owner_confirmed`.
+
+`link` first fetches new messages, so a message that came since the comparison answers `stale_comparison`. All pairs are stored or none.
+
+**What a link changes:** the payment gets the printed day of purchase, with the time when the bill prints one; an entry with a posting date only gives none. A payment of no account gets the card or account of the bill. Amount, base amount, category, tags, comment and origin stay. `list_transactions` shows the link in `statement_links`, the values of the message in `overrides`, and `evidence_changed` when the message later says something else. A row whose identifier now belongs to another card or account than the one it is tied to keeps `evidence_changed` also after a confirmed link, until its message fits again, the identifier is corrected with `manage_accounts`, or the tie is taken back (`unlink`, then `revert` of an assignment that is left).
+
+It answers `statement_id` and `linked`, each pair in the order of the call with `entry_id`, `transaction_id`, `link_id`, `link_revision`, `revision`, `date`, `occurred_at`, `account_id` and `card_id` as they are after it.
+
+A refused pair makes the answer `conflict`, and `details.refused` has its place, both ids and the first reason that holds:
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `entry_linked` | The entry has a link. | `unlink` it first, when the owner says it is wrong. |
+| `transaction_linked` | The payment has a link; `link_id` and `statement_id` name it. | Show the owner the other statement. |
+| `wrong_source` | The payment is of another chat or source. | Do not link; it is not this bill's payment. |
+| `wrong_account` | The payment is of another card or account. | Ask the owner which card paid. |
+| `hidden` | The payment is hidden. | Restore it with `adjust_transactions` when the owner says so. |
+| `marked_duplicate` | It is marked as a duplicate of `duplicate_of`. | Link the other one, or unmark it. |
+| `correction_pending` | A proposed correction is not decided. | Let the owner decide it with `classify_transactions`. |
+| `direction_differs`, `amount_differs` | The entry and the payment are not the same money. | Do not link. |
+| `not_compared` | No item of the comparison names the payment. | Compare again and take a payment that an item names. |
+| `not_certain` | Without the owner; `result`, `reasons` and `blocked_by` say why. | Ask, then send `owner_confirmed` and their reason. |
+
+A statement that is a draft or overlaps another cannot be linked, also with confirmation: `details.reason` `blocked` with `blocked_by`.
+
+### Taking a link back
+
+Only when the owner says so.
+
+```json
+{ "action": "unlink", "statement_id": "9d2b…", "comparison_token": "8f10…", "link_id": "b3c4…", "expected_revision": 1,
+  "reason": "Another purchase of the same amount.", "idempotency_key": "unlink-1" }
+```
+
+`expected_revision` is the `revision` of the link, from `statement_links` or the item. The payment gets back what it had before, as its message says it now. The pairing is kept as rejected, so only the owner can have it linked again, under the same `link_id`. It answers `statement_id` and the same fields as one pair of `link`. An old revision answers `conflict` with `stale_link`, `current_revision` and `active`.
+
 ## Deleting
 
-Only when the owner says so. `{ "action": "delete", "statement_id": "…" }` changes nothing and answers `would_delete` (the date and the numbers of versions and entries), `warnings`, `confirm_token` and `current_revision`. Show these to the owner. Then send the same `statement_id` with `confirm_token`, `expected_revision` (the `current_revision`) and an `idempotency_key`; the three come together. All versions and entries are removed and `bank.db` is overwritten there.
+Only when the owner says so. `{ "action": "delete", "statement_id": "…" }` changes nothing and answers `would_delete` (the date and the numbers of versions, entries and links), `warnings`, `confirm_token` and `current_revision`. Show these to the owner. Then send the same `statement_id` with `confirm_token`, `expected_revision` (the `current_revision`) and an `idempotency_key`; the three come together. All versions and entries are removed and `bank.db` is overwritten there.
 
-The two warnings: copies and backups of the ledger may still hold the statement, and the server no longer knows that it was saved, so a later import is not recognised as a repeat. Transactions and totals stay as they are.
+The two warnings: copies and backups of the ledger may still hold the statement, and the server no longer knows that it was saved, so a later import is not recognised as a repeat. A statement with links has a third: the linked payments keep the purchase date and account of this statement, and `revert` of `adjust_transactions` takes them away. No payment is removed.
 
 ## What is never sent
 
@@ -191,6 +242,6 @@ No file or part of a file, no full card number (the last digits are enough), no 
 |---|---|
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field. `details.field` is its path, such as `statement.sections[0].entries[3].billed_amount`. The value is not repeated. |
-| `not_found` | An account, card, statement or version that the owner does not have. |
-| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
+| `not_found` | An account, card, statement, version, entry, payment or link that the owner does not have. |
+| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
 | `internal_error` | An unexpected failure. |

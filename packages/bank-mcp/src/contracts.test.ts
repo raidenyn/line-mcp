@@ -77,12 +77,33 @@ const saveTemplates = (args: Args): Promise<Body> =>
   confirmWrite(async (input) => ({ structuredContent: await ok('manage_templates', input) }), args)
     .then((result) => result.structuredContent);
 
+/** The ledger of `root` and a server with a client on it; also again, with the writes turned off. */
+async function connect(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
+  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, ...options });
+  const readChat = (chat: string): Promise<Message[]> => failure
+    ? Promise.reject(new LineNotAuthenticatedError('no session'))
+    : Promise.resolve(line.filter((held) => held.to === chat));
+  server = new McpServer({ name: 'test', version: '0.0.0' });
+  const context = { principal: { subject: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<Principal>;
+  registerBankTools(server, context, {
+    createMessageReader: () => Promise.resolve({ getMessages: readChat, getMessagesInRange: readChat }),
+    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(2), openPort: () => port }),
+    templates,
+    presets: new PresetStore(join(root, 'presets')),
+    regex,
+    ledger: store,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(clientSide);
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'bank-contracts-'));
   line = [];
   cached = [];
   failure = null;
-  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW });
   regex = new RegexExecutor();
   templates = new TemplateStore(join(root, 'templates'));
   const presets = join(root, 'presets');
@@ -112,23 +133,7 @@ beforeEach(async () => {
     }),
     now: () => NOW,
   });
-  const readChat = (chat: string): Promise<Message[]> => failure
-    ? Promise.reject(new LineNotAuthenticatedError('no session'))
-    : Promise.resolve(line.filter((held) => held.to === chat));
-  server = new McpServer({ name: 'test', version: '0.0.0' });
-  const context = { principal: { subject: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<Principal>;
-  registerBankTools(server, context, {
-    createMessageReader: () => Promise.resolve({ getMessages: readChat, getMessagesInRange: readChat }),
-    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(2), openPort: () => port }),
-    templates,
-    presets: new PresetStore(presets),
-    regex,
-    ledger: store,
-  });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverSide);
-  client = new Client({ name: 'test', version: '0.0.0' });
-  await client.connect(clientSide);
+  await connect();
 });
 
 afterEach(async () => {
@@ -285,7 +290,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['save', 'delete'],
+      writes: ['link', 'unlink', 'save', 'delete'],
     },
   };
 
@@ -551,6 +556,17 @@ describe('contract: Classify request', () => {
   });
 });
 
+/** A saved statement of one entry; its id. */
+async function savedStatement(accountId: string): Promise<string> {
+  const statement = {
+    account_id: accountId, statement_date: '2026-05-02', currency: 'THB', page_count: 1, pages: [1],
+    sections: [{ entries: [{ page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' }] }],
+  };
+  const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+  const saved = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'statement' });
+  return saved.statement_id as string;
+}
+
 describe('contract: Filter set', () => {
   it('declares every field', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
@@ -564,6 +580,8 @@ describe('contract: Filter set', () => {
       'has_comment',
       // Manual ledger entries
       'hidden',
+      // Links of statement entries
+      'has_statement_link', 'statements', 'evidence_changed', 'has_override',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -615,6 +633,7 @@ describe('contract: Filter set', () => {
     };
     const own = await add('Savings', 'x1');
     const other = await add('Daily', 'x9');
+    const statementId = await savedStatement(own.account);
     for (const name of ['Food', 'Books']) {
       await ok('manage_categories', { action: 'add_category', name });
       await ok('manage_categories', { action: 'add_tag', name: `${name} tag` });
@@ -643,6 +662,7 @@ describe('contract: Filter set', () => {
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
+      has_statement_link: false, evidence_changed: false, has_override: false,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -658,6 +678,7 @@ describe('contract: Filter set', () => {
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
       has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
+      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
@@ -695,6 +716,7 @@ describe('contract: Analytics', () => {
   let ids: Record<string, string>;
   let account: string;
   let card: string;
+  let statement: string;
 
   /** Two sources, an account with a card, merchants, categories, tags, and every reason to leave a transaction out. */
   beforeEach(async () => {
@@ -730,7 +752,26 @@ describe('contract: Analytics', () => {
     db.prepare(`UPDATE ledger_changes SET at = at - 86400000 WHERE transaction_id =
       (SELECT id FROM ledger_transactions WHERE merchant_code = 'book' AND currency = 'USD')`).run();
     db.close();
+    statement = await savedStatement(account);
+    layOver(ids.lunch, ids.book);
   });
+
+  /** A link to the entry of the statement, and over another row a day of its own with evidence that no longer fits. */
+  function layOver(linked: string, decided: string): void {
+    const db = new Database(join(root, 'bank.db'));
+    db.prepare(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id)
+      SELECT t.owner, e.id, t.id, 'active', 1, 1, 'l-1' FROM ledger_transactions t, ledger_statement_entries e
+        JOIN ledger_statement_versions v ON v.id = e.version
+      WHERE t.id = ? AND v.statement = ?
+    `).run(linked, statement);
+    db.prepare('UPDATE ledger_transactions SET purchase_date = date, purchase_at = occurred_at WHERE id = ?').run(decided);
+    db.prepare(`
+      INSERT INTO ledger_decided_evidence (transaction_id, owner, account, amount, currency, direction, date)
+      SELECT id, owner, ?, amount + 1, currency, direction, date FROM ledger_transactions WHERE id = ?
+    `).run(account, decided);
+    db.close();
+  }
 
   /** One value of each field that finds some transactions and not all. `counts_in_totals: false` is the case Nothing counts, tested by itself. */
   const FILTERS: Record<string, () => Args> = {
@@ -743,6 +784,8 @@ describe('contract: Analytics', () => {
     has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
     has_tag: () => ({ has_tag: false }), has_comment: () => ({ has_comment: true }),
     hidden: () => ({ hidden: false }),
+    has_statement_link: () => ({ has_statement_link: true }), statements: () => ({ statements: [statement] }),
+    evidence_changed: () => ({ evidence_changed: true }), has_override: () => ({ has_override: true }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
@@ -866,7 +909,7 @@ describe('contract: Ledger data model', () => {
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
-      'origin', 'direct_account', 'revision', 'hidden',
+      'origin', 'direct_account', 'revision', 'hidden', 'purchase_date', 'purchase_at',
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
@@ -880,7 +923,8 @@ describe('contract: Ledger data model', () => {
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
       'direction', 'billed_amount', 'original_amount', 'original_currency',
     ],
-    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at'],
+    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
+    ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -957,10 +1001,12 @@ describe('contract: standalone source', () => {
       account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
       amount: 100, currency: 'THB',
     };
-    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, reason: 'r', evidence: 'e' };
+    const hide = { transaction_id: 't', expected_revision: 1, operation: 'hide' as const, target: null, reason: 'r', evidence: 'e' };
     const writes = [
       () => off.addTransactions(OWNER, [entry], [], {}),
       () => off.adjustTransactions(OWNER, [hide], {}),
+      () => off.adjustTransactions(OWNER, [{ ...hide, operation: 'assign', target: { kind: 'account', id: added.account.id as string } }], {}),
+      () => off.adjustTransactions(OWNER, [{ ...hide, operation: 'revert' }], {}),
       () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
       () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
@@ -976,6 +1022,21 @@ describe('contract: standalone source', () => {
       expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));
     }
     off.close();
+  });
+
+  it.each(['account_id', 'card_id'])('answers the %s of another owner like one that nobody has', async (name) => {
+    await setUp();
+    const [{ id }] = (await ok('list_transactions')).transactions as Body[];
+    store.addSource('u-bob', { provider: 'line', source_id: BANK, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
+    const account = store.addAccount('u-bob', { source_id: BANK, name: 'Bank', identifier: null }, {}).account.id;
+    const card = store.addCard('u-bob', { account_id: account, name: 'Card', identifier: 'x7' }, {}).card.id;
+    const answer = async (target: string): Promise<unknown> => (await call('adjust_transactions', {
+      adjustments: [{ transaction_id: id, expected_revision: 1, operation: 'assign', [name]: target, reason: 'r', evidence: 'e' }],
+      idempotency_key: target,
+    })).structuredContent;
+    const theirs = await answer(name === 'card_id' ? card : account);
+    expect(theirs).toEqual(await answer('nobody'));
+    expect(theirs).toMatchObject({ error: { code: 'not_found', details: { field: `adjustments[0].${name}` } } });
   });
 
   it('leaves a LINE row with the account of its identifier', async () => {
@@ -1075,6 +1136,77 @@ describe('contract: saved version', () => {
   });
 });
 
+// Contract "links" (statement reconciliation RFC, M2): later tasks read these keys.
+describe('contract: links', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const error = async (args: Args): Promise<Body> => ((await call('reconcile_transactions', args)).structuredContent as Body).error;
+
+  /** A payment of the bank chat and a saved bill with its entry; the arguments that link the two. */
+  async function billOfPayment(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    pay(BANK, '-100.00 THB 2026-06-01 lunch');
+    const entry = { page: 1, transaction_date: '2026-06-01', description: 'lunch', direction: 'debit', billed_amount: '100.00' };
+    const statement = {
+      account_id: account.id as string, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '100.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '100.00', entries: [entry] }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'l' });
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id });
+    const [item] = (compared.items as Body[]).filter((one) => one.entry !== null);
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    return {
+      action: 'link', statement_id: statement_id as string, comparison_token: compared.comparison_token as string,
+      links: [{ entry_id: item.entry.entry_id as string, transaction_id: row.id as string, owner_confirmed: true, reason: 'Mine.' }],
+      idempotency_key: 'link',
+    };
+  }
+
+  const token = async (statementId: unknown): Promise<string> =>
+    (await ok('reconcile_transactions', { action: 'compare', statement_id: statementId })).comparison_token as string;
+
+  const pairKeys = [
+    'account_id', 'card_id', 'date', 'entry_id', 'link_id', 'link_revision', 'occurred_at', 'revision', 'transaction_id',
+  ];
+
+  it('keeps the shapes of both answers, of a refused pair and of a row', async () => {
+    const args = await billOfPayment();
+    const linked = await ok('reconcile_transactions', args);
+    expect(keys(linked)).toEqual(['linked', 'statement_id']);
+    const [pair] = linked.linked as Body[];
+    expect(keys(pair)).toEqual(pairKeys);
+    const [{ statement_links: [link] }] = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(link as Body)).toEqual(['entry_id', 'link_id', 'linked_at', 'revision', 'statement_date', 'statement_id']);
+
+    const again = { ...args, comparison_token: await token(args.statement_id), idempotency_key: 'again' };
+    const refused = await error(again);
+    expect(refused.code).toBe('conflict');
+    expect(keys((refused.details.refused as Body[])[0])).toEqual(['entry_id', 'field', 'link_id', 'reason', 'transaction_id']);
+
+    const unlinked = await ok('reconcile_transactions', {
+      action: 'unlink', statement_id: args.statement_id, comparison_token: await token(args.statement_id), link_id: pair.link_id,
+      expected_revision: 1, reason: 'Wrong.', idempotency_key: 'unlink',
+    });
+    expect(keys(unlinked)).toEqual([...pairKeys, 'statement_id'].sort());
+  });
+
+  it('refuses both while the writes are off', async () => {
+    const args = await billOfPayment();
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error(args)).toMatchObject(off);
+    expect(await error({
+      action: 'unlink', statement_id: args.statement_id, comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r',
+      idempotency_key: 'u',
+    })).toMatchObject(off);
+  });
+});
+
 // Contract "comparison" (statement reconciliation RFC, M1): later tasks read these keys and the token.
 describe('contract: comparison', () => {
   const keys = (value: Body): string[] => Object.keys(value).sort();
@@ -1099,12 +1231,13 @@ describe('contract: comparison', () => {
     const items = answer.items as Body[];
     const [own] = items.filter((item) => item.entry !== null);
     const itemKeys = [
-      'automatic_action', 'entry', 'messages', 'messages_total', 'reasons', 'result', 'settlement', 'transactions', 'transactions_total',
+      'automatic_action', 'entry', 'link', 'messages', 'messages_total', 'reasons', 'result', 'settlement', 'transactions',
+      'transactions_total',
     ];
     expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);
     expect(keys((own.transactions as Body[])[0])).toEqual([
-      'account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'direction', 'duplicate_of', 'hidden', 'id', 'merchant_code',
-      'occurred_at', 'origin', 'revision',
+      'account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'direction', 'duplicate_of', 'evidence_changed', 'hidden', 'id',
+      'merchant_code', 'occurred_at', 'origin', 'revision',
     ]);
     expect(keys(own.automatic_action as Body)).toEqual(['action', 'allowed', 'blocked_by']);
     for (const item of items.filter((one) => one.entry !== null)) {

@@ -22,8 +22,31 @@ const FOUND = `EXISTS (
 /** A read of the message of a checked transaction gave other facts, and the owner has not decided yet. */
 export const HAS_CORRECTION = `EXISTS (
   SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
-/** A proposed correction needs review whatever the date, also on a marked duplicate; a hidden row never does. */
-export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (t.date >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}))`;
+/** The day and instant that lie over a transaction `t`, or else those of its message or addition. */
+export const SHOWN_DATE = 'COALESCE(t.purchase_date, t.date)';
+export const SHOWN_AT = 'CASE WHEN t.purchase_date IS NULL THEN t.occurred_at ELSE t.purchase_at END';
+
+/** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
+const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
+
+/**
+ * What a transaction `t` says now no longer fits what was said when a link or the owner decided about it: its
+ * identifier names another record; after a link, also another account or card, amount, currency or direction,
+ * or another day that is also outside the days of a pair of the entry.
+ */
+export const EVIDENCE_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (
+  COALESCE(${NAMED_RECORD} <> e.account, 0)
+  OR (e.amount IS NOT NULL AND (
+    COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account
+    OR t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
+    OR (t.date <> e.date AND NOT COALESCE(t.date BETWEEN e.day_from AND e.day_to, 0))))))`;
+
+/** An active link of a transaction `t`, over `ledger_statement_matches x`. */
+const LINKED = `x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL`;
+
+/** A proposed correction and changed evidence need review whatever the date, also on a marked duplicate; a hidden row never does. */
+export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
+  OR ${EVIDENCE_CHANGED}))`;
 /** False for a hidden row, for each mark and for the built-in category, internal transfer, whatever the state. */
 export const COUNTS_IN_TOTALS = `(NOT ${HIDDEN} AND t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
   SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
@@ -36,6 +59,9 @@ export const LEFT_OUT_REASON = `CASE
   WHEN t.refunded = 1 THEN 'refunded'
   ELSE 'internal_transfer' END`;
 
+/** A purchase date lies over a transaction `t`, or an account over one of a bank message. */
+export const HAS_OVERRIDE = `(t.purchase_date IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
+
 /**
  * Ties a transaction `t` to its record `a`: the one an added row names itself,
  * or else the record of its source that holds its account identifier, compared
@@ -43,8 +69,7 @@ export const LEFT_OUT_REASON = `CASE
  * transaction without a match has neither.
  */
 export const ACCOUNT_JOIN = `
-  LEFT JOIN ledger_accounts a ON a.id = COALESCE(t.direct_account,
-    (SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier))
+  LEFT JOIN ledger_accounts a ON a.id = COALESCE(t.direct_account, ${NAMED_RECORD})
   LEFT JOIN ledger_accounts p ON p.id = a.parent`;
 
 /** Ties a transaction `t` to its category `g`; one without a category has none. */
@@ -67,13 +92,16 @@ export const TAG_NAMES = `(
   JOIN ledger_tags l ON l.id = x.tag_id
   WHERE x.transaction_id = t.id)`;
 
-/** What the `has_*` fields of a filter ask for, over `t` and `ACCOUNT_JOIN`. */
+/** What the yes-or-no fields of a filter about one thing of a transaction ask for, over `t` and `ACCOUNT_JOIN`. */
 const HAS = {
   has_account: 'a.id IS NOT NULL',
   has_card: 'a.parent IS NOT NULL',
   has_merchant: 't.merchant_id IS NOT NULL',
   has_tag: 'EXISTS (SELECT 1 FROM ledger_transaction_tags x WHERE x.transaction_id = t.id)',
   has_comment: 't.comment IS NOT NULL',
+  has_statement_link: `EXISTS (SELECT 1 FROM ledger_statement_matches x WHERE ${LINKED})`,
+  evidence_changed: EVIDENCE_CHANGED,
+  has_override: HAS_OVERRIDE,
 } as const;
 
 function presenceConditions(filter: TransactionFilter): string[] {
@@ -104,7 +132,7 @@ export const DAY_FUNCTION = 'ledger_day';
 
 /** The same for a time bucket: the day of a transaction in the timezone `@timezone`, as `filterConditions` places it. */
 export const DAY_VALUE = `json_array(json_array(
-  CASE WHEN t.occurred_at IS NULL THEN t.date ELSE ${DAY_FUNCTION}(@timezone, t.occurred_at) END, NULL))`;
+  CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} ELSE ${DAY_FUNCTION}(@timezone, ${SHOWN_AT}) END, NULL))`;
 
 /** The same for the tags; `only` keeps those that the parameter `@tag_ids` names. */
 export const tagValues = (only: boolean): string => `(
@@ -145,6 +173,17 @@ export function visibilityConditions(filter: TransactionFilter, named: boolean):
   return where;
 }
 
+/** A transaction `t` that is linked to an entry of one of the statements. */
+function statementConditions(statements: readonly string[] | undefined, where: string[], params: SqlConditions['params']): void {
+  if (!statements) return;
+  where.push(`EXISTS (
+    SELECT 1 FROM ledger_statement_matches x
+    JOIN ledger_statement_entries n ON n.id = x.entry
+    JOIN ledger_statement_versions v ON v.id = n.version
+    WHERE ${LINKED} AND v.statement IN (SELECT value FROM json_each(@statements)))`);
+  params.statements = JSON.stringify(statements);
+}
+
 /**
  * The conditions of a filter whose names were already resolved, over a
  * transaction `t`, its source `s` and `ACCOUNT_JOIN`. A transaction
@@ -160,12 +199,12 @@ export function filterConditions(
   const params: SqlConditions['params'] = {};
 
   if (period.from !== null) {
-    where.push('CASE WHEN t.occurred_at IS NULL THEN t.date >= @from ELSE t.occurred_at >= @from_ms END');
+    where.push(`CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} >= @from ELSE (${SHOWN_AT}) >= @from_ms END`);
     params.from = period.from;
     params.from_ms = startOfDay(timezone, dayMs(period.from));
   }
   if (period.to !== null) {
-    where.push('CASE WHEN t.occurred_at IS NULL THEN t.date <= @to ELSE t.occurred_at < @until_ms END');
+    where.push(`CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} <= @to ELSE (${SHOWN_AT}) < @until_ms END`);
     params.to = period.to;
     params.until_ms = startOfDay(timezone, dayMs(period.to) + DAY_MS);
   }
@@ -182,6 +221,7 @@ export function filterConditions(
     where.push('a.parent IS NOT NULL AND a.id IN (SELECT value FROM json_each(@cards))');
     params.cards = JSON.stringify(filter.cards);
   }
+  statementConditions(filter.statements, where, params);
   if (categories) {
     where.push(`(t.category_id IN (SELECT value FROM json_each(@category_ids))${categories.uncategorised ? ' OR t.category_id IS NULL' : ''})`);
     params.category_ids = JSON.stringify(categories.ids);

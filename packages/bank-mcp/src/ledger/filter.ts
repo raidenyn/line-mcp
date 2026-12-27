@@ -46,6 +46,10 @@ export interface TransactionFilter {
   has_merchant?: boolean;
   has_tag?: boolean;
   has_comment?: boolean;
+  has_statement_link?: boolean;
+  statements?: string[];
+  evidence_changed?: boolean;
+  has_override?: boolean;
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -64,7 +68,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, whatever its date. Never a hidden one. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date. Never a hidden one. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
@@ -73,13 +77,17 @@ export const FILTER_SCHEMA = {
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
     counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates, or hidden: true for hidden ones.' },
-    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction, and those named in transaction_ids.' },
+    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction or evidence_changed: true, and those named in transaction_ids.' },
     hidden: { type: 'boolean', description: 'true: only added payments that are hidden, marked duplicates included. false: only those that are shown, also among transaction_ids. Without it hidden ones are left out, except those named in transaction_ids.' },
     has_account: { type: 'boolean', description: 'false: only transactions that no account or card of manage_accounts holds. true: only the others.' },
     has_card: { type: 'boolean', description: 'false: only transactions made with no card of manage_accounts, those of an account itself included. true: only the others.' },
     has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
     has_tag: { type: 'boolean', description: 'false: only transactions without a tag. true: only the others.' },
     has_comment: { type: 'boolean', description: 'true: only transactions with a comment of the owner. false: only the others.' },
+    has_statement_link: { type: 'boolean', description: 'true: only transactions linked to a statement entry. false: only the others.' },
+    statements: texts('statement_id values of reconcile_transactions: transactions linked to an entry of any of them.'),
+    evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer fits a link or an assignment. false: only the others.' },
+    has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, or with an assigned account or card. false: only the others.' },
   },
 };
 
@@ -127,6 +135,10 @@ export function parseFilter(value: unknown): TransactionFilter {
     has_merchant: optionalBoolean(input.has_merchant, 'filter.has_merchant'),
     has_tag: optionalBoolean(input.has_tag, 'filter.has_tag'),
     has_comment: optionalBoolean(input.has_comment, 'filter.has_comment'),
+    has_statement_link: optionalBoolean(input.has_statement_link, 'filter.has_statement_link'),
+    statements: names('statements'),
+    evidence_changed: optionalBoolean(input.evidence_changed, 'filter.evidence_changed'),
+    has_override: optionalBoolean(input.has_override, 'filter.has_override'),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');

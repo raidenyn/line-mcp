@@ -25,6 +25,7 @@ export interface RowFacts {
     merchant: number | null; same_account: boolean;
   } | null;
   linked_entry: string | null; // the entry of its active match, of any statement
+  evidence_changed: boolean; // its message no longer fits a link or an assignment
 }
 
 export type StatementResult = 'matched' | 'settlement_difference' | 'description_difference' | 'amount_difference'
@@ -81,7 +82,7 @@ const within = (day: string, days: Days | null): boolean => days !== null && day
 type Relation = 'own' | 'unsure' | null;
 
 /** `own`: of the card of the section. `unsure`: it could be. */
-function relationOf(row: RowFacts, cardId: string | null, account: string): Relation {
+export function relationOf(row: Pick<RowFacts, 'account' | 'card'>, cardId: string | null, account: string): Relation {
   if (row.account === null) return 'unsure';
   if (row.card === cardId) return cardId !== null || row.account === account ? 'own' : null;
   return row.account === account && (row.card === null || cardId === null) ? 'unsure' : null;
@@ -163,7 +164,8 @@ const undecided = (state: State, entry: EntryFacts, row: RowFacts): boolean => !
 function link(state: State): void {
   const linked = state.input.rows.filter((row) => row.linked_entry !== null && state.versionEntries.has(row.linked_entry));
   for (const row of linked) {
-    state.results.set(row.linked_entry!, { result: 'prior_decision', reasons: ['linked'], rows: [row] });
+    const reasons = present(['linked', row.evidence_changed ? 'evidence_changed' : null, row.correction ? 'correction_pending' : null]);
+    state.results.set(row.linked_entry!, { result: 'prior_decision', reasons, rows: [row] });
     state.settled.add(row.id);
   }
 }

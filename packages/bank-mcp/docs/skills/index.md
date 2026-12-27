@@ -9,6 +9,6 @@ A skill says how to do one job for the owner with these tools: in which order to
 | `daily-report` | The daily report and the review: what is new, what has no category yet, a proposed correction, a possible duplicate, a refund, a payment that is missing, or a total that changed since the last report. | `line://skills/daily-report` |
 | `identify-merchant` | A payment or a merchant code that the ledger does not know: what it is, which merchant it belongs to, and which categories it has. | `line://skills/identify-merchant` |
 | `record-payment` | Recording a payment that no bank message reports, such as cash, and undoing one that was recorded wrong or twice. | `line://skills/record-payment` |
-| `save-statement` | Saving a bank statement or card bill that the owner gives you, comparing it with the ledger, going on with a saved one, and deleting one. | `line://skills/save-statement` |
+| `save-statement` | Saving a bank statement or card bill that the owner gives you, comparing it with the ledger and linking its entries to payments, taking a wrong link back, going on with a saved one, and deleting one. | `line://skills/save-statement` |
 
 The arguments and the fields of the tools are in their guides, which `line://guide` lists.

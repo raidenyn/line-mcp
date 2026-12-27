@@ -6,11 +6,13 @@
 import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { AccountKind, AccountRow } from './accounts';
+import type { AdjustmentValues } from './adjustments';
 import { LedgerError, invalidArgument } from './errors';
 import type { LedgerSettings, LedgerSource, WriteKeys } from './ledger-store';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
 import { StatementComparison } from './statement-comparison';
+import { StatementLinks, type ActiveLink } from './statement-links';
 import {
   cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
   type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
@@ -23,8 +25,13 @@ export interface StatementHost {
   write<T>(owner: string, keys: WriteKeys, work: () => T): T;
   /** Throws `setup_required`. */
   settings(owner: string): LedgerSettings;
-  /** Throws when the operator has turned these writes off. */
-  requireWrites(): void;
+  /** Throws when the operator has turned these writes off; `what` names them. */
+  requireWrites(what: string): void;
+  /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
+  adjusted(owner: string, id: string, record: {
+    operation: string; actor: 'owner' | 'agent'; reason: string; evidence: string;
+    old_values: AdjustmentValues; new_values: AdjustmentValues;
+  }): number;
   /** `not_found` without the sent id, or `invalid_argument` for the other kind. */
   account(owner: string, kind: AccountKind, id: string, field: string): AccountRow;
   /** The last day a payment of a source can have: tomorrow in its timezone. */
@@ -84,7 +91,7 @@ export interface StatementPreview {
 }
 
 export interface DeletionPlan {
-  would_delete: { statement_id: string; statement_date: string; versions: number; entries: number };
+  would_delete: { statement_id: string; statement_date: string; versions: number; entries: number; links: number };
   warnings: string[];
   confirm_token: string;
   current_revision: number;
@@ -94,6 +101,7 @@ export interface DeletedStatement {
   deleted: string;
   versions: number;
   entries: number;
+  links: number;
   warnings: string[];
 }
 
@@ -183,8 +191,18 @@ const DELETION_WARNINGS = [
   'The server will no longer know that it was saved: a later import of it is compared from the start and is not recognised as a repeat.',
 ];
 
-const deletionToken = (owner: string, { id, revision }: StatementRow): string =>
-  createHash('sha256').update(canonicalJson(['delete', owner, id, revision])).digest('hex');
+const LINK_WARNING =
+  'The linked transactions keep the purchase date and account of this statement; revert of adjust_transactions takes them away.';
+const WRITES = 'Saving and deleting statements';
+
+const deletionWarnings = (links: readonly ActiveLink[]): string[] =>
+  [...DELETION_WARNINGS, ...(links.length > 0 ? [LINK_WARNING] : [])];
+
+/** Also the links, so a link or an unlink between the two calls of a deletion is seen. */
+const deletionToken = (owner: string, { id, revision }: StatementRow, links: readonly ActiveLink[]): string =>
+  createHash('sha256')
+    .update(canonicalJson(['delete', owner, id, revision, links.map(({ link_id, revision: at }) => [link_id, at])]))
+    .digest('hex');
 
 interface VersionRow {
   id: string;
@@ -341,9 +359,11 @@ function statementOf(accountId: string, row: VersionRow, sections: readonly Sect
 
 export class StatementStore {
   readonly comparison: StatementComparison;
+  readonly links: StatementLinks;
 
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
+    this.links = new StatementLinks(host, this, this.comparison);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -383,7 +403,7 @@ export class StatementStore {
 
   save(owner: string, statement: Statement, target: SaveTarget, keys: WriteKeys): SavedStatement {
     return this.host.write(owner, keys, () => {
-      this.host.requireWrites();
+      this.host.requireWrites(WRITES);
       const plan = this.plan(owner, statement, target.statementId);
       const ids = plan.overlaps.map(({ id }) => id);
       if (plan.saveAs === 'unchanged') return { ...this.saved(plan.matched!), reused: true, overlaps: ids };
@@ -446,13 +466,14 @@ export class StatementStore {
 
   /** What a deletion would remove, and the token that confirms it. It writes nothing. */
   planDeletion(owner: string, statementId: string): DeletionPlan {
-    this.host.requireWrites();
+    this.host.requireWrites(WRITES);
     this.host.settings(owner);
     const row = this.require(this.rows(owner), statementId);
+    const links = this.links.active(owner, row.id);
     return {
-      would_delete: { statement_id: row.id, statement_date: row.statement_date, ...this.sizeOf(owner, row.id) },
-      warnings: [...DELETION_WARNINGS],
-      confirm_token: deletionToken(owner, row),
+      would_delete: { statement_id: row.id, statement_date: row.statement_date, ...this.sizeOf(owner, row.id), links: links.length },
+      warnings: deletionWarnings(links),
+      confirm_token: deletionToken(owner, row, links),
       current_revision: row.revision,
     };
   }
@@ -460,19 +481,21 @@ export class StatementStore {
   /** Removes a statement with all its versions, sections and entries. */
   delete(owner: string, statementId: string, confirm: { token: string; expectedRevision: number }, keys: WriteKeys): DeletedStatement {
     return this.host.write(owner, keys, () => {
-      this.host.requireWrites();
+      this.host.requireWrites(WRITES);
       this.host.settings(owner);
       const row = this.require(this.rows(owner), statementId);
       if (confirm.expectedRevision !== row.revision) throw stale(row.revision);
-      if (confirm.token !== deletionToken(owner, row)) {
+      const links = this.links.active(owner, row.id);
+      if (confirm.token !== deletionToken(owner, row, links)) {
         throw new LedgerError('conflict', 'The confirm_token is not that of this statement as it is now.', {
           action: 'Ask delete with the statement_id only and show the owner what would be deleted.',
           details: { reason: 'stale_token' },
         });
       }
       const size = this.sizeOf(owner, row.id);
+      this.links.release(owner, row.id);
       this.remove(owner, row.id);
-      return { deleted: row.id, ...size, warnings: [...DELETION_WARNINGS] };
+      return { deleted: row.id, ...size, links: links.length, warnings: deletionWarnings(links) };
     });
   }
 

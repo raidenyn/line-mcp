@@ -33,7 +33,10 @@ const DESCRIPTION =
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, or that an added payment names, null without one. ' +
   'origin is line for a row of a bank message and manual for an added payment. revision rises with each change of the facts of the row. ' +
-  'hidden marks an added payment that was hidden. statement_links is empty: no statement is reconciled yet. ' +
+  'hidden marks an added payment that was hidden. statement_links names the statement entry that the row is linked to, empty without a link. ' +
+  'date and occurred_at are the shown ones: overrides.purchase keeps those of the message or addition when a purchase date lies over them, null without one; ' +
+  'overrides.assigned is true when the row of a bank message was given its account or card. ' +
+  'evidence_changed is true when the message no longer fits a link or an assignment; such a row needs review whatever its date. ' +
   'state is auto when the merchant of the row gave it its category, suggested when the merchant has several, listed in suggested_categories, ' +
   'unidentified when no merchant or more than one matches merchant_code, and checked when the owner answered. ' +
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
@@ -47,7 +50,7 @@ const DESCRIPTION =
   'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'When the owner says that a row is a duplicate, mark it with duplicates of classify_transactions: duplicate_of then names the row that stays. ' +
-  'Marked duplicates are left out of lists and in no summary, unless filter.marked_duplicate or filter.hidden is true or transaction_ids names them; one with a correction is on the needs_review list. ' +
+  'Marked duplicates are left out of lists and in no summary, unless filter.marked_duplicate or filter.hidden is true or transaction_ids names them; one with a correction or evidence_changed: true is on the needs_review list. ' +
   'Hidden payments are left out of lists, review and summaries, unless filter.hidden is true or transaction_ids names them. ' +
   'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
   'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +

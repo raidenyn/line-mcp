@@ -95,6 +95,7 @@ A checked row whose bank message now gives other facts carries them as its `corr
 ```
 
 - `accept` stores `new_values` as the facts of the transaction. Its base amount is its own amount in the base currency, else the one the message states, else a conversion at the stored rate. Without any of these the row is `unvalued`, and a later refresh fills the amount in when it finds the rate.
+- A decision does not end `evidence_changed: true` of a row: that says that its message no longer fits a link or an assignment, and neither an answer nor an `ack_token` ends it. It ends when the message fits again, or when the link is taken back with `unlink` of `reconcile_transactions` or the assignment with `revert` of `adjust_transactions`.
 - `reject` keeps the stored facts. The same facts are not proposed again for this transaction until another correction of it is accepted.
 - Both take the row off the review list. Category, merchant, marks, tags and the state `checked` stay, also when the merchant code changed: send another answer when the owner wants another category.
 - Any number of decisions fits in one call, up to about 1,000 in one request, for example all that a repaired template proposed. Decide only what the owner saw: neither a token nor a filter accepts a correction.

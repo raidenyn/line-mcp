@@ -395,9 +395,9 @@ describe('composed server — ledger owner isolation', () => {
         sections: [{ entries: [{ page: 1, posting_date: '2026-05-20', description: 'Shop', direction: 'debit', billed_amount: '1.00' }] }],
       };
     };
-    const save = async (client: Client, statement: Record<string, unknown>): Promise<string> => {
+    const save = async (client: Client, statement: Record<string, unknown>, key = 'statement'): Promise<string> => {
       const { validation_token } = await call(client, 'reconcile_transactions', { action: 'preview', statement });
-      const saved = await call(client, 'reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'statement' });
+      const saved = await call(client, 'reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: key });
       return saved.statement_id as string;
     };
 
@@ -406,6 +406,8 @@ describe('composed server — ledger owner isolation', () => {
     expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toEqual([]);
     for (const args of [
       { action: 'get' }, { action: 'compare' }, { action: 'delete' },
+      { action: 'link', comparison_token: 't', links: [{ entry_id: 'e', transaction_id: 't' }], idempotency_key: 'foreign-link' },
+      { action: 'unlink', comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'mine', idempotency_key: 'foreign-unlink' },
       { action: 'save', statement: own, expected_revision: 1, validation_token: 't', idempotency_key: 'foreign' },
     ]) {
       const theirs = await call(bobClient, 'reconcile_transactions', { ...args, statement_id: id });
@@ -426,5 +428,49 @@ describe('composed server — ledger owner isolation', () => {
       .toEqual([['statement_only', []]]);
     expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ overlaps: [] }]);
     expect((await call(aliceClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: id, overlaps: [] }]);
+
+    // A complete bill of each, one month before; Alice links a payment to hers.
+    const billOfApril = (of: Record<string, unknown>): Record<string, unknown> => ({
+      account_id: of.account_id, statement_date: '2026-04-30', currency: of.currency, period_from: '2026-04-01', period_to: '2026-04-30',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '2.00',
+      sections: [{
+        opening_balance: '0.00', closing_balance: '2.00',
+        entries: [{ page: 1, transaction_date: '2026-04-20', description: 'Cab', direction: 'debit', billed_amount: '2.00' }],
+      }],
+    });
+    const [{ id: theirPayment }] = (await call(aliceClient, 'add_transactions', {
+      transactions: [{ account_id: account, date: '2026-04-20', description: 'Cab', direction: 'out', amount: '2.00', currency: 'THB' }],
+      idempotency_key: 'cab',
+    })).transactions;
+    const april = await save(aliceClient, billOfApril({ account_id: account, currency: 'THB' }), 'april');
+    /** The token and the entry of a comparison of now. */
+    const comparing = async (client: Client, statement: string): Promise<{ comparison_token: string; entry_id: string }> => {
+      const answer = await call(client, 'reconcile_transactions', { action: 'compare', statement_id: statement });
+      return { comparison_token: answer.comparison_token, entry_id: answer.items[0].entry.entry_id };
+    };
+    const mine = await comparing(aliceClient, april);
+    const linking = (client: Client, statement: string, at: { comparison_token: string; entry_id: string }, transaction: string) =>
+      call(client, 'reconcile_transactions', {
+        action: 'link', statement_id: statement, comparison_token: at.comparison_token, idempotency_key: `link-${transaction}`,
+        links: [{ entry_id: at.entry_id, transaction_id: transaction }],
+      });
+    const [{ link_id: linkId }] = (await linking(aliceClient, april, mine, theirPayment)).linked;
+
+    const bobsApril = await save(bobClient, billOfApril(own), 'april');
+    const his = await comparing(bobClient, bobsApril);
+    const nobody = '00000000-0000-4000-8000-000000000009';
+    for (const transaction of [theirPayment, nobody]) {
+      expect((await linking(bobClient, bobsApril, his, transaction)).error)
+        .toMatchObject({ code: 'not_found', details: { field: 'links[0].transaction_id' } });
+    }
+    for (const link of [linkId, nobody]) {
+      const answer = await call(bobClient, 'reconcile_transactions', {
+        action: 'unlink', statement_id: bobsApril, comparison_token: his.comparison_token, link_id: link, expected_revision: 1,
+        reason: 'mine', idempotency_key: `unlink-${link}`,
+      });
+      expect(answer.error).toMatchObject({ code: 'not_found', details: { field: 'link_id' } });
+    }
+    expect((await call(aliceClient, 'list_transactions', { transaction_ids: [theirPayment] })).transactions[0].statement_links)
+      .toMatchObject([{ link_id: linkId, statement_id: april }]);
   });
 });

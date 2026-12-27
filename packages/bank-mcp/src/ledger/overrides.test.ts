@@ -1,0 +1,339 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import Database from 'better-sqlite3';
+
+import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
+import type { TransactionFilter } from './filter';
+import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
+import { type DecidedRow, type Override, type Prepared, evidenceOf, purchaseOf, readDecided, shownValues, writeOverride } from './overrides';
+
+const NOW = Date.parse('2027-01-10T05:00:00Z');
+const ALICE = 'u-alice';
+const ZONE = 'Asia/Bangkok';
+
+const at = (day: string, time: string): number => Date.parse(`${day}T${time}+07:00`);
+
+let dir: string;
+let store: LedgerStore;
+let db: Database.Database;
+let prepared: Prepared;
+let source: LedgerSource;
+let account: string;
+let cardA: string;
+let paid: string;
+let added: string;
+
+function pay(id: string, identifier: string | null, date: string): string {
+  const facts = {
+    amount: 12000, currency: 'THB', direction: 'out' as const, date, occurred_at: at(date, '00:20:00'),
+    account_identifier: identifier, merchant_code: 'Starbucks',
+  };
+  store.publishRefresh(ALICE, [], [{
+    source, message: { id, createdAtMs: at(date, '00:20:00'), text: `PAY ${id}`, imported: false }, record: null,
+    possibleDuplicates: [], result: { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+  }], [], [], [source]);
+  return db.prepare('SELECT transaction_id FROM ledger_messages WHERE message_id = ?').pluck().get(id) as string;
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'overrides-'));
+  const path = join(dir, 'bank.db');
+  store = new LedgerStore(path, { now: () => NOW });
+  db = new Database(path);
+  prepared = (sql) => db.prepare(sql);
+  store.addSource(ALICE, { provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: ZONE, review_from: '2026-01-01' }, {});
+  source = store.listSources(ALICE).sources[0];
+  account = store.addAccount(ALICE, { source_id: 'c-1', name: 'Bank', identifier: null }, {}).account.id;
+  cardA = store.addCard(ALICE, { account_id: account, name: 'A', identifier: 'x1111' }, {}).card.id;
+  store.addCard(ALICE, { account_id: account, name: 'B', identifier: 'x2222' }, {});
+  paid = pay('m-1', 'x1111', '2026-12-11');
+  added = store.addTransactions(ALICE, [{
+    account_id: account, card_id: null, date: '2026-12-11', time: null, description: 'Lunch', direction: 'out', amount: 100, currency: 'THB',
+  }], [], {}).rows[0].id;
+});
+
+afterEach(() => {
+  db.close();
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const read = (id: string): DecidedRow => readDecided(prepared, ALICE, id)!;
+const bare: Override = { purchase_date: null, purchase_at: null, direct_account: null, evidence: null };
+
+describe('what lies over a transaction', () => {
+  it('reads and writes it', () => {
+    const before = read(paid);
+    expect(before).toMatchObject({ override: bare, link: null, card: cardA, account, hidden: false, correction: false });
+    expect(before.shown).toEqual({ date: before.own.date, occurred_at: before.own.occurred_at });
+    const override: Override = {
+      purchase_date: '2026-12-10', purchase_at: at('2026-12-10', '23:55:00'), direct_account: cardA,
+      evidence: evidenceOf(cardA, before.own, { from: '2026-12-09', to: '2026-12-11' }),
+    };
+    writeOverride(prepared, ALICE, paid, override);
+    const after = read(paid);
+    expect(after).toMatchObject({ override, account, card: cardA, revision: before.revision, own: before.own });
+    expect(after.shown).toEqual({ date: '2026-12-10', occurred_at: at('2026-12-10', '23:55:00') });
+    expect(shownValues(after)).toEqual({ date: '2026-12-10', occurred_at: at('2026-12-10', '23:55:00'), account_id: account, card_id: cardA });
+    writeOverride(prepared, ALICE, paid, bare);
+    expect(db.prepare('SELECT * FROM ledger_decided_evidence').all()).toEqual([]);
+  });
+
+  it('finds no transaction of another owner and no unknown one', () => {
+    expect(readDecided(prepared, 'u-bob', paid)).toBeUndefined();
+    expect(readDecided(prepared, ALICE, 'nobody')).toBeUndefined();
+  });
+
+  it('has a link from a match with a link id only', () => {
+    db.pragma('foreign_keys = OFF');
+    db.prepare(`INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at)
+      VALUES (?, 'e-1', ?, 'active', 1, 1)`).run(ALICE, paid);
+    expect(read(paid).link).toBeNull();
+    db.prepare("UPDATE ledger_statement_matches SET link_id = 'l-1'").run();
+    expect(read(paid).link).toMatchObject({ link_id: 'l-1', revision: 1, entry_id: 'e-1' });
+  });
+});
+
+describe('the printed day over the date', () => {
+  const own = { amount: 1, currency: 'THB', direction: 'out' as const, date: '2026-12-11', occurred_at: at('2026-12-11', '00:20:00') };
+  const row = (shown: DecidedRow['shown']): Pick<DecidedRow, 'own' | 'shown'> => ({ own, shown });
+  const printed = (transaction_date: string | null, transaction_time: string | null) => ({
+    transaction_date, transaction_time,
+    occurred_at: transaction_date && transaction_time ? at(transaction_date, transaction_time.padEnd(8, ':00')) : null,
+  });
+  const same = (date: string, time: string | null): DecidedRow['shown'] => ({ date, occurred_at: time === null ? null : at(date, time) });
+
+  it.each([
+    ['no day', printed(null, null), same('2026-12-11', '00:20:00'), null],
+    ['seconds', printed('2026-12-10', '23:55:10'), same('2026-12-10', '23:55:42'), at('2026-12-10', '23:55:10')],
+    ['minutes that the shown instant is in', printed('2026-12-10', '23:55'), same('2026-12-10', '23:55:42'), at('2026-12-10', '23:55:42')],
+    ['other minutes', printed('2026-12-10', '23:55'), same('2026-12-10', '23:56:00'), at('2026-12-10', '23:55:00')],
+    ['the shown day', printed('2026-12-10', null), same('2026-12-10', '10:00:00'), at('2026-12-10', '10:00:00')],
+    ['the shown day without a time', printed('2026-12-10', null), same('2026-12-10', null), null],
+    ['the own day', printed('2026-12-11', null), same('2026-12-10', '10:00:00'), at('2026-12-11', '00:20:00')],
+    ['another day', printed('2026-12-09', null), same('2026-12-10', '10:00:00'), null],
+  ])('takes %s', (_name, facts, shown, instant) => {
+    const expected = facts.transaction_date === null ? null : { purchase_date: facts.transaction_date, purchase_at: instant };
+    expect(purchaseOf(facts, row(shown))).toEqual(expected);
+  });
+});
+
+describe('changed evidence', () => {
+  const changed = (): number => db.prepare(`SELECT ${EVIDENCE_CHANGED} FROM ledger_transactions t WHERE t.id = ?`).pluck().get(paid) as number;
+  const decide = (days: boolean): void => {
+    const { own } = read(paid);
+    const evidence = evidenceOf(cardA, own, { from: '2026-12-09', to: '2026-12-11' });
+    writeOverride(prepared, ALICE, paid, { ...bare, evidence: days ? evidence : { account: cardA, amount: null, currency: null, direction: null, date: null, day_from: null, day_to: null } });
+  };
+  const fact = (column: string, value: unknown): void => { db.prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE id = ?`).run(value, paid); };
+
+  it.each([
+    ['amount', 1, 1], ['currency', 'USD', 1], ['direction', 'in', 1], ['date', '2026-12-13', 1], ['account_identifier', 'x2222', 1],
+    ['account_identifier', null, 1], ['account_identifier', 'x9999', 1], ['date', '2026-12-09', 0], ['merchant_code', 'Other', 0],
+  ])('is %s = %j -> %i after a link', (column, value, expected) => {
+    decide(true);
+    expect(changed()).toBe(0);
+    fact(column, value);
+    expect(changed()).toBe(expected);
+  });
+
+  it('keeps the day of the decision, and an unknown identifier with a direct account', () => {
+    fact('date', '2026-12-20');
+    decide(true);
+    expect(changed()).toBe(0);
+    fact('direct_account', cardA);
+    fact('account_identifier', 'x9999');
+    expect(changed()).toBe(0);
+  });
+
+  it.each([['account_identifier', 'x2222', 1], ['amount', 1, 0], ['date', '2026-12-30', 0]])(
+    'with an assignment only is %s = %j -> %i', (column, value, expected) => {
+      decide(false);
+      fact(column, value);
+      expect(changed()).toBe(expected);
+    });
+
+  it('is nothing without a decision', () => {
+    fact('amount', 1);
+    expect(changed()).toBe(0);
+  });
+});
+
+describe('what counts as an override', () => {
+  const has = (id: string): number => db.prepare(`SELECT ${HAS_OVERRIDE} FROM ledger_transactions t WHERE t.id = ?`).pluck().get(id) as number;
+
+  it('is a purchase date, or the account of a transaction of a message', () => {
+    expect([has(paid), has(added)]).toEqual([0, 0]);
+    writeOverride(prepared, ALICE, added, { ...bare, purchase_date: '2026-12-10', direct_account: account });
+    writeOverride(prepared, ALICE, paid, { ...bare, direct_account: cardA });
+    expect([has(paid), has(added)]).toEqual([1, 1]);
+  });
+});
+
+type Query = Partial<Omit<TransactionQuery, 'resolved'>>;
+const page = (filter: TransactionFilter = {}, more: Query = {}) => store.listTransactions(ALICE, {
+  resolved: store.resolveFilter(ALICE, filter), order: 'date', limit: 200, text: false, changes: false, ...more,
+});
+const list = (filter: TransactionFilter = {}, more: Query = {}) => page(filter, more).rows;
+const found = (filter: TransactionFilter = {}): string[] => list(filter).map(({ id }) => id);
+const row = (id: string) => list({}, { ids: [id], changes: true })[0];
+const set = (id: string, change: string): void => { db.prepare(`UPDATE ledger_transactions SET ${change} WHERE id = ?`).run(id); };
+const lay = (id: string, date: string, time: number | null = null): void => {
+  writeOverride(prepared, ALICE, id, { ...read(id).override, purchase_date: date, purchase_at: time });
+};
+
+/** The message of a transaction, read again with other facts. */
+function readAgain(id: string, change: { date?: string; merchant_code?: string }): void {
+  const record = db.prepare('SELECT id, message_id, created_at_ms, text FROM ledger_messages WHERE transaction_id = ?').get(id) as {
+    id: number; message_id: string; created_at_ms: number; text: string;
+  };
+  const { own } = read(id);
+  const facts = { ...own, occurred_at: null, account_identifier: 'x1111', merchant_code: 'Starbucks', ...change };
+  store.publishRefresh(ALICE, [], [{
+    source, message: { id: record.message_id, createdAtMs: record.created_at_ms, text: record.text, imported: false },
+    record: record.id, possibleDuplicates: [],
+    result: { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+  }], [], [], [source]);
+}
+
+const NOVEMBER = { date_from: '2026-11-01', date_to: '2026-11-30' };
+const DECEMBER = { date_from: '2026-12-01', date_to: '2026-12-31' };
+
+describe('a purchase in another month than its message', () => {
+  const days = (filter: TransactionFilter): string[] => store.figures(ALICE, { resolved: store.resolveFilter(ALICE, filter) }, ['day'])
+    .filter(({ left_out: reason }) => reason === null).map(({ values }) => values[0].id);
+
+  it('shows it in another month', () => {
+    const id = pay('m-2', 'x1111', '2026-12-01');
+    const before = row(id);
+    expect(before).toMatchObject({ overrides: { purchase: null, assigned: false }, statement_links: [], evidence_changed: false });
+    lay(id, '2026-11-30');
+    expect(list(NOVEMBER)).toMatchObject([{
+      id, date: '2026-11-30', occurred_at: null, amount: before.amount, base_amount: before.base_amount, fx_rate: before.fx_rate,
+      overrides: { purchase: { date: '2026-12-01', occurred_at: at('2026-12-01', '00:20:00') }, assigned: false },
+    }]);
+    expect(Object.keys(row(id)).filter((key) => /^(own_|has_purchase$|assigned$)/.test(key))).toEqual([]);
+    expect(found(DECEMBER)).not.toContain(id);
+    expect([days(NOVEMBER), days(DECEMBER)]).toEqual([['2026-11-30'], ['2026-12-11']]);
+    expect(store.firstDay(ALICE, { resolved: store.resolveFilter(ALICE, {}) })).toBe('2026-11-30');
+  });
+
+  it('pages by the shown day', () => {
+    const ids = ['05', '06', '07', '08', '09'].map((day) => pay(`m-${day}`, 'x1111', `2026-12-${day}`));
+    lay(ids[3], '2026-11-20');
+    lay(ids[4], '2026-11-19');
+    const filter = { date_from: '2026-11-01', date_to: '2026-12-10' };
+    const seen: string[] = [];
+    let next = page(filter, { limit: 2 });
+    for (;;) {
+      seen.push(...next.rows.map(({ id }) => id));
+      if (!next.last) break;
+      next = page(filter, { limit: 2, after: next.last });
+    }
+    expect(seen).toEqual([ids[4], ids[3], ids[0], ids[1], ids[2]]);
+  });
+
+  it("puts a printed time into the bucket of the owner's day", () => {
+    const id = pay('m-2', 'x1111', '2026-12-01');
+    store.updateSettings(ALICE, { timezone: 'Europe/Berlin' }, {});
+    lay(id, '2026-12-01', at('2026-12-01', '00:30:00'));
+    expect(row(id).date).toBe('2026-12-01');
+    expect(days(NOVEMBER)).toEqual(['2026-11-30']);
+  });
+
+  it('keeps the review start', () => {
+    db.prepare("UPDATE ledger_sources SET review_from = '2026-12-01'").run();
+    const before = pay('m-2', 'x1111', '2026-12-01');
+    const after = pay('m-3', 'x1111', '2026-11-30');
+    lay(before, '2026-11-30');
+    lay(after, '2026-12-01');
+    const review = found({ needs_review: true });
+    expect([review.includes(before), review.includes(after)]).toEqual([false, true]);
+    expect([row(before).needs_review, row(after).needs_review]).toEqual([false, true]);
+  });
+
+  it('keeps the days of the message in a correction', () => {
+    lay(paid, '2026-12-10');
+    set(paid, "state = 'checked'");
+    readAgain(paid, { date: '2026-12-12' });
+    const { correction } = row(paid);
+    expect([row(paid).date, correction!.old_values.date]).toEqual(['2026-12-10', '2026-12-11']);
+    store.classify(ALICE, { corrections: [{ correction_id: correction!.id, decision: 'accept' }] }, {});
+    expect(row(paid)).toMatchObject({ date: '2026-12-10', overrides: { purchase: { date: '2026-12-12' } } });
+  });
+
+  it('keeps it through a new read', () => {
+    lay(paid, '2026-12-10');
+    readAgain(paid, { date: '2026-12-12' });
+    expect(row(paid)).toMatchObject({ date: '2026-12-10', overrides: { purchase: { date: '2026-12-12' } } });
+    readAgain(paid, { date: '2026-12-12', merchant_code: 'Other' });
+    expect(row(paid).changes.at(-1)).toMatchObject({ kind: 'revised', old_values: { date: '2026-12-12' }, new_values: { date: '2026-12-12' } });
+    writeOverride(prepared, ALICE, paid, bare);
+    expect(row(paid)).toMatchObject({ date: '2026-12-12', overrides: { purchase: null } });
+  });
+
+  it('values it late at the rate of the day of the message', () => {
+    const facts = {
+      amount: 500, currency: 'USD', direction: 'out' as const, date: '2026-12-01', occurred_at: null,
+      account_identifier: 'x1111', merchant_code: 'Shop',
+    };
+    store.publishRefresh(ALICE, [], [{
+      source, message: { id: 'm-usd', createdAtMs: at('2026-12-01', '10:00:00'), text: 'PAY m-usd', imported: false }, record: null,
+      possibleDuplicates: [], result: { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+    }], [], [], [source]);
+    const id = db.prepare("SELECT transaction_id FROM ledger_messages WHERE message_id = 'm-usd'").pluck().get() as string;
+    lay(id, '2026-11-30');
+    expect(store.ratesToAsk(ALICE, [source], [])).toMatchObject([{ date: '2026-12-01', currency: 'USD' }]);
+    store.publishRefresh(ALICE, [], [], [], [{ date: '2026-12-01', currency: 'USD', rate: 35 }], [source]);
+    expect(row(id)).toMatchObject({ date: '2026-11-30', base_amount: 17500 });
+  });
+
+  it('compares by the shown day', () => {
+    const id = pay('m-2', 'x1111', '2026-12-01');
+    lay(id, '2026-11-30');
+    db.prepare('UPDATE ledger_sources SET last_caught_up_at = ?').run(NOW);
+    const entry = {
+      page: 1, transaction_date: '2026-11-30', transaction_time: null, posting_date: '2026-12-01', description: 'Starbucks',
+      direction: 'debit' as const, billed_amount: 12000, original_amount: null, original_currency: null,
+    };
+    const statement = {
+      account_id: account, statement_date: '2026-12-05', currency: 'THB', bank_reference: null,
+      period_from: '2026-11-06', period_to: '2026-12-05', period_basis: 'statement' as const, page_count: 1, pages: [1],
+      opening_balance: 0, closing_balance: 12000,
+      sections: [{ card_id: cardA, opening_balance: 0, closing_balance: 12000, entries: [entry] }],
+    };
+    const { validation_token: token } = store.bankStatements.preview(ALICE, statement);
+    const statementId = store.bankStatements.save(ALICE, statement, { validationToken: token! }, {}).statement_id;
+    const compared = () => store.bankStatements.comparison.compare(ALICE, statementId).items[0];
+    expect(compared()).toMatchObject({ result: 'matched', transactions: [{ id, date: '2026-11-30' }] });
+    db.prepare(`
+      INSERT INTO ledger_corrections (id, owner, transaction_id, proposed_at, amount, currency, direction, date, account_identifier, merchant_code)
+      VALUES ('p-1', ?, ?, 1, 12000, 'THB', 'out', '2026-12-20', 'x1111', 'Starbucks')
+    `).run(ALICE, id);
+    expect(compared()).toMatchObject({ result: 'ambiguous', reasons: expect.arrayContaining(['correction_pending']), transactions: [{ id }] });
+  });
+});
+
+describe('changed evidence in lists', () => {
+  /** A link's evidence over a checked transaction before the review start, whose message then says another amount. */
+  function changed(message: string): string {
+    const id = pay(message, 'x1111', '2026-12-01');
+    writeOverride(prepared, ALICE, id, { ...bare, evidence: evidenceOf(cardA, read(id).own, null) });
+    set(id, "state = 'checked', amount = 1");
+    return id;
+  }
+
+  it('is on the review list unless hidden, also as a marked duplicate', () => {
+    db.prepare("UPDATE ledger_sources SET review_from = '2027-01-01'").run();
+    const [open, hidden, marked] = ['m-2', 'm-3', 'm-4'].map(changed);
+    set(hidden, 'hidden = 1');
+    set(marked, `duplicate_of = '${open}'`);
+    expect(found({ needs_review: true }).sort()).toEqual([open, marked].sort());
+    expect(found()).not.toContain(marked);
+    expect(row(open)).toMatchObject({ evidence_changed: true, needs_review: true });
+    expect(found({ evidence_changed: true })).toEqual([open]);
+    expect(found({ evidence_changed: false }).sort()).toEqual([paid, added].sort());
+  });
+});
