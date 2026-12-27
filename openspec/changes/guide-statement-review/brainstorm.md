@@ -82,6 +82,9 @@ Source: criteria
 - The review is taught in the skill `save-statement`, not in a new skill.
 - The agent now works out a year that a bill leaves out, and asks only when period, posting day and order do not settle it.
 - Planning review round 1: two high findings (a wrong rule for when `MM-DD` makes a draft, a test pattern that could not match) and three low ones, all fixed. Round 2: one low finding (a hidden payment looks settled in the report), fixed.
+- Apply review: 2 of 5 rounds, ending at 0 critical, 0 high, 1 low. Two low findings of round 1 (a report that could miss an unanswered credit, an unlinked addition counted twice) were re-graded to high and fixed.
+- Deferred low findings: the test of the partial refund checks only `conflict`; no test pins "twice the amount", an unchanged difference after hiding, or that an unlinked payment still counts; "What is open" does not say that a pair removes a credit only in a period with both sides, or that a linked credit counts like an added one.
+- The verify gate flagged `skills.test.ts` (an unused helper was removed after a failed lint and added back with its first use); the round 1 reviewer, who edited nothing, accepted it.
 
 ## Open Questions
 
