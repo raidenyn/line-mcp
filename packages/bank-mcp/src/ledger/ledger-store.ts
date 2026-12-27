@@ -514,6 +514,8 @@ export class LedgerStore {
     const db = new Database(dbPath);
     try {
       db.pragma('busy_timeout = 5000');
+      // A deleted statement leaves no text behind in the free pages of the file.
+      db.pragma('secure_delete = ON');
       db.function(MINOR_DIGITS_FUNCTION, { deterministic: true }, (currency) => minorDigits(String(currency)));
       const dayOf = dayFinder();
       db.function(DAY_FUNCTION, { deterministic: true }, (timezone, instant) => dayOf(String(timezone), Number(instant)));

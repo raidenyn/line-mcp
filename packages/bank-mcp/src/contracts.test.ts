@@ -842,6 +842,18 @@ describe('contract: Ledger data model', () => {
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
       'origin', 'direct_account', 'revision', 'hidden',
     ],
+    ledger_statements: [
+      'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
+    ],
+    ledger_statement_versions: [
+      'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
+      'page_count', 'pages', 'opening_balance', 'closing_balance', 'state', 'problems', 'warnings', 'content_hash', 'created_at',
+    ],
+    ledger_statement_sections: ['version', 'position', 'card', 'opening_balance', 'closing_balance'],
+    ledger_statement_entries: [
+      'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
+      'direction', 'billed_amount', 'original_amount', 'original_currency',
+    ],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
