@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/261-guide-the-agent-through-a-statement-revi`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/279`
+- **Archive**: `openspec/changes/archive/2026-12-27-guide-statement-review/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-261-guide-the-agen-b5f45be39a70dbc7`
