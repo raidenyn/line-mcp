@@ -472,6 +472,29 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_statement_entries_version ON ledger_statement_entries (version, seq);
     `,
   },
+  {
+    // A row links an entry of a saved statement to a transaction, or records that the two are not the same. Its
+    // state has no CHECK, since later changes add values; a comparison reads the rows and nothing writes one yet.
+    // unread_since is the time of the oldest message of the source its last refresh did not reach: 0 when it read
+    // none at all, NULL when it reached every message.
+    step: 16,
+    sql: `
+      CREATE TABLE ledger_statement_matches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        entry TEXT NOT NULL REFERENCES ledger_statement_entries(id),
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (entry, transaction_id)
+      );
+      CREATE UNIQUE INDEX ledger_statement_matches_entry ON ledger_statement_matches (entry) WHERE state = 'active';
+      CREATE UNIQUE INDEX ledger_statement_matches_transaction
+        ON ledger_statement_matches (transaction_id) WHERE state = 'active';
+      ALTER TABLE ledger_sources ADD COLUMN unread_since INTEGER NULL;
+    `,
+  },
 ];
 
 /**

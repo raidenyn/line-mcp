@@ -853,7 +853,7 @@ describe('contract: Ledger data model', () => {
   /** The tables Appendix D assigns to M1 and those M2 adds, under their names in `bank/bank.db`, with the columns that hold what it lists. */
   const TABLES: Record<string, string[]> = {
     ledger_sources: [
-      'provider', 'native_id', 'source_id', 'timezone', 'last_caught_up_at', 'last_error', 'template_revision', 'review_from',
+      'provider', 'native_id', 'source_id', 'timezone', 'last_caught_up_at', 'last_error', 'template_revision', 'review_from', 'unread_since',
     ],
     ledger_messages: ['source', 'message_id', 'created_at_ms', 'text', 'imported', 'transaction_id'],
     ledger_accounts: ['source', 'parent', 'name', 'identifier'],
@@ -880,6 +880,7 @@ describe('contract: Ledger data model', () => {
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
       'direction', 'billed_amount', 'original_amount', 'original_currency',
     ],
+    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [

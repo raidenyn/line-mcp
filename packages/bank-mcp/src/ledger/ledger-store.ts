@@ -2307,6 +2307,7 @@ export class LedgerStore {
     sources: readonly SourceRef[] = [],
     found?: FoundMessages,
     revisions: ReadonlyArray<{ source: SourceRef; revision: string }> = [],
+    unread: ReadonlyArray<{ source: SourceRef; since: number | null }> = [],
   ): number {
     const publish = this.database.transaction((): number => {
       const now = this.now();
@@ -2325,6 +2326,7 @@ export class LedgerStore {
         });
       }
       for (const { source, revision } of revisions) this.applyRevision(this.sourceNumber(owner, source), revision);
+      this.setUnread(owner, unread);
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
       for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
@@ -2347,6 +2349,11 @@ export class LedgerStore {
       JOIN ledger_transactions t ON t.id = m.transaction_id
       WHERE m.source = @source AND m.message_id IN (SELECT value FROM json_each(@ids)) AND t.seq > @afterSeq
     `).pluck().get(params) as number;
+  }
+
+  private setUnread(owner: string, unread: ReadonlyArray<{ source: SourceRef; since: number | null }>): void {
+    const set = this.database.prepare('UPDATE ledger_sources SET unread_since = @since WHERE id = @id');
+    for (const { source, since } of unread) set.run({ id: this.sourceNumber(owner, source), since });
   }
 
   /** With another revision every message is due; the outcomes written next take theirs off again. */

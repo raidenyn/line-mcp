@@ -433,11 +433,13 @@ export class LedgerRefresher {
       const outcomes: IngestOutcome[] = [];
       const failedReads: number[] = [];
       const revisions: Array<{ source: LedgerSource; revision: string }> = [];
+      const unread: Array<{ source: LedgerSource; since: number | null }> = [];
       for (const source of sources) {
         const read = await readSource(this.options, port, owner, source, this.log);
-        outcomes.push(...read?.outcomes ?? []);
-        if (read) revisions.push({ source, revision: read.revision });
-        const failed = (read?.outcomes ?? []).filter((outcome) => outcome.result === 'failed').length;
+        outcomes.push(...read.outcomes);
+        if (read.revision !== null) revisions.push({ source, revision: read.revision });
+        unread.push({ source, since: read.unreadSince });
+        const failed = read.outcomes.filter((outcome) => outcome.result === 'failed').length;
         failedReads.push(failed);
         if (failed > 0) this.log(`ledger source ${store.sourceNumber(owner, source)}: ${failed} message(s) could not be read`);
       }
@@ -456,7 +458,7 @@ export class LedgerRefresher {
         .filter(({ key, order, keep }) => keep && order >= (this.published.get(key) ?? 0));
       const rates = await this.lookUpRates(owner, [...sources, ...valued], outcomes);
       const added = store.publishRefresh(owner, caughtUp, outcomes, news.map(({ source, result }) =>
-        ({ source, error: result.ok ? null : result.error })), rates, [...sources, ...valued], found, revisions);
+        ({ source, error: result.ok ? null : result.error })), rates, [...sources, ...valued], found, revisions, unread);
       for (const { key, order } of news) this.published.set(key, order);
 
       const refreshed = states.map(({ result }, index) => {
@@ -516,10 +518,14 @@ type LineLedgerSource = LedgerSource & { provider: 'line' };
 const fetchKey = (owner: string, { provider, source_id }: LedgerSource): string =>
   JSON.stringify([owner, provider, source_id]);
 
+const oldestTime = (reads: ReadonlyArray<{ message: { createdAtMs: number } }>): number | null =>
+  reads.length === 0 ? null : reads.reduce((oldest, { message }) => Math.min(oldest, message.createdAtMs), Infinity);
+
 /**
  * Reads what is new or changed in one source, then what a template change makes
- * due, then a few messages that failed before. `null` when the templates cannot
- * be used.
+ * due, then a few messages that failed before. `unreadSince` is the time of the
+ * oldest message it did not reach, and 0 with no revision when the templates
+ * cannot be used.
  */
 async function readSource(
   { store, templates, regex }: RefresherOptions,
@@ -527,7 +533,7 @@ async function readSource(
   owner: string,
   source: LineLedgerSource,
   log: (line: string) => void,
-): Promise<{ outcomes: IngestOutcome[]; revision: string } | null> {
+): Promise<{ outcomes: IngestOutcome[]; revision: string | null; unreadSince: number | null }> {
   let saved: TemplateSet;
   try {
     saved = templates.load(source.source_id);
@@ -536,7 +542,7 @@ async function readSource(
   } catch {
     // The error may quote the file, so only the fact is logged.
     log(`ledger source ${store.sourceNumber(owner, source)}: templates could not be loaded`);
-    return null;
+    return { outcomes: [], revision: null, unreadSince: 0 };
   }
 
   // SQLite cannot hold half of a surrogate pair, so such a text would differ from its record for ever.
@@ -577,5 +583,5 @@ async function readSource(
     outcomes.push({ ...read, source, result });
     if (failuresInARow === FAILURE_LIMIT) break;
   }
-  return { outcomes, revision };
+  return { outcomes, revision, unreadSince: oldestTime(plan.slice(outcomes.length)) };
 }
