@@ -356,3 +356,33 @@ describe('createMcpHost — trust proxy', () => {
     expect(result.host).toMatch(/^127\.0\.0\.1:\d+$/);
   });
 });
+
+// ── JSON body limit ─────────────────────────────────────────────────────────
+
+describe('createMcpHost — jsonLimit', () => {
+  async function statusOf(size: number, jsonLimit?: string): Promise<number> {
+    const host = createMcpHost<TestPrincipal>({
+      name: 'test',
+      version: '0.0.0',
+      basePath: '',
+      authProvider: { mountRoutes: () => {}, authenticate: async () => null, challenge: () => 'Bearer' },
+      registrations: [],
+      ...(jsonLimit === undefined ? {} : { jsonLimit }),
+    });
+    const { url, close } = await startHost(host);
+    try {
+      const body = JSON.stringify({ text: 'a'.repeat(size) });
+      return (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status;
+    } finally {
+      await close();
+    }
+  }
+
+  it('refuses a body above the default of Express before the authentication', async () => {
+    expect(await statusOf(110_000)).toBe(413);
+  });
+
+  it('takes a body up to the given limit and no more', async () => {
+    expect([await statusOf(110_000, '1mb'), await statusOf(1_100_000, '1mb')]).toEqual([401, 413]);
+  });
+});

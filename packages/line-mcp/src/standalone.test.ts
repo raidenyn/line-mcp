@@ -244,6 +244,23 @@ describe('createStandaloneServer — in-process start/stop', () => {
   });
 });
 
+describe('createStandaloneServer — size of a request', () => {
+  it('refuses a body above 100 KB', async () => {
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'line-mcp-size-'));
+    const server = createStandaloneServer({ dataRoot, port: 0 });
+    try {
+      const { port } = await server.start();
+      const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'a'.repeat(110_000) }),
+      });
+      expect(response.status).toBe(413);
+    } finally {
+      await server.stop();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('createStandaloneServer — OAuth configuration validation', () => {
   const invalidCases: Array<{ label: string; options: Record<string, string>; pattern: RegExp }> = [
     { label: 'PUBLIC_URL path', options: { publicUrl: 'https://mcp.example.com/line-mcp' }, pattern: /PUBLIC_URL/ },

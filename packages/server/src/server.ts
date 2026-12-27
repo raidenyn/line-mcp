@@ -227,6 +227,8 @@ export function createServer(options: ServerOptions): ComposedServer {
         basePath,
         authProvider,
         trustProxy: oauth.trustProxy,
+        // The longest statement of reconcile_transactions, 500 entries of 200 escaped characters, is above 100 KB.
+        jsonLimit: '1mb',
         registrations: buildRegistrations({ line: lineToolDeps, bank: bankToolDeps, guideDir: layout.guideDir }),
       });
 
