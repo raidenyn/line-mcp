@@ -106,6 +106,7 @@ Source: criteria
 - Review mode: `per-artifact`, because of the schema step.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Replacing is `stage` and `activate`; `save` still refuses to change an open statement.
 - Every replacement needs your yes with a reason, also one that changes no link.
 - A dropped link leaves the payment visible and counted, also one that was added from the bill; you hide it when it was wrong.
