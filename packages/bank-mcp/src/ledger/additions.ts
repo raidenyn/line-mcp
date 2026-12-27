@@ -1,7 +1,7 @@
 import { invalidArgument } from './errors';
 import { holdsCardNumber } from './standalone';
 import { LIST_MAX, normalizeCurrency, optionalChoice, parseDay, requireString } from './validation';
-import { minorDigits } from './money';
+import { exactMinor, minorDigits } from './money';
 
 /** A payment the owner reports that no bank message does, checked and in stored form. */
 export interface AddedTransaction {
@@ -47,12 +47,8 @@ export const ADDITIONS_SCHEMA = {
 
 /** Minor units of an exact decimal above zero, `null` for anything else. It never rounds. */
 export function exactAmount(value: string, digits: number): number | null {
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(value);
-  if (!match) return null;
-  const fraction = match[2] ?? '';
-  if (fraction.length > digits) return null;
-  const minor = BigInt(match[1] + fraction.padEnd(digits, '0'));
-  return minor > 0n && minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
+  const minor = exactMinor(value, digits);
+  return minor !== null && minor > 0n && minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
 }
 
 function parseAmount(value: unknown, field: string, currency: string): number {

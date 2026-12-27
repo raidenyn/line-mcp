@@ -39,6 +39,14 @@ export function parseAmount(captured: string, digits: number): ParsedAmount | nu
   return { amount: Number(minor), sign };
 }
 
+/** Minor units of an unsigned decimal with at most `digits` digits after the point; it never rounds. */
+export function exactMinor(text: string, digits: number): bigint | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) return null;
+  const fraction = match[2] ?? '';
+  return fraction.length > digits ? null : BigInt(match[1] + fraction.padEnd(digits, '0'));
+}
+
 /** The exact decimal text of a stored amount or a sum: 123450 THB is `1234.50`, and -5 is `-0.05`. */
 export function formatAmount(amount: number | bigint, digits: number): string {
   if (amount < 0) return `-${formatAmount(-amount, digits)}`;
