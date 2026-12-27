@@ -27,7 +27,7 @@ const DESCRIPTION =
   'action "preview" checks it and writes nothing: pages, period, dates and balances, with a problem for each thing that is wrong. ' +
   '"save" stores what was previewed, with its validation_token and an idempotency_key; a statement with a problem is kept as a draft. ' +
   'A draft is corrected by saving it again with statement_id and expected_revision. ' +
-  'An open statement is never replaced by "save". "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
+  '"save" does not change an open statement. "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
   '"discard" takes it away again. The version in force stays in force for comparisons, links and additions. ' +
   '"activate" with statement_id only fetches new messages and reviews the staged version: which links and references need the owner, which lines disappear and which are new. It changes nothing. ' +
   'Show the owner the review. When they agree, "activate" with its confirm_token, expected_revision (current_revision), their reason, an idempotency_key and a decision for every link to review puts the staged version in force and settles all links together; no payment is added, removed or hidden. ' +
