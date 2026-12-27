@@ -50,7 +50,7 @@ const DESCRIPTION =
   'send it in acknowledge of classify_transactions. ' +
   'possible_duplicates names other transactions that may be the same payment; ask the owner, nothing is decided. ' +
   'When the owner says that a row is a duplicate, mark it with duplicates of classify_transactions: duplicate_of then names the row that stays. ' +
-  'Marked duplicates are left out of lists and in no summary, unless filter.marked_duplicate or filter.hidden is true or transaction_ids names them; one with a correction is on the needs_review list. ' +
+  'Marked duplicates are left out of lists and in no summary, unless filter.marked_duplicate or filter.hidden is true or transaction_ids names them; one with a correction or evidence_changed: true is on the needs_review list. ' +
   'Hidden payments are left out of lists, review and summaries, unless filter.hidden is true or transaction_ids names them. ' +
   'correction is null, or the facts that the latest read of the bank message gave for a checked row instead of its own: old_values are stored and ' +
   'count in every figure, new_values are only proposed. Such a row needs review whatever its date: show the owner both, and send their decision with correction.id in corrections of classify_transactions. ' +

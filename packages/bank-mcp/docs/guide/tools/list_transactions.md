@@ -40,7 +40,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
 | `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates, with `hidden: true` the hidden rows. |
-| `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with three exceptions: `needs_review: true` returns one with a `correction`, `hidden: true` returns the marked ones among the hidden rows, and `transaction_ids` returns those it names. |
+| `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with three exceptions: `needs_review: true` returns one with a `correction` or `evidence_changed: true`, `hidden: true` returns the marked ones among the hidden rows, and `transaction_ids` returns those it names. |
 | `hidden` | `true`: only the added payments that are hidden, marked duplicates included. `false`: only the rows that are shown, also among `transaction_ids`. Without it hidden rows are left out, whatever the other fields, except those that `transaction_ids` names. |
 | `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
 | `has_account` | `false`: only rows with `account: null`. `true`: only the others. |
