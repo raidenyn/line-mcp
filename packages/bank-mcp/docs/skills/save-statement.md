@@ -277,7 +277,7 @@ Show the owner what stays, what changes and what disappears, and every item with
 
 A link that is dropped is sent as `{ "link_id": "…", "drop": true }`. On `stale_token` or a changed revision, review again, show what differs and ask again.
 
-A dropped link with `still_counted: true` leaves a payment that was added from the bill and still counts. Say so and ask whether it was wrong. Only after a yes, `hide` it with `adjust_transactions`, then compare and add the corrected entry, see [Add what is missing](#add-what-is-missing); the purchase then counts once.
+A dropped link with `still_counted: true` leaves a payment that was added from the bill and still counts. Say so and ask whether it was wrong. When its card, direction or original amount was wrong, only after a yes `hide` it with `adjust_transactions`, then compare and add the corrected entry, see [Add what is missing](#add-what-is-missing); the purchase then counts once. When only the day, the text or the billed amount changed, hiding it does not work: the comparison would not let the corrected entry be added. Move its link instead of dropping it, and tell the owner about a `settlement` difference. A payment that is hidden already is brought back with `restore` and linked with `owner_confirmed`.
 
 When the owner does not want the corrected bill, discard it and say that the saved statement is as before. For example after staging it again:
 

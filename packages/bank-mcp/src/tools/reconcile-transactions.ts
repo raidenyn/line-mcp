@@ -79,7 +79,7 @@ const DECISIONS_SCHEMA = {
 const INPUT = {
   action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for compare, link, unlink, get, delete, stage, activate and discard, and for preview and save of a statement that changed.', 'string'),
+  statement_id: field('A saved statement: for compare, link, unlink, get, delete, stage, activate, discard and confirm_overlap, and for preview and save of a statement that changed.', 'string'),
   expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
   version_id: field('For get: an earlier or a staged version; the current one without it. For discard: the staged version.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),

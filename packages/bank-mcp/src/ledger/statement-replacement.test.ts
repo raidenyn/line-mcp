@@ -760,6 +760,35 @@ describe('switches the hard cases', () => {
     expect(names()).toEqual(before);
   });
 
+  /** An added coffee that the bill dated nine days early, and the same bill with the day corrected. */
+  const misdated = () => {
+    const id = ofA(coffee({ transaction_date: '2026-12-01' }));
+    const added = store.bankStatements.additions.add(ALICE, target(id), [{ entry_id: entriesNow(id)[0], date: null }], {}).rows[0].id;
+    const correct = () => {
+      stageA(id, coffee({ transaction_date: '2026-12-10' }));
+      activate(id, { decisions: [move(id, added, 'Coffee')] });
+    };
+    return { added, correct };
+  };
+  const hints = (...ids: string[]) => ids.map((id) => row(id).possible_duplicates);
+
+  it('names the alert of the corrected day after a move, whether it came before the switch or after it', () => {
+    const { added, correct } = misdated();
+    const early = pay('m1', 100);
+    expect(hints(added, early)).toEqual([[], []]);
+    correct();
+    const late = pay('m2', 100);
+    expect(hints(added, early, late)).toEqual([[early, late], [added], [added]]);
+  });
+
+  it('no longer names an alert of the misread day after a move', () => {
+    const { added, correct } = misdated();
+    const alert = pay('m1', 100, { date: '2026-12-01' });
+    expect(hints(added, alert)).toEqual([[alert], [added]]);
+    correct();
+    expect(hints(added, alert)).toEqual([[], []]);
+  });
+
   it('switches the longest bill quickly', { timeout: 120_000 }, () => {
     const insert = db.prepare(`
       INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier,
