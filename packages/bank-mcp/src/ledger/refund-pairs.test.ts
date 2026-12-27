@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import type { Adjustment } from './adjustments';
 import { LedgerError } from './errors';
+import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type LedgerTransaction } from './ledger-store';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
@@ -261,5 +262,97 @@ describe('shows the other side', () => {
     expect(store.hasRefundPairs(ALICE)).toBe(false);
     pair(purchase, refund);
     expect([store.hasRefundPairs(ALICE), store.hasRefundPairs(BOB)]).toEqual([true, false]);
+  });
+});
+
+interface Days { from: string | null; to: string | null }
+
+/** `counts_in_totals` of the rows, as a list of the period shows them. */
+function counts(period: Days, ids: readonly string[], filter: TransactionFilter = {}): boolean[] {
+  const resolved = store.resolveFilter(ALICE, {
+    ...filter, date_from: period.from ?? undefined, date_to: period.to ?? undefined,
+  });
+  const found = store.listTransactions(ALICE, {
+    resolved, ids, order: 'ingest', limit: ids.length, text: false, changes: false, adjustments: false,
+  }).rows;
+  return ids.map((id) => found.find((one) => one.id === id)!.counts_in_totals);
+}
+
+const DECEMBER: Days = { from: '2026-12-01', to: '2026-12-31' };
+
+describe('judges by the requested period', () => {
+  it('cancels with both sides inside, also on its first and last day, and not a day outside', () => {
+    const sides = [pay(50000, { date: '2026-12-01' }), credit(50000, { date: '2026-12-31' })];
+    pair(sides[0], sides[1]);
+    expect(counts(DECEMBER, sides)).toEqual([false, false]);
+    expect(counts({ from: '2026-12-02', to: '2026-12-31' }, sides.slice(1))).toEqual([true]);
+    expect(counts({ from: '2026-12-01', to: '2026-12-30' }, sides.slice(0, 1))).toEqual([true]);
+    expect(counts({ from: '2026-12-01', to: null }, sides)).toEqual([false, false]);
+    expect(counts({ from: null, to: '2026-12-31' }, sides)).toEqual([false, false]);
+    expect(counts({ from: null, to: null }, sides)).toEqual([false, false]);
+  });
+
+  it('takes the period from report_period, whatever the days of the filter', () => {
+    const [purchase, refund] = [pay(50000, { date: '2026-11-20' }), credit(50000)];
+    pair(purchase, refund);
+    expect(counts(DECEMBER, [refund])).toEqual([true]);
+    expect(counts(DECEMBER, [refund], { report_period: { from: '2026-01-01', to: '2026-12-31' } })).toEqual([false]);
+    expect(counts({ from: null, to: null }, [purchase], { report_period: DECEMBER })).toEqual([true]);
+  });
+
+  it('judges a pair by the owner\'s day', () => {
+    store.updateSettings(ALICE, { timezone: 'Europe/Berlin' }, {});
+    const [purchase, refund] = [pay(50000, { date: '2026-12-10' }), credit(50000, { date: '2027-01-01' })];
+    // 02:00 in Bangkok on 1 January is still December in Berlin.
+    db.prepare('UPDATE ledger_transactions SET occurred_at = ? WHERE id = ?').run(Date.parse('2027-01-01T02:00:00+07:00'), refund);
+    pair(purchase, refund);
+    expect(counts(DECEMBER, [purchase, refund])).toEqual([false, false]);
+  });
+
+  it('counts neither side over all days, and both again with a hidden other side', () => {
+    const [purchase, refund] = purchaseAndRefund();
+    pair(purchase, refund);
+    expect([row(purchase).counts_in_totals, row(refund).counts_in_totals]).toEqual([false, false]);
+    db.prepare('UPDATE ledger_transactions SET hidden = 1 WHERE id = ?').run(refund);
+    expect(row(purchase).counts_in_totals).toBe(true);
+  });
+});
+
+describe('no longer cancels', () => {
+  it('counts both sides again when an amount changed, and says so on the rows', () => {
+    const [purchase, refund] = purchaseAndRefund();
+    pair(purchase, refund);
+    db.prepare('UPDATE ledger_transactions SET amount = 40000 WHERE id = ?').run(purchase);
+    expect([row(purchase), row(refund)].map((one) => [one.counts_in_totals, one.refund_pair?.fits]))
+      .toEqual([[true, false], [true, false]]);
+  });
+
+  it('counts the other side when one is a marked duplicate, and leaves a refunded one as a pair', () => {
+    const [purchase, refund] = purchaseAndRefund();
+    const copy = credit(50000);
+    pair(purchase, refund);
+    store.classify(ALICE, { duplicates: [{ transaction_id: refund, duplicate_of: copy }] }, {});
+    expect(row(purchase).counts_in_totals).toBe(true);
+    store.classify(ALICE, { duplicates: [{ transaction_id: refund, duplicate_of: null }] }, {});
+    store.classify(ALICE, { answers: [{ transaction_id: purchase, refunded: true }] }, {});
+    expect([row(purchase).counts_in_totals, row(refund).counts_in_totals]).toEqual([false, false]);
+  });
+});
+
+describe('tags what the list shows', () => {
+  it('tags the rows of a filter with counts_in_totals, pairs judged by the same period', () => {
+    const [purchase, refund] = [pay(50000, { date: '2026-11-20' }), credit(50000)];
+    const other = pay(100, { date: '2026-12-10' });
+    pair(purchase, refund);
+    const tagged = (name: string, period: Days): string[] => {
+      store.addTag(ALICE, name, {});
+      store.classify(ALICE, { tags: [{
+        add: [name], remove: [],
+        filter: { date_from: period.from!, date_to: period.to!, counts_in_totals: true },
+      }] }, {});
+      return [purchase, refund, other].filter((id) => row(id).tags.includes(name));
+    };
+    expect(tagged('december', DECEMBER)).toEqual([refund, other]);
+    expect(tagged('both', { from: '2026-11-01', to: '2026-12-31' })).toEqual([other]);
   });
 });

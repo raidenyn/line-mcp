@@ -87,3 +87,10 @@ describe('shareTenths', () => {
     expect(shareTenths(part, total)).toBe(tenths);
   });
 });
+
+describe('the reasons of rows left out', () => {
+  it('names a cancelled pair between a refunded row and an internal transfer', () => {
+    const rows = (['internal_transfer', 'refund_pair', 'refunded'] as const).map((left) => ({ ...row([], 1n), left_out: left }));
+    expect(summarise(rows, 3).left_out.map(({ reason }) => reason)).toEqual(['refunded', 'refund_pair', 'internal_transfer']);
+  });
+});

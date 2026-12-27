@@ -39,7 +39,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `currency` | The transaction's own currency, such as `THB`. |
 | `direction` | `in` or `out`. |
 | `amount_min`, `amount_max` | Plain decimals, both included, compared in each transaction's own currency. Add `currency` when that matters. |
-| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones and reversals; with `marked_duplicate: true` the marked duplicates, with `hidden: true` the hidden rows. |
+| `counts_in_totals` | `false`: rows left out of income and spending: internal transfers, refunded ones, reversals and refund pairs that the requested period holds whole; with `marked_duplicate: true` the marked duplicates, with `hidden: true` the hidden rows. |
 | `marked_duplicate` | `true`: only the rows the owner marked as a duplicate. `false`: only the others. Without it marked duplicates are hidden, whatever the other fields, with three exceptions: `needs_review: true` returns one with a `correction` or `evidence_changed: true`, `hidden: true` returns the marked ones among the hidden rows, and `transaction_ids` returns those it names. |
 | `hidden` | `true`: only the added payments that are hidden, marked duplicates included. `false`: only the rows that are shown, also among `transaction_ids`. Without it hidden rows are left out, whatever the other fields, except those that `transaction_ids` names. |
 | `tags` | Tag names of `manage_categories`, in any case. A transaction with any of them matches. |
@@ -52,6 +52,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `statements` | `statement_id` values of `reconcile_transactions`: rows linked to an entry of any of them. An id that this account does not have is `not_found`. |
 | `evidence_changed` | `true`: only rows with `evidence_changed: true`. `false`: only the others. |
 | `has_override` | `true`: only rows with `overrides.purchase` or `overrides.assigned: true`. `false`: only the others. |
+| `report_period` | `{ "from", "to" }`, both required, each `YYYY-MM-DD` or `null` for an open end: the days by which refund pairs are judged in place of the period of the filter. It selects no transaction. The `filter` of a time bucket of `analyze_transactions` has it, so that its list counts what the figure counts. |
 
 For example, what of the current month no statement has confirmed yet:
 
@@ -142,6 +143,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `refund_pair` is `null`, or `{ "transaction_id", "date", "fits" }`: the other side of a pair of a purchase and its full refund ([`adjust_transactions`](adjust_transactions.md)), and its shown day. `fits` is `false` when a later reading or correction changed an amount, currency or direction: both then count, so tell the owner. `adjustment_history` has the pairing and its undoing.
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal, a marked duplicate and one in `internal transfer` have `counts_in_totals: false`.
+- A side of a refund pair (`refund_pair`) has `counts_in_totals: false` when the period asked for has the days of both sides, and counts when it has one only; a request without a period, also one with `transaction_ids`, has all days. Only the period and `report_period` of the filter decide this, no other field.
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.
 - `comment` is what the owner said about the transaction, `null` without one. Show it unchanged, in its own language, beside the row. `comments` of `classify_transactions` stores it; it changes neither `state` nor any figure, makes no `ack_token` stale unless the list was filtered by `has_comment`, and is not in the change log.
 - `ack_token` stands for this page as it was shown. It comes with every page that has rows of a list with `needs_review: true` or `state: "open"`, with any other filter fields, in `ingest` order; other lists, `date` order and `transaction_ids` give none. When the owner accepts the `auto` rows of the page, send it in `acknowledge` of `classify_transactions`, whose guide describes the daily report. Keep the token of each page; it is long and must stay unchanged.
@@ -190,7 +192,7 @@ With `include_summary`, the answer has `summary`, computed over everything that 
 - `groups` names at most 20 categories, the ones with the most money moved in and out first. `uncategorised`, the transactions without a category, comes last and is always named when there are any. Open transactions count with the category they have now.
 - `other` sums the categories beyond those 20 and says how many they are in `categories`; it is `null` when all are named. Narrow the filter with `categories` to see one of them.
 - `total` sums all groups, `other` included.
-- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `hidden` (a hidden added payment, only when the query returns hidden rows), `duplicate` (marked as the copy of another transaction, only when the query returns marked duplicates), `reversal`, `refunded`, `internal_transfer`.
+- `left_out` holds what is no income or spending (`counts_in_totals: false`) and in no other figure. Each transaction is there once, under the first reason that holds: `hidden` (a hidden added payment, only when the query returns hidden rows), `duplicate` (marked as the copy of another transaction, only when the query returns marked duplicates), `reversal`, `refunded`, `refund_pair` (a side of a refund pair whose other side is inside the requested period too), `internal_transfer`.
 - The `count` of `total` and those of `left_out` together are the number of transactions that the query matches.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included: report it next to the figures. When a rate arrives, the figures include the transaction.
 

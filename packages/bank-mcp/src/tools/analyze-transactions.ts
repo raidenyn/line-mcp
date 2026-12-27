@@ -4,6 +4,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { intoBuckets } from '../ledger/buckets';
 import { daysPassed, previousPeriod, sameSpan, type Days } from '../ledger/comparison';
 import { invalidArgument } from '../ledger/errors';
+import type { Period } from '../ledger/period';
 import {
   ANSWER_GROUPS_MAX, BREAKDOWNS, GROUPS_DEFAULT, GROUPS_MAX, NO_FIGURES, TIME_BUCKETS, isTimeBucket, shareTenths, summarise, withPrevious,
   type Breakdown, type ComparedFigures, type FigureGroup, type FigureRow, type Figures, type GroupValue, type Grouping,
@@ -34,7 +35,8 @@ const DESCRIPTION =
   'The transactions without a value are the last group (category "uncategorised", otherwise null). ' +
   'other sums the groups beyond `limit`, never a time bucket: raise limit or narrow the filter to see them. ' +
   'With "tag" a transaction is in the group of each of its tags, so groups may overlap and need not add up to total. ' +
-  'left_out gives what is no income or spending, by reason: hidden, duplicate, reversal, refunded and internal_transfer; it is in no other figure. ' +
+  'left_out gives what is no income or spending, by reason: hidden, duplicate, reversal, refunded, refund_pair and internal_transfer; it is in no other figure. ' +
+  'A purchase and its refund that are paired count in neither figure when the requested period has both; with one side inside, that one counts. ' +
   'Transactions without a base amount are in each count and in no amount: report unvalued beside the figures. ' +
   'To see the rows behind a figure, call list_transactions with the filter of the answer; for a group, first replace in it the fields of the filter of the group, which for a group inside another has the fields of both. ' +
   'sources gives the last successful catch-up of every LINE source in the query; accounts without LINE are not fetched. It waits at most 15 seconds for LINE. ' +
@@ -146,10 +148,12 @@ function toShared(figures: ComparedFigures, days: number | null, parts: AnswerPa
   return { ...toCompared(figures, days, parts), share: { income: share('income'), outcome: share('outcome') } };
 }
 
-/** A group around others: its filter, and how many of its days have passed. */
+/** A group around others: its filter, how many of its days have passed, and the window of the call for a time bucket. */
 interface Outside {
   filter: TransactionFilter;
   days: number | null;
+  /** `null` when the owner has no refund pair, so that no filter needs it. */
+  window: Period | null;
 }
 
 /** The groups of the first breakdown, with those of the second inside. */
@@ -157,11 +161,14 @@ function toGroups(
   [breakdown, ...inside]: readonly Breakdown[], { groups, other }: Grouping, parts: AnswerParts, outside: Outside,
 ): Record<string, unknown> {
   const toGroup = ({ value, inner, ...figures }: FigureGroup): Record<string, unknown> => {
-    const filter = { ...outside.filter, ...(value === null ? SELECT[breakdown].none : SELECT[breakdown].value(value)) };
+    const filter = {
+      ...outside.filter, ...(value === null ? SELECT[breakdown].none : SELECT[breakdown].value(value)),
+      ...(value?.days && outside.window ? { report_period: outside.window } : {}),
+    };
     const days = value?.days ? daysPassed(value.days, parts.today) : outside.days;
     return {
       [breakdown]: toValue(breakdown, value), ...toShared(figures, days, parts), filter: parts.counts ? filter : null,
-      ...(inner && toGroups(inside, inner, parts, { filter, days })),
+      ...(inner && toGroups(inside, inner, parts, { filter, days, window: outside.window })),
     };
   };
   return {
@@ -207,15 +214,20 @@ function toComparedDays(store: LedgerStore, owner: string, resolved: ResolvedFil
   return { ...toPeriod(resolved), unvalued: toUnvalued(store.unvalued(owner, { resolved })) };
 }
 
+/** The same filter over other days, which alone then judge the refund pairs. */
+function during(resolved: ResolvedFilter, period: Days): ResolvedFilter {
+  return { ...resolved, period, window: period };
+}
+
 /** `previous_period`, which a time breakdown has not, and `previous_same_span`. */
 function toComparison(
   store: LedgerStore, owner: string, resolved: ResolvedFilter, { previous, span }: Comparison, base: string,
 ): Record<string, unknown> {
-  const during = (period: Days): ResolvedFilter => ({ ...resolved, period });
-  const spanTotal = (period: Days): Figures => summarise(store.figures(owner, { resolved: during(period) }, []), GROUPS_DEFAULT).total;
+  const spanTotal = (period: Days): Figures =>
+    summarise(store.figures(owner, { resolved: during(resolved, period) }, []), GROUPS_DEFAULT).total;
   return {
-    ...(previous !== undefined && { previous_period: previous && toComparedDays(store, owner, during(previous)) }),
-    previous_same_span: span && { ...toComparedDays(store, owner, during(span)), total: toFigures(spanTotal(span), base) },
+    ...(previous !== undefined && { previous_period: previous && toComparedDays(store, owner, during(resolved, previous)) }),
+    previous_same_span: span && { ...toComparedDays(store, owner, during(resolved, span)), total: toFigures(spanTotal(span), base) },
   };
 }
 
@@ -224,7 +236,7 @@ function readRows(
   store: LedgerStore, owner: string, resolved: ResolvedFilter, breakdowns: readonly Breakdown[], previous: Comparison['previous'],
 ): FigureRow[] {
   const rows = store.figures(owner, { resolved }, breakdowns);
-  return previous ? withPrevious(rows, store.figures(owner, { resolved: { ...resolved, period: previous } }, breakdowns)) : rows;
+  return previous ? withPrevious(rows, store.figures(owner, { resolved: during(resolved, previous) }, breakdowns)) : rows;
 }
 
 /** Reads every figure with no await in between, so all show one state. */
@@ -251,7 +263,9 @@ function readAnswer(
     filter,
     ...toComparison(store, owner, resolved, comparison, base),
     total: toCompared(summary.total, days, parts),
-    ...(breakdowns.length > 0 && toGroups(breakdowns, summary, parts, { filter: {}, days })),
+    ...(breakdowns.length > 0 && toGroups(breakdowns, summary, parts, {
+      filter: {}, days, window: store.hasRefundPairs(owner) ? resolved.window : null,
+    })),
     left_out: toLeftOut(summary.left_out, base),
     ...fetchFields(refreshed),
   });

@@ -109,9 +109,23 @@ const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND E
 /** A proposed correction and changed evidence need review whatever the date, also on a marked duplicate; a hidden row never does. */
 export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
   OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT}))`;
+/** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
+const STILL_FITS = '(o.currency = t.currency AND o.amount = t.amount AND o.direction <> t.direction)';
+/** A shown day, or instant, inside the days `@<prefix>_from` to `@<prefix>_to`; a `NULL` end is open. */
+const inDays = (alias: string, prefix: string): string => `(
+  (@${prefix}_from IS NULL OR CASE WHEN (${shownAt(alias)}) IS NULL
+    THEN ${shownDate(alias)} >= @${prefix}_from ELSE (${shownAt(alias)}) >= @${prefix}_from_ms END)
+  AND (@${prefix}_to IS NULL OR CASE WHEN (${shownAt(alias)}) IS NULL
+    THEN ${shownDate(alias)} <= @${prefix}_to ELSE (${shownAt(alias)}) < @${prefix}_until_ms END))`;
+/** `t` and the other side of its pair are both in the requested period and still a full refund. */
+const CANCELLED = `EXISTS (
+  SELECT 1 FROM ledger_refund_pairs y
+  JOIN ledger_transactions o ON o.id = CASE WHEN y.purchase = t.id THEN y.credit ELSE y.purchase END
+  WHERE (y.purchase = t.id OR y.credit = t.id) AND ${STILL_FITS} AND o.hidden = 0 AND o.duplicate_of IS NULL
+    AND ${inDays('t', 'window')} AND ${inDays('o', 'window')})`;
 /** False for a hidden row, for each mark and for the built-in category, internal transfer, whatever the state. */
 export const COUNTS_IN_TOTALS = `(NOT ${HIDDEN} AND t.reversal = 0 AND t.refunded = 0 AND NOT ${MARKED_DUPLICATE} AND NOT EXISTS (
-  SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1))`;
+  SELECT 1 FROM ledger_categories b WHERE b.id = t.category_id AND b.owner = t.owner AND b.built_in = 1) AND NOT ${CANCELLED})`;
 /** Why a transaction is in no total, as one of `LEFT_OUT_REASONS`; null exactly when it counts. */
 export const LEFT_OUT_REASON = `CASE
   WHEN ${COUNTS_IN_TOTALS} THEN NULL
@@ -119,6 +133,7 @@ export const LEFT_OUT_REASON = `CASE
   WHEN ${MARKED_DUPLICATE} THEN 'duplicate'
   WHEN t.reversal = 1 THEN 'reversal'
   WHEN t.refunded = 1 THEN 'refunded'
+  WHEN ${CANCELLED} THEN 'refund_pair'
   ELSE 'internal_transfer' END`;
 
 /** A purchase date lies over a transaction `t`, or an account over one of a bank message. */
@@ -152,8 +167,6 @@ export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(value) FROM (
     SELECT value FROM json_each(${MESSAGE_COPIES}) UNION ALL SELECT value FROM json_each(${LATE_ALERTS})))`;
 
-/** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
-const STILL_FITS = '(o.currency = t.currency AND o.amount = t.amount AND o.direction <> t.direction)';
 const OTHER_SIDE = `ledger_refund_pairs y
   JOIN ledger_transactions o ON o.id = CASE WHEN y.purchase = t.id THEN y.credit ELSE y.purchase END
   WHERE (y.purchase = t.id OR y.credit = t.id)`;
@@ -231,7 +244,7 @@ export interface CategoryChoice {
 export interface SqlConditions {
   /** Joined with AND; `true` when the filter is empty. */
   where: string;
-  params: Record<string, string | number | bigint>;
+  params: Record<string, string | number | bigint | null>;
 }
 
 /**
@@ -261,6 +274,14 @@ function statementConditions(statements: readonly string[] | undefined, where: s
   params.statements = JSON.stringify(statements);
 }
 
+/** The parameters of `inDays` for a period; an open end is `NULL`. */
+function daysParams(prefix: string, { from, to }: Period, timezone: string): SqlConditions['params'] {
+  return {
+    [`${prefix}_from`]: from, [`${prefix}_from_ms`]: from === null ? null : startOfDay(timezone, dayMs(from)),
+    [`${prefix}_to`]: to, [`${prefix}_until_ms`]: to === null ? null : startOfDay(timezone, dayMs(to) + DAY_MS),
+  };
+}
+
 /**
  * The conditions of a filter whose names were already resolved, over a
  * transaction `t`, its source `s` and `ACCOUNT_JOIN`. A transaction
@@ -270,21 +291,14 @@ function statementConditions(statements: readonly string[] | undefined, where: s
  */
 export function filterConditions(
   filter: TransactionFilter, categories: CategoryChoice | null, merchants: readonly number[] | null, tags: readonly number[] | null,
-  period: Period, timezone: string, named: boolean,
+  period: Period, window: Period, timezone: string, named: boolean,
 ): SqlConditions {
   const where: string[] = [];
-  const params: SqlConditions['params'] = {};
+  const params: SqlConditions['params'] = {
+    ...daysParams('period', period, timezone), ...daysParams('window', window, timezone),
+  };
 
-  if (period.from !== null) {
-    where.push(`CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} >= @from ELSE (${SHOWN_AT}) >= @from_ms END`);
-    params.from = period.from;
-    params.from_ms = startOfDay(timezone, dayMs(period.from));
-  }
-  if (period.to !== null) {
-    where.push(`CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} <= @to ELSE (${SHOWN_AT}) < @until_ms END`);
-    params.to = period.to;
-    params.until_ms = startOfDay(timezone, dayMs(period.to) + DAY_MS);
-  }
+  if ((period.from ?? period.to) !== null) where.push(inDays('t', 'period'));
   if (filter.sources) {
     where.push('s.source_id IN (SELECT value FROM json_each(@sources))');
     params.sources = JSON.stringify(filter.sources);

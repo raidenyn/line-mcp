@@ -42,7 +42,7 @@ const DESCRIPTION =
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
   'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
-  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal, a refunded transaction and a marked duplicate: they are no income or spending. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal, a refunded transaction, a marked duplicate and a side of a refund pair when the period asked for has both sides: they are no income or spending. refund_pair names the other side of a pair. ' +
   'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
   'comment is what the owner said about the row, null without one: show it unchanged. comments of classify_transactions stores it. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +

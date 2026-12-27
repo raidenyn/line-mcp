@@ -6,7 +6,7 @@ describe('parseFilter', () => {
     expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
       'date_from', 'date_to', 'direction', 'evidence_changed', 'has_account', 'has_card', 'has_comment', 'has_merchant', 'has_override',
-      'has_statement_link', 'has_tag', 'hidden', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'statements', 'tags',
+      'has_statement_link', 'has_tag', 'hidden', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'report_period', 'sources', 'state', 'statements', 'tags',
     ]);
   });
 
@@ -20,6 +20,8 @@ describe('parseFilter', () => {
     expect(parseFilter({ amount_min: '100', currency: 'THB', sources: ['c-a', 'c-b'] })).toEqual(parsed);
     expect(parseFilter({ amount_min: '0100.00', amount_max: '100.50' })).toEqual({ amount_min: '100', amount_max: '100.5' });
     expect(parseFilter(undefined)).toEqual({});
+    expect(parseFilter({ report_period: { to: null, from: '2026-01-01' } }))
+      .toEqual(parseFilter({ report_period: { from: '2026-01-01', to: null } }));
     expect(parseFilter({ changed_since: '2026-01-01' })).toEqual({ changed_since: '2026-01-01' });
     expect(parseFilter({ currency: 'บาท' })).toEqual({ currency: 'บาท' });
   });
@@ -31,6 +33,12 @@ describe('parseFilter', () => {
     ['filter.currencies', { currencies: ['THB'] }],
     ['filter.changed_since', { changed_since: '2026-02-30' }],
     ['filter.changed_since', { changed_since: 1767225600000 }],
+    ['filter.report_period', { report_period: 'this_month' }],
+    ['filter.report_period.from', { report_period: {} }],
+    ['filter.report_period.to', { report_period: { from: '2026-01-01' } }],
+    ['filter.report_period.days', { report_period: { from: null, to: null, days: 3 } }],
+    ['filter.report_period.from', { report_period: { from: '2026-02-30', to: null } }],
+    ['filter.report_period.from', { report_period: { from: '2026-02-02', to: '2026-02-01' } }],
     ['filter.period', { period: 'last_week' }],
     ['filter.period', { period: 'today', date_from: '2026-01-01' }],
     ['filter.period', { period: 'today', date_to: '2026-01-01' }],

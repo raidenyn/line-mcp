@@ -195,6 +195,8 @@ export interface ResolvedFilter {
   /** The ids of the tags the filter names, `null` when it names none. */
   tags: number[] | null;
   period: Period;
+  /** The days by which refund pairs are judged: `report_period`, else the period. */
+  window: Period;
   timezone: string;
   /** The day in that timezone on which the filter was resolved. */
   today: string;
@@ -2116,6 +2118,9 @@ export class LedgerStore {
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
     this.requireStatements(owner, filter.statements ?? []);
     const now = this.now();
+    const days = period ?? (filter.period
+      ? presetPeriod(filter.period, settings.timezone, now)
+      : { from: filter.date_from ?? null, to: filter.date_to ?? null });
     return {
       filter,
       sources,
@@ -2130,9 +2135,8 @@ export class LedgerStore {
         if (!row) throw this.unknownName('tags', name);
         return row.id;
       }) ?? null,
-      period: period ?? (filter.period
-        ? presetPeriod(filter.period, settings.timezone, now)
-        : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
+      period: days,
+      window: filter.report_period ?? days,
       timezone: settings.timezone,
       today: dayAt(settings.timezone, now),
     };
@@ -2352,7 +2356,7 @@ export class LedgerStore {
     params: Record<string, unknown>;
   } {
     const { where, params } = filterConditions(
-      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.timezone,
+      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.window, resolved.timezone,
       ids !== undefined,
     );
     const conditions = ['t.owner = @owner', where];

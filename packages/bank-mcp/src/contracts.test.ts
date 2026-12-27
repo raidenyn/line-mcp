@@ -662,7 +662,7 @@ describe('contract: Filter set', () => {
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
-      has_statement_link: false, evidence_changed: false, has_override: false,
+      has_statement_link: false, evidence_changed: false, has_override: false, report_period: { from: '2026-01-01', to: null },
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -697,7 +697,7 @@ describe('contract: Filter set', () => {
     // A field added later must join this test.
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
     const { filter } = tool.inputSchema.properties as Record<string, { properties: Args }>;
-    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to'].sort());
+    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to', 'report_period'].sort());
   });
 
   it.each(['merchants', 'tags'])('refuses a name in %s that the owner does not have', async (field) => {
@@ -786,6 +786,7 @@ describe('contract: Analytics', () => {
     hidden: () => ({ hidden: false }),
     has_statement_link: () => ({ has_statement_link: true }), statements: () => ({ statements: [statement] }),
     evidence_changed: () => ({ evidence_changed: true }), has_override: () => ({ has_override: true }),
+    report_period: () => ({ report_period: { from: '2026-05-01', to: null } }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
@@ -815,7 +816,8 @@ describe('contract: Analytics', () => {
     const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
     expect(summary.total.count).toBeGreaterThan(0);
     // Without the field marked duplicates and hidden rows are left out too, so `false` finds what no filter finds; `true` has its own test.
-    if (field !== 'marked_duplicate' && field !== 'hidden') {
+    // report_period narrows nothing: it only says which refund pairs cancel.
+    if (field !== 'marked_duplicate' && field !== 'hidden' && field !== 'report_period') {
       expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
     }
     expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import {
-  type Args, TOOL, alert, call, compare, line, ok, ofA, refused, saved, sql, start, state, stop,
+  type Args, TOOL, alert, call, close, compare, line, ok, ofA, open, refused, saved, sql, start, state, stop,
 } from './statement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -265,5 +265,187 @@ describe('posted entry scenario 3: after it', () => {
     expect((await refusedEntries(await addArgs(again, 0)))[0].reason).toBe('not_addable');
     expect(count()).toBe(1);
     expect(await call('add_transactions', await addArgs(again, 0))).toMatchObject({ isError: true });
+  });
+});
+
+describe('posted entry scenario 4: refund pairs', () => {
+  const NOVEMBER = { date_from: '2026-11-01', date_to: '2026-11-30' };
+  const DECEMBER = { date_from: '2026-12-01', date_to: '2026-12-31' };
+  const BOTH = { date_from: '2026-11-01', date_to: '2026-12-31' };
+  const YEAR = { date_from: '2026-01-01', date_to: '2026-12-31' };
+
+  async function byHand(amount: string, date: string, direction: 'in' | 'out' = 'out', description = 'Shop'): Promise<string> {
+    const body = await ok('add_transactions', {
+      transactions: [{ account_id: state.bank, card_id: state.cardA, date, description, direction, amount, currency: 'THB' }],
+      idempotency_key: randomUUID(),
+    });
+    return (body.transactions as Body[])[0].id as string;
+  }
+
+  const paired = async (purchase: string, refund: string): Promise<unknown> => ok('adjust_transactions', {
+    adjustments: [{
+      transaction_id: purchase, expected_revision: (await row(purchase)).revision, operation: 'pair_refund', refund_id: refund,
+      refund_revision: (await row(refund)).revision, reason: 'Sent back.', evidence: 'The owner said so.',
+    }],
+    idempotency_key: randomUUID(),
+  });
+
+  interface Books { bought: string; back: string; gift: string; returned: string; marked: string; points: string }
+
+  /** A purchase of November with its refund of December, a pair inside December, a marked payment and points. */
+  async function books(): Promise<Books> {
+    await merchant();
+    await ok('manage_categories', { action: 'add_tag', name: 'trip' });
+    const found: Books = {
+      bought: await byHand('500.00', '2026-11-20'), back: await byHand('500.00', '2026-12-05', 'in', 'Refund'),
+      gift: await byHand('300.00', '2026-12-10'), returned: await byHand('300.00', '2026-12-12', 'in', 'Refund'),
+      marked: await byHand('70.00', '2026-12-13'), points: await byHand('11.00', '2026-12-14', 'in', 'Points'),
+    };
+    await ok('classify_transactions', {
+      answers: [
+        { transaction_id: found.marked, category: 'Food', refunded: true }, { transaction_id: found.bought, category: 'Food' },
+      ],
+      tags: [{ add: ['trip'], transaction_ids: [found.bought, found.points] }],
+    });
+    await paired(found.bought, found.back);
+    await paired(found.gift, found.returned);
+    return found;
+  }
+
+  const analyzed = async (filter: Args, group_by?: string[]): Promise<Body> =>
+    ok('analyze_transactions', { filter, ...(group_by ? { group_by, limit: 100 } : {}) }) as Promise<Body>;
+
+  const listed = async (filter: Args): Promise<Body> =>
+    ok('list_transactions', { filter, include_summary: true, limit: 200 }) as Promise<Body>;
+
+  const sumOf = (found: Body[], direction: 'in' | 'out'): string => found
+    .filter((one) => one.direction === direction).reduce((total, one) => total + Number(one.amount), 0).toFixed(2);
+
+  /** The list of a filter has as many rows that count as the figures count, with the same sums. */
+  async function listsWhatIsCounted(filter: Args, figures: Body, label: string): Promise<void> {
+    const found = ((await listed(filter)).transactions as Body[]).filter((one) => one.counts_in_totals);
+    expect([found.length, sumOf(found, 'in'), sumOf(found, 'out')], label)
+      .toEqual([figures.count, figures.income, figures.outcome]);
+  }
+
+  async function checkGroups(base: Args, groups: Body[], label: string): Promise<void> {
+    for (const group of groups) {
+      const filter = { ...base, ...group.filter as Args };
+      await listsWhatIsCounted(filter, group, `${label} ${JSON.stringify(group.filter)}`);
+      await checkGroups(base, (group.groups ?? []) as Body[], label);
+    }
+  }
+
+  async function checkAnswer(filter: Args, group_by: string[] | undefined): Promise<void> {
+    const answer = await analyzed(filter, group_by);
+    const label = `${JSON.stringify(filter)} by ${JSON.stringify(group_by ?? [])}`;
+    await listsWhatIsCounted(answer.filter as Args, answer.total as Body, label);
+    await checkGroups(answer.filter as Args, (answer.groups ?? []) as Body[], label);
+    for (const beside of ['previous_period', 'previous_same_span'] as const) {
+      const days = answer[beside] as Body | undefined;
+      if (!days) continue;
+      const counted = beside === 'previous_period' ? answer.total.previous as Body : days.total as Body;
+      await listsWhatIsCounted(
+        { ...answer.filter as Args, date_from: days.from, date_to: days.to }, counted, `${label} ${beside}`,
+      );
+    }
+  }
+
+  it('shows the purchase in November, the refund as income in December and neither over both', async () => {
+    await books();
+    const november = await analyzed(NOVEMBER);
+    expect(november.total).toMatchObject({ outcome: '500.00', income: '0.00', count: 1 });
+    const december = await analyzed(DECEMBER);
+    expect(december.total).toMatchObject({ outcome: '0.00', income: '511.00', count: 2 });
+    expect(december.total.previous).toMatchObject({ outcome: '500.00', income: '0.00', count: 1 });
+    expect(december.left_out).toMatchObject([
+      { reason: 'refunded', outcome: '70.00', count: 1 }, { reason: 'refund_pair', outcome: '300.00', income: '300.00', count: 2 },
+    ]);
+    for (const filter of [BOTH, {}]) {
+      const answer = await analyzed(filter);
+      expect(answer.total).toMatchObject({ outcome: '0.00', income: '11.00', count: 1 });
+      expect(answer.left_out).toContainEqual(expect.objectContaining({ reason: 'refund_pair', count: 4 }));
+      expect((await listed(filter)).summary).toMatchObject({ total: { outcome: '0.00', income: '11.00', count: 1 }, left_out: answer.left_out });
+    }
+    for (const group_by of [['month'], ['category'], ['month', 'category']]) {
+      const answer = await analyzed(BOTH, group_by);
+      const counted = (answer.groups as Body[]).reduce((sum, group) => sum + (group.count as number), 0);
+      expect(counted, group_by.join()).toBe(1);
+    }
+  });
+
+  it('judges each side by the days of the list, also for one category', async () => {
+    const { bought, back } = await books();
+    const counts = async (filter: Args, id: string): Promise<unknown> =>
+      ((await listed(filter)).transactions as Body[]).find((one) => one.id === id)!.counts_in_totals;
+    expect([await counts(NOVEMBER, bought), await counts(DECEMBER, back)]).toEqual([true, true]);
+    expect([await counts(BOTH, bought), await counts(BOTH, back)]).toEqual([false, false]);
+    const food = await analyzed({ ...BOTH, categories: ['Food'] });
+    expect(food.total.count).toBe(0);
+    expect(food.left_out).toContainEqual(expect.objectContaining({ reason: 'refund_pair', outcome: '500.00', count: 1 }));
+    const of = await listed({ ...DECEMBER, report_period: { from: '2026-01-01', to: '2026-12-31' } });
+    expect((of.transactions as Body[]).find((one) => one.id === back)!.counts_in_totals).toBe(false);
+    const before = await analyzed({ ...DECEMBER, report_period: { from: '2026-01-01', to: '2026-12-31' } });
+    expect(before.total.previous).toMatchObject({ outcome: '500.00' });
+    expect(before.filter.report_period).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+  });
+
+  it('gives the rows behind every figure', async () => {
+    await books();
+    const breakdowns = [
+      undefined, ['category'], ['source'], ['account'], ['card'], ['merchant'], ['currency'], ['tag'], ['day'], ['week'],
+      ['month'], ['quarter'], ['year'], ['month', 'category'], ['category', 'month'], ['tag', 'month'],
+    ];
+    for (const filter of [NOVEMBER, DECEMBER, BOTH, YEAR, {}]) {
+      for (const group_by of breakdowns) await checkAnswer(filter, group_by);
+    }
+    const year = await analyzed(YEAR, ['category', 'month']);
+    expect((year.groups as Body[])[0].groups[0].filter.report_period).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+    expect(year.filter.report_period).toBeUndefined();
+
+    state.now = Date.parse('2026-12-20T05:00:00Z');
+    await checkAnswer({ period: 'this_month' }, undefined);
+    const span = await analyzed({ period: 'this_month' });
+    expect(span.previous_same_span).toMatchObject({ from: '2026-11-01', to: '2026-11-20', total: { outcome: '500.00', count: 1 } });
+  });
+
+  it('reads everything with the writes off', async () => {
+    const found = await books();
+    const id = await ofA(line('120.00'), line('7.00', 'Kiosk'));
+    const [one] = addedIds(await add(id, 0));
+    alert('120.00', { date: '2026-12-11' });
+    await rows();
+    const read = async (): Promise<unknown[]> => [
+      (await listed({})).transactions, await compare(id), await analyzed({}), await analyzed(DECEMBER, ['month']),
+    ];
+    const before = await read();
+    const blocked = await addArgs(id, 1);
+    await close();
+    await open({ reconciliationWrites: false });
+    const adjustment = async (operation: string, more: Args = {}): Promise<Args> => ({
+      adjustments: [{
+        transaction_id: found.bought, expected_revision: (await row(found.bought)).revision, operation,
+        reason: 'r', evidence: 'e', ...more,
+      }],
+      idempotency_key: randomUUID(),
+    });
+    const calls: Array<[string, Args]> = [
+      ['add_transactions', blocked],
+      ['adjust_transactions', await adjustment('unpair_refund')],
+      ['adjust_transactions', await adjustment('pair_refund', { refund_id: one, refund_revision: 1 })],
+    ];
+    const asked = state.asked.length;
+    for (const [name, args] of calls) expect((await refused(name, args) as Body).code).toBe('conflict');
+    expect(state.asked).toHaveLength(asked);
+    expect(await read()).toEqual(before);
+  });
+
+  it('leaves everything else as it is for an owner without a pair', async () => {
+    await byHand('500.00', '2026-11-20');
+    await byHand('500.00', '2026-12-05', 'in', 'Refund');
+    const answer = await analyzed(BOTH, ['month']);
+    expect(answer.total).toMatchObject({ outcome: '500.00', income: '500.00', count: 2 });
+    expect((answer.groups as Body[]).map((group) => group.filter.report_period)).toEqual([undefined, undefined]);
+    expect(answer.left_out).toEqual([]);
   });
 });

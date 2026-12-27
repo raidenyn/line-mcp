@@ -68,7 +68,7 @@ All are optional. Without any, the answer totals every transaction but the marke
 - `share` is the part of the `income` and of the `outcome` of `total`, in percent with one digit after the point, `null` when that total is zero. Rounded shares need not add up to 100.
 - `other` sums the groups beyond `limit` and says how many they are in `group_count`; it is `null` when all are named, and time buckets are never in it. Raise `limit` or narrow the filter to see them.
 - With `tag`, a transaction is in the group of each of its tags. The groups may overlap and add up to more than `total`; `other` holds each transaction of the unnamed tags once, also one that a named tag has too. When the filter has `tags`, only these tags have a group.
-- `left_out` holds what is no income or spending and in no other figure, by reason: `hidden`, `duplicate`, `reversal`, `refunded`, `internal_transfer`. `hidden` is an added payment that was taken back with `adjust_transactions`; it is here only when the filter returns hidden rows, such as with `hidden: true`, and no other figure has it.
+- `left_out` holds what is no income or spending and in no other figure, by reason: `hidden`, `duplicate`, `reversal`, `refunded`, `refund_pair`, `internal_transfer`. `refund_pair` is a purchase and its full refund that [`adjust_transactions`](adjust_transactions.md) paired, both inside the period; with one side inside, that one counts as any other. `hidden` is an added payment that was taken back with `adjust_transactions`; it is here only when the filter returns hidden rows, such as with `hidden: true`, and no other figure has it.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included.
 - `period`, `sources` and `incomplete` are those of `list_transactions`. So an account without LINE can be named in `filter.sources`, and it is in neither of the two.
 
@@ -81,7 +81,7 @@ Without a time bucket, `previous` in `total`, in every group at both levels and 
 - A group that has transactions only in the period before is there too, with zeros for this one: a category that fell to nothing. Groups are ordered, and chosen for `limit`, by this period first and then by the one before. `other` has the same groups in both.
 - **A period that has not ended** is compared with `previous_same_span`: the total of the first days of the period before, as many as have passed in this one, today included, and never more than that period has. On the 10th it is the first 10 days of the month before, and on 31 March all of February. It states its days, has its own `unvalued`, and comes with and without a time bucket. It is `null` for a period that has ended, has not begun or has an open end. `previous` is the whole period before, so say so when you report it beside a month that is still running.
 
-To see the rows behind a figure of the period before, take the filter for this period, see [Rows behind a figure](#rows-behind-a-figure), and put `from` and `to` of `previous_period` or `previous_same_span` into its `date_from` and `date_to`.
+To see the rows behind a figure of the period before, take the filter for this period, see [Rows behind a figure](#rows-behind-a-figure), and put `from` and `to` of `previous_period` or `previous_same_span` into its `date_from` and `date_to`. Refund pairs of the period before are judged by its own days; when the filter of the call has `report_period`, leave that out of the list of a period before.
 
 ## Per day
 
@@ -151,7 +151,7 @@ With two, the first one is outside: each of its groups has `groups` and `other` 
 { "filter": { "date_from": "2026-06-01", "date_to": "2026-06-30", "counts_in_totals": true, "merchants": ["7-Eleven"] } }
 ```
 
-`list_transactions` with it returns the 25 rows. The `filter` of a group inside another holds the fields of both, so take only that one. `other` has no filter: raise `limit` first. For the rows of `left_out`, use `counts_in_totals: false`.
+`list_transactions` with it returns the 25 rows. The `filter` of a group inside another holds the fields of both, so take only that one. When the owner has a refund pair, the `filter` of a time bucket also has `report_period`, the days of the call, and passes it to the groups inside: keep it, so that a purchase and its refund in two buckets stay out of both lists as they are out of both figures. `other` has no filter: raise `limit` first. For the rows of `left_out`, use `counts_in_totals: false`.
 
 When the call itself has `counts_in_totals: false`, nothing it matches is income or spending: `total` is zero, there are no groups but the buckets of a time breakdown, with zeros, `filter` is `null` everywhere, and the figures are in `left_out`.
 
