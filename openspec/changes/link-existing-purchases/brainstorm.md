@@ -121,6 +121,7 @@ Source: criteria
 
 - Review mode: `per-artifact`, because of the schema step.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (conductor instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
 - `adjust_transactions` gets `assign` beside the `revert` that the RFC names, since the RFC asks for an explicit assignment and names no tool for it.
 - Nothing is linked to a draft or to a statement that overlaps another, also not with your confirmation.
