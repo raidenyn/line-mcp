@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/257-compare-a-bill-with-ledger-and-alert-evi`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/274`
+- **Archive**: `openspec/changes/archive/2026-12-27-compare-bank-statements/, specs synced: yes`
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-257-compare-a-bill-c09774cfba6165cc`
