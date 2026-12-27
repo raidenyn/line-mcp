@@ -12,6 +12,7 @@ export interface EntryFacts {
   description: string; direction: 'in' | 'out';
   billed: number; amount: number; currency: string; // the original amount and currency when printed, else the billed ones
   merchant: number | null; // of the owner's merchants, for the description
+  informational: boolean; // printed by the bill and not posted: never an input of matchStatement
 }
 
 export interface RowFacts {
@@ -541,6 +542,28 @@ function leftRows(state: State): RowResult[] {
       && sections.some(({ card_id }) => relationOf(row, card_id, account) !== null))
     .sort((a, b) => a.seq - b.seq)
     .map((row) => leftResult(state, row));
+}
+
+/** The candidates of an informational entry: what it could repeat, by the amounts alone. */
+function repeatedRows(account: string, entry: EntryFacts, rows: readonly RowFacts[]): RowFacts[] {
+  return rows.filter((row) => !row.hidden && relationOf(row, entry.card_id, account) !== null
+    && candidateByAmount(entry, row, row.base_amount)).sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The results of the entries that the bill does not post. Each names the transaction the owner referred it to, else
+ * those with its amount; it takes none away from any other entry.
+ */
+export function referenceResults(
+  account: string, entries: readonly EntryFacts[], rows: readonly RowFacts[], referred: ReadonlyMap<string, string>,
+): EntryResult[] {
+  return entries.map((entry) => {
+    const referredTo = referred.get(entry.entry_id);
+    const result = { entry_id: entry.entry_id, result: 'prior_decision' as const };
+    return referredTo === undefined
+      ? { ...result, reasons: ['informational'], rows: repeatedRows(account, entry, rows).map(({ id }) => id) }
+      : { ...result, reasons: ['informational', 'referenced'], rows: [referredTo] };
+  });
 }
 
 export function matchStatement(input: MatchInput): MatchResult {

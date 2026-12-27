@@ -49,6 +49,7 @@ A section has `entries` (required, may be empty), `card_id` (absent for what bel
 | `transaction_date`, `posting_date` | `YYYY-MM-DD`, or `MM-DD` when the bill shows no year. Do not add a year. |
 | `transaction_time` | `HH:MM` or `HH:MM:SS`, only with `transaction_date`. |
 | `original_amount`, `original_currency` | The amount of a purchase in another currency, both or none. |
+| `informational` | `true` for a line that the bill prints and does not post, such as a purchase of an earlier bill shown again; see [Lines that a bill only repeats](#lines-that-a-bill-only-repeats). |
 
 A statement has at most 500 entries. Leave out what the bill does not show; `null` is refused. Amounts are texts, never numbers, with at most the digits of their currency.
 
@@ -68,6 +69,16 @@ A statement has at most 500 entries. Leave out what the bill does not show; `nul
 **Balances** are what the owner owes: opening plus debits minus credits is the closing balance. A balance in the owner's favour is negative. For an account that holds money, send the balances with the opposite sign.
 
 **Sections:** give a section to every card the bill prints, also one with zero balances or without entries. The balances of the sections have to add up to those of the statement, but a card that opens and closes at zero cannot be missed by arithmetic.
+
+## Lines that a bill only repeats
+
+Some bills print a purchase again that an earlier bill posted, for example when they explain an instalment or a dispute. Send such a line with `informational: true`:
+
+```json
+{ "page": 1, "transaction_date": "2026-12-04", "posting_date": "2026-12-05", "description": "Starbucks Silom", "direction": "debit", "billed_amount": "3485.00", "informational": true }
+```
+
+It counts in no sum of the bill, makes no draft when it has no date, and is never added. `compare` gives it `prior_decision` with the reason `informational` and names the payments that have its amount. It takes none of them away from any other entry. To say that it is one of them, `link` it with `owner_confirmed` and a reason: it then has a reference, with the reason `referenced`, and the payment stays exactly as it was, also when another bill has linked it. `unlink` takes the reference back. An adjustment that the later bill posts by itself is not such a line: it is an entry of its own.
 
 ## Preview
 
@@ -224,7 +235,7 @@ A link says that one entry of a saved statement is one payment of the ledger. Co
 ] }
 ```
 
-`links` has 1 to 500 pairs, no entry and no transaction twice. Without `owner_confirmed` a pair is linked only when the comparison has for that entry the action `link`, allowed, with this transaction. With `owner_confirmed: true` and a `reason` the owner can link a pair that is ambiguous, was rejected before, differs in merchant, day or currency, or that a gap blocks. `reason` is refused without `owner_confirmed`.
+`links` has 1 to 500 pairs, no entry and no transaction twice. A pair of an informational entry changes nothing of the payment and makes a reference. Without `owner_confirmed` a pair is linked only when the comparison has for that entry the action `link`, allowed, with this transaction. With `owner_confirmed: true` and a `reason` the owner can link a pair that is ambiguous, was rejected before, differs in merchant, day or currency, or that a gap blocks. `reason` is refused without `owner_confirmed`.
 
 `link` first fetches new messages, so a message that came since the comparison answers `stale_comparison`. All pairs are stored or none.
 

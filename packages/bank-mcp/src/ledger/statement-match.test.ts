@@ -11,7 +11,7 @@ const minutes = (count: number): number => NOON + count * 60_000;
 const entry = (change: Partial<EntryFacts> = {}): EntryFacts => ({
   entry_id: 'e1', section: 0, card_id: 'card-a', transaction_date: '2026-12-10', transaction_time: null,
   posting_date: '2026-12-10', occurred_at: null, description: 'Starbucks Silom', direction: 'out', billed: 12000,
-  amount: 12000, currency: 'THB', merchant: null, ...change,
+  amount: 12000, currency: 'THB', merchant: null, informational: false, ...change,
 });
 
 const row = (change: Partial<RowFacts> = {}): RowFacts => ({

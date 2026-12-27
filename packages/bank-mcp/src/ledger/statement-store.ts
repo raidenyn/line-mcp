@@ -210,6 +210,7 @@ export interface StatementEntryRecord {
   billed_amount: string;
   original_amount: string | null;
   original_currency: string | null;
+  informational?: true;
 }
 
 export interface StatementVersionPage {
@@ -285,7 +286,8 @@ interface SectionRow {
   closing_balance: number | null;
 }
 
-interface EntryRow extends StatementEntry {
+interface EntryRow extends Omit<StatementEntry, 'informational'> {
+  informational: number;
   seq: number;
   id: string;
   section: number;
@@ -299,7 +301,7 @@ const STATEMENT_ROWS = `
 
 const ENTRY_ROWS = `
   SELECT seq, id, section, page, transaction_date, transaction_time, posting_date, description, direction,
-         billed_amount, original_amount, original_currency
+         billed_amount, original_amount, original_currency, informational
   FROM ledger_statement_entries WHERE owner = ? AND version = ?`;
 
 /** A statement as a save would treat it. */
@@ -407,17 +409,22 @@ function requireSavable(plan: Plan, target: SaveTarget): void {
 const amountText = (amount: number | null, currency: string): string | null =>
   (amount === null ? null : formatAmount(amount, minorDigits(currency)));
 
+const flagged = (informational: number): { informational?: true } => (informational === 1 ? { informational: true } : {});
+
 function entryRecord(
-  { seq: _seq, id, section: _section, billed_amount, original_amount, ...sent }: EntryRow, section: SectionRow, currency: string,
+  { seq: _seq, id, section: _section, billed_amount, original_amount, informational, ...sent }: EntryRow,
+  section: SectionRow, currency: string,
 ): StatementEntryRecord {
   return {
+    ...flagged(informational),
     entry_id: id, section: section.position, card_id: section.card, ...sent,
     billed_amount: formatAmount(billed_amount, minorDigits(currency)),
     original_amount: sent.original_currency === null ? null : amountText(original_amount, sent.original_currency),
   };
 }
 
-const sentEntry = ({ seq: _seq, id: _id, section: _section, ...entry }: EntryRow): StatementEntry => entry;
+const sentEntry = ({ seq: _seq, id: _id, section: _section, informational, ...entry }: EntryRow): StatementEntry =>
+  ({ ...entry, ...flagged(informational) });
 
 /** A version as it was sent. */
 function statementOf(accountId: string, row: VersionRow, sections: readonly SectionRow[], entries: readonly EntryRow[]): Statement {
@@ -838,12 +845,13 @@ export class StatementStore {
     const insert = this.host.prepared(`
       INSERT INTO ledger_statement_entries
         (id, owner, version, section, position, page, transaction_date, transaction_time, posting_date, description,
-         direction, billed_amount, original_amount, original_currency)
+         direction, billed_amount, original_amount, original_currency, informational)
       VALUES (@id, @owner, @version, @section, @position, @page, @transaction_date, @transaction_time, @posting_date,
-         @description, @direction, @billed_amount, @original_amount, @original_currency)
+         @description, @direction, @billed_amount, @original_amount, @original_currency, @informational)
     `);
     section.entries.forEach((entry, index) => {
-      insert.run({ ...entry, id: randomUUID(), owner, version, section: sectionId, position: index });
+      const informational = Number(entry.informational ?? false);
+      insert.run({ ...entry, informational, id: randomUUID(), owner, version, section: sectionId, position: index });
     });
   }
 

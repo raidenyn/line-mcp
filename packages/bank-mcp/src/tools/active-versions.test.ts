@@ -142,3 +142,39 @@ describe('active version scenario 3: an adjustment on the next bill', () => {
     expect(rows).toHaveLength(2);
   });
 });
+
+describe('active version scenario 3: a purchase on two bills', () => {
+  it('keeps the purchase once, and adds the adjustment that the second bill posts', async () => {
+    alert('3485.00', { date: '2026-12-04' });
+    const day = { transaction_date: '2026-12-04', posting_date: '2026-12-05' };
+    const first = await saved([[state.cardA, [line('3485.00', 'Starbucks Silom', day)]]], {
+      statement_date: '2026-12-05', period_from: '2026-11-06', period_to: '2026-12-05',
+    });
+    const [purchase] = await fetched();
+    await linkEntry(first, entryIdOf(await compare(first), '3485.00'), purchase.id as string);
+
+    const restated = line('3485.00', 'Starbucks Silom', { ...day, informational: true });
+    const adjustment = line('10.00', 'Starbucks Silom', { ...day, posting_date: '2026-12-07' });
+    const second = await saved([[state.cardA, [restated, adjustment]]]);
+    const before = await compare(second);
+    const [shownAgain, posted] = items(before);
+    expect(shownAgain).toMatchObject({ result: 'prior_decision', reasons: ['informational'], automatic_action: { allowed: false } });
+    expect(posted.result).toBe('statement_only');
+    const refusedAddition = await refused('add_transactions', {
+      statement_id: second, comparison_token: before.comparison_token, idempotency_key: 'a-0',
+      entries: [{ entry_id: entryOf(shownAgain).entry_id }],
+    });
+    expect(refusedAddition).toMatchObject({ details: { refused: [{ reason: 'not_addable' }] } });
+
+    await ok(TOOL, {
+      action: 'link', statement_id: second, comparison_token: before.comparison_token, idempotency_key: 'r-1',
+      links: [{ entry_id: entryOf(shownAgain).entry_id, transaction_id: purchase.id, owner_confirmed: true, reason: 'the same' }],
+    });
+    await addEntry(second, entryOf(posted).entry_id as string);
+    const rows = (await ok('list_transactions', { order: 'date' })).transactions as Body[];
+    expect(rows.map((row) => row.amount).sort()).toEqual(['10.00', '3485.00']);
+    const linked = rows.find((row) => row.amount === '3485.00')!.statement_links as Body[];
+    expect(linked.map((link) => link.statement_id)).toEqual([first]);
+    expect(items(await compare(second))[0].reasons).toEqual(['informational', 'referenced']);
+  });
+});
