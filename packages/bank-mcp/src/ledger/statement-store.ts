@@ -72,6 +72,36 @@ export interface CurrentStatement {
   blocked: BlockedBy;
 }
 
+/** What `requireWrites` names when a replacement is refused. */
+export const REPLACING = 'Replacing statements';
+
+export interface StagedVersion {
+  version_id: string;
+  version: number;
+  state: string;
+  problems: Array<Problem['code']>;
+  created_at: number;
+}
+
+export interface StageTarget {
+  statementId: string;
+  expectedRevision: number;
+  validationToken: string;
+}
+
+export interface StagedStatement {
+  statement_id: string;
+  revision: number;
+  reused: boolean;
+  staged: StagedVersion;
+  overlaps: string[];
+}
+
+export interface Replacement {
+  save_as: 'staged' | 'unchanged';
+  validation_token: string;
+}
+
 export interface SaveTarget {
   validationToken: string;
   statementId?: string;
@@ -105,6 +135,7 @@ export interface StatementPreview {
   automatic_actions: AutomaticActions;
   entries: number;
   validation_token: string | null;
+  replacement: Replacement | null;
 }
 
 export interface DeletionPlan {
@@ -159,6 +190,7 @@ export interface StatementRecord {
   automatic_actions: AutomaticActions;
   created_at: number;
   updated_at: number;
+  staged?: StagedVersion;
 }
 
 export interface StatementEntryRecord {
@@ -201,6 +233,7 @@ interface StatementRow {
   period_to: string | null;
   content_hash: string;
   problems: string;
+  staged_version: number | null;
 }
 
 const DELETION_WARNINGS = [
@@ -256,7 +289,7 @@ interface EntryRow extends StatementEntry {
 
 const STATEMENT_ROWS = `
   SELECT s.seq, s.id, s.account, s.statement_date, s.cards, s.state, s.revision, s.created_at, s.updated_at,
-         v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
+         s.staged_version, v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
   FROM ledger_statements s
   JOIN ledger_statement_versions v ON v.statement = s.id AND v.version = s.current_version`;
 
@@ -275,6 +308,11 @@ interface Plan {
   overlaps: StatementRow[];
   saveAs: StatementPreview['save_as'];
   token: string | null;
+}
+
+/** A staged version with the content that a stage is compared against. */
+interface StagedRow extends StagedVersion {
+  content_hash: string;
 }
 
 const coverageOf = (row: StatementRow): Coverage => ({
@@ -300,14 +338,19 @@ const automatic = (blocked: BlockedBy): AutomaticActions => ({ allowed: blocked.
 
 const problemCodes = (problems: readonly Problem[]): Array<Problem['code']> => [...new Set(problems.map(({ code }) => code))];
 
+const stagedOf = ({ content_hash: _hash, ...staged }: StagedRow): StagedVersion => staged;
+
 function saveAsOf(matched: StatementRow | undefined, hash: string, state: 'open' | 'draft'): StatementPreview['save_as'] {
   if (matched?.content_hash === hash) return 'unchanged';
   return matched === undefined || matched.state === 'draft' ? state : null;
 }
 
-function tokenOf(owner: string, hash: string, matched: StatementRow | undefined, found: readonly StatementRow[]): string {
+/** `what` keeps the token of a save apart from the one of a replacement. */
+function tokenOf(
+  what: 'statement' | 'replacement', owner: string, hash: string, matched: StatementRow | undefined, found: readonly StatementRow[],
+): string {
   const about = [
-    'statement', owner, hash, matched ? [matched.id, matched.revision] : null,
+    what, owner, hash, matched ? [matched.id, matched.revision] : null,
     found.map(({ id, revision }) => [id, revision]).sort(),
   ];
   return createHash('sha256').update(canonicalJson(about)).digest('hex');
@@ -333,7 +376,7 @@ function requireSavable(plan: Plan, target: SaveTarget): void {
   }
   if (plan.saveAs === null) {
     throw new LedgerError('conflict', 'The saved statement is open and this one says something else.', {
-      action: 'This release cannot replace it. The owner can delete it and save this one.',
+      action: 'Stage the changed statement with action stage, or the owner can delete the saved one and save this one.',
       details: { reason: 'statement_open', statement_id: matched!.id },
     });
   }
@@ -417,7 +460,101 @@ export class StatementStore {
       automatic_actions: automatic(blockers(plan.state, plan.overlaps.length)),
       entries: statement.sections.reduce((sum, section) => sum + section.entries.length, 0),
       validation_token: plan.token,
+      replacement: this.replacementOf(owner, plan),
     };
+  }
+
+  /** What a stage would do with a changed submission of an open statement; `null` otherwise. */
+  private replacementOf(owner: string, { matched, hash, overlaps: found }: Plan): Replacement | null {
+    if (matched === undefined || matched.state === 'draft' || matched.content_hash === hash) return null;
+    return {
+      save_as: this.stagedRow(owner, matched)?.content_hash === hash ? 'unchanged' : 'staged',
+      validation_token: tokenOf('replacement', owner, hash, matched, found),
+    };
+  }
+
+  /** Keeps a changed submission of an open statement as its staged version; the one in force stays. */
+  stage(owner: string, statement: Statement, target: StageTarget, keys: WriteKeys): StagedStatement {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites(REPLACING);
+      const plan = this.plan(owner, statement, target.statementId);
+      const matched = plan.matched!;
+      const ids = plan.overlaps.map(({ id }) => id);
+      if (matched.state === 'draft') {
+        throw new LedgerError('conflict', 'The saved statement is a draft.', {
+          action: 'Correct it with save.',
+          details: { reason: 'statement_draft' },
+        });
+      }
+      const staged = this.stagedRow(owner, matched);
+      if (staged?.content_hash === plan.hash) {
+        return { statement_id: matched.id, revision: matched.revision, reused: true, staged: stagedOf(staged), overlaps: ids };
+      }
+      this.requireReplacement(owner, plan, target);
+      const written = this.writeStaged(owner, statement, matched.id, plan);
+      return { statement_id: matched.id, revision: matched.revision + 1, reused: false, staged: written, overlaps: ids };
+    });
+  }
+
+  private requireReplacement(owner: string, plan: Plan, target: StageTarget): void {
+    const matched = plan.matched!;
+    if (matched.content_hash === plan.hash) {
+      throw new LedgerError('conflict', 'The statement says the same as the one in force.', {
+        action: 'Nothing is staged. Tell the owner that the saved statement says this already.',
+        details: { reason: 'statement_unchanged' },
+      });
+    }
+    if (target.expectedRevision !== matched.revision) throw stale(matched.revision);
+    if (target.validationToken !== tokenOf('replacement', owner, plan.hash, matched, plan.overlaps)) {
+      throw new LedgerError('conflict', 'The validation_token is not that of this statement as the ledger is now.', {
+        action: 'Preview again and show the owner what differs.',
+        details: { reason: 'stale_token' },
+      });
+    }
+  }
+
+  private writeStaged(owner: string, statement: Statement, statementId: string, plan: Plan): StagedVersion {
+    const version = this.host.prepared('SELECT MAX(version) + 1 FROM ledger_statement_versions WHERE owner = ? AND statement = ?')
+      .pluck().get(owner, statementId) as number;
+    this.writeVersion(owner, statement, statementId, version, plan);
+    this.setStaged(owner, statementId, version);
+    return stagedOf(this.stagedRow(owner, { id: statementId, staged_version: version })!);
+  }
+
+  /** Takes the staged version away; it stays readable like every old version. */
+  discard(
+    owner: string, target: { statementId: string; versionId: string; expectedRevision: number }, keys: WriteKeys,
+  ): { statement_id: string; discarded: string; revision: number } {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites(REPLACING);
+      this.host.settings(owner);
+      const row = this.require(this.rows(owner), target.statementId);
+      if (target.expectedRevision !== row.revision) throw stale(row.revision);
+      if (this.stagedRow(owner, row)?.version_id !== target.versionId) {
+        throw new LedgerError('conflict', 'This version is not staged.', {
+          action: 'Read the statement with get and use what its staged field names.',
+          details: { reason: 'nothing_staged' },
+        });
+      }
+      this.setStaged(owner, row.id, null);
+      return { statement_id: row.id, discarded: target.versionId, revision: row.revision + 1 };
+    });
+  }
+
+  private setStaged(owner: string, statementId: string, version: number | null): void {
+    this.host.prepared(`
+      UPDATE ledger_statements SET staged_version = ?, revision = revision + 1, updated_at = ?
+      WHERE owner = ? AND id = ?
+    `).run(version, this.host.now(), owner, statementId);
+  }
+
+  private stagedRow(owner: string, row: { id: string; staged_version: number | null }): StagedRow | undefined {
+    if (row.staged_version === null) return undefined;
+    const found = this.host.prepared(`
+      SELECT id AS version_id, version, state, problems, created_at, content_hash FROM ledger_statement_versions
+      WHERE owner = ? AND statement = ? AND version = ?
+    `).get(owner, row.id, row.staged_version) as (Omit<StagedRow, 'problems'> & { problems: string }) | undefined;
+    return found && { ...found, problems: problemCodes(JSON.parse(found.problems) as Problem[]) };
   }
 
   save(owner: string, statement: Statement, target: SaveTarget, keys: WriteKeys): SavedStatement {
@@ -605,7 +742,7 @@ export class StatementStore {
     const saveAs = saveAsOf(matched, hash, state);
     return {
       account, matched, hash, checked, state, overlaps: found, saveAs,
-      token: saveAs === null ? null : tokenOf(owner, hash, matched, found),
+      token: saveAs === null ? null : tokenOf('statement', owner, hash, matched, found),
     };
   }
 
@@ -650,7 +787,9 @@ export class StatementStore {
     `).run(row);
   }
 
-  private writeVersion(owner: string, statement: Statement, statementId: string, version: number, plan: Plan): string {
+  private writeVersion(
+    owner: string, statement: Statement, statementId: string, version: number, plan: Pick<Plan, 'state' | 'checked' | 'hash'>,
+  ): string {
     const id = randomUUID();
     const { sections, pages } = statement;
     this.host.prepared(`
@@ -746,6 +885,13 @@ export class StatementStore {
       automatic_actions: automatic(blockers(row.state, found.length)),
       created_at: row.created_at,
       updated_at: row.updated_at,
+      ...this.stagedField(owner, row),
     };
+  }
+
+  /** `staged` is there only while a version is staged. */
+  private stagedField(owner: string, row: StatementRow): { staged?: StagedVersion } {
+    const staged = this.stagedRow(owner, row);
+    return staged ? { staged: stagedOf(staged) } : {};
   }
 }

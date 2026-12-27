@@ -290,7 +290,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['link', 'unlink', 'save', 'delete'],
+      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'discard'],
     },
   };
 
@@ -915,6 +915,7 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
+      'staged_version',
     ],
     ledger_statement_versions: [
       'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
@@ -923,11 +924,12 @@ describe('contract: Ledger data model', () => {
     ledger_statement_sections: ['version', 'position', 'card', 'opening_balance', 'closing_balance'],
     ledger_statement_entries: [
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
-      'direction', 'billed_amount', 'original_amount', 'original_currency',
+      'direction', 'billed_amount', 'original_amount', 'original_currency', 'informational',
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
     ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
     ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
+    ledger_statement_overlap_reviews: ['one', 'other', 'one_coverage', 'other_coverage', 'reason', 'reviewed_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -1101,7 +1103,7 @@ describe('contract: saved version', () => {
     };
     const preview = await tool({ action: 'preview', statement });
     expect(keys(preview)).toEqual([
-      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'save_as', 'state', 'statement_id',
+      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'replacement', 'save_as', 'state', 'statement_id',
       'validation_token', 'warnings',
     ]);
     const args = { action: 'save', statement, validation_token: preview.validation_token as string };

@@ -20,6 +20,8 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
+| `stage` | `statement`, `statement_id`, `expected_revision`, `validation_token`, `idempotency_key` | Keeps a changed bill of an open statement beside the one in force. |
+| `discard` | `statement_id`, `version_id`, `expected_revision`, `idempotency_key` | Takes a staged version away. |
 
 ## The statement
 
@@ -68,7 +70,7 @@ A statement has at most 500 entries. Leave out what the bill does not show; `nul
 
 ## Preview
 
-`preview` answers `state`, `problems`, `warnings`, `checks` (the arithmetic of each section and of the whole, with `difference` = stated minus worked out), `overlaps`, `automatic_actions`, `entries`, `save_as`, `statement_id`, `current_revision` and `validation_token`.
+`preview` answers `state`, `problems`, `warnings`, `checks` (the arithmetic of each section and of the whole, with `difference` = stated minus worked out), `overlaps`, `automatic_actions`, `entries`, `save_as`, `statement_id`, `current_revision`, `validation_token` and `replacement`.
 
 A problem makes a draft:
 
@@ -89,7 +91,9 @@ The warning `posting_outside_period` gives in `fits` the day of another year tha
 | `open` | A statement without a problem. |
 | `draft` | Kept with its problems, and can be corrected. |
 | `unchanged` | It is saved as it is; `statement_id` names it. |
-| `null` | The saved statement is open and this one differs. There is no token. |
+| `null` | The saved statement is open and this one differs. There is no token for `save`. |
+
+`replacement` is `null` except for a changed submission of an open statement. There it has `save_as` (`staged`, or `unchanged` when this content is staged already) and the `validation_token` that `stage` needs.
 
 ## Saving and correcting
 
@@ -99,11 +103,27 @@ A statement is one for its account, statement date, cards and bank reference. Se
 
 **A draft** is corrected by previewing with its `statement_id` and saving with `statement_id` and `expected_revision` (its current `revision`). That makes the next version; the older ones stay readable. The correction may change the date, the reference or the cards, but not the account.
 
-**An open statement** is never replaced. Tell the owner what differs; when the new one is right, the owner can have the old one deleted and save again.
+**An open statement** is never changed by `save`. Tell the owner what differs; when the new one is right, stage it (see [Replacing an open statement](#replacing-an-open-statement)), or the owner can have the old one deleted and save again.
 
 **A card that was moved** to another account after the statement was saved is refused like any card of another account. The saved statement stays readable. Delete it and save it under the new account.
 
 **Overlaps:** statements that share a card (or are of one account where one has a section for the account itself) and have the same date or a common day. Show them to the owner; they do not stop a save. `automatic_actions` is not allowed while a statement is a draft (`draft`) or has an overlap (`overlap`).
+
+## Replacing an open statement
+
+When a bank reissues a bill or the reading of one was wrong, `preview` the right bill with the `statement_id` and `stage` it. The version in force stays in force for every read, comparison, link and addition: staging changes no transaction, link or figure.
+
+```json
+{ "action": "stage", "statement_id": "9d2b…", "expected_revision": 1, "validation_token": "5f0a…", "idempotency_key": "stage-1", "statement": { "account_id": "…", "statement_date": "2027-01-05", "currency": "THB", "page_count": 1, "pages": [1], "sections": [ { "entries": [] } ] } }
+```
+
+It answers `statement_id`, its new `revision`, `reused`, `overlaps` (the ids of the statements that the staged version overlaps) and `staged` with `version_id`, `version`, `state`, `problems` and `created_at`. A bill with a problem is staged as a draft. A second changed bill takes the place of the staged one; the earlier one stays readable with `get` and its `version_id`. While a version is staged, `list` and `get` show `staged`, and `get` with its `version_id` returns its entries. The staged version may have another date, reference, period or cards, not another account.
+
+```json
+{ "action": "discard", "statement_id": "9d2b…", "version_id": "31c5…", "expected_revision": 2, "idempotency_key": "discard-1" }
+```
+
+`discard` takes the staged version away and raises the revision; the version stays readable. Deleting the statement removes staged versions too and counts them.
 
 ## Reading
 
@@ -244,5 +264,5 @@ No file or part of a file, no full card number (the last digits are enough), no 
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field. `details.field` is its path, such as `statement.sections[0].entries[3].billed_amount`. The value is not repeated. |
 | `not_found` | An account, card, statement, version, entry, payment or link that the owner does not have. |
-| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
+| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version of that id is staged; read the statement again), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
 | `internal_error` | An unexpected failure. |

@@ -1,0 +1,90 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'crypto';
+import {
+  TOOL, alert, compare, fetched, line, ofA, ok, refused, start, state, stop, type Args, type Body,
+} from './statement-test-support';
+
+beforeEach(() => start(() => Promise.resolve(null)));
+afterEach(stop);
+
+const items = (body: Body): Body[] => body.items as Body[];
+const entryOf = (item: Body): Body => item.entry as Body;
+const entryIdOf = (body: Body, amount: string): string =>
+  entryOf(items(body).find((item) => entryOf(item)?.billed_amount === amount)!).entry_id as string;
+const shown = (body: Body): unknown[] => items(body).map(({ result, reasons, transactions, link }) => ({
+  result, reasons, link, transactions: (transactions as Body[]).map((row) => row.id),
+}));
+
+/** The bill of card A with its saved entries, as another preview would send it. */
+function billOf(amounts: string[]): Body {
+  const entries = amounts.map((amount) => line(amount));
+  const total = amounts.reduce((sum, amount) => sum + Number(amount), 0).toFixed(2);
+  return {
+    account_id: state.bank, statement_date: '2027-01-05', currency: 'THB', period_from: '2026-12-06', period_to: '2027-01-05',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: total,
+    sections: [{ card_id: state.cardA, opening_balance: '0.00', closing_balance: total, entries }],
+  };
+}
+
+async function stageAmounts(statementId: string, amounts: string[]): Promise<Body> {
+  const statement = billOf(amounts);
+  const preview = await ok(TOOL, { action: 'preview', statement, statement_id: statementId });
+  return ok(TOOL, {
+    action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
+    validation_token: (preview.replacement as Body).validation_token, idempotency_key: randomUUID(),
+  });
+}
+
+const addEntry = async (statementId: string, entryId: string): Promise<Body> => {
+  const token = (await compare(statementId)).comparison_token;
+  return ok('add_transactions', {
+    statement_id: statementId, comparison_token: token, entries: [{ entry_id: entryId }], idempotency_key: randomUUID(),
+  });
+};
+
+const linkEntry = async (statementId: string, entryId: string, transactionId: string): Promise<Body> => {
+  const token = (await compare(statementId)).comparison_token;
+  return ok(TOOL, {
+    action: 'link', statement_id: statementId, comparison_token: token, idempotency_key: randomUUID(),
+    links: [{ entry_id: entryId, transaction_id: transactionId }],
+  });
+};
+
+describe('active version scenario 1: staging', () => {
+  it('leaves the version in force for every read, comparison, link and addition', async () => {
+    alert('120.00');
+    alert('300.00');
+    const id = await ofA(line('120.00'), line('90.00', 'Bakery'), line('300.00'));
+    const paid = await fetched();
+    const [first, third] = [12000, 30000].map((amount) => paid.find((row) => row.amount === amount)!);
+    const before = await compare(id);
+    await linkEntry(id, entryIdOf(before, '120.00'), first.id as string);
+    const linked = await compare(id);
+
+    const staged = await stageAmounts(id, ['121.00', '90.00', '300.00']);
+    expect(staged).toMatchObject({ statement_id: id, reused: false, staged: { version: 2, state: 'open', problems: [] } });
+    expect(shown(await compare(id))).toEqual(shown(linked));
+
+    await addEntry(id, entryIdOf(linked, '90.00'));
+    await linkEntry(id, entryIdOf(linked, '300.00'), third.id as string);
+    const after = await compare(id);
+    expect(items(after).filter((item) => item.result === 'prior_decision')).toHaveLength(3);
+
+    const current = await ok(TOOL, { action: 'get', statement_id: id });
+    expect((current.entries as Body[]).map((entry) => entry.billed_amount)).toEqual(['120.00', '90.00', '300.00']);
+    expect((current.statement as Body).staged).toEqual(staged.staged);
+    const next = await ok(TOOL, { action: 'get', statement_id: id, version_id: (staged.staged as Body).version_id });
+    expect((next.entries as Body[]).map((entry) => entry.billed_amount)).toEqual(['121.00', '90.00', '300.00']);
+
+    const listed = await ok(TOOL, { action: 'list' });
+    expect((listed.statements as Body[])[0].staged).toEqual(staged.staged);
+    const discard: Args = {
+      action: 'discard', statement_id: id, version_id: (staged.staged as Body).version_id,
+      expected_revision: staged.revision, idempotency_key: 'discard-1',
+    };
+    const gone = await ok(TOOL, discard);
+    expect(await ok(TOOL, discard)).toEqual(gone);
+    expect(await refused(TOOL, { ...discard, idempotency_key: 'discard-2', expected_revision: gone.revision }))
+      .toMatchObject({ details: { reason: 'nothing_staged' } });
+  });
+});

@@ -24,7 +24,9 @@ const DESCRIPTION =
   'You read the bill and send `statement` as structured data: never a file, a full card number or a credential. ' +
   'action "preview" checks it and writes nothing: pages, period, dates and balances, with a problem for each thing that is wrong. ' +
   '"save" stores what was previewed, with its validation_token and an idempotency_key; a statement with a problem is kept as a draft. ' +
-  'A draft is corrected by saving it again with statement_id and expected_revision; an open statement is never replaced. ' +
+  'A draft is corrected by saving it again with statement_id and expected_revision. ' +
+  'An open statement is never replaced by "save". "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
+  '"discard" takes it away again. The version in force stays in force for comparisons, links and additions. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
   'It changes nothing; add_transactions adds the entries that may be added. ' +
@@ -33,7 +35,7 @@ const DESCRIPTION =
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink and delete answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, delete, stage and discard answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
@@ -54,24 +56,24 @@ const LINKS_SCHEMA = {
 };
 
 const INPUT = {
-  action: field('One of preview, save, compare, link, unlink, list, get, delete.', 'string'),
-  statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview and save: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for compare, link, unlink, get and delete, and for a correction of a draft with preview and save.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
-  version_id: field('For get: an earlier version. The current one without it.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, discard.', 'string'),
+  statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
+  statement_id: field('A saved statement: for compare, link, unlink, get, delete, stage and discard, and for preview and save of a statement that changed.', 'string'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard: the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
+  version_id: field('For get: an earlier or a staged version; the current one without it. For discard: the staged version.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
-  validation_token: field('For save: the validation_token of the preview.', 'string'),
+  validation_token: field('For save: the validation_token of the preview. For stage: replacement.validation_token of the preview.', 'string'),
   confirm_token: field('For the confirming delete: the confirm_token of the first call.', 'string'),
   include_raw_text: field('For compare: with the raw message text of the transactions, shortened.', 'boolean'),
   comparison_token: field('For link and unlink: the comparison_token of compare.', 'string'),
   links: z.unknown().optional().meta({ ...LINKS_SCHEMA, description: 'For link: the pairs, 1 to 500, no entry and no transaction twice.' }),
   link_id: field('For unlink: the link_id of the link.', 'string'),
   reason: field('For unlink: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
-  idempotency_key: field('For save, link, unlink and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  idempotency_key: field('For save, link, unlink, stage, discard and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'discard'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -92,6 +94,14 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
   delete: { allowed: ['statement_id', 'confirm_token', 'expected_revision', 'idempotency_key'], required: ['statement_id'] },
+  stage: {
+    allowed: ['statement', 'statement_id', 'expected_revision', 'validation_token', 'idempotency_key'],
+    required: ['statement', 'statement_id', 'expected_revision', 'validation_token', 'idempotency_key'],
+  },
+  discard: {
+    allowed: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
+    required: ['statement_id', 'version_id', 'expected_revision', 'idempotency_key'],
+  },
 };
 
 /** The arguments of the confirming call of a deletion, which come together. */
@@ -120,6 +130,25 @@ function save<P extends Principal>({ owner, input, deps }: Call<P>): Record<stri
   }
   const target = { validationToken: requireString(input.validation_token, 'validation_token'), statementId, expectedRevision };
   return { ...deps.ledger.bankStatements.save(owner, statement, target, keysOf(input)) };
+}
+
+function stage<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const statement = parseStatement(input.statement);
+  const target = {
+    statementId: requireString(input.statement_id, 'statement_id'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+    validationToken: requireString(input.validation_token, 'validation_token'),
+  };
+  return { ...deps.ledger.bankStatements.stage(owner, statement, target, keysOf(input)) };
+}
+
+function discard<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const target = {
+    statementId: requireString(input.statement_id, 'statement_id'),
+    versionId: requireString(input.version_id, 'version_id'),
+    expectedRevision: optionalRevision(input.expected_revision)!,
+  };
+  return { ...deps.ledger.bankStatements.discard(owner, target, keysOf(input)) };
 }
 
 const keysOf = (input: Record<string, unknown>): WriteKeys =>
@@ -260,7 +289,7 @@ function remove<P extends Principal>({ owner, input, deps }: Call<P>): Record<st
   return { ...statements.delete(owner, statementId, confirm, keysOf(input)) };
 }
 
-const WORK = { preview, save, compare, link, unlink, list, get, delete: remove };
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, discard };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {
