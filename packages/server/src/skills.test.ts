@@ -63,6 +63,16 @@ async function linkedPlaceholders(ask: Ask, account: string, card: string): Prom
   };
 }
 
+/** A purchase and a credit of the same amount, for the calls of `pair_refund` and `unpair_refund`. */
+async function pairPlaceholders(ask: Ask, account: string): Promise<Record<string, unknown>> {
+  const payment = (day: string, direction: string): Record<string, unknown> =>
+    ({ account_id: account, date: day, description: 'Shoes', direction, amount: '40.00', currency: 'THB' });
+  const { transactions: [bought, back] } = await ask('add_transactions', {
+    transactions: [payment('2026-06-08', 'out'), payment('2026-06-09', 'in')], idempotency_key: 'skill-check-pair',
+  });
+  return { 'purchase id': bought.id, 'purchase revision': bought.revision, 'refund id': back.id, 'refund revision': back.revision };
+}
+
 /** What a `<placeholder>` of a call stands for: a value of the ledger of the check, of any type. A new skill adds its own. */
 async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
   const cash = await ask('manage_accounts', { action: 'add_account', provider: 'standalone', name: 'Cash' });
@@ -78,6 +88,9 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
   const saved = await ask('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'skill-check-set-up' });
   return {
     ...(await linkedPlaceholders(ask, cash.account.id, card.id)),
+    ...(await pairPlaceholders(ask, cash.account.id)),
+    // The ledger of the check has no such entry.
+    'missing entry id': '00000000-0000-4000-8000-000000000003',
     'card id': card.id,
     'statement id': saved.statement_id,
     'statement revision': saved.revision,
@@ -392,20 +405,24 @@ describe('skills', () => {
     const compareNow = async (): Promise<void> => {
       const { comparison_token, items } = await ask('reconcile_transactions', { action: 'compare', statement_id: values['statement id'] });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const item = (items as Array<Record<string, any>>).find((one) => one.entry !== null && one.transactions.length === 1)!;
+      const found = items as Array<Record<string, any>>;
+      const item = found.find((one) => one.entry !== null && one.transactions.length === 1)!;
+      const missing = found.find((one) => one.automatic_action.allowed && one.automatic_action.action === 'add' && one.entry.transaction_date);
       Object.assign(values, {
         'comparison token': comparison_token, 'entry id': item.entry.entry_id, 'transaction id': item.transactions[0].id,
+        'missing entry id': missing?.entry.entry_id,
       });
     };
     const calls = [...(await read('line://skills/save-statement')).matchAll(FENCE)]
-      .filter(([, info]) => info.trim() === 'json reconcile_transactions');
+      .filter(([, info]) => /^json (reconcile|add)_transactions$/.test(info.trim()));
     const actions: string[] = [];
-    for (const [index, [, , body]] of calls.entries()) {
+    for (const [index, [, info, body]] of calls.entries()) {
+      const tool = info.trim().replace(/^json /, '');
       if (body.includes('<comparison token>')) await compareNow();
       const { args, missing } = fillIn(body, { ...values, 'new key': `walk-${index}` });
       expect(missing).toEqual([]);
-      const answer = await ask('reconcile_transactions', args);
-      actions.push(args.action as string);
+      const answer = await ask(tool, args);
+      actions.push(tool === 'add_transactions' ? 'add' : args.action as string);
       values['validation token'] = answer.validation_token ?? values['validation token'];
       values['statement id'] = answer.statement_id ?? values['statement id'];
       values['statement revision'] = answer.revision ?? answer.current_revision ?? values['statement revision'];
@@ -413,7 +430,10 @@ describe('skills', () => {
       values['link id'] = answer.linked?.[0].link_id ?? values['link id'];
       values['link revision'] = answer.linked?.[0].link_revision ?? values['link revision'];
     }
-    expect(actions).toEqual(['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'delete']);
+    expect(actions).toEqual(['preview', 'save', 'compare', 'link', 'unlink', 'compare', 'add', 'list', 'get', 'delete', 'delete']);
+    // The added purchase outlives the statement.
+    expect((await ask('list_transactions', { filter: { has_statement_link: false } })).transactions)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'statement' })]));
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toEqual([]);
   });
 

@@ -50,6 +50,8 @@ export interface TransactionFilter {
   statements?: string[];
   evidence_changed?: boolean;
   has_override?: boolean;
+  /** The days by which refund pairs are judged in place of the period. It selects nothing. */
+  report_period?: { from: string | null; to: string | null };
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -68,7 +70,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date. Never a hidden one. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date; or an unanswered alert that may be the message of a purchase added from a statement. Never a hidden one. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
@@ -76,7 +78,7 @@ export const FILTER_SCHEMA = {
     direction: { type: 'string', enum: [...DIRECTIONS] },
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
-    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals and refunded ones; add marked_duplicate: true for marked duplicates, or hidden: true for hidden ones.' },
+    counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals, refunded ones and refund pairs inside the period; add marked_duplicate: true for marked duplicates, or hidden: true for hidden ones.' },
     marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction or evidence_changed: true, and those named in transaction_ids.' },
     hidden: { type: 'boolean', description: 'true: only added payments that are hidden, marked duplicates included. false: only those that are shown, also among transaction_ids. Without it hidden ones are left out, except those named in transaction_ids.' },
     has_account: { type: 'boolean', description: 'false: only transactions that no account or card of manage_accounts holds. true: only the others.' },
@@ -88,6 +90,11 @@ export const FILTER_SCHEMA = {
     statements: texts('statement_id values of reconcile_transactions: transactions linked to an entry of any of them.'),
     evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer fits a link or an assignment. false: only the others.' },
     has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, or with an assigned account or card. false: only the others.' },
+    report_period: {
+      type: 'object', additionalProperties: false, required: ['from', 'to'],
+      properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } },
+      description: 'The days, YYYY-MM-DD or null for an open end, by which refund pairs are judged instead of the period of the filter: a pair counts neither side when both days lie in them. It selects no transaction.',
+    },
   },
 };
 
@@ -139,6 +146,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     statements: names('statements'),
     evidence_changed: optionalBoolean(input.evidence_changed, 'filter.evidence_changed'),
     has_override: optionalBoolean(input.has_override, 'filter.has_override'),
+    report_period: parseReportPeriod(input.report_period),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');
@@ -151,6 +159,20 @@ export function parseFilter(value: unknown): TransactionFilter {
     throw invalidArgument('filter.amount_min', 'filter.amount_min must not be above filter.amount_max');
   }
   return filter;
+}
+
+function parseReportPeriod(value: unknown): TransactionFilter['report_period'] {
+  if (value === undefined) return undefined;
+  const field = 'filter.report_period';
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalidArgument(field, `${field} must be an object`);
+  const input = value as Record<string, unknown>;
+  const unknown = Object.keys(input).find((name) => name !== 'from' && name !== 'to');
+  if (unknown !== undefined) throw invalidArgument(`${field}.${unknown}`, `${field} has no field ${JSON.stringify(unknown)}`);
+  const day = (name: 'from' | 'to'): string | null =>
+    input[name] === null ? null : parseDay(input[name], `${field}.${name}`);
+  const [from, to] = [day('from'), day('to')];
+  if (from !== null && to !== null && from > to) throw invalidArgument(`${field}.from`, `${field}.from must not be after ${field}.to`);
+  return { from, to };
 }
 
 /** The filter as two are compared: names that count as the same are the same. */

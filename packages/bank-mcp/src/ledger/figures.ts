@@ -1,5 +1,5 @@
 /** Why a transaction is in no figure, in the order in which a reason wins when several hold. */
-export const LEFT_OUT_REASONS = ['hidden', 'duplicate', 'reversal', 'refunded', 'internal_transfer'] as const;
+export const LEFT_OUT_REASONS = ['hidden', 'duplicate', 'reversal', 'refunded', 'refund_pair', 'internal_transfer'] as const;
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
 
 /** The breakdowns over time, shortest first. */

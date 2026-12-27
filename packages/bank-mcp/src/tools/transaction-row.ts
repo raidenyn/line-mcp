@@ -63,6 +63,7 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     statement_links: row.statement_links,
     evidence_changed: row.evidence_changed,
     overrides: row.overrides,
+    refund_pair: row.refund_pair,
     hidden: row.hidden,
     correction: correction && {
       id: correction.id,

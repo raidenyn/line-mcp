@@ -473,4 +473,86 @@ describe('composed server — ledger owner isolation', () => {
     expect((await call(aliceClient, 'list_transactions', { transaction_ids: [theirPayment] })).transactions[0].statement_links)
       .toMatchObject([{ link_id: linkId, statement_id: april }]);
   });
+
+  it('keeps the added entries, pairs and late alerts of one owner from the other', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, name: string, args: Record<string, unknown> = {}): Promise<any> =>
+      (await client.callTool({ name, arguments: args }) as CallToolResult).structuredContent;
+    const nobody = '00000000-0000-4000-8000-000000000009';
+    fixture.templates.upsert(ALICE_CHAT, {
+      name: 'late', amount_sign: 'debit',
+      pattern: 'LATE <(?<account>\\S+)> (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+?) on (?<date>[0-9-]+)',
+    });
+
+    const accountOf = async (client: Client, args: Record<string, unknown>): Promise<string> =>
+      (await call(client, 'manage_accounts', { action: 'add_account', ...args })).account.id as string;
+    const hers = await accountOf(aliceClient, { provider: 'line', source_id: ALICE_CHAT, name: 'Isolated', identifier: 'x7777' });
+    const his = await accountOf(bobClient, { provider: 'standalone', name: 'Isolated' });
+    /** A saved bill of one purchase that the ledger lacks, with its comparison. */
+    const billOf = async (client: Client, account: string, currency: string): Promise<{ id: string; token: string; entry: string }> => {
+      const statement = {
+        account_id: account, statement_date: '2026-03-31', currency, period_from: '2026-03-01', period_to: '2026-03-31',
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '9.00',
+        sections: [{
+          opening_balance: '0.00', closing_balance: '9.00',
+          entries: [{ page: 1, transaction_date: '2026-03-10', description: 'Kite', direction: 'debit', billed_amount: '9.00' }],
+        }],
+      };
+      const { validation_token } = await call(client, 'reconcile_transactions', { action: 'preview', statement });
+      const { statement_id: id } = await call(client, 'reconcile_transactions', {
+        action: 'save', statement, validation_token, idempotency_key: 'isolated-bill',
+      });
+      const compared = await call(client, 'reconcile_transactions', { action: 'compare', statement_id: id });
+      return { id, token: compared.comparison_token, entry: compared.items[0].entry.entry_id };
+    };
+    const hersBill = await billOf(aliceClient, hers, 'THB');
+    const hisBill = await billOf(bobClient, his, 'USD');
+    const adding = (statement: string, entry: string, token: string): Record<string, unknown> =>
+      ({ statement_id: statement, comparison_token: token, idempotency_key: `isolated-${statement}-${entry}`, entries: [{ entry_id: entry }] });
+    for (const id of [hersBill.id, nobody]) {
+      expect((await call(bobClient, 'add_transactions', adding(id, hersBill.entry, hersBill.token))).error.code).toBe('not_found');
+    }
+    for (const entry of [hersBill.entry, nobody]) {
+      expect((await call(bobClient, 'add_transactions', adding(hisBill.id, entry, hisBill.token))).error.code).toBe('not_found');
+    }
+
+    const [bought] = (await call(aliceClient, 'add_transactions', adding(hersBill.id, hersBill.entry, hersBill.token))).transactions;
+    const payment = (account: string, direction: string, amount: string, currency: string): Record<string, unknown> =>
+      ({ account_id: account, date: '2026-03-12', description: 'Back', direction, amount, currency });
+    const [back] = (await call(aliceClient, 'add_transactions', {
+      transactions: [payment(hers, 'in', '9.00', 'THB')], idempotency_key: 'isolated-back',
+    })).transactions;
+    const [own] = (await call(bobClient, 'add_transactions', {
+      transactions: [payment(his, 'out', '9.00', 'USD')], idempotency_key: 'isolated-own',
+    })).transactions;
+    const figures = async (): Promise<unknown> => (await call(bobClient, 'analyze_transactions')).total;
+    const before = await figures();
+    const adjusting = (key: string, entry: Record<string, unknown>): Record<string, unknown> =>
+      ({ adjustments: [{ reason: 'r', evidence: 'e', ...entry }], idempotency_key: key });
+    await call(aliceClient, 'adjust_transactions', adjusting('isolated-pair', {
+      transaction_id: bought.id, expected_revision: bought.revision, operation: 'pair_refund',
+      refund_id: back.id, refund_revision: back.revision,
+    }));
+    const pair = { transaction_id: bought.id, expected_revision: bought.revision + 1, operation: 'unpair_refund' };
+    for (const [key, refund] of [['her-credit', back.id], ['nobody', nobody]]) {
+      const answer = await call(bobClient, 'adjust_transactions', adjusting(key, {
+        transaction_id: own.id, expected_revision: own.revision, operation: 'pair_refund', refund_id: refund, refund_revision: 1,
+      }));
+      expect(answer.error).toMatchObject({ code: 'not_found', details: { field: 'adjustments[0].refund_id' } });
+    }
+    expect((await call(bobClient, 'adjust_transactions', adjusting('her-pair', pair))).error.code).toBe('not_found');
+    expect(await figures()).toEqual(before);
+
+    fixture.cache.upsertMessages('u-alice', ALICE_CHAT, [{
+      id: 'm-late', from: 'bank', to: ALICE_CHAT, toType: 2, createdTime: String(Date.UTC(2026, 2, 11, 5)),
+      contentType: 0, hasContent: false, text: 'LATE <x7777> 9.00 THB at Kite on 2026-03-11',
+    }]);
+    const rows = (await call(aliceClient, 'list_transactions', { filter: { date_from: '2026-03-01', date_to: '2026-03-31' } })).transactions;
+    expect(rows.find((one: { id: string }) => one.id === bought.id)).toMatchObject({
+      refund_pair: { transaction_id: back.id }, possible_duplicates: [expect.any(String)],
+    });
+    const seen = (await call(bobClient, 'list_transactions')).transactions as Array<{ id: string; possible_duplicates: string[] }>;
+    expect(seen.map((one) => one.id)).not.toContain(bought.id);
+    expect(seen.flatMap((one) => one.possible_duplicates)).toEqual([]);
+  });
 });

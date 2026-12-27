@@ -18,7 +18,7 @@ const row = (change: Partial<RowFacts> = {}): RowFacts => ({
   id: 't1', seq: Number((change.id ?? 't1').slice(1)), date: '2026-12-10', occurred_at: null, amount: 12000, currency: 'THB',
   direction: 'out', base_amount: change.amount ?? 12000, merchant_code: 'Starbucks', merchant: null, account: 'bank',
   card: 'card-a', origin: 'line', revision: 1, hidden: false, duplicate_of: null, hold: false, correction: null,
-  linked_entry: null, evidence_changed: false, ...change,
+  linked_entry: null, evidence_changed: false, late: [], ...change,
 });
 
 const e = (id: string, change: Partial<EntryFacts> = {}): EntryFacts => entry({ entry_id: id, ...change });
@@ -361,6 +361,22 @@ describe('returns prior decisions', () => {
     };
     const linked = row({ linked_entry: 'e1', evidence_changed: true, correction });
     expect(run([entry()], [linked])).toEqual(only('prior_decision', ['linked', 'evidence_changed', 'correction_pending'], ['t1']));
+  });
+
+  it('adds a possible double of a linked entry last', () => {
+    const linked = row({ linked_entry: 'e1', evidence_changed: true, correction: proposal(), late: ['t2'] });
+    expect(run([entry()], [linked]))
+      .toEqual(only('prior_decision', ['linked', 'evidence_changed', 'correction_pending', 'possible_double'], ['t1']));
+  });
+
+  it('lists an alert outside the period that is late for a linked row, and no other', () => {
+    const rows = [
+      t('t1', { linked_entry: 'e1', origin: 'statement', late: ['t2'] }),
+      t('t2', { date: '2027-01-06', late: ['t1'] }),
+      t('t3', { date: '2027-01-06', late: ['t4'] }),
+      t('t4', { date: '2027-01-06', origin: 'statement', linked_entry: 'other', late: ['t3'] }),
+    ];
+    expect(run([entry()], rows).left).toEqual([['t2', 'ledger_only', ['near_cutoff', 'possible_double']]]);
   });
 
   it('names a linked entry whatever its facts', () => {

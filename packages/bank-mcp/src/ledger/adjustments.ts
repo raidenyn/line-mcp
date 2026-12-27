@@ -2,8 +2,9 @@ import { invalidArgument } from './errors';
 import { holdsCardNumber } from './standalone';
 import { LIST_MAX, optionalChoice, requireString } from './validation';
 
-const OPERATIONS = ['hide', 'restore', 'assign', 'revert'] as const;
+const OPERATIONS = ['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund'] as const;
 const TARGETS = ['account_id', 'card_id'] as const;
+const REFUND = ['refund_id', 'refund_revision'] as const;
 const TEXT_MAX = 500;
 
 /** One adjustment of a transaction, checked. */
@@ -14,6 +15,8 @@ export interface Adjustment {
   operation: (typeof OPERATIONS)[number];
   /** Where `assign` puts the transaction, `null` for every other operation. */
   target: { kind: 'account' | 'card'; id: string } | null;
+  /** The refund of the purchase that `pair_refund` names, `null` for every other operation. */
+  refund: { id: string; expected_revision: number } | null;
   reason: string;
   evidence: string;
 }
@@ -23,6 +26,8 @@ export interface AdjustResult {
     transaction_id: string; revision: number; hidden: boolean;
     /** What `assign` and `revert` show now. */
     date?: string; occurred_at?: number | null; account_id?: string | null; card_id?: string | null;
+    /** The other side of a pair that was made or undone. */
+    refund?: { transaction_id: string; revision: number };
   }>;
 }
 
@@ -37,11 +42,13 @@ export const ADJUSTMENTS_SCHEMA = {
     additionalProperties: false,
     required: ['transaction_id', 'expected_revision', 'operation', 'reason', 'evidence'],
     properties: {
-      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual", "assign" one with origin "line".'),
+      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual" or "statement", "assign" one with origin "line".'),
       expected_revision: { type: 'integer', minimum: 1, description: 'The revision of the row that the owner saw.' },
-      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date and the assigned account that lie over a row.' },
+      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date and the assigned account that lie over a row. "pair_refund" ties a purchase to its full refund, the refund_id, so that the two cancel in a period that holds both; "unpair_refund" takes the tie back, by either side.' },
       account_id: text('For "assign" without a card: an account id of manage_accounts.'),
       card_id: text('For "assign" of a card: a card id of manage_accounts. "assign" needs account_id or card_id, one of the two.'),
+      refund_id: text('For "pair_refund": the id of the credit that refunds the purchase named by transaction_id in full.'),
+      refund_revision: { type: 'integer', minimum: 1, description: 'For "pair_refund": the revision of the credit that the owner saw.' },
       reason: text('Why, 1 to 500 characters.'),
       evidence: text('What it rests on, such as what the owner said, 1 to 500 characters.'),
     },
@@ -81,6 +88,20 @@ function parseTarget(input: Record<string, unknown>, operation: Adjustment['oper
   return { kind: given[0] === 'card_id' ? 'card' : 'account', id: requireString(input[given[0]], `${place}.${given[0]}`) };
 }
 
+/** `pair_refund` names the credit and its revision; no other operation names one. */
+function parseRefund(input: Record<string, unknown>, operation: Adjustment['operation'], place: string): Adjustment['refund'] {
+  if (operation !== 'pair_refund') {
+    const given = REFUND.find((name) => input[name] !== undefined);
+    if (given === undefined) return null;
+    const field = `${place}.${given}`;
+    throw invalidArgument(field, `${field} is only for the operation pair_refund`);
+  }
+  return {
+    id: requireString(input.refund_id, `${place}.refund_id`),
+    expected_revision: parseRevision(input.refund_revision, `${place}.refund_revision`),
+  };
+}
+
 function parseEntry(value: unknown, place: string): Adjustment {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw invalidArgument(place, `${place} must be an object`);
@@ -100,6 +121,7 @@ function parseEntry(value: unknown, place: string): Adjustment {
     expected_revision: expected,
     operation,
     target: parseTarget(input, operation, place),
+    refund: parseRefund(input, operation, place),
     reason: parseProof(input.reason, at('reason')),
     evidence: parseProof(input.evidence, at('evidence')),
   };
@@ -111,13 +133,14 @@ export function parseAdjustments(value: unknown): Adjustment[] {
     throw invalidArgument('adjustments', `adjustments must be a list of 1 to ${LIST_MAX} entries`);
   }
   const seen = new Set<string>();
+  const once = (id: string, field: string): void => {
+    if (seen.has(id)) throw invalidArgument(field, `${field} names a transaction that the call names already`);
+    seen.add(id);
+  };
   return value.map((entry, index) => {
     const adjustment = parseEntry(entry, `adjustments[${index}]`);
-    if (seen.has(adjustment.transaction_id)) {
-      const field = `adjustments[${index}].transaction_id`;
-      throw invalidArgument(field, `${field} names a transaction that another entry names`);
-    }
-    seen.add(adjustment.transaction_id);
+    once(adjustment.transaction_id, `adjustments[${index}].transaction_id`);
+    if (adjustment.refund) once(adjustment.refund.id, `adjustments[${index}].refund_id`);
     return adjustment;
   });
 }
@@ -126,6 +149,8 @@ export function parseAdjustments(value: unknown): Adjustment[] {
 export interface AdjustmentValues {
   hidden?: boolean;
   linked?: boolean;
+  /** The id of the other side of a refund pair. */
+  refund_pair?: string | null;
   date?: string;
   occurred_at?: number | null;
   account_id?: string | null;

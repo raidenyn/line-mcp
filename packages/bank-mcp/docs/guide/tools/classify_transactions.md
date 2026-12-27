@@ -43,6 +43,7 @@ An entry of `answers`:
 
 - An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
 - A transaction with `reversal: true`, a message in which the bank reports a cancelled charge, needs neither: an entry with only its `transaction_id` checks it with the category it has. It stays out of the totals. The cancelled charge itself is another transaction, which the ledger does not look for: the owner marks that one with `refunded: true`.
+- A full refund whose credit is a row of the ledger is paired with its purchase by `pair_refund` of [`adjust_transactions`](adjust_transactions.md), so that the credit does not count as income either. `refunded: true` is for a refund whose credit is not in the ledger.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
 - All or nothing: when one entry of `answers`, `acknowledge`, `corrections`, `duplicates`, `tags` or `comments` is refused, nothing of the call is stored.
 - An internal transfer, a reversal and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.
@@ -123,6 +124,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 1. A row of `list_transactions` with `possible_duplicates` names the others. Read them with `transaction_ids`; one with a `duplicate_of` is settled already.
 2. Show the owner all of them and ask whether they are one payment, and which one stays. Prefer a row that is `checked`: its answer is kept.
 3. Mark the others with `duplicate_of` set to the row that stays. When they are separate payments, mark nothing: the flag is only a hint and stays on the rows.
+
+**A late alert** of a purchase added from a statement (`origin: "statement"` on one side): when they are one payment, mark the alert, since the added row has the value of the bill. When they are two, mark nothing. When the alert takes the entry instead (unlink the added row, then link the alert), hide the added row with `adjust_transactions`, else both count.
 
 - A marked row is hidden from lists and their summary, has `counts_in_totals: false` and needs no review. The row that stays does not change; whether it counts depends on its own category and marks.
 - Any two transactions of the owner fit, flagged or not. After an export was imported with a wrong timezone, the same payments are there twice, some hours apart and without a flag: mark each copy with the wrong time.

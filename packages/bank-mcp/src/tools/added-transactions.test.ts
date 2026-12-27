@@ -949,6 +949,11 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     ['one transaction twice', [{}, {}], 'adjustments[1].transaction_id'],
     ['a card number in the reason', [{ reason: 'card 4111 1111 1111 1111' }], 'adjustments[0].reason'],
     ['a card number in the evidence', [{ evidence: '4111111111111111' }], 'adjustments[0].evidence'],
+    ['pair_refund without refund_id', [{ operation: 'pair_refund', refund_revision: 1 }], 'adjustments[0].refund_id'],
+    ['pair_refund without refund_revision', [{ operation: 'pair_refund', refund_id: 'x' }], 'adjustments[0].refund_revision'],
+    ['a refund_revision 0', [{ operation: 'pair_refund', refund_id: 'x', refund_revision: 0 }], 'adjustments[0].refund_revision'],
+    ['hide with refund_id', [{ refund_id: 'x' }], 'adjustments[0].refund_id'],
+    ['unpair_refund with refund_revision', [{ operation: 'unpair_refund', refund_revision: 1 }], 'adjustments[0].refund_revision'],
   ])('refuses %s', async (_name, changes, field) => {
     const { accountId } = await addWallet(SETUP);
     const row = await addOne(accountId);
@@ -961,14 +966,26 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     expect(await one(row.id)).toMatchObject({ hidden: false, revision: 1 });
   });
 
-  it('requires a key and shows four operations', async () => {
+  it('refuses a purchase as its own refund, and one credit twice', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const row = await addOne(accountId);
+    const pairing = (id: unknown, refund: unknown): Args => ({
+      ...adjustment('pair_refund', row, { refund_id: refund, refund_revision: 1 }), transaction_id: id,
+    });
+    expect(await adjustRefused([pairing(row.id, row.id)]))
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'adjustments[0].refund_id' } });
+    expect(await adjustRefused([pairing('a', 'c'), pairing('b', 'c')]))
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'adjustments[1].refund_id' } });
+  });
+
+  it('requires a key and shows six operations', async () => {
     const { accountId } = await addWallet(SETUP);
     const row = await addOne(accountId);
     expect(await refused('adjust_transactions', { adjustments: [adjustment('hide', row)] }))
       .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Args> } }>;
-    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert']);
+    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund']);
   });
 
   it('answers another owner like an unknown id', async () => {

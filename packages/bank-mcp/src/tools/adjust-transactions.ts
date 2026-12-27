@@ -13,12 +13,13 @@ import { refuseUnknownArguments } from './query';
 const TOOL = 'adjust_transactions';
 
 const DESCRIPTION =
-  'Undo an added payment of the expense ledger or bring it back, put a bank transaction of no account under a card, or take back a purchase date and an assignment, when the owner says so. ' +
+  'Undo an added payment of the expense ledger or bring it back, put a bank transaction of no account under a card, take back a purchase date and an assignment, or pair a purchase with its full refund, when the owner says so. ' +
   '`adjustments` has one entry per transaction, and either the whole call is stored or nothing of it. ' +
-  'operation "hide" takes a payment with origin "manual" out of lists, review and totals; "restore" shows it again, with its category, tags and comment. ' +
+  'operation "hide" takes a payment with origin "manual" or "statement" out of lists, review and totals; "restore" shows it again, with its category, tags and comment. ' +
   'expected_revision is the revision of the row that the owner saw, from list_transactions. reason says why and evidence what it rests on: both are kept and shown with include_adjustment_history. ' +
   'operation "assign" puts a row of a bank message that has account null under account_id or card_id, one of the two, of its own source; its facts and category stay. ' +
   'operation "revert" takes away the purchase date and, on a row of a bank message, the assigned account or card, so that it shows what its message says. A linked row is refused: unlink it with reconcile_transactions first. ' +
+  'operation "pair_refund" ties a purchase (transaction_id, expected_revision) to its full refund (refund_id, refund_revision), the same currency and amount, so that a period with both counts neither; "unpair_refund" with either side takes it off. ' +
   'A row of a bank message cannot be hidden. There is no editor: hide a wrong payment and add it again with add_transactions. ' +
   'When the call does not fit, it is refused with conflict and details names the entries: read the rows again and show the owner what differs. ' +
   'idempotency_key is required. It works on the stored ledger and does not ask LINE. ' +

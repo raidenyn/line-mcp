@@ -3,7 +3,7 @@
 // those that the tasks of a milestone share: the one call of classify_transactions (Classify request) and
 // the figures of analyze_transactions (Analytics request, Analytics result, Rows behind a group).
 // M4 builds on them: a later milestone adds to these lists and changes or removes nothing.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -662,7 +662,7 @@ describe('contract: Filter set', () => {
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
-      has_statement_link: false, evidence_changed: false, has_override: false,
+      has_statement_link: false, evidence_changed: false, has_override: false, report_period: { from: '2026-01-01', to: null },
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -697,7 +697,7 @@ describe('contract: Filter set', () => {
     // A field added later must join this test.
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
     const { filter } = tool.inputSchema.properties as Record<string, { properties: Args }>;
-    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to'].sort());
+    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to', 'report_period'].sort());
   });
 
   it.each(['merchants', 'tags'])('refuses a name in %s that the owner does not have', async (field) => {
@@ -786,6 +786,7 @@ describe('contract: Analytics', () => {
     hidden: () => ({ hidden: false }),
     has_statement_link: () => ({ has_statement_link: true }), statements: () => ({ statements: [statement] }),
     evidence_changed: () => ({ evidence_changed: true }), has_override: () => ({ has_override: true }),
+    report_period: () => ({ report_period: { from: '2026-05-01', to: null } }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
@@ -815,7 +816,8 @@ describe('contract: Analytics', () => {
     const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
     expect(summary.total.count).toBeGreaterThan(0);
     // Without the field marked duplicates and hidden rows are left out too, so `false` finds what no filter finds; `true` has its own test.
-    if (field !== 'marked_duplicate' && field !== 'hidden') {
+    // report_period narrows nothing: it only says which refund pairs cancel.
+    if (field !== 'marked_duplicate' && field !== 'hidden' && field !== 'report_period') {
       expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
     }
     expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);
@@ -925,6 +927,7 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
     ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
+    ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -1237,7 +1240,7 @@ describe('contract: comparison', () => {
     expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);
     expect(keys((own.transactions as Body[])[0])).toEqual([
       'account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'direction', 'duplicate_of', 'evidence_changed', 'hidden', 'id',
-      'merchant_code', 'occurred_at', 'origin', 'revision',
+      'merchant_code', 'occurred_at', 'origin', 'possible_duplicates', 'revision',
     ]);
     expect(keys(own.automatic_action as Body)).toEqual(['action', 'allowed', 'blocked_by']);
     for (const item of items.filter((one) => one.entry !== null)) {
@@ -1247,5 +1250,147 @@ describe('contract: comparison', () => {
       store.bankStatements.comparison.requireCurrent(OWNER, statement_id as string, token));
     expect(current(answer.comparison_token as string)).not.toThrow();
     expect(current('old')).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'stale_comparison' } }));
+  });
+});
+
+// Contract "entries of a statement" (statement reconciliation RFC, M1): later tasks read these keys.
+describe('contract: entries of a statement', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const error = async (args: Args): Promise<Body> => ((await call('add_transactions', args)).structuredContent as Body).error;
+
+  /** A saved bill of two entries, one without a purchase day; the arguments that add the first. */
+  async function billOfMissing(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    const entries = [
+      { page: 1, transaction_date: '2026-05-20', description: 'bookshop', direction: 'debit', billed_amount: '777.00' },
+      { page: 1, posting_date: '2026-06-02', description: 'fee', direction: 'debit', billed_amount: '5.00' },
+    ];
+    const statement = {
+      account_id: account.id as string, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '782.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '782.00', entries }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'e' });
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id });
+    const [item] = (compared.items as Body[]).filter((one) => one.entry !== null);
+    return {
+      statement_id: statement_id as string, comparison_token: compared.comparison_token as string,
+      entries: [{ entry_id: item.entry.entry_id as string }], idempotency_key: 'add',
+    };
+  }
+
+  const one = { transactions: [{ account_id: 'a', date: '2026-06-01', description: 'd', direction: 'out', amount: '1.00', currency: 'THB' }] };
+  const named = { entry_id: 'e' };
+  const good = { statement_id: 's', comparison_token: 't', entries: [named], idempotency_key: 'k' };
+  const without = (name: string): Args => Object.fromEntries(Object.entries(good).filter(([key]) => key !== name));
+
+  it.each<[string, Args, string]>([
+    ['both forms', { ...good, ...one }, 'transactions'],
+    ['transactions with a token', { ...one, comparison_token: 't', idempotency_key: 'k' }, 'transactions'],
+    ['neither form', { idempotency_key: 'k' }, 'transactions'],
+    ['no statement', without('statement_id'), 'statement_id'],
+    ['no token', without('comparison_token'), 'comparison_token'],
+    ['no entries', without('entries'), 'entries'],
+    ['an empty list', { ...good, entries: [] }, 'entries'],
+    ['101 entries', { ...good, entries: Array.from({ length: 101 }, (_, index) => ({ entry_id: `e${index}` })) }, 'entries'],
+    ['an entry named twice', { ...good, entries: [named, named] }, 'entries[1].entry_id'],
+    ['no day', { ...good, entries: [{ ...named, date: '2026-02-30' }] }, 'entries[0].date'],
+    ['a fact beside an entry', { ...good, entries: [{ ...named, amount: '1.00' }] }, 'entries[0].amount'],
+    ['no key', without('idempotency_key'), 'idempotency_key'],
+  ])('refuses %s before any fetch', async (_, args, field) => {
+    await setUp();
+    const asked = [vi.spyOn(port, 'catchUp'), vi.spyOn(port, 'fetchRange')];
+    expect(await error(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
+    for (const fetch of asked) expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shapes of an answer and of a refused entry', async () => {
+    const args = await billOfMissing();
+    const answer = await ok('add_transactions', args);
+    const rows = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(answer)).toEqual(['base_currency', 'transactions', 'unvalued']);
+    expect(keys((answer.transactions as Body[])[0])).toEqual(keys(rows[0]));
+
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id: args.statement_id });
+    const entries = (compared.items as Body[]).filter((item) => item.entry !== null).map((item) => ({ entry_id: item.entry.entry_id }));
+    const refused = await error({ ...args, comparison_token: compared.comparison_token, entries, idempotency_key: 'two' });
+    expect(refused.code).toBe('conflict');
+    expect((refused.details.refused as Body[]).map(keys)).toEqual([
+      ['entry_id', 'field', 'link_id', 'reason', 'transaction_id'], ['entry_id', 'field', 'reason'],
+    ]);
+  });
+
+  it('refuses while the writes are off, before setup, and for an entry of another owner', async () => {
+    expect(await error(good)).toMatchObject({ code: 'setup_required' });
+    const args = await billOfMissing();
+    expect(await error({ ...args, entries: [{ entry_id: 'nobody' }] })).toMatchObject({
+      code: 'not_found', details: { field: 'entries[0].entry_id' },
+    });
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    expect(await error(args)).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+  });
+
+  it('gives an element of transactions no entry', async () => {
+    const { tools } = await client.listTools();
+    const schema = tools.find((tool) => tool.name === 'add_transactions')!.inputSchema.properties as Body;
+    expect(Object.keys(schema.transactions.items.properties)).not.toContain('entry_id');
+    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date']);
+  });
+});
+
+// Contract "refund pairs" (statement reconciliation RFC, M1): later tasks read these keys.
+describe('contract: refund pairs', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+
+  /** A purchase and a credit of one amount in a wallet; the arguments that pair the two. */
+  async function twoOfOneAmount(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    const entry = { account_id: account.id, date: '2026-06-01', description: 'Lunch', amount: '1.00', currency: 'THB' };
+    const added = await ok('add_transactions', {
+      transactions: [{ ...entry, direction: 'out' }, { ...entry, direction: 'in' }], idempotency_key: 'two',
+    });
+    const [purchase, credit] = added.transactions as Body[];
+    return {
+      adjustments: [{
+        transaction_id: purchase.id, expected_revision: 1, operation: 'pair_refund', refund_id: credit.id, refund_revision: 1,
+        reason: 'r', evidence: 'e',
+      }],
+      idempotency_key: 'pair',
+    };
+  }
+
+  const error = async (args: Args): Promise<Body> => ((await call('adjust_transactions', args)).structuredContent as Body).error;
+
+  it('keeps the shapes of an answer and of a paired row', async () => {
+    const args = await twoOfOneAmount();
+    const answer = await ok('adjust_transactions', args);
+    const [adjusted] = answer.adjusted as Body[];
+    expect(keys(adjusted)).toEqual(['hidden', 'refund', 'revision', 'transaction_id']);
+    expect(keys(adjusted.refund as Body)).toEqual(['revision', 'transaction_id']);
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(row.refund_pair as Body)).toEqual(['date', 'fits', 'transaction_id']);
+  });
+
+  it('knows no refund of another owner, and refuses both operations while the writes are off', async () => {
+    const args = await twoOfOneAmount();
+    const [entry] = args.adjustments as Body[];
+    expect(await error({ ...args, adjustments: [{ ...entry, refund_id: 'nobody' }] })).toMatchObject({
+      code: 'not_found', details: { field: 'adjustments[0].refund_id' },
+    });
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error(args)).toMatchObject(off);
+    const { transaction_id, expected_revision, reason, evidence } = entry;
+    const undo = { transaction_id, expected_revision, reason, evidence };
+    expect(await error({ adjustments: [{ ...undo, operation: 'unpair_refund' }], idempotency_key: 'un' })).toMatchObject(off);
   });
 });

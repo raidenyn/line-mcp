@@ -535,7 +535,7 @@ describe('list_transactions answer', () => {
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [], comment: null,
         needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], origin: 'line', revision: 1, statement_links: [], hidden: false,
-        evidence_changed: false, overrides: { purchase: null, assigned: false },
+        evidence_changed: false, overrides: { purchase: null, assigned: false }, refund_pair: null,
         correction: null,
       }],
       classification_revision: 1,
@@ -1006,7 +1006,7 @@ describe('list_transactions arguments', () => {
     const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
     expect(filter.type).toBe('object');
     expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(Object.keys(filter.properties)).toHaveLength(28);
+    expect(Object.keys(filter.properties)).toHaveLength(29);
   });
 });
 

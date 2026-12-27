@@ -5,8 +5,9 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
-import type { AddedTransaction } from './additions';
+import { ADDING, FIRST_ADDED_DAY, type AddedTransaction } from './additions';
 import type { Adjustment, AdjustmentRecord, AdjustmentValues, AdjustResult } from './adjustments';
+import { RefundPairs, type PairRefusal } from './refund-pairs';
 import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
 import type { Answer, ClassifyRequest, ClassifyResult } from './answers';
@@ -30,7 +31,7 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -43,7 +44,7 @@ import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceProvider, SourceRef } from './source-port';
 import { holdsCardNumber } from './standalone';
-import { StatementStore, type StatementHost } from './statement-store';
+import { StatementStore, type StatementHost, type NewStatementRow } from './statement-store';
 import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
@@ -194,6 +195,8 @@ export interface ResolvedFilter {
   /** The ids of the tags the filter names, `null` when it names none. */
   tags: number[] | null;
   period: Period;
+  /** The days by which refund pairs are judged: `report_period`, else the period. */
+  window: Period;
   timezone: string;
   /** The day in that timezone on which the filter was resolved. */
   today: string;
@@ -238,15 +241,22 @@ interface RowExtra {
   origin: LedgerTransaction['origin'];
   directAccount: string | null;
   balanceMismatch: boolean;
+  /** The value of a row that does not take it from a rate. */
+  value?: Valuation;
 }
 
+function refundPairOf(json: string | null): LedgerTransaction['refund_pair'] {
+  if (json === null) return null;
+  const { transaction_id, date, fits } = JSON.parse(json) as { transaction_id: string; date: string; fits: number };
+  return { transaction_id, date, fits: fits === 1 };
+}
+
+const isPairing = ({ operation }: Adjustment): boolean => operation === 'pair_refund' || operation === 'unpair_refund';
+
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
-type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0], Array<Record<string, unknown>>>;
+type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0], Array<Record<string, unknown>>>;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 
-/** The tools that add and adjust rows, for the answer of a server that has turned them off. */
-export const ADDING = 'Adding and adjusting transactions';
-const FIRST_ADDED_DAY = '2000-01-01';
 /** A payment may be reported for today and, across timezones, for tomorrow. */
 const DAY_AHEAD_MS = 86_400_000;
 
@@ -299,6 +309,8 @@ export interface LedgerTransaction extends TransactionFacts {
   statement_links: StatementLinkRecord[];
   /** Its message no longer fits a link or an assignment. */
   evidence_changed: boolean;
+  /** The other side of the pair of a purchase and its full refund, `null` without one. */
+  refund_pair: { transaction_id: string; date: string; fits: boolean } | null;
   overrides: { purchase: { date: string; occurred_at: number | null } | null; assigned: boolean };
   id: string;
   provider: SourceProvider;
@@ -542,6 +554,9 @@ export class LedgerStore {
   private readonly statements = new Map<string, Database.Statement>();
   /** Saved bank statements, on the same connection. */
   readonly bankStatements = new StatementStore(this.statementHost());
+  private readonly refundPairs = new RefundPairs(
+    (sql) => this.prepared(sql), () => this.now(), (owner, id, record) => this.adjusted(owner, id, record),
+  );
 
   constructor(dbPath: string, options: LedgerStoreOptions = {}) {
     if (dbPath !== ':memory:') {
@@ -583,6 +598,8 @@ export class LedgerStore {
         return (text) => rules.classify(text).merchant?.id ?? null;
       },
       read: (work) => this.database.transaction(work)(),
+      store: (owner, rows) => this.storeStatementRows(owner, rows),
+      answer: (owner, ids) => this.answerRows(owner, ids),
     };
   }
 
@@ -1784,11 +1801,28 @@ export class LedgerStore {
         owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
         { origin: 'manual', directAccount: account, balanceMismatch: false }, base, rules, now,
       ));
-      const listed = this.listTransactions(owner, {
-        resolved: this.resolveFilter(owner, {}), ids, order: 'ingest', limit: ids.length, text: false, changes: false,
-      });
-      return { base_currency: base, rows: listed.rows };
+      return this.answerRows(owner, ids);
     });
+  }
+
+  /** The rows of some transactions as a list shows them, in the order of `ids`. */
+  private answerRows(owner: string, ids: readonly string[]): AddedTransactions {
+    const listed = this.listTransactions(owner, {
+      resolved: this.resolveFilter(owner, {}), ids: [...ids], order: 'ingest', limit: ids.length, text: false, changes: false,
+    });
+    const byId = new Map(listed.rows.map((row) => [row.id, row]));
+    return { base_currency: this.requireSettings(owner).base_currency, rows: ids.map((id) => byId.get(id)!) };
+  }
+
+  /** The rows of the entries of a statement that are added, with the merchants as they are now. */
+  private storeStatementRows(owner: string, rows: readonly NewStatementRow[]): string[] {
+    const base = this.requireSettings(owner).base_currency;
+    const now = this.now();
+    const rules = this.merchantRules(owner);
+    return rows.map(({ source, account, facts, value }) => this.storeTransaction(
+      owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+      { origin: 'statement', directAccount: account, balanceMismatch: false, value }, base, rules, now,
+    ));
   }
 
   /** Hides, restores, assigns and reverts, all entries or none, and keeps who, why and when. */
@@ -1798,7 +1832,8 @@ export class LedgerStore {
       this.requireSettings(owner);
       const targets = adjustments.map((adjustment, index) => this.targetOf(owner, adjustment, `adjustments[${index}]`));
       const rows = adjustments.map((adjustment) => this.decidedRow(owner, adjustment.transaction_id));
-      this.requireAdjustable(owner, adjustments, rows, targets);
+      const refunds = adjustments.map((adjustment, index) => this.refundOf(owner, adjustment, `adjustments[${index}]`));
+      this.requireAdjustable(owner, adjustments, rows, targets, refunds);
       return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index])) };
     });
   }
@@ -1807,6 +1842,17 @@ export class LedgerStore {
     if (target === null) return null;
     const field = `${place}.${target.kind}_id`;
     return withoutValue(field, () => this.requireAccount(owner, target.kind, target.id, field));
+  }
+
+  hasRefundPairs(owner: string): boolean {
+    return this.refundPairs.has(owner);
+  }
+
+  private refundOf(owner: string, { refund }: Adjustment, place: string): DecidedRow | null {
+    if (!refund) return null;
+    const row = readDecided((sql) => this.prepared(sql), owner, refund.id);
+    if (!row) throw new LedgerError('not_found', 'No such transaction.', { details: { field: `${place}.refund_id` } });
+    return row;
   }
 
   private decidedRow(owner: string, id: string): DecidedRow {
@@ -1818,12 +1864,17 @@ export class LedgerStore {
   /** Every entry is checked on the state before the call, so the call is refused whole. */
   private requireAdjustable(
     owner: string, adjustments: readonly Adjustment[], rows: readonly DecidedRow[], targets: ReadonlyArray<AccountRow | null>,
+    refunds: ReadonlyArray<DecidedRow | null>,
   ): void {
     const refused: AdjustmentRefusals = {
       not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
+      paired: [], left_out: [], not_refund: [], not_paired: [],
     };
+    const undone = new Set<string>();
     adjustments.forEach((adjustment, index) => {
-      const found = this.refusalOf(owner, adjustment, rows[index], targets[index]);
+      const found = isPairing(adjustment)
+        ? this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone)
+        : this.refusalOf(owner, adjustment, rows[index], targets[index]);
       if (!found) return;
       const [list, more] = found;
       refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
@@ -1835,6 +1886,16 @@ export class LedgerStore {
         + 'and send the call again with a new key only when it still holds.',
       details,
     });
+  }
+
+  /** The refusal of a pair names the side it is about. */
+  private pairRefusal(
+    owner: string, adjustment: Adjustment, row: DecidedRow, refund: DecidedRow | null, undone: Set<string>,
+  ): AdjustmentRefusal | undefined {
+    const found = this.refundPairs.refusalOf(owner, adjustment, row, refund, undone);
+    if (!found) return undefined;
+    const [list, id, more] = found;
+    return [list, { transaction_id: id, ...more }];
   }
 
   private refusalOf(
@@ -1858,6 +1919,7 @@ export class LedgerStore {
   private adjust(
     owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null,
   ): AdjustResult['adjusted'][number] {
+    if (isPairing(adjustment)) return this.refundPairs.apply(owner, adjustment);
     if (adjustment.operation === 'assign') return this.layOver(owner, adjustment, row, assigned(row, target!.id));
     if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row));
     return this.setHidden(owner, adjustment, adjustment.operation === 'hide');
@@ -2056,6 +2118,9 @@ export class LedgerStore {
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
     this.requireStatements(owner, filter.statements ?? []);
     const now = this.now();
+    const days = period ?? (filter.period
+      ? presetPeriod(filter.period, settings.timezone, now)
+      : { from: filter.date_from ?? null, to: filter.date_to ?? null });
     return {
       filter,
       sources,
@@ -2070,9 +2135,8 @@ export class LedgerStore {
         if (!row) throw this.unknownName('tags', name);
         return row.id;
       }) ?? null,
-      period: period ?? (filter.period
-        ? presetPeriod(filter.period, settings.timezone, now)
-        : { from: filter.date_from ?? null, to: filter.date_to ?? null }),
+      period: days,
+      window: filter.report_period ?? days,
       timezone: settings.timezone,
       today: dayAt(settings.timezone, now),
     };
@@ -2127,7 +2191,7 @@ export class LedgerStore {
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
              ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
              t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
-             ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
+             ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals, ${REFUND_PAIR} AS refund_pair,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
              CASE WHEN p.id IS NOT NULL THEN a.id END AS card_id, a.name AS own_name, h.name AS merchant, g.name AS category,
              ${POSSIBLE_DUPLICATES} AS possible_duplicates, ${TAG_NAMES} AS tags,
@@ -2149,7 +2213,8 @@ export class LedgerStore {
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
-    > & LaidOver & {
+      | 'refund_pair'
+    > & LaidOver & { refund_pair: string | null;
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
@@ -2181,6 +2246,7 @@ export class LedgerStore {
         refunded: row.refunded === 1,
         balance_mismatch: row.balance_mismatch === 1,
         possible_duplicates: JSON.parse(row.possible_duplicates) as string[],
+        refund_pair: refundPairOf(row.refund_pair),
         tags: JSON.parse(row.tags) as string[],
         correction: corrections.get(row.id) ?? null,
         changes: log?.get(row.id) ?? [],
@@ -2290,7 +2356,7 @@ export class LedgerStore {
     params: Record<string, unknown>;
   } {
     const { where, params } = filterConditions(
-      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.timezone,
+      resolved.filter, resolved.categories, resolved.merchants, resolved.tags, resolved.period, resolved.window, resolved.timezone,
       ids !== undefined,
     );
     const conditions = ['t.owner = @owner', where];
@@ -2671,7 +2737,7 @@ export class LedgerStore {
     owner: string, sourceNumber: number, read: MessageRead, extra: RowExtra, base: string, rules: MerchantRules, now: number,
   ): string {
     const id = randomUUID();
-    const values = this.newValues(owner, read, base, rules);
+    const values = { ...this.newValues(owner, read, base, rules), ...extra.value };
     const { merchant, category } = rules.classify(values.merchant_code);
     this.prepared(`
       INSERT INTO ledger_transactions

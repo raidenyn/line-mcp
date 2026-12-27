@@ -26,6 +26,7 @@ export interface RowFacts {
   } | null;
   linked_entry: string | null; // the entry of its active match, of any statement
   evidence_changed: boolean; // its message no longer fits a link or an assignment
+  late: string[]; // the added rows or the alerts that may be the same payment
 }
 
 export type StatementResult = 'matched' | 'settlement_difference' | 'description_difference' | 'amount_difference'
@@ -160,11 +161,16 @@ const relation = (state: State, row: RowFacts, entry: EntryFacts): Relation =>
 const undecided = (state: State, entry: EntryFacts, row: RowFacts): boolean => !row.hidden && row.duplicate_of === null
   && !row.hold && row.linked_entry === null && !isRejected(state, entry, row);
 
+/** The reason of a row for which a late alert or an added purchase may be the same payment. */
+const doubleOf = (row: RowFacts): string | null => (row.late.length > 0 ? 'possible_double' : null);
+
 // Step 1.
 function link(state: State): void {
   const linked = state.input.rows.filter((row) => row.linked_entry !== null && state.versionEntries.has(row.linked_entry));
   for (const row of linked) {
-    const reasons = present(['linked', row.evidence_changed ? 'evidence_changed' : null, row.correction ? 'correction_pending' : null]);
+    const reasons = present([
+      'linked', row.evidence_changed ? 'evidence_changed' : null, row.correction ? 'correction_pending' : null, doubleOf(row),
+    ]);
     state.results.set(row.linked_entry!, { result: 'prior_decision', reasons, rows: [row] });
     state.settled.add(row.id);
   }
@@ -479,6 +485,7 @@ function leftResult(state: State, row: RowFacts): RowResult {
       row.hold ? 'authorization_hold' : null,
       row.correction ? 'correction_pending' : null,
       period && nearEnd(row.date, period) ? 'near_cutoff' : null,
+      doubleOf(row),
     ]),
   };
 }
@@ -487,8 +494,12 @@ function leftRows(state: State): RowResult[] {
   const named = new Set([...state.results.values()].flatMap(({ rows }) => rows.map(({ id }) => id)));
   const days = scopeDays(state.input);
   const { account, sections } = state.input;
+  const linked = new Set(state.input.rows
+    .filter((row) => row.linked_entry !== null && state.versionEntries.has(row.linked_entry)).map(({ id }) => id));
+  /** An alert of a linked added purchase is shown whatever its day. */
+  const lateForLinked = (row: RowFacts): boolean => row.origin === 'line' && row.late.some((id) => linked.has(id));
   return state.input.rows
-    .filter((row) => !named.has(row.id) && within(row.date, days)
+    .filter((row) => !named.has(row.id) && (within(row.date, days) || lateForLinked(row))
       && sections.some(({ card_id }) => relationOf(row, card_id, account) !== null))
     .sort((a, b) => a.seq - b.seq)
     .map((row) => leftResult(state, row));

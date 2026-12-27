@@ -32,7 +32,7 @@ const DESCRIPTION =
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, or that an added payment names, null without one. ' +
-  'origin is line for a row of a bank message and manual for an added payment. revision rises with each change of the facts of the row. ' +
+  'origin is line for a row of a bank message, manual for an added payment and statement for an added entry of a saved statement. revision rises with each change of the facts of the row. ' +
   'hidden marks an added payment that was hidden. statement_links names the statement entry that the row is linked to, empty without a link. ' +
   'date and occurred_at are the shown ones: overrides.purchase keeps those of the message or addition when a purchase date lies over them, null without one; ' +
   'overrides.assigned is true when the row of a bank message was given its account or card. ' +
@@ -42,7 +42,7 @@ const DESCRIPTION =
   'merchant is the name of a merchant of manage_merchants, null without one. ' +
   'category is the name of the transaction\'s category of manage_categories, null without one; classify_transactions stores the owner\'s answer. ' +
   'reversal marks a message in which the bank cancelled a charge; the cancelled charge is a row of its own that the owner marks as refunded. ' +
-  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal, a refunded transaction and a marked duplicate: they are no income or spending. ' +
+  'refunded marks a purchase refunded in full. counts_in_totals is false for an internal transfer, a reversal, a refunded transaction, a marked duplicate and a side of a refund pair when the period asked for has both sides: they are no income or spending. refund_pair names the other side of a pair. ' +
   'tags names the tags of the row, which classify_transactions puts on and takes off; they change neither state nor totals. ' +
   'comment is what the owner said about the row, null without one: show it unchanged. comments of classify_transactions stores it. ' +
   'classification_revision is the expected_revision of classify_transactions. ' +
