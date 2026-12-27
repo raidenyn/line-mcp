@@ -13,7 +13,7 @@ const MERCHANT = '\nรายการ DSC-Top-Up EXAMPLE';
 describe('preset scb, debit and credit notices', () => {
   const { templates, currency_aliases: aliases } = getPreset('scb')!;
   let regex: RegexExecutor;
-  beforeAll(() => { regex = new RegexExecutor(); });
+  beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
   afterAll(async () => { await regex.close(); });
 
   it.each([

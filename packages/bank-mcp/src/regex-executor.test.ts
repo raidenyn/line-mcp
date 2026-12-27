@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Worker } from 'node:worker_threads';
 import {
   RegexExecutor,
@@ -7,17 +7,38 @@ import {
 import type { WorkerFactory } from './regex-executor';
 import { REGEX_WORKER_SOURCE } from './regex-worker-source';
 
-/** Blocks the thread that runs it. */
-const SPIN = 'const spin = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };';
+const LIMIT_MS = 1000;
 
-const executors: RegexExecutor[] = [];
-function createExecutor(timeoutMs = 1000, workerFactory?: WorkerFactory): RegexExecutor {
-  const executor = new RegexExecutor({ timeoutMs, workerFactory });
+/** Runs out the limit of every job, once `jobs` of them are at a worker. No test waits for the real limit. */
+async function passLimit(jobs = 1): Promise<void> {
+  while (vi.getTimerCount() < jobs) await new Promise((resolve) => setImmediate(resolve));
+  vi.advanceTimersByTime(LIMIT_MS);
+}
+
+/** An executor whose workers share `flag` with the test and run `source`. */
+function sharing(flag: Int32Array, source: string): RegexExecutor {
+  const executor = new RegexExecutor({
+    timeoutMs: LIMIT_MS,
+    workerSource: source,
+    workerFactory: (code, options) => new Worker(code, { ...options, workerData: flag }),
+  });
   executors.push(executor);
   return executor;
 }
 
+const executors: RegexExecutor[] = [];
+function createExecutor(workerFactory?: WorkerFactory): RegexExecutor {
+  const executor = new RegexExecutor({ timeoutMs: LIMIT_MS, workerFactory });
+  executors.push(executor);
+  return executor;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+
 afterEach(async () => {
+  vi.useRealTimers();
   // close() reports degraded executors; individual tests assert that explicitly.
   await Promise.allSettled(executors.splice(0).map((executor) => executor.close()));
 });
@@ -57,7 +78,7 @@ describe('RegexExecutor', () => {
   });
 
   it('bounds replies from adversarial capture amplification', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     const names = Array.from({ length: 500 }, (_, index) => `capture${index}`);
     const pattern = names.map((name) => `(?<${name}>`).join('') + '.*' + ')'.repeat(names.length);
     const subject = 'x'.repeat(65_536);
@@ -69,7 +90,7 @@ describe('RegexExecutor', () => {
   });
 
   it('rejects match output over the reply budget', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     await expect(executor.exec(
       '(?=(?<a>.*))(?=(?<b>.*))(?=(?<c>.*))',
       's',
@@ -99,32 +120,39 @@ describe('RegexExecutor', () => {
   it.each(['(a|aa)+$', '(a+){10}$'])(
     'times out catastrophic pattern %s',
     async (pattern) => {
-      const executor = createExecutor(10);
-      await expect(executor.test(pattern, 's', `${'a'.repeat(40)}!`, `pattern ${pattern}`))
+      const executor = createExecutor();
+      const match = expect(executor.test(pattern, 's', `${'a'.repeat(40)}!`, `pattern ${pattern}`))
         .rejects.toMatchObject({ code: 'timeout' });
+      await passLimit();
+      await match;
     },
   );
 
   it('keeps the main event loop responsive during catastrophic matching', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     await executor.validate('safe', 's', 'warm worker');
-    let timerFired = false;
-    const match = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'responsive test');
-    setTimeout(() => { timerFired = true; }, 0);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(timerFired).toBe(true);
-    await expect(match).rejects.toMatchObject({ code: 'timeout' });
+    let settled = false;
+    const match = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'responsive test')
+      .finally(() => { settled = true; });
+    const rejected = expect(match).rejects.toMatchObject({ code: 'timeout' });
+    // The event loop turns while the match is still running.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    await passLimit();
+    await rejected;
   });
 
   it('replaces a timed-out worker and runs the next normal job', async () => {
-    const executor = createExecutor(1000);
-    await expect(executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad'))
+    const executor = createExecutor();
+    const bad = expect(executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad'))
       .rejects.toMatchObject({ code: 'timeout' });
+    await passLimit();
+    await bad;
     await expect(executor.test('safe', 's', 'safe', 'good')).resolves.toBe(true);
   });
 
   it('caps the pending queue at 100 jobs', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     await executor.validate('safe', 's', 'warm workers');
     const jobs = Array.from({ length: 102 }, () =>
       executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'queued').catch((error) => error),
@@ -136,24 +164,34 @@ describe('RegexExecutor', () => {
   });
 
   it('does not count the start of a worker against the limit', async () => {
-    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: `${SPIN} spin(1500);\n${REGEX_WORKER_SOURCE}` });
-    executors.push(executor);
-    await expect(executor.test('safe', 's', 'safe', 'slow start')).resolves.toBe(true);
+    const started = new Int32Array(new SharedArrayBuffer(4));
+    const executor = sharing(started, `Atomics.wait(require('node:worker_threads').workerData, 0, 0);\n${REGEX_WORKER_SOURCE}`);
+    const match = executor.test('safe', 's', 'safe', 'slow start');
+    vi.advanceTimersByTime(2 * LIMIT_MS);
+    Atomics.store(started, 0, 1);
+    Atomics.notify(started, 0);
+    await expect(match).resolves.toBe(true);
   });
 
   it('uses a reply that arrived while the main thread was blocked', async () => {
-    const executor = createExecutor(1000);
+    const replies = new Int32Array(new SharedArrayBuffer(4));
+    // The second listener runs after the one that posts the reply.
+    const executor = sharing(replies, `${REGEX_WORKER_SOURCE}
+      const replies = require('node:worker_threads').workerData;
+      parentPort.on('message', () => { Atomics.add(replies, 0, 1); Atomics.notify(replies, 0); });
+    `);
     await executor.validate('safe', 's', 'warm worker');
+    Atomics.wait(replies, 0, 0);
     // From here the timer runs before the waiting reply is read.
     await new Promise((resolve) => setImmediate(resolve));
     const match = executor.test('safe', 's', 'safe', 'blocked');
-    const end = performance.now() + 1500;
-    while (performance.now() < end);
+    Atomics.wait(replies, 0, 1);
+    vi.advanceTimersByTime(LIMIT_MS);
     await expect(match).resolves.toBe(true);
   });
 
   it('rejects a waiting job when a worker fails before it is ready', async () => {
-    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: "throw new Error('start failed');" });
+    const executor = new RegexExecutor({ timeoutMs: LIMIT_MS, workerSource: "throw new Error('start failed');" });
     executors.push(executor);
     await expect(executor.test('safe', 's', 'safe', 'failed start')).rejects.toMatchObject({ code: 'worker_failure' });
   });
@@ -164,14 +202,14 @@ describe('RegexExecutor', () => {
       parentPort.once('message', () => process.exit(9));
       parentPort.postMessage({ ready: true });
     `;
-    const executor = new RegexExecutor({ timeoutMs: 1000, workerSource: crashSource });
+    const executor = new RegexExecutor({ timeoutMs: LIMIT_MS, workerSource: crashSource });
     executors.push(executor);
     await expect(executor.test('a', 's', 'a', 'crash'))
       .rejects.toMatchObject({ code: 'worker_failure' });
   });
 
   it('closes idempotently and rejects queued work', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     const active = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'active')
       .catch((error) => error);
     const queued = executor.test('safe', 's', 'safe', 'queued')
@@ -183,7 +221,7 @@ describe('RegexExecutor', () => {
   });
 
   it('concurrent close calls share one shutdown promise', async () => {
-    const executor = createExecutor(1000);
+    const executor = createExecutor();
     const active = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'active')
       .catch((error) => error);
     const closeA = executor.close();
@@ -216,7 +254,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(1000, factory) as unknown as {
+    const executor = createExecutor(factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -227,8 +265,10 @@ describe('RegexExecutor', () => {
     const initialThreadIds = new Set(executor.slots.map((s) => s.worker.threadId));
     expect(initialThreadIds.size).toBe(2);
 
-    const timeoutJob = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad');
-    await expect(timeoutJob).rejects.toMatchObject({ code: 'timeout' });
+    const timeoutJob = expect(executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad'))
+      .rejects.toMatchObject({ code: 'timeout' });
+    await passLimit();
+    await timeoutJob;
 
     const replacingSlots = executor.slots.filter((s) => s.replacing);
     expect(replacingSlots.length).toBe(1);
@@ -273,7 +313,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(1000, factory) as unknown as {
+    const executor = createExecutor(factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -285,6 +325,7 @@ describe('RegexExecutor', () => {
 
     const t1 = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad1').catch((e) => e);
     const t2 = executor.test('(a|aa)+$', 's', `${'a'.repeat(40)}!`, 'bad2').catch((e) => e);
+    await passLimit(2);
     await Promise.all([t1, t2]);
 
     expect(executor.slots.every((s) => s.replacing)).toBe(true);
@@ -322,7 +363,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(1000, factory) as unknown as {
+    const executor = createExecutor(factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -361,7 +402,7 @@ describe('RegexExecutor', () => {
     const onRejection = (reason: unknown) => { rejections.push(reason); };
     process.on('unhandledRejection', onRejection);
     try {
-      const executor = createExecutor(1000, factory) as unknown as {
+      const executor = createExecutor(factory) as unknown as {
         test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
         validate(pattern: string, flags: string, context: string): Promise<void>;
         close(): Promise<void>;
@@ -393,7 +434,7 @@ describe('RegexExecutor', () => {
         .rejects.toMatchObject({ code: 'worker_failure' });
       await expect(executor.close()).rejects.toThrow('replacement construction failed');
 
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
       expect(rejections).toEqual([]);
     } finally {
       process.off('unhandledRejection', onRejection);
@@ -415,7 +456,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(1000, factory) as unknown as {
+    const executor = createExecutor(factory) as unknown as {
       test(pattern: string, flags: string, subject: string, context: string): Promise<boolean>;
       validate(pattern: string, flags: string, context: string): Promise<void>;
       close(): Promise<void>;
@@ -459,7 +500,7 @@ describe('RegexExecutor', () => {
       };
       return worker;
     };
-    const executor = createExecutor(1000, factory);
+    const executor = createExecutor(factory);
     await executor.validate('warm', 's', 'warm');
     const worker = (executor as unknown as { slots: Array<{ worker: Worker }> }).slots[0].worker;
 

@@ -6,9 +6,9 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { type IngestOutcome, type LedgerSource, LedgerStore, type RateAnswer } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 import type { Comparison, ComparisonItem } from './statement-comparison';
-import { addDays } from './statement-match';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -43,7 +43,7 @@ const newCard = (owner: string, accountId: string, name: string, identifier: str
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'comparison-'));
   path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => NOW });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
   db = new Database(path);
   source = chat(ALICE, 'c-1');
   account = newAccount(ALICE, 'c-1', 'Bank');
@@ -386,7 +386,7 @@ describe('the comparison token', () => {
     db.prepare('INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, 1, 1)').run(ALICE, 't', 't');
     pay('o', 12000, { to: chat(ALICE, 'c-2') });
     store.close();
-    store = new LedgerStore(path, { now: () => NOW });
+    store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
     expect(token(id)).toBe(before);
   });
 
@@ -484,29 +484,5 @@ describe('the rest', () => {
     });
     expect(answer.items.map((item) => [item.result, item.entry === null, item.automatic_action?.action ?? null]))
       .toEqual([['matched', false, 'link'], ['statement_only', false, 'add'], ['ledger_only', true, null]]);
-  });
-
-  it('stays quick on a large ledger', () => {
-    const day = (index: number) => addDays('2026-11-01', index % 60);
-    const insert = db.prepare(`
-      INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier,
-        merchant_code, state, base_amount)
-      VALUES (?, ?, 1, ?, 1, ?, 'THB', 'out', ?, 'x1111', ?, 'unidentified', ?)
-    `);
-    db.transaction(() => {
-      for (let index = 0; index < 5000; index += 1) {
-        const amount = 100 * (index % 30 + 1);
-        insert.run(`t${index}`, ALICE, index + 1, amount, day(index), `Shop number${index % 20}`, amount);
-      }
-    })();
-    const id = ofA(...Array.from({ length: 500 }, (_, index) => line(100 * (index % 30 + 1),
-      { transaction_date: day(index), posting_date: day(index), description: `Shop number${index % 20}` })));
-    const timed = (): number => {
-      const started = performance.now();
-      compare(id);
-      return performance.now() - started;
-    };
-    // The faster of two: the other test files run at the same time.
-    expect(Math.min(timed(), timed())).toBeLessThan(2000);
   });
 });

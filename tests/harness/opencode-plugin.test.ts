@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import plugin from '../../.opencode/plugin/line-mcp-harness';
 import { createPlugin, REPO_ROOT, runHook, type HookRun } from '../../.opencode/harness/hooks';
 
@@ -29,6 +30,7 @@ describe('OpenCode harness plugin', () => {
     expect(REPO_ROOT).toBe(resolve('.'));
     const source = readFileSync('.opencode/harness/hooks.ts', 'utf8');
     expect(source).toContain(".claude/hooks/session-context.mjs");
+    expect(existsSync('.claude/hooks/session-context.mjs')).toBe(true);
     expect(source).not.toContain('lint-on-edit');
   });
 
@@ -85,11 +87,12 @@ describe('OpenCode harness plugin', () => {
     expect(event.system).toEqual([]);
   });
 
-  it('runs the real hook scripts with node', async () => {
-    const result = await runHook(REPO_ROOT)('.claude/hooks/session-context.mjs', {}, 60_000);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toMatch(/^# Session context \(line-mcp\)\nBranch: /);
-    const missing = await runHook(REPO_ROOT)('.claude/hooks/missing.mjs', {}, 1_000);
-    expect(missing.code).toBeNull();
+  // session-context.test.ts runs the real script.
+  it('runs a hook script with node, in the repository and with the payload', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'opencode-hook-'));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'hook.mjs'), "process.stdin.pipe(process.stdout); process.stderr.write(process.cwd()); process.exitCode = 3;");
+    expect(await runHook(root)('hook.mjs', { a: 1 }, 60_000)).toEqual({ code: 3, stdout: '{"a":1}', stderr: root });
+    expect((await runHook(root)('missing.mjs', {}, 60_000)).code).toBeNull();
   });
 });

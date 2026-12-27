@@ -3,7 +3,8 @@ schema: superspec
 # Per-artifact rules appended to the schema's built-in guidance.
 rules:
   tasks:
-    - "Every task ends with `Verify: <exact command>`."
+    - "Every task ends with `Verify: ./verify`. It lints, builds and runs every test that the task affects. Do not plan the lint, the build or a test run beside it: that tests one step twice."
+    - "Where a test cannot show the result, add one cheap exact check to that line, such as a `grep`."
 
 # Advisory guidance for the apply operation.
 operations:

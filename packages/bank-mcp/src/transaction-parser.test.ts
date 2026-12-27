@@ -3,7 +3,7 @@ import { matchTemplate, expandUntilBound, type TransactionTemplate } from './tra
 import { RegexExecutor } from './regex-executor';
 
 let regex: RegexExecutor;
-beforeAll(() => { regex = new RegexExecutor(); });
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
 afterAll(async () => { await regex.close(); });
 
 const UOB_DEBIT_MSG = {

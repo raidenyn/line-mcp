@@ -206,26 +206,9 @@ interface BoundaryViolation {
 }
 
 /** Every module specifier of an import, export-from, dynamic import or require. */
-function importSpecifiers(fileName: string, content: string): string[] {
-  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const found: string[] = [];
-  const add = (expression: ts.Expression | undefined): void => {
-    if (expression !== undefined && ts.isStringLiteralLike(expression)) found.push(expression.text);
-  };
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      add(node.moduleSpecifier);
-    } else if (ts.isCallExpression(node)) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        add(node.arguments[0]);
-      } else if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
-        add(node.arguments[0]);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return [...new Set(found)];
+function importSpecifiers(content: string): string[] {
+  const { importedFiles } = ts.preProcessFile(content, true, true);
+  return [...new Set(importedFiles.map(({ fileName }) => fileName))];
 }
 
 function resolveRelative(fromFile: string, specifier: string): string | undefined {
@@ -256,7 +239,7 @@ function ledgerBoundaryViolations(dir: string): BoundaryViolation[] {
     if (visited.has(file)) continue;
     visited.add(file);
     const content = fs.readFileSync(file, 'utf-8');
-    for (const specifier of importSpecifiers(file, content)) {
+    for (const specifier of importSpecifiers(content)) {
       if (/^@raidenyn\/line-client(\/|$)/.test(specifier)) {
         violations.push({ file, chain });
         continue;
@@ -299,6 +282,16 @@ describe('bank-mcp ledger import boundary', () => {
     {
       label: 'a subpath import',
       files: { 'checked/a.ts': "import '@raidenyn/line-client/dist/client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a dynamic import',
+      files: { 'checked/a.ts': "export const x = () => import('@raidenyn/line-client');\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a require',
+      files: { 'checked/a.ts': "const x = require('@raidenyn/line-client');\n" },
       expected: 'a.ts',
     },
     {

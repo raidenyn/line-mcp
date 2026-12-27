@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { RegexExecutionError, type RegexErrorCode, type RegexExecutorPort, type RegexMatch } from '../regex-executor';
 import { TemplateStore, type NamedTemplate, type TemplateSet } from '../template-store';
 import { LedgerStore } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { LedgerRefresher } from './refresh';
 import type { SourceMessage, SourcePort } from './source-port';
 import { snapshotWrite, type TemplateEffect, type TemplateWrite, type WriteSnapshot } from './template-check';
@@ -58,7 +59,7 @@ const port: SourcePort = {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'template-check-'));
   const path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => START });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => START });
   db = new Database(path);
   templates = new TemplateStore(join(dir, 'templates'));
   regex = new FakeRegex();

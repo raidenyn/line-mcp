@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RegexExecutionError } from '../regex-executor';
 import {
   BANK, TEMPLATE, TOOL, accounts, added, alert, asOwner, compare, fetched, line, match, ofA, ok, refused, saved, say, sql, start, stop, setUp,
   state,
+  startRegex, stopRegex,
 } from './statement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -11,6 +12,9 @@ type Body = Record<string, any>;
 const TEXTS = ['Starbucks', 'Tops', 'Netflix', 'Coffee', 'Rent', 'Kiosk', '120.00', '500.00'];
 
 let rates: ReturnType<typeof vi.fn<() => Promise<number | null>>>;
+
+beforeAll(startRegex);
+afterAll(stopRegex);
 
 beforeEach(async () => {
   rates = vi.fn<() => Promise<number | null>>().mockResolvedValue(null);

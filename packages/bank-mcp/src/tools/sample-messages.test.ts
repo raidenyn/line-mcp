@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -84,9 +84,12 @@ function preset(pattern: string): void {
   }));
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'bank-sample-'));
-  regex = new RegexExecutor();
   stored = [];
   failure = undefined;
   readerFailure = undefined;
@@ -106,7 +109,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await client.close();
-  await regex.close();
   rmSync(root, { recursive: true, force: true });
 });
 

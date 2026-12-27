@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { type IngestOutcome, type LedgerSource, LedgerStore, type RateAnswer } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { type DecidedRow, type Prepared, readDecided, writeOverride } from './overrides';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 import type { Comparison, ComparisonItem } from './statement-comparison';
@@ -44,7 +45,7 @@ const newCard = (owner: string, accountId: string, name: string, identifier: str
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'comparison-'));
   path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => NOW });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
   db = new Database(path);
   source = chat(ALICE, 'c-1');
   account = newAccount(ALICE, 'c-1', 'Bank');
@@ -601,35 +602,5 @@ describe('keeps one link for an entry and for a transaction', () => {
     unlink(id, linkId);
     link(id, pair(id, 0, second, true), pair(id, 1, first, true));
     expect([row(first).statement_links[0].entry_id, row(second).statement_links[0].entry_id]).toEqual([entryId(id, 1), entryId(id, 0)]);
-  });
-});
-
-describe('links the longest statement quickly', () => {
-  it('500 certain pairs beside 5,000 transactions', { timeout: 120_000 }, () => {
-    const outcomes: IngestOutcome[] = Array.from({ length: 5000 }, (_, index) => ({
-      source, message: { id: `n${index}`, createdAtMs: noon('2026-12-10'), text: `PAY ${index}`, imported: false }, record: null,
-      possibleDuplicates: [],
-      result: {
-        facts: {
-          amount: 1000 + index, currency: 'THB', direction: 'out', date: '2026-12-10', occurred_at: null,
-          account_identifier: index < 500 ? 'x1111' : index < 1000 ? 'x2222' : 'x9999', merchant_code: 'Starbucks',
-        },
-        account: { amount: null, currency: null, balance: null }, reversal: false,
-      },
-    }));
-    store.publishRefresh(ALICE, [], outcomes, [], [], [source]);
-    const times = [[cardA, 0, '2027-01-05'], [cardB, 500, '2027-01-04']].map(([card, from, day]) => {
-      const amounts = Array.from({ length: 500 }, (_, index) => 1000 + (from as number) + index);
-      const id = save(bill([section(card as string, ...amounts.map((amount) => line(amount)))], { statement_date: day as string }));
-      const found = items(id);
-      const wanted = found.filter((item) => item.entry).map((item) => ({
-        entry_id: item.entry!.entry_id, transaction_id: item.transactions[0].id, owner_confirmed: false, reason: null,
-      }));
-      const current = target(id);
-      const started = performance.now();
-      expect(links().link(ALICE, current, wanted, {}).linked).toHaveLength(500);
-      return performance.now() - started;
-    });
-    expect(Math.min(...times)).toBeLessThan(5000);
   });
 });

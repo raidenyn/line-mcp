@@ -22,7 +22,7 @@ let regex: RegexExecutor;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'template-rollback-'));
   store = new TemplateStore(dir);
-  regex = new RegexExecutor();
+  regex = new RegexExecutor({ timeoutMs: 1000 });
 });
 afterEach(async () => {
   await regex.close();

@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import { LedgerError } from './errors';
 import { IDEMPOTENCY_TTL_MS, SETUP_ACTION, LedgerStore, type IngestOutcome } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { requestHash } from './request-hash';
 
 /** What steps 14 and 17 give a transaction of a ledger that an earlier release wrote. */
@@ -170,6 +171,15 @@ describe('LedgerStore lifecycle', () => {
     store.close();
     expect(() => store.close()).not.toThrow();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('has the same schema when a test creates it in one step', () => {
+    const schemaOf = (steps?: SchemaStep[]): unknown => {
+      const db = new Database(':memory:');
+      applySchemaSteps(db, steps);
+      return db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').all();
+    };
+    expect(schemaOf(FINISHED_SCHEMA)).toEqual(schemaOf());
   });
 
   it('applies only steps above the recorded one', () => {
@@ -746,7 +756,7 @@ function ledgerError(fn: () => unknown): LedgerError {
 }
 
 function makeStore(now: () => number = () => NOW): LedgerStore {
-  return new LedgerStore(':memory:', { now });
+  return new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now });
 }
 
 const ALICE = 'u-alice';
@@ -930,7 +940,7 @@ describe('LedgerStore settings and sources', () => {
 
   it('keeps the revision on a no-op and raises it by 1 on a change', () => {
     let now = NOW;
-    const store = new LedgerStore(':memory:', { now: () => now });
+    const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
     try {
       store.addSource(ALICE, {
         provider: 'line', source_id: 'c-one', base_currency: 'THB', owner_timezone: 'UTC', label: 'one',
@@ -1077,7 +1087,7 @@ describe('LedgerStore settings and sources', () => {
 
   it('replays update_source once and keeps the first updated_at', () => {
     let now = NOW;
-    const store = new LedgerStore(':memory:', { now: () => now });
+    const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
     try {
       store.addSource(ALICE, {
         provider: 'line', source_id: 'c-one', base_currency: 'THB', owner_timezone: 'UTC', label: 'one',
@@ -1147,7 +1157,7 @@ describe('LedgerStore settings and sources', () => {
 
   it('expires keys after 24 hours', () => {
     let now = NOW;
-    const store = new LedgerStore(':memory:', { now: () => now });
+    const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
     try {
       store.addSource(ALICE, {
         provider: 'line', source_id: 'c-one', base_currency: 'THB', owner_timezone: 'UTC', label: 'one',
@@ -1191,7 +1201,7 @@ describe('LedgerStore settings and sources', () => {
 
   it('replays an add_source retry across midnight in the source timezone', () => {
     let now = Date.parse('2026-05-31T16:59:00Z'); // 23:59 in Bangkok
-    const store = new LedgerStore(':memory:', { now: () => now });
+    const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
     try {
       const args = {
         action: 'add_source', provider: 'line', source_id: 'c-one', owner_timezone: 'Asia/Bangkok',
@@ -1213,7 +1223,7 @@ describe('LedgerStore settings and sources', () => {
 
   it('defaults review_from in the source effective timezone and accepts an explicit date', () => {
     // 2026-06-01T15:30Z is 2026-06-02 00:30 in Asia/Tokyo.
-    const tokyoStore = new LedgerStore(':memory:', { now: () => Date.parse('2026-06-01T15:30:00Z') });
+    const tokyoStore = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => Date.parse('2026-06-01T15:30:00Z') });
     try {
       const { source } = tokyoStore.addSource(ALICE, {
         provider: 'line', source_id: 'c-one', base_currency: 'THB', owner_timezone: 'UTC', timezone: 'Asia/Tokyo',
@@ -1243,7 +1253,7 @@ describe('LedgerStore fetch errors and owners', () => {
 
   it('keeps the latest fetch error with its time, without a new revision', () => {
     let now = NOW;
-    const store = new LedgerStore(':memory:', { now: () => now });
+    const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
     try {
       add(store, ALICE, 'c-one');
       const [before] = store.listSources(ALICE).sources;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -10,6 +10,7 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { registerBankTools } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import type { SourceMessage } from '../ledger/source-port';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
@@ -81,14 +82,17 @@ async function refused(answers: unknown, error: Args, keys: Args = {}): Promise<
   expect(written(), JSON.stringify(answers)).toEqual(before);
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'classify-transactions-'));
   now = NOW;
   owner = ALICE;
   fetches = 0;
-  store = new LedgerStore(':memory:', { now: () => now });
+  store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => now });
   // These tests do not test the time limit, so load must not reach it.
-  regex = new RegexExecutor({ timeoutMs: 1000 });
   const templates = new TemplateStore(join(root, 'templates'));
   const messages: SourceMessage[] = ['lunch', 'card-bill', 'shoes', 'taxi'].map((shop, index) => (
     { id: `m${index}`, createdAtMs: NOW - 1000 + index, text: `PAY ${index + 1}00.00 THB 2026-06-05 ${shop}`, imported: false }
@@ -140,7 +144,6 @@ afterEach(async () => {
   await client.close();
   await server.close();
   store.close();
-  await regex.close();
   rmSync(root, { recursive: true, force: true });
 });
 

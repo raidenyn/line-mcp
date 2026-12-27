@@ -1,13 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import {
   type Args, BANK, TOOL, accounts, alert, asOwner, close, compare, fetched, line, ok, open, ofA, refused, saved, say, sql, start,
   state, stop,
+  startRegex, stopRegex,
 } from './statement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Body = Record<string, any>;
+
+beforeAll(startRegex);
+afterAll(stopRegex);
 
 beforeEach(async () => {
   await start(vi.fn<() => Promise<number | null>>().mockResolvedValue(null));

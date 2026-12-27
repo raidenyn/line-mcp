@@ -3,7 +3,7 @@
 // those that the tasks of a milestone share: the one call of classify_transactions (Classify request) and
 // the figures of analyze_transactions (Analytics request, Analytics result, Rows behind a group).
 // M4 builds on them: a later milestone adds to these lists and changes or removes nothing.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -17,6 +17,7 @@ import { LineNotAuthenticatedError, type LineReadResult, type Message } from '@r
 import { confirmWrite } from '../../../tests/support/confirm-write';
 import { parseStatement } from './ledger/statements';
 import { LedgerStore } from './ledger/ledger-store';
+import { FINISHED_SCHEMA } from './ledger/schema-test-support';
 import { LedgerRefresher } from './ledger/refresh';
 import type { SourcePort } from './ledger/source-port';
 import { createLineSourcePort } from './line-source-port';
@@ -79,7 +80,7 @@ const saveTemplates = (args: Args): Promise<Body> =>
 
 /** The ledger of `root` and a server with a client on it; also again, with the writes turned off. */
 async function connect(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
-  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, ...options });
+  store = new LedgerStore(join(root, 'bank.db'), { steps: FINISHED_SCHEMA, now: () => NOW, ...options });
   const readChat = (chat: string): Promise<Message[]> => failure
     ? Promise.reject(new LineNotAuthenticatedError('no session'))
     : Promise.resolve(line.filter((held) => held.to === chat));
@@ -99,12 +100,15 @@ async function connect(options: { reconciliationWrites?: boolean } = {}): Promis
   await client.connect(clientSide);
 }
 
-beforeEach(async () => {
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
+async function openLedger(): Promise<void> {
   root = mkdtempSync(join(tmpdir(), 'bank-contracts-'));
   line = [];
   cached = [];
   failure = null;
-  regex = new RegexExecutor();
   templates = new TemplateStore(join(root, 'templates'));
   const presets = join(root, 'presets');
   mkdirSync(presets);
@@ -134,15 +138,20 @@ beforeEach(async () => {
     now: () => NOW,
   });
   await connect();
-});
+}
 
-afterEach(async () => {
+async function closeLedger(): Promise<void> {
   await client.close();
   await server.close();
   store.close();
-  await regex.close();
   rmSync(root, { recursive: true, force: true });
-});
+}
+
+/** A new ledger for each test of the `describe` that calls this. */
+function newLedgerForEach(): void {
+  beforeEach(openLedger);
+  afterEach(closeLedger);
+}
 
 /** Two sources, their templates, and two transactions of the first one. */
 async function setUp(): Promise<void> {
@@ -158,6 +167,8 @@ async function setUp(): Promise<void> {
 }
 
 describe('contract: Source port', () => {
+  newLedgerForEach();
+
   const FETCHES = {
     catchUp: () => port.catchUp({ ...BANK_REF, last_caught_up_at: null }, null),
     fetchRange: () => port.fetchRange(BANK_REF, 0, NOW, null),
@@ -206,6 +217,8 @@ describe('contract: Source port', () => {
 });
 
 describe('contract: Tool envelope', () => {
+  newLedgerForEach();
+
   const TOOLS: Record<string, Args> = {
     // Their arguments name stored records, so the test fills them in.
     add_transactions: {},
@@ -449,6 +462,8 @@ describe('contract: Tool envelope', () => {
 });
 
 describe('contract: Classify request', () => {
+  newLedgerForEach();
+
   const TABLES = `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ledger\\_%' ESCAPE '\\' ORDER BY name`;
   /** Every row of every ledger table. */
   const dump = (): Record<string, unknown[]> => {
@@ -568,6 +583,8 @@ async function savedStatement(accountId: string): Promise<string> {
 }
 
 describe('contract: Filter set', () => {
+  newLedgerForEach();
+
   it('declares every field', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
     const { filter } = tool.inputSchema.properties as Record<string, { properties: Record<string, { enum?: string[] }> }>;
@@ -624,7 +641,8 @@ describe('contract: Filter set', () => {
     expect(await shops(all)).toEqual([]);
   });
 
-  it('combines every field with real names, alike for the list, the summary, the figures and tagging', async () => {
+  /** The lunch with a name in every field, the book with none, and filters that name every field. */
+  async function named(): Promise<{ found(filter: Args): Promise<string[]>; dated: Args; all: Args; others: Args }> {
     await setUp();
     const add = async (name: string, identifier: string): Promise<{ account: string; card: string }> => {
       const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name });
@@ -664,7 +682,19 @@ describe('contract: Filter set', () => {
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
       has_statement_link: false, evidence_changed: false, has_override: false, report_period: { from: '2026-01-01', to: null },
     };
-    const all = { ...dated, period: 'this_week' };
+    /** Another value of each field, that the lunch does not have. */
+    const others: Args = {
+      period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
+      needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
+      amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
+      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
+      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true,
+    };
+    return { found, dated, all: { ...dated, period: 'this_week' }, others };
+  }
+
+  it('combines every field with real names, alike for the list, the summary, the figures and tagging', async () => {
+    const { found, dated, all, others } = await named();
     expect(await found(all)).toEqual(['lunch']);
     expect(await found({ ...dated, date_from: '2026-06-01', date_to: '2026-06-01' })).toEqual(['lunch']);
     expect((await ok('list_transactions', { filter: all, include_summary: true })).summary).toEqual({
@@ -673,19 +703,28 @@ describe('contract: Filter set', () => {
       other: null, left_out: [],
     });
 
-    const others: Args = {
-      period: 'previous_week', sources: [OTHER], accounts: [other.account], cards: [other.card], categories: ['Books'], state: 'checked',
-      needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
-      amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
-      has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
-      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true,
-    };
-    for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
+    // A field added later must join these tests.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
+    const { filter } = tool.inputSchema.properties as Record<string, { properties: Args }>;
+    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to', 'report_period'].sort());
+  });
+
+  it.each(['odd', 'even'])('finds nothing when one field of the filter has another value (%s fields)', async (which) => {
+    const { found, all, others } = await named();
+    const fields = Object.entries(others).filter((_, index) => index % 2 === (which === 'odd' ? 0 : 1));
+    for (const [field, value] of fields) expect(await found({ ...all, [field]: value }), field).toEqual([]);
+  });
+
+  it('finds nothing outside the amounts or the days of the filter', async () => {
+    const { found, dated, all } = await named();
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
     expect(await found({ ...dated, date_from: '2026-06-02' })).toEqual([]);
     expect(await found({ ...dated, date_to: '2026-05-31' })).toEqual([]);
+  });
 
-    // Without a name to filter by. Only the lunch is tagged so far, and each call tags what it finds.
+  it('finds what has no name to filter by', async () => {
+    const { found } = await named();
+    // Only the lunch is tagged so far, and each call tags what it finds.
     expect(await found({ has_tag: false })).toEqual(['book']);
     expect(await found({ has_tag: false })).toEqual([]);
     expect(await found({ has_account: false })).toEqual(['book']);
@@ -693,11 +732,6 @@ describe('contract: Filter set', () => {
     expect(await found({ has_merchant: false })).toEqual([]);
     expect(await found({ has_comment: false })).toEqual(['book']);
     expect(await found({ has_comment: true })).toEqual(['lunch']);
-
-    // A field added later must join this test.
-    const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
-    const { filter } = tool.inputSchema.properties as Record<string, { properties: Args }>;
-    expect(Object.keys(filter.properties).sort()).toEqual([...Object.keys(others), 'amount_min', 'date_from', 'date_to', 'report_period'].sort());
   });
 
   it.each(['merchants', 'tags'])('refuses a name in %s that the owner does not have', async (field) => {
@@ -708,6 +742,10 @@ describe('contract: Filter set', () => {
 });
 
 describe('contract: Analytics', () => {
+  // These tests only read, so they share one ledger.
+  beforeAll(openLedger);
+  afterAll(closeLedger);
+
   const TIME = ['day', 'week', 'month', 'quarter', 'year'];
   const BREAKDOWNS = ['category', 'source', 'account', 'card', 'merchant', 'currency', 'tag', ...TIME];
   const FIGURES = ['income', 'outcome', 'net', 'count', 'daily_average'];
@@ -717,9 +755,11 @@ describe('contract: Analytics', () => {
   let account: string;
   let card: string;
   let statement: string;
+  /** How many transactions the list has without a filter. */
+  let unfiltered: number;
 
   /** Two sources, an account with a card, merchants, categories, tags, and every reason to leave a transaction out. */
-  beforeEach(async () => {
+  beforeAll(async () => {
     await setUp();
     // Beside the lunch by card x1 and the book by x2, which nothing holds.
     for (const text of [
@@ -754,6 +794,7 @@ describe('contract: Analytics', () => {
     db.close();
     statement = await savedStatement(account);
     layOver(ids.lunch, ids.book);
+    unfiltered = (await ok('list_transactions')).transactions.length as number;
   });
 
   /** A link to the entry of the statement, and over another row a day of its own with evidence that no longer fits. */
@@ -809,19 +850,26 @@ describe('contract: Analytics', () => {
     }
   }
 
-  const REQUESTS = [...BREAKDOWNS.map((breakdown) => [breakdown]), ['month', 'category'], ['tag', 'merchant']];
+  const NAMES = ['category', 'merchant', 'tag'];
+  const REQUESTS = {
+    'a time': [...TIME.map((breakdown) => [breakdown]), ['month', 'category']],
+    'a name': [...NAMES.map((breakdown) => [breakdown]), ['tag', 'merchant']],
+    'anything else': BREAKDOWNS.filter((breakdown) => ![...TIME, ...NAMES].includes(breakdown)).map((breakdown) => [breakdown]),
+  };
 
-  it.each(Object.keys(FILTERS))('combines the filter field %s with every breakdown', async (field) => {
+  it.each(Object.keys(FILTERS).flatMap((field) =>
+    Object.entries(REQUESTS).map(([by, requests]) => ({ field, by, requests }))),
+  )('combines the filter field $field with a breakdown by $by', async ({ field, requests }) => {
     const filter = FILTERS[field]();
     const { transactions, summary } = await ok('list_transactions', { filter, include_summary: true });
     expect(summary.total.count).toBeGreaterThan(0);
     // Without the field marked duplicates and hidden rows are left out too, so `false` finds what no filter finds; `true` has its own test.
     // report_period narrows nothing: it only says which refund pairs cancel.
     if (field !== 'marked_duplicate' && field !== 'hidden' && field !== 'report_period') {
-      expect(transactions.length).toBeLessThan((await ok('list_transactions')).transactions.length as number);
+      expect(transactions.length).toBeLessThan(unfiltered);
     }
     expect(transactions.filter((row: Body) => row.counts_in_totals)).toHaveLength(summary.total.count as number);
-    for (const group_by of REQUESTS) {
+    for (const group_by of requests) {
       const label = group_by.join(' and ');
       const answer = await figures({ filter, group_by, limit: 100 });
       expect(answer, label).toMatchObject({ total: summary.total, left_out: summary.left_out, other: null });
@@ -874,11 +922,14 @@ describe('contract: Analytics', () => {
     expect(keys(month.other as Body)).toEqual([...FIGURES, 'share', 'group_count'].sort());
 
     failure = { kind: 'unavailable', message: 'no LINE' };
+    onTestFinished(() => { failure = null; });
     expect(keys(await figures({ filter }))).toEqual([...plain, 'previous_period', 'incomplete'].sort());
   });
 });
 
 describe('contract: Ledger data model', () => {
+  newLedgerForEach();
+
   it('gives a row with every field of M1 and M2', async () => {
     await setUp();
     const [row] = (await ok('list_transactions', { include_changes: true, include_raw_text: true, include_adjustment_history: true })).transactions;
@@ -967,6 +1018,8 @@ describe('contract: Ledger data model', () => {
 
 // Contract "standalone source" (statement reconciliation RFC, M1): later tasks add entries to these records.
 describe('contract: standalone source', () => {
+  newLedgerForEach();
+
   const SOURCE_KEYS = [
     'provider', 'source_id', 'native_id', 'label', 'timezone', 'own_timezone', 'review_from', 'last_caught_up_at', 'last_error',
     'revision', 'created_at', 'updated_at',
@@ -998,7 +1051,7 @@ describe('contract: standalone source', () => {
       action: 'add_account', provider: 'standalone', name: 'Cash', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
     });
     const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid' });
-    const off = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, reconciliationWrites: false });
+    const off = new LedgerStore(join(root, 'bank.db'), { steps: FINISHED_SCHEMA, now: () => NOW, reconciliationWrites: false });
     // A later task adds each of its writes for accounts without LINE to this list.
     const entry = {
       account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
@@ -1054,6 +1107,8 @@ describe('contract: standalone source', () => {
 
 // Contract "added transaction" (statement reconciliation RFC, M1): later tasks match and adjust these rows.
 describe('contract: added transaction', () => {
+  newLedgerForEach();
+
   it('has the fields of a row, its account by direct reference and an adjustment history', async () => {
     await setUp();
     const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
@@ -1089,6 +1144,8 @@ describe('contract: added transaction', () => {
 
 // Contract "saved version" (statement reconciliation RFC, M1): later tasks read these ids and keys.
 describe('contract: saved version', () => {
+  newLedgerForEach();
+
   const keys = (value: Body): string[] => Object.keys(value).sort();
   const tool = (args: Args): Promise<Body> => ok('reconcile_transactions', args);
 
@@ -1141,6 +1198,8 @@ describe('contract: saved version', () => {
 
 // Contract "links" (statement reconciliation RFC, M2): later tasks read these keys.
 describe('contract: links', () => {
+  newLedgerForEach();
+
   const keys = (value: Body): string[] => Object.keys(value).sort();
   const error = async (args: Args): Promise<Body> => ((await call('reconcile_transactions', args)).structuredContent as Body).error;
 
@@ -1212,6 +1271,8 @@ describe('contract: links', () => {
 
 // Contract "comparison" (statement reconciliation RFC, M1): later tasks read these keys and the token.
 describe('contract: comparison', () => {
+  newLedgerForEach();
+
   const keys = (value: Body): string[] => Object.keys(value).sort();
 
   it('keeps the shape of an answer and refuses an old token inside a write', async () => {
@@ -1255,6 +1316,8 @@ describe('contract: comparison', () => {
 
 // Contract "entries of a statement" (statement reconciliation RFC, M1): later tasks read these keys.
 describe('contract: entries of a statement', () => {
+  newLedgerForEach();
+
   const keys = (value: Body): string[] => Object.keys(value).sort();
   const error = async (args: Args): Promise<Body> => ((await call('add_transactions', args)).structuredContent as Body).error;
 
@@ -1345,6 +1408,8 @@ describe('contract: entries of a statement', () => {
 
 // Contract "refund pairs" (statement reconciliation RFC, M1): later tasks read these keys.
 describe('contract: refund pairs', () => {
+  newLedgerForEach();
+
   const keys = (value: Body): string[] => Object.keys(value).sort();
 
   /** A purchase and a credit of one amount in a wallet; the arguments that pair the two. */

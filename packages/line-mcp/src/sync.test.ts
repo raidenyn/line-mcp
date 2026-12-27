@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { syncAll, startSyncLoop } from './sync';
 import type { CredentialStore, StoredAuthRecord } from './auth/credential-store';
 import type { MessageCache } from '@raidenyn/line-client';
@@ -140,6 +140,9 @@ describe('syncAll', () => {
 });
 
 describe('startSyncLoop', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -155,7 +158,7 @@ describe('startSyncLoop', () => {
     }));
 
     const handle = startSyncLoop({ credentialStore, cache, createRequestClient }, 100_000);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.advanceTimersByTimeAsync(50);
     await handle.stop();
 
     expect(getMessagesInRange).toHaveBeenCalled();
@@ -174,7 +177,7 @@ describe('startSyncLoop', () => {
     const createRequestClient = vi.fn();
 
     const handle = startSyncLoop({ credentialStore, cache, createRequestClient }, 100_000);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.advanceTimersByTimeAsync(50);
     await handle.stop();
 
     const logs = stderr.mock.calls.map(([m]) => String(m)).join('');
@@ -198,11 +201,11 @@ describe('startSyncLoop', () => {
 
     // Very short interval so a second tick fires while the first run is still blocked on `gate`.
     const handle = startSyncLoop({ credentialStore, cache, createRequestClient }, 10);
-    await new Promise((r) => setTimeout(r, 50)); // let several intervals fire while blocked
+    await vi.advanceTimersByTimeAsync(50); // let several intervals fire while blocked
     expect(calls).toBe(1); // still only the first run in flight — no overlap started a second
 
     resolveFirst();
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.advanceTimersByTimeAsync(50);
     await handle.stop();
 
     // After the first run completes, a subsequent tick is free to start a new run.
@@ -233,7 +236,7 @@ describe('startSyncLoop', () => {
     // stop() must NOT resolve while the in-flight run is still blocked.
     let stopResolved = false;
     const stopPromise = handle.stop().then(() => { stopResolved = true; });
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
     expect(stopResolved).toBe(false);
 
     // Releasing the in-flight run lets stop() resolve. A persistence owner
@@ -246,7 +249,7 @@ describe('startSyncLoop', () => {
     // A subsequent interval tick must NOT start a new run — stop() prevents
     // new runs as well as awaiting the current one.
     const callsAfterStop = (createRequestClient.mock.calls.length);
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.advanceTimersByTimeAsync(200_000);
     expect(createRequestClient.mock.calls.length).toBe(callsAfterStop);
   });
 
@@ -256,7 +259,7 @@ describe('startSyncLoop', () => {
     const createRequestClient = vi.fn();
 
     const handle = startSyncLoop({ credentialStore, cache, createRequestClient }, 100_000);
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(20);
     await expect(handle.stop()).resolves.not.toThrow();
     // Second stop() must be a no-op (already stopped) and never throw.
     await expect(handle.stop()).resolves.not.toThrow();
@@ -291,12 +294,12 @@ describe('startSyncLoop', () => {
     const stopA = handle.stop().then(() => 'A');
     const stopB = handle.stop().then(() => 'B');
 
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
     let aResolved = false;
     let bResolved = false;
     stopA.then(() => { aResolved = true; });
     stopB.then(() => { bResolved = true; });
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
     expect(aResolved).toBe(false);
     expect(bResolved).toBe(false);
     expect(syncSettled).toBe(false);

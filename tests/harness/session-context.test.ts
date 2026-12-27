@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 // Plain ESM without declarations: the hook is a script, not part of the
 // TypeScript build.
 import { formatContext, MAX_LINES, summarizeRun } from '../../.claude/hooks/session-context.mjs';
@@ -81,15 +83,27 @@ describe('session-context formatting', () => {
 
 describe('session-context hook script', () => {
   it('exits 0 with a short block that names the branch and no environment values', () => {
-    const result = spawnSync('node', [HOOK], {
+    // A repository of its own, with stand-ins for the two slow programs: `gh` would ask GitHub.
+    const root = mkdtempSync(join(tmpdir(), 'session-context-'));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const hook = join(root, '.claude/hooks/session-context.mjs');
+    cpSync(HOOK, hook);
+    writeFileSync(join(root, 'openspec'), '#!/bin/sh\necho "changes: $*"\n', { mode: 0o755 });
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\necho '[{"workflowName":"CI","status":"in_progress","url":"u"}]'\n`, { mode: 0o755 });
+    // Git exports GIT_* to a hook, and this suite can run from one.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+    spawnSync('git', ['init', '-q', '-b', 'feat/x'], { cwd: root, env });
+    const result = spawnSync(process.execPath, [hook], {
       encoding: 'utf8',
       timeout: 60_000,
-      env: { ...process.env, LINE_MCP_HOOK_CANARY: 'canary-secret-value' },
+      env: { ...env, PATH: `${root}:${env.PATH}`, LINE_MCP_HOOK_CANARY: 'canary-secret-value' },
     });
     expect(result.status).toBe(0);
     const lines = result.stdout.trimEnd().split('\n');
     expect(lines[0]).toBe('# Session context (line-mcp)');
-    expect(lines[1]).toMatch(/^Branch: /);
+    expect(lines[1]).toBe('Branch: feat/x');
+    expect(lines).toContain('OpenSpec: changes: list');
+    expect(lines.at(-1)).toContain('Last CI run: CI: in_progress');
     expect(lines.length).toBeLessThanOrEqual(MAX_LINES);
     expect(result.stdout).not.toContain('canary-secret-value');
   });

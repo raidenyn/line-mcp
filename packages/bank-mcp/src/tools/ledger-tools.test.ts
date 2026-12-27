@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -13,6 +13,7 @@ import { registerBankTools, type BankToolDeps } from './index';
 import { registerManageCategories } from './manage-categories';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
 import { TemplateStore } from '../template-store';
 import { PresetStore } from '../preset-store';
@@ -109,13 +110,16 @@ async function setupLedger(
   return body(result);
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(async () => {
   currentNow = Date.parse('2026-05-31T12:00:00Z');
   currentPrincipal = { subject: 'u-alice', scopes: [] };
   templatesDir = mkdtempSync(join(tmpdir(), 'ledger-tools-tmpl-'));
   presetsDir = mkdtempSync(join(tmpdir(), 'ledger-tools-presets-'));
-  store = new LedgerStore(':memory:', { now: () => currentNow });
-  regex = new RegexExecutor();
+  store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => currentNow });
   templates = new TemplateStore(templatesDir);
   cached = [];
   fetches = 0;
@@ -156,7 +160,6 @@ afterEach(async () => {
   await client.close().catch(() => {});
   await server.close().catch(() => {});
   store.close();
-  await regex.close();
   rmSync(templatesDir, { recursive: true, force: true });
   rmSync(presetsDir, { recursive: true, force: true });
 });

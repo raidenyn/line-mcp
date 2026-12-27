@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import Database from 'better-sqlite3';
@@ -31,12 +31,41 @@ function recordSql(file: string): string[] {
   return seen;
 }
 
-describe('composed server — legacy categories table', () => {
+// The cases build on each other: one server and one ledger, which starts the server only once.
+describe.sequential('composed server — legacy categories table', () => {
   let dataRoot: string;
   let server: ComposedServer | undefined;
   let client: Client | undefined;
+  let bankDbPath: string;
+  let before: ReturnType<typeof snapshot>;
+  let seen: string[];
+  let listed: { transactions: Array<{ id: string }> };
+  const called = new Set<string>();
 
-  afterEach(async () => {
+  const snapshot = (): { sql: unknown; rows: unknown[] } => {
+    const db = new Database(bankDbPath, { readonly: true });
+    try {
+      return {
+        sql: db.prepare("SELECT sql FROM sqlite_master WHERE name = 'categories'").pluck().get(),
+        rows: db.prepare('SELECT * FROM categories ORDER BY id').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const call = async (name: string, args: Record<string, unknown>) => {
+    called.add(name);
+    const result = await client!.callTool({ name, arguments: args });
+    const text = (result.content as Array<{ text: string }>)[0].text;
+    return { isError: result.isError === true, text };
+  };
+  const ok = async (name: string, args: Record<string, unknown>): Promise<string> => {
+    const { isError, text } = await call(name, args);
+    expect(isError, `${name}: ${text}`).toBe(false);
+    return text;
+  };
+
+  afterAll(async () => {
     await client?.close();
     await server?.stop();
     client = server = undefined;
@@ -44,7 +73,7 @@ describe('composed server — legacy categories table', () => {
     fs.rmSync(dataRoot, { recursive: true, force: true });
   });
 
-  it('keeps the legacy categories and never reads them', async () => {
+  beforeAll(async () => {
     dataRoot = mkdtemp('server-legacy-categories-');
     fs.mkdirSync(path.join(dataRoot, 'cache'), { recursive: true });
     const legacy = new Database(path.join(dataRoot, 'cache', 'messages.db'));
@@ -58,18 +87,8 @@ describe('composed server — legacy categories table', () => {
     await server.stop();
     server = undefined;
 
-    const snapshot = (): { sql: unknown; rows: unknown[] } => {
-      const db = new Database(active.bankDbPath, { readonly: true });
-      try {
-        return {
-          sql: db.prepare("SELECT sql FROM sqlite_master WHERE name = 'categories'").pluck().get(),
-          rows: db.prepare('SELECT * FROM categories ORDER BY id').all(),
-        };
-      } finally {
-        db.close();
-      }
-    };
-    const before = snapshot();
+    bankDbPath = active.bankDbPath;
+    before = snapshot();
     expect(before.rows).toEqual(ROWS);
 
     const cache = new SqliteMessageCache({ dbPath: active.lineDbPath });
@@ -80,7 +99,7 @@ describe('composed server — legacy categories table', () => {
     cache.close();
     vi.spyOn(requestClientModule, 'createServerRequestClientFactory')
       .mockImplementation((deps) => fakeCreateRequestClient(deps.cache));
-    const seen = recordSql(active.bankDbPath);
+    seen = recordSql(active.bankDbPath);
 
     server = createServer(options);
     const { port } = await server.start();
@@ -88,20 +107,9 @@ describe('composed server — legacy categories table', () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
       requestInit: { headers: { Authorization: 'Bearer t' } },
     }));
+  });
 
-    const called = new Set<string>();
-    const call = async (name: string, args: Record<string, unknown>) => {
-      called.add(name);
-      const result = await client!.callTool({ name, arguments: args });
-      const text = (result.content as Array<{ text: string }>)[0].text;
-      return { isError: result.isError === true, text };
-    };
-    const ok = async (name: string, args: Record<string, unknown>): Promise<string> => {
-      const { isError, text } = await call(name, args);
-      expect(isError, `${name}: ${text}`).toBe(false);
-      return text;
-    };
-
+  it('answers from the categories of the ledger', async () => {
     await ok('manage_accounts', {
       action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'UTC',
     });
@@ -116,7 +124,7 @@ describe('composed server — legacy categories table', () => {
     await ok('manage_templates', { ...write, confirm_token });
     expect(await ok('sample_messages', { chatMid: CHAT })).toContain('Cafe');
     await ok('ledger_status', {});
-    const listed = JSON.parse(await ok('list_transactions', { filter: { categories: ['uncategorised'] } }));
+    listed = JSON.parse(await ok('list_transactions', { filter: { categories: ['uncategorised'] } }));
     expect(listed.transactions).toHaveLength(1);
     const unknown = await call('list_transactions', { filter: { categories: ['Food'] } });
     expect(unknown.isError).toBe(true);
@@ -130,6 +138,11 @@ describe('composed server — legacy categories table', () => {
     await ok('manage_categories', { action: 'add_category', name: 'Food' });
     await ok('manage_categories', { action: 'rename_category', name: 'Food', new_name: 'Rent' });
     expect(await categories()).toEqual(['internal transfer', 'Rent']);
+    await ok('manage_categories', { action: 'delete_category', name: 'Rent' });
+  });
+
+  it('files transactions with every other tool', async () => {
+    await ok('manage_categories', { action: 'add_category', name: 'Rent' });
     const merchant = { name: 'Cafe', patterns: ['cafe*'], categories: ['Rent', 'internal transfer'] };
     await ok('manage_merchants', { action: 'add_merchant', ...merchant });
     await ok('manage_merchants', { action: 'update_merchant', name: 'Cafe', categories: ['internal transfer'] });
@@ -151,12 +164,14 @@ describe('composed server — legacy categories table', () => {
     await ok('adjust_transactions', { adjustments: [hide], idempotency_key: 'hide' });
     await ok('reconcile_transactions', { action: 'list' });
 
-    const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
+    const bankTools = (await client!.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());
+  });
 
-    await client.close();
+  it('keeps the legacy table and has never read it', async () => {
+    await client!.close();
     client = undefined;
-    await server.stop();
+    await server!.stop();
     server = undefined;
 
     expect(seen.some((sql) => sql.includes('ledger_transactions'))).toBe(true);
@@ -164,7 +179,7 @@ describe('composed server — legacy categories table', () => {
 
     // The recorder does see a read of the table.
     const { length } = seen;
-    const probe = new Database(active.bankDbPath);
+    const probe = new Database(bankDbPath);
     probe.prepare('SELECT * FROM categories');
     probe.close();
     expect(seen.slice(length)).toEqual(['SELECT * FROM categories']);

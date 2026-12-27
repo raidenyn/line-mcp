@@ -83,7 +83,7 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
   const ledger = new LedgerStore(path.join(dataRoot, 'bank', 'bank.db'));
   const templates = new TemplateStore(path.join(dataRoot, 'templates'));
   const presets = new PresetStore();
-  const regex = new RegexExecutor();
+  const regex = new RegexExecutor({ timeoutMs: 1000 });
 
   const createRequestClient = fakeCreateRequestClient(cacheInstance);
   const importService = new ImportService({ basePath: '', cache: cacheInstance, createRequestClient });
