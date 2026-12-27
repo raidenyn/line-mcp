@@ -8,6 +8,7 @@ import type { Adjustment } from './adjustments';
 import { LedgerError } from './errors';
 import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type LedgerTransaction } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -35,7 +36,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'refunds-'));
   clock = NOW;
   sent = 0;
-  store = new LedgerStore(join(dir, 'bank.db'), { now: () => clock });
+  store = new LedgerStore(join(dir, 'bank.db'), { steps: FINISHED_SCHEMA, now: () => clock });
   db = new Database(join(dir, 'bank.db'));
   chats = [chat(ALICE, 'c-1'), chat(ALICE, 'c-2')];
   wallet = store.addStandaloneAccount(ALICE, { name: 'Cash', identifier: null }, {}).account.id;

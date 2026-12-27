@@ -1,11 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse } from 'yaml';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 // Plain ESM without declarations: the inner-loop helper is a script, not part
 // of the TypeScript build.
 import {
-  hasChangedFiles, resolveBase, selectLintTargets, selectPackageSources, UNIT_PATHS,
+  readPending, resolveBase, selectEntries, selectLintTargets, selectPackageSources, selectReaders, selectSmoke, UNIT_PATHS,
 } from '../../scripts/verify-changed.mjs';
+import { sharedModules } from '../../vitest.config';
 
 type PackageJson = {
   engines?: Record<string, string>;
@@ -18,7 +21,7 @@ type Workflow = {
 };
 
 type GateConfig = {
-  'verify-gate': { gates: Record<string, { commands: Array<{ id: string; command: string[] }> }> };
+  'verify-gate': { gates: Record<string, { timeoutSeconds: number; commands: Array<{ id: string; command: string[] }> }> };
 };
 
 // What CI runs for each command of the pre-PR gate. `check` and `smoke` are required checks of
@@ -43,10 +46,7 @@ const CI_COUNTERPARTS: Record<string, { gate: string; ci: Record<string, string[
     gate: 'node .agents/harness/rule-engine/cli.mjs pointers --check',
     ci: { check: ['node .agents/harness/rule-engine/cli.mjs pointers --check'] },
   },
-  tests: {
-    gate: 'pnpm run verify:tests',
-    ci: { check: ['pnpm run build', 'pnpm run test:unit'], smoke: ['pnpm run test:smoke'] },
-  },
+  smoke: { gate: 'node scripts/verify-changed.mjs --smoke', ci: { smoke: ['pnpm run test:smoke'] } },
 };
 // The part of `verify:all` beyond the gate, by required check.
 const VERIFY_ALL_CI: Record<string, string[]> = {
@@ -130,7 +130,10 @@ describe('verification entrypoints', () => {
     expect(scripts.lint).toBe(`eslint . && ${CI_COUNTERPARTS.complexity.gate}`);
     // `verify`, and so `verify:all`, holds nothing beyond the gate.
     expect(scripts.verify).toBe(
-      [CI_COUNTERPARTS.lint.gate, 'pnpm run build', CI_COUNTERPARTS.openspec.gate, scripts['verify:tests'].replace('pnpm run build && ', '')].join(' && '),
+      [
+        CI_COUNTERPARTS.lint.gate, 'pnpm run build', CI_COUNTERPARTS.openspec.gate,
+        `vitest run --reporter=dot ${UNIT_PATHS.join(' ')} tests/smoke`,
+      ].join(' && '),
     );
     expect(scripts['verify:all'].replaceAll('--reporter=dot ', '').split(' && ')).toEqual([
       'pnpm run verify',
@@ -166,19 +169,10 @@ describe('verification entrypoints', () => {
     );
   });
 
-  it('splits the suites of the gate between the two CI test scripts', () => {
-    const paths = (script: string, prefix: string) => {
-      expect(script.startsWith(prefix), script).toBe(true);
-      return script.slice(prefix.length).split(' ');
-    };
-    // The fast level (`changed`) picks its tests from these folders.
-    expect(paths(scripts['test:unit'], 'vitest run ')).toEqual(UNIT_PATHS);
-    expect(
-      [
-        ...paths(scripts['test:unit'], 'vitest run '),
-        ...paths(scripts['test:smoke'], 'pnpm run build && vitest run '),
-      ].sort(),
-    ).toEqual(paths(scripts['verify:tests'], 'pnpm run build && vitest run --reporter=dot ').sort());
+  it('runs every suite whole in the two CI test scripts, where the gate runs only affected tests', () => {
+    // The fast level (`changed`) picks its tests from these folders, `smoke` from tests/smoke.
+    expect(scripts['test:unit']).toBe(`vitest run ${UNIT_PATHS.join(' ')}`);
+    expect(scripts['test:smoke']).toBe('pnpm run build && vitest run tests/smoke');
   });
 
   it('documents the verification ladder and its measured rungs', () => {
@@ -193,26 +187,81 @@ describe('verification entrypoints', () => {
 });
 
 describe('verify:changed selection', () => {
-  it('lints changed JS/TS files, including untracked ones, once each', () => {
-    expect(
-      selectLintTargets(
-        'packages/a/src/x.ts\0README.md\0packages/a/src/x.ts\0',
-        'scripts/tool.mjs\0tests/new.test.ts\0notes.md\0',
-      ),
-    ).toEqual(['packages/a/src/x.ts', 'scripts/tool.mjs', 'tests/new.test.ts']);
+  it('lints changed JS/TS files', () => {
+    expect(selectLintTargets(['packages/a/src/x.ts', 'README.md', 'scripts/tool.mjs', 'tests/new.test.ts', 'notes.md']))
+      .toEqual(['packages/a/src/x.ts', 'scripts/tool.mjs', 'tests/new.test.ts']);
   });
 
-  it('returns no targets when nothing changed', () => {
-    expect(selectLintTargets('', '\0')).toEqual([]);
+  it('takes the files that changed since the last pass from the gate, and none is not the same as no list', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-pending-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const list = join(dir, 'pending');
+    writeFileSync(list, 'packages/a/src/x.ts\ndocs/a b.md\n');
+    expect(readPending(list)).toEqual(['packages/a/src/x.ts', 'docs/a b.md']);
+    writeFileSync(list, '');
+    expect(readPending(list)).toEqual([]);
+    expect(readPending(undefined)).toBeNull();
   });
 
-  it('distinguishes an empty diff from a changed file', () => {
-    expect(hasChangedFiles('', '')).toBe(false);
-    expect(hasChangedFiles('\0', '\0')).toBe(false);
-    expect(hasChangedFiles('README.md\0', '')).toBe(true);
+  it('reaches the packages that load a changed source through dist, also over another package', () => {
+    const dependencies = { client: [], cache: ['client'], tools: ['runtime'], runtime: [], server: ['cache', 'tools'] };
+    const entries = (...folders: string[]) => folders.map((folder) => `packages/${folder}/dist/index.js`);
+    expect(selectEntries(['packages/client/src/a.ts'], dependencies)).toEqual(entries('cache', 'client', 'server'));
+    expect(selectEntries(['packages/server/src/a.ts'], dependencies)).toEqual(entries('server'));
+    expect(selectEntries(['packages/client/src/a.test.ts', 'docs/a.md'], dependencies)).toEqual([]);
   });
 
-  it('rebuilds dist only for changed package sources, not tests or scripts', () => {
+  it('runs the tests that read a changed file from disk', () => {
+    const complexity = 'tests/release/complexity.test.ts';
+    expect(selectReaders(['openspec/changes/x/tasks.md'], [])).toEqual({ run: ['tests/release/openspec-tasks.test.ts'], skip: [complexity] });
+    expect(selectReaders(['packages/server/docs/guide/overview.md'], []).run).toContain('packages/server/src/skills.test.ts');
+    expect(selectReaders(['packages/line-client/assets/ltsm/provenance.json'], []).run).toContain('packages');
+    // The sweep for old commands reads every file of the repository.
+    for (const file of ['packages/a/src/x.ts', 'packages/a/docs/x.md']) {
+      expect(selectReaders([file], []).run).toContain('tests/release/npm-sweep.test.ts');
+    }
+    // A file that no line names.
+    expect(selectReaders(['some/new.file'], []).run).toEqual(['tests/architecture', 'tests/harness', 'tests/release']);
+    // The slow complexity test runs only for what it reads.
+    expect(selectReaders(['packages/a/src/x.ts'], ['packages/a/src/y.ts']).skip).toEqual([complexity]);
+    const { run, skip } = selectReaders(['biome.json'], []);
+    expect(run).toContain(complexity);
+    expect(skip).toEqual([]);
+    expect(selectReaders(['packages/a/src/x.ts'], ['packages/a/src/x.ts'])).toMatchObject({
+      run: expect.arrayContaining(['tests/release/complexity-limits.test.ts']) as string[], skip: [complexity],
+    });
+  });
+
+  it('names only tests that exist', () => {
+    const { run } = selectReaders(['openspec/changes/a', 'packages/a/src/a.ts', 'packages/a/docs/a.md', 'packages/a/a', 'a', 'biome.json', 'x'], ['x']);
+    expect(run.filter((path: string) => !existsSync(path))).toEqual([]);
+  });
+
+  it('runs the smoke tests for what goes into a server, and a changed smoke test alone', () => {
+    for (const file of ['packages/a/src/x.ts', 'packages/a/docs/a.md', 'pnpm-lock.yaml', 'tests/support/x.ts', 'tsconfig.base.json']) {
+      expect(selectSmoke([file]), file).toEqual(['tests/smoke']);
+    }
+    expect(selectSmoke(['tests/smoke/a.test.ts', 'packages/a/src/x.test.ts', 'docs/a.md'])).toEqual(['tests/smoke/a.test.ts']);
+    expect(selectSmoke(['AGENTS.md', 'openspec/changes/x/tasks.md'])).toEqual([]);
+  });
+
+  it('keeps the fast level within a minute', () => {
+    const { gates } = (JSON.parse(readFileSync('.agents/harness.json', 'utf8')) as GateConfig)['verify-gate'];
+    // Over the limit, make the affected tests cheaper; do not raise it.
+    expect(gates['turn-end'].timeoutSeconds).toBeLessThanOrEqual(60);
+  });
+
+  it('leaves the named files out of both groups and isolates a file that replaces a module', () => {
+    const [shared, own] = sharedModules(['tests/smoke/**']).map(({ test }) => test);
+    for (const group of [shared, own]) expect(group.exclude).toContain('tests/smoke/**');
+    expect(shared.isolate).toBe(false);
+    expect(own).not.toHaveProperty('isolate');
+    const mocking = 'packages/bank-mcp/src/template-store.test.ts';
+    expect(own.include).toContain(mocking);
+    expect(shared.exclude).toEqual(expect.arrayContaining(own.include));
+  });
+
+  it('tells package sources from tests and scripts', () => {
     expect(
       selectPackageSources([
         'packages/line-client/src/client.ts',

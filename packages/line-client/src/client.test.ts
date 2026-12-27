@@ -1636,6 +1636,11 @@ describe('LineClient — authenticateForRead', () => {
   });
 });
 
+/** Lets everything that is ready to run finish. Nothing here waits for a timer or the network. */
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+}
+
 describe('LineClient QR login', () => {
   function makeLoginFetch(verifyResponse: Response) {
     const calls: Array<{ url: string; body: unknown[]; headers: Record<string, string> }> = [];
@@ -2103,7 +2108,7 @@ describe('LineClient QR login', () => {
     const requests = fetchFn.mock.calls.length;
     const logs = captureLogs();
     release!();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await settled();
 
     expect(fetchFn.mock.calls).toHaveLength(requests);
     expect(logs()).not.toContain('PIN');
@@ -2125,7 +2130,7 @@ describe('LineClient QR login', () => {
     fetchFn.mockImplementation(() => new Promise<Response>(() => {}));
     void client.login('certificate-b');
     release!();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await settled();
 
     expect(client.isAuthenticated()).toBe(false);
     expect(client.getCompletedAuth()).toBeNull();

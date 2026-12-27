@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegexExecutorPort } from '../regex-executor';
 import { parseFilter } from './filter';
 import { LedgerStore, type LedgerSource } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { ANSWER_KEEP_MS, FETCH_LIMIT_MS, FETCH_STAGGER_MS, FETCH_WAIT_MS, LedgerRefresher, normalizeRefreshIntervalMs, type RangeRequestResult, type SourceRefresh } from './refresh';
 import type { CatchUpResult, RangeResult, SourceMessage } from './source-port';
 
@@ -56,7 +57,7 @@ const recorded = (): number => store.recordedMessages(OWNER, sources()[0]).lengt
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
-  store = new LedgerStore(':memory:');
+  store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA });
   calls = [];
   ranges = [];
   logged = [];

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { RegexExecutionError, type RegexErrorCode, type RegexExecutorPort, type RegexMatch } from '../regex-executor';
 import { TemplateStore } from '../template-store';
 import { LedgerStore } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { RateLookup } from './rates';
 import { LedgerRefresher, type SourceRefresh } from './refresh';
 import type { SourceError, SourceMessage, SourcePort } from './source-port';
@@ -86,7 +87,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ledger-refresh-'));
   dbPath = join(dir, 'bank.db');
   now = START;
-  store = new LedgerStore(dbPath, { now: () => now });
+  store = new LedgerStore(dbPath, { steps: FINISHED_SCHEMA, now: () => now });
   db = new Database(dbPath);
   templates = new TemplateStore(join(dir, 'templates'));
   regex = new FakeRegex();
@@ -726,7 +727,7 @@ describe('refresh: base amount', () => {
     hold(message('m1', 'PAY 10 USD'));
     await refresh();
     store.close();
-    store = new LedgerStore(dbPath, { now: () => now });
+    store = new LedgerStore(dbPath, { steps: FINISHED_SCHEMA, now: () => now });
     refresher = makeRefresher();
     hold(message('m1', 'PAY 10 USD'), message('m2', 'PAY 10 USD'));
     await refresh();
@@ -864,6 +865,8 @@ describe('refresh: base amount', () => {
   });
 
   it('does not hold up a stop for a lookup that hangs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     let started!: () => void;
     const hanging = new Promise<void>((resolve) => { started = resolve; });
     lookup = () => {
@@ -873,10 +876,9 @@ describe('refresh: base amount', () => {
     hold(message('m1', 'PAY 10 USD'));
     const running = refresh();
     await hanging;
-    const before = Date.now();
+    // No deadline comes, so only the stop can end the wait.
     await refresher.close();
     await running;
-    expect(Date.now() - before).toBeLessThan(1000);
     expect(valued()).toEqual([expect.objectContaining({ amount: 1000, base_amount: null })]);
     // A lookup the stop cut off is no miss: the pair is asked for again at once.
     expect(stored_rates()).toEqual([]);
@@ -1327,7 +1329,7 @@ describe('refresh: the answers of the owner', () => {
     templates.upsert('c-1', { ...TEMPLATE, amount_sign: 'credit' });
     await refresh();
     store.close();
-    store = new LedgerStore(dbPath, { now: () => now });
+    store = new LedgerStore(dbPath, { steps: FINISHED_SCHEMA, now: () => now });
     refresher = makeRefresher();
     await refresh();
 

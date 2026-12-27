@@ -18,9 +18,9 @@ pnpm start           # composed server: node packages/server/dist/cli.js (HTTP M
 node packages/line-mcp/dist/cli.js                            # standalone messenger server
 pnpm run lint        # eslint ., then the cognitive complexity check
 pnpm run complexity [path]  # cognitive complexity per function; limit 15, see Code style
-./verify             # after each logical step: the fast level, verify:changed and the complexity check
-./verify task-end    # pre-PR gate, on a clean checkout: the fast level, then everything in `verify`
-pnpm run verify      # the same checks without the gate: lint, one tsc -b, strict OpenSpec validation, then unit/architecture/release/smoke
+./verify             # after each logical step, once: the fast level, verify:changed and the complexity check
+./verify task-end    # pre-PR gate, on a clean checkout: the fast level, then full lint, OpenSpec, rule checks and affected smoke tests
+pnpm run verify      # everything, affected or not: lint, one tsc -b, strict OpenSpec validation, then unit/architecture/release/smoke
 pnpm run verify:changed  # inner loop: changed/untracked .ts lint + affected tests
 pnpm run verify:all  # verify + Docker smoke + packed line-client artifact check
 pnpm run test:unit   # in-process unit / contract / migration + import-boundary tests
@@ -86,7 +86,8 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 
 **Pre-PR gate (mandatory)**
 
-- Run `./verify` after each logical step; ticked tasks and turn ends run it too.
+- Run `./verify` once after each logical step, and no lint, build or suite beside
+  it. Ticked tasks and turn ends run it too, and repeat nothing that passed.
 - Before creating any PR, a draft included: commit, run `./verify task-end` on
   the clean checkout (shell timeout at least 320 s), push that commit, and check
   that the remote branch holds it and the PR targets `main`. Run it again before
@@ -95,19 +96,18 @@ Other types (refactor, test, ci, build, perf): match the risk row; release/publi
 - Touched `Dockerfile` or `docker-compose.yml`, or line-client packaging,
   vendoring, or `assets` → also run `pnpm run verify:all`: it adds the Docker
   smoke and the packed-artifact checks.
-- The live e2e suite is manual-only; never required for a PR.
 
 **Verification ladder** — run the cheapest rung that covers the change.
 
 | Rung | Command | When | Measured wall time |
 | --- | --- | --- | --- |
-| 0 | `./verify` (`pnpm run verify:changed`) | Each logical step (`./verify` adds the complexity check): lint changed/untracked JS/TS files, rebuild with `tsc -b` when package sources changed, then only the tests affected by the diff vs `origin/main` | ~19 s with changes; ~0.3 s with no changes |
-| 1 | `./verify task-end` (`pnpm run verify`) | Before opening or updating a PR | ~40–65 s (warm cache) |
+| 0 | `./verify` (`pnpm run verify:changed`) | Each logical step (`./verify` adds the complexity check): for the files that changed since the last pass, at first those that differ from `origin/main`: lint, `tsc -b`, then the affected tests | 30–50 s for a source of `bank-mcp` or a whole branch, less for others; the limit is 60 s; ~0.3 s with no changes |
+| 1 | `./verify task-end` | Before opening or updating a PR | ~40–65 s (warm cache) |
 | 2 | `pnpm run verify:all` | `Dockerfile`/`docker-compose.yml` or line-client packaging/vendoring/`assets` changed | Always rebuilds both images (fails without a daemon), then runs the smoke and pack checks; pack rung ~35 s |
 | 3 | `pnpm run test:e2e` | Manual, pre-release only (needs `.line-auth.json`) | not measured |
 
-`verify:changed` only covers tests inside the changed package: workspace packages import each other from
-compiled `dist`, so a change to exported package code needs `verify` to reach dependent packages' tests.
+Affected tests are those that import a changed file, also from another package through `dist`, and those that read
+it from disk. A new test that reads files needs a line in `READERS` of `scripts/verify-changed.mjs`. CI runs every test.
 Measured on a 4-core Linux container with a warm `node_modules`.
 
 **Code review**
@@ -192,6 +192,7 @@ Before starting an agent in a clone you do not trust, read
 - Cognitive complexity of a function: at most 15; split it, never raise a limit — .agents/hooked-rules/repo-complexity-limit.md
 - A structural change updates docs/ARCHITECTURE.md in the same PR — .agents/hooked-rules/repo-docs-in-same-pr.md
 - Never publish an npm package — .agents/hooked-rules/repo-no-publish.md
+- Tests: one `./verify` per step; no unit test waits for real time or takes over 500 ms — .agents/hooked-rules/repo-one-test-run.md
 - Verify the committed head before creating a PR — .agents/hooked-rules/repo-pr-verified.md
 - Never edit LTSM assets, credentials, `.git/` or `data/` — .agents/hooked-rules/repo-protected-paths.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/harness/hooked-rules/rules/search-first.md

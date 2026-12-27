@@ -257,6 +257,9 @@ const isPairing = ({ operation }: Adjustment): boolean => operation === 'pair_re
 type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0], Array<Record<string, unknown>>>;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 
+/** The prepared statements a store keeps. */
+const STATEMENTS_MAX = 500;
+
 /** A payment may be reported for today and, across timezones, for tomorrow. */
 const DAY_AHEAD_MS = 86_400_000;
 
@@ -615,11 +618,15 @@ export class LedgerStore {
     return this.db;
   }
 
-  /** The statement of a fixed text, prepared once: a template change writes every message of a source. */
+  /**
+   * The statement of a text, prepared once. `pluck()` stays on a statement, so one text is read in one way only.
+   * A filter makes a text of its own, so the oldest statement goes when there are too many.
+   */
   private prepared(sql: string): Database.Statement {
     let statement = this.statements.get(sql);
     if (!statement) {
       statement = this.database.prepare(sql);
+      if (this.statements.size >= STATEMENTS_MAX) this.statements.delete(this.statements.keys().next().value!);
       this.statements.set(sql, statement);
     }
     return statement;
@@ -652,12 +659,12 @@ export class LedgerStore {
 
   /** Every owner with a source, sorted. */
   owners(): string[] {
-    return this.database.prepare('SELECT DISTINCT owner FROM ledger_sources ORDER BY owner').pluck().all() as string[];
+    return this.prepared('SELECT DISTINCT owner FROM ledger_sources ORDER BY owner').pluck().all() as string[];
   }
 
   listSources(owner: string): { settings: LedgerSettings; sources: LedgerSource[] } {
     const settings = this.requireSettings(owner);
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT ${SOURCE_COLUMNS}
       FROM ledger_sources s
       JOIN ledger_owners o ON o.owner = s.owner
@@ -675,7 +682,7 @@ export class LedgerStore {
     last: number | null;
   } {
     const settings = this.requireSettings(owner);
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT s.id AS position, ${SOURCE_COLUMNS}
       FROM ledger_sources s
       JOIN ledger_owners o ON o.owner = s.owner
@@ -755,7 +762,7 @@ export class LedgerStore {
         details: { current_revision: null },
       });
     }
-    this.database.prepare(
+    this.prepared(
       `INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
        VALUES (?, ?, ?, 1, ?, ?)`,
     ).run(owner, input.base_currency, input.owner_timezone, now, now);
@@ -766,7 +773,7 @@ export class LedgerStore {
   /** For both kinds of source the native id is the source id. */
   private insertSource(owner: string, input: NewSource, settings: LedgerSettings, now: number): LedgerSource {
     const reviewFrom = input.review_from ?? defaultReviewFrom(now, input.timezone ?? settings.timezone);
-    this.database.prepare(
+    this.prepared(
       `INSERT INTO ledger_sources
          (owner, provider, native_id, source_id, label, timezone, review_from, revision, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -804,7 +811,7 @@ export class LedgerStore {
         this.record(owner, keys, now, { settings });
         return { settings };
       }
-      this.database.prepare(
+      this.prepared(
         `UPDATE ledger_owners
             SET timezone = ?, revision = revision + 1, updated_at = ?
           WHERE owner = ?`,
@@ -848,7 +855,7 @@ export class LedgerStore {
         return { source };
       }
 
-      this.database.prepare(
+      this.prepared(
         `UPDATE ledger_sources
             SET label = CASE WHEN ? THEN ? ELSE label END,
                 timezone = CASE WHEN ? THEN ? ELSE timezone END,
@@ -941,8 +948,8 @@ export class LedgerStore {
 
   /** Standalone accounts of an owner, and cards of one of them, differ in name, so that a retry makes no second one. */
   private requireFreeName(owner: string, parent: string | null, name: string, except?: string): void {
-    const siblings = this.database
-      .prepare(`${ACCOUNT_ROWS} WHERE a.owner = ? AND s.provider = 'standalone' AND a.parent IS ?`)
+    const siblings = this
+      .prepared(`${ACCOUNT_ROWS} WHERE a.owner = ? AND s.provider = 'standalone' AND a.parent IS ?`)
       .all(owner, parent) as AccountRow[];
     const key = labelKey(name);
     const taken = siblings.find((row) => row.id !== except && labelKey(row.name) === key);
@@ -993,7 +1000,7 @@ export class LedgerStore {
   private accountRows(
     condition: string, params: { owner: string; within: string | null; limit: number; after: number },
   ): { rows: AccountRow[]; last: number | null } {
-    const found = this.database.prepare(`
+    const found = this.prepared(`
       ${ACCOUNT_ROWS}
       WHERE a.owner = @owner AND a.seq > @after AND ${condition}
       ORDER BY a.seq
@@ -1009,7 +1016,7 @@ export class LedgerStore {
     this.requireFreeIdentifier(source, identifier);
     const id = randomUUID();
     const now = this.now();
-    this.database.prepare(`
+    this.prepared(`
       INSERT INTO ledger_accounts (id, owner, source, parent, name, identifier, revision, created_at, updated_at)
       VALUES (@id, @owner, @source, @parent, @name, @identifier, 1, @now, @now)
     `).run({ id, owner, source, parent, name, identifier, now });
@@ -1040,7 +1047,7 @@ export class LedgerStore {
     }
     if (next.identifier !== current.identifier) this.requireFreeIdentifier(current.source, next.identifier);
     this.requireFreeRename(owner, current, next);
-    this.database.prepare(`
+    this.prepared(`
       UPDATE ledger_accounts
          SET name = @name, identifier = @identifier, parent = @parent, revision = revision + 1, updated_at = @now
        WHERE id = @id
@@ -1054,7 +1061,7 @@ export class LedgerStore {
   }
 
   private findAccount(owner: string, id: string): AccountRow | undefined {
-    return this.database.prepare(`${ACCOUNT_ROWS} WHERE a.owner = ? AND a.id = ?`).get(owner, id) as AccountRow | undefined;
+    return this.prepared(`${ACCOUNT_ROWS} WHERE a.owner = ? AND a.id = ?`).get(owner, id) as AccountRow | undefined;
   }
 
   /** The record `field` names: `not_found` when the owner has none, `invalid_argument` when it is of the other kind. */
@@ -1071,7 +1078,7 @@ export class LedgerStore {
 
   /** Two records of one source never hold the same identifier. */
   private requireFreeIdentifier(source: number, identifier: string | null): void {
-    const taken = this.database.prepare(`${ACCOUNT_ROWS} WHERE a.source = ? AND a.identifier = ?`)
+    const taken = this.prepared(`${ACCOUNT_ROWS} WHERE a.source = ? AND a.identifier = ?`)
       .get(source, identifier) as AccountRow | undefined;
     if (taken) {
       throw new LedgerError('conflict', `This identifier already belongs to ${kindOf(taken) === 'card' ? 'a card' : 'an account'} of the source.`, {
@@ -1094,7 +1101,7 @@ export class LedgerStore {
       const current = this.requireOwnCategory(owner, name, keys);
       if (newName === current.name) return { category: toCategory(current) };
       this.requireFreeCategoryName(owner, newName, current.id);
-      this.database.prepare(`
+      this.prepared(`
         UPDATE ledger_categories SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
       `).run(newName, labelKey(newName), this.now(), current.id);
       return { category: toCategory(this.findCategory(owner, newName)!) };
@@ -1107,15 +1114,15 @@ export class LedgerStore {
       const current = this.requireOwnCategory(owner, name, keys);
       const uses = Object.fromEntries(
         [['transactions', 'ledger_transactions'], ['merchants', 'ledger_merchant_categories']]
-          .map(([kind, table]) => [kind, this.database
-            .prepare(`SELECT COUNT(*) FROM ${table} WHERE owner = ? AND category_id = ?`)
+          .map(([kind, table]) => [kind, this
+            .prepared(`SELECT COUNT(*) FROM ${table} WHERE owner = ? AND category_id = ?`)
             .pluck().get(owner, current.id) as number] as const)
           .filter(([, count]) => count > 0),
       );
       if (Object.keys(uses).length > 0) {
         throw new LedgerError('conflict', 'This category is in use and cannot be deleted. It can be renamed.', { details: { uses } });
       }
-      this.database.prepare('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
+      this.prepared('DELETE FROM ledger_categories WHERE id = ?').run(current.id);
       return { deleted: current.name };
     });
   }
@@ -1123,21 +1130,21 @@ export class LedgerStore {
   /** One page of the owner's categories, the built-in one first, then in the order they were added. */
   categoryPage(owner: string, limit: number, after = 0): { categories: LedgerCategory[]; last: number | null } {
     this.requireSettings(owner);
-    const found = this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+    const found = this.prepared(`${CATEGORY_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
       .all(owner, after, limit + 1) as CategoryRow[];
     const rows = found.slice(0, limit);
     return { categories: rows.map(toCategory), last: found.length > limit ? rows[rows.length - 1].id : null };
   }
 
   private insertCategory(owner: string, name: string, builtIn: boolean, now: number): void {
-    this.database.prepare(`
+    this.prepared(`
       INSERT INTO ledger_categories (owner, name, name_key, built_in, revision, created_at, updated_at)
       VALUES (?, ?, ?, ?, 1, ?, ?)
     `).run(owner, name, labelKey(name), builtIn ? 1 : 0, now, now);
   }
 
   private findCategory(owner: string, name: string): CategoryRow | undefined {
-    return this.database.prepare(`${CATEGORY_ROWS} WHERE owner = ? AND name_key = ?`)
+    return this.prepared(`${CATEGORY_ROWS} WHERE owner = ? AND name_key = ?`)
       .get(owner, labelKey(name)) as CategoryRow | undefined;
   }
 
@@ -1170,7 +1177,7 @@ export class LedgerStore {
       this.checkExpectedRevision(keys.expectedRevision, this.requireSettings(owner).revision);
       this.requireFreeTagName(owner, name);
       const now = this.now();
-      this.database.prepare(`
+      this.prepared(`
         INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
       `).run(owner, name, labelKey(name), now, now);
       return { tag: toTag(this.findTag(owner, name)!) };
@@ -1182,7 +1189,7 @@ export class LedgerStore {
       const current = this.requireTag(owner, name, keys);
       if (newName === current.name) return { tag: toTag(current) };
       this.requireFreeTagName(owner, newName, current.id);
-      this.database.prepare(`
+      this.prepared(`
         UPDATE ledger_tags SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
       `).run(newName, labelKey(newName), this.now(), current.id);
       return { tag: toTag(this.findTag(owner, newName)!) };
@@ -1193,7 +1200,7 @@ export class LedgerStore {
   deleteTag(owner: string, name: string, keys: WriteKeys): { deleted: string } {
     return this.write(owner, keys, () => {
       const current = this.requireTag(owner, name, keys);
-      const transactions = this.database.prepare('SELECT COUNT(*) FROM ledger_transaction_tags WHERE tag_id = ?')
+      const transactions = this.prepared('SELECT COUNT(*) FROM ledger_transaction_tags WHERE tag_id = ?')
         .pluck().get(current.id) as number;
       if (transactions > 0) {
         throw new LedgerError('conflict', 'This tag is in use and cannot be deleted. It can be renamed, or taken off its transactions first.', {
@@ -1203,7 +1210,7 @@ export class LedgerStore {
           details: { uses: { transactions } },
         });
       }
-      this.database.prepare('DELETE FROM ledger_tags WHERE id = ?').run(current.id);
+      this.prepared('DELETE FROM ledger_tags WHERE id = ?').run(current.id);
       return { deleted: current.name };
     });
   }
@@ -1211,14 +1218,14 @@ export class LedgerStore {
   /** One page of the owner's tags, in the order they were added. */
   tagPage(owner: string, limit: number, after = 0): { tags: LedgerTag[]; last: number | null } {
     this.requireSettings(owner);
-    const found = this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+    const found = this.prepared(`${TAG_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
       .all(owner, after, limit + 1) as TagRow[];
     const rows = found.slice(0, limit);
     return { tags: rows.map(toTag), last: found.length > limit ? rows[rows.length - 1].id : null };
   }
 
   private findTag(owner: string, name: string): TagRow | undefined {
-    return this.database.prepare(`${TAG_ROWS} WHERE owner = ? AND name_key = ?`).get(owner, labelKey(name)) as TagRow | undefined;
+    return this.prepared(`${TAG_ROWS} WHERE owner = ? AND name_key = ?`).get(owner, labelKey(name)) as TagRow | undefined;
   }
 
   /** The tag a rename or deletion is for. */
@@ -1245,7 +1252,7 @@ export class LedgerStore {
       this.requireFreeMerchantName(owner, input.name);
       const categories = this.merchantCategories(owner, input.categories);
       const now = this.now();
-      const id = Number(this.database.prepare(`
+      const id = Number(this.prepared(`
         INSERT INTO ledger_merchants (owner, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)
       `).run(owner, input.name, labelKey(input.name), now, now).lastInsertRowid);
       this.setPatterns(owner, id, input.patterns);
@@ -1270,7 +1277,7 @@ export class LedgerStore {
         return { merchant: current, transactions: { changed: 0, auto: 0, suggested: 0, unidentified: 0 } };
       }
       const now = this.now();
-      this.database.prepare(`
+      this.prepared(`
         UPDATE ledger_merchants SET name = ?, name_key = ?, revision = revision + 1, updated_at = ? WHERE id = ?
       `).run(next.name, labelKey(next.name), now, row.id);
       this.setPatterns(owner, row.id, next.patterns);
@@ -1283,8 +1290,8 @@ export class LedgerStore {
   deleteMerchant(owner: string, name: string, keys: WriteKeys): { deleted: string; transactions: Reclassified } {
     return this.write(owner, keys, () => {
       const row = this.requireMerchant(owner, name, keys);
-      const checked = this.database
-        .prepare(`SELECT COUNT(*) FROM ledger_transactions t WHERE t.merchant_id = ? AND NOT ${OPEN}`)
+      const checked = this
+        .prepared(`SELECT COUNT(*) FROM ledger_transactions t WHERE t.merchant_id = ? AND NOT ${OPEN}`)
         .pluck().get(row.id) as number;
       if (checked > 0) {
         throw new LedgerError('conflict', 'A checked transaction has this merchant, so it cannot be deleted. It can be renamed.', {
@@ -1295,7 +1302,7 @@ export class LedgerStore {
       this.setPatterns(owner, row.id, []);
       this.setMerchantCategories(owner, row.id, []);
       const transactions = this.reclassify(owner, this.now());
-      this.database.prepare('DELETE FROM ledger_merchants WHERE id = ?').run(row.id);
+      this.prepared('DELETE FROM ledger_merchants WHERE id = ?').run(row.id);
       return { deleted: row.name, transactions };
     });
   }
@@ -1303,7 +1310,7 @@ export class LedgerStore {
   /** One page of the owner's merchants, in the order they were added. */
   merchantPage(owner: string, limit: number, after = 0): { merchants: LedgerMerchant[]; last: number | null } {
     this.requireSettings(owner);
-    const found = this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
+    const found = this.prepared(`${MERCHANT_ROWS} WHERE owner = ? AND id > ? ORDER BY id LIMIT ?`)
       .all(owner, after, limit + 1) as MerchantRow[];
     const rows = found.slice(0, limit);
     return { merchants: this.toMerchants(rows), last: found.length > limit ? rows[rows.length - 1].id : null };
@@ -1344,14 +1351,14 @@ export class LedgerStore {
   }
 
   private setPatterns(owner: string, merchant: number, patterns: readonly string[]): void {
-    this.database.prepare('DELETE FROM ledger_merchant_patterns WHERE merchant_id = ?').run(merchant);
-    const insert = this.database.prepare('INSERT INTO ledger_merchant_patterns (owner, merchant_id, pattern) VALUES (?, ?, ?)');
+    this.prepared('DELETE FROM ledger_merchant_patterns WHERE merchant_id = ?').run(merchant);
+    const insert = this.prepared('INSERT INTO ledger_merchant_patterns (owner, merchant_id, pattern) VALUES (?, ?, ?)');
     for (const pattern of patterns) insert.run(owner, merchant, pattern);
   }
 
   private setMerchantCategories(owner: string, merchant: number, categories: readonly LabelRef[]): void {
-    this.database.prepare('DELETE FROM ledger_merchant_categories WHERE merchant_id = ?').run(merchant);
-    const insert = this.database.prepare('INSERT INTO ledger_merchant_categories (owner, merchant_id, category_id) VALUES (?, ?, ?)');
+    this.prepared('DELETE FROM ledger_merchant_categories WHERE merchant_id = ?').run(merchant);
+    const insert = this.prepared('INSERT INTO ledger_merchant_categories (owner, merchant_id, category_id) VALUES (?, ?, ?)');
     for (const { id } of categories) insert.run(owner, merchant, id);
   }
 
@@ -1364,7 +1371,7 @@ export class LedgerStore {
   }
 
   private findMerchant(owner: string, name: string): MerchantRow | undefined {
-    return this.database.prepare(`${MERCHANT_ROWS} WHERE owner = ? AND name_key = ?`)
+    return this.prepared(`${MERCHANT_ROWS} WHERE owner = ? AND name_key = ?`)
       .get(owner, labelKey(name)) as MerchantRow | undefined;
   }
 
@@ -1394,8 +1401,8 @@ export class LedgerStore {
   /** Applies the owner's merchants to every open transaction. Call it in the transaction that changed one. */
   private reclassify(owner: string, now: number): Reclassified {
     const rules = this.merchantRules(owner);
-    const open = this.database
-      .prepare(`SELECT t.id, t.merchant_code FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} ORDER BY t.seq`)
+    const open = this
+      .prepared(`SELECT t.id, t.merchant_code FROM ledger_transactions t WHERE t.owner = ? AND ${OPEN} ORDER BY t.seq`)
       .all(owner) as Array<{ id: string; merchant_code: string | null }>;
     const counts: Reclassified = { changed: 0, auto: 0, suggested: 0, unidentified: 0 };
     for (const { id, merchant_code: code } of open) {
@@ -1429,7 +1436,7 @@ export class LedgerStore {
   /** Rises with each `classify` that changed something. */
   classificationRevision(owner: string): number {
     this.requireSettings(owner);
-    return this.database.prepare('SELECT classification_revision FROM ledger_owners WHERE owner = ?').pluck().get(owner) as number;
+    return this.prepared('SELECT classification_revision FROM ledger_owners WHERE owner = ?').pluck().get(owner) as number;
   }
 
   /**
@@ -1451,7 +1458,7 @@ export class LedgerStore {
       this.applyComments(plan.comments ?? []);
       const written = [plan.changes, accepted, plan.marks, plan.decisions, plan.comments].some((entries) => entries && entries.length > 0);
       if (written || tagged?.some(({ changed }) => changed > 0)) {
-        this.database.prepare('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
+        this.prepared('UPDATE ledger_owners SET classification_revision = classification_revision + 1 WHERE owner = ?').run(owner);
       }
       return this.classifyResult(owner, plan, accepted, tagged);
     });
@@ -1673,12 +1680,12 @@ export class LedgerStore {
 
   /** Applies planned entries in their order. Throws when a transaction would carry too many tags. */
   private applyTags(owner: string, planned: readonly PlannedTags[]): TagResult[] {
-    const removing = this.database.prepare(`
+    const removing = this.prepared(`
       DELETE FROM ledger_transaction_tags
       WHERE transaction_id IN (SELECT value FROM json_each(@ids)) AND tag_id IN (SELECT value FROM json_each(@tags))
       RETURNING transaction_id
     `).pluck();
-    const adding = this.database.prepare(`
+    const adding = this.prepared(`
       INSERT OR IGNORE INTO ledger_transaction_tags (owner, transaction_id, tag_id)
       SELECT @owner, i.value, g.value FROM json_each(@ids) i CROSS JOIN json_each(@tags) g
       RETURNING transaction_id
@@ -1690,7 +1697,7 @@ export class LedgerStore {
       ]);
       return { matched: list.length, changed: changed.size };
     });
-    const over = this.database.prepare(`
+    const over = this.prepared(`
       SELECT COUNT(*) FROM (
         SELECT 1 FROM ledger_transaction_tags WHERE owner = ? GROUP BY transaction_id HAVING COUNT(*) > ?)
     `).pluck().get(owner, TAGS_MAX) as number;
@@ -1760,7 +1767,7 @@ export class LedgerStore {
   }
 
   private timezoneOf(source: number): string {
-    return this.database.prepare(`
+    return this.prepared(`
       SELECT COALESCE(s.timezone, o.timezone) FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
     `).pluck().get(source) as string;
   }
@@ -2006,12 +2013,12 @@ export class LedgerStore {
   /** Every recorded message of a source with its transaction, oldest first. */
   checkedRecords(owner: string, source: SourceRef): CheckedRecord[] {
     const number = this.sourceNumber(owner, source);
-    const corrections = toHistories(this.database.prepare(`
+    const corrections = toHistories(this.prepared(`
       SELECT k.transaction_id, k.id, k.decision, ${STATED_FACTS}
       FROM ledger_transactions t JOIN ledger_corrections k ON k.transaction_id = t.id
       WHERE t.owner = ? AND t.source = ? AND ${IN_FORCE} ORDER BY k.seq
     `).all(owner, number) as CorrectionRow[]);
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT m.message_id AS id, m.created_at_ms AS createdAtMs, m.text, m.imported, m.unreadable,
              t.id AS transaction_id, t.seq, t.amount, t.currency, t.direction, t.date, t.occurred_at,
              t.account_identifier, t.merchant_code, t.state, t.reversal, t.base_amount, t.fx_rate
@@ -2065,7 +2072,7 @@ export class LedgerStore {
 
   /** The template revision last applied to a source, `null` before the first. */
   templateRevision(owner: string, source: SourceRef): string | null {
-    return this.database.prepare('SELECT template_revision FROM ledger_sources WHERE id = ?')
+    return this.prepared('SELECT template_revision FROM ledger_sources WHERE id = ?')
       .pluck().get(this.sourceNumber(owner, source)) as string | null;
   }
 
@@ -2083,7 +2090,7 @@ export class LedgerStore {
   }
 
   private readRecords(rest: string, ...params: number[]): RecordedMessage[] {
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT id AS record, message_id AS id, created_at_ms AS createdAtMs, text, imported, reread_due AS due
       FROM ledger_messages ${rest}
     `).all(...params) as Array<Omit<RecordedMessage, 'imported' | 'due'> & { imported: number; due: number }>;
@@ -2091,7 +2098,7 @@ export class LedgerStore {
   }
 
   transactionCounts(owner: string, source: SourceRef): TransactionCounts {
-    return this.database.prepare(`
+    return this.prepared(`
       SELECT COUNT(*) FILTER (WHERE ${OPEN_SHOWN}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
              COUNT(*) FILTER (WHERE NOT ${HIDDEN} AND ${HAS_CORRECTION}) AS proposed_corrections
@@ -2167,7 +2174,7 @@ export class LedgerStore {
 
   /** Throws `not_found` for the first id that is not a transaction of the owner. */
   requireTransactions(owner: string, ids: readonly string[]): void {
-    const find = this.database.prepare('SELECT 1 FROM ledger_transactions WHERE owner = ? AND id = ?');
+    const find = this.prepared('SELECT 1 FROM ledger_transactions WHERE owner = ? AND id = ?');
     for (const id of ids) {
       if (!find.get(owner, id)) throw unknownTransaction(id);
     }
@@ -2185,7 +2192,7 @@ export class LedgerStore {
     const position = order === 'ingest' ? 't.seq' : `${SHOWN_DATE}, COALESCE(${SHOWN_AT}, 0), t.seq`;
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     if (until !== undefined) conditions.push('t.seq <= @until');
-    const found = this.database.prepare(`
+    const found = this.prepared(`
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction,
              ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.date AS own_date, t.occurred_at AS own_at,
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
@@ -2264,7 +2271,7 @@ export class LedgerStore {
    */
   unvalued(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): UnvaluedTotal[] {
     const { conditions, params } = this.matching(owner, resolved, ids);
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT t.currency, COUNT(*) AS count,
              CAST(SUM(CASE t.direction WHEN 'in' THEN t.amount ELSE 0 END) AS TEXT) AS incoming,
              CAST(SUM(CASE t.direction WHEN 'out' THEN t.amount ELSE 0 END) AS TEXT) AS outgoing
@@ -2291,7 +2298,7 @@ export class LedgerStore {
     owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>, [outer, inner]: readonly Breakdown[],
   ): FigureRow[] {
     const { conditions, params } = this.matching(owner, resolved, ids);
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT found.left_out,
              CASE WHEN found.left_out IS NULL THEN found.outer_values ELSE '[]' END AS outer_values,
              CASE WHEN found.left_out IS NULL THEN found.inner_values ELSE '[]' END AS inner_values,
@@ -2326,7 +2333,7 @@ export class LedgerStore {
   /** The day of the first transaction that a query matches and that counts in totals, `null` without one. */
   firstDay(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): string | null {
     const { conditions, params } = this.matching(owner, resolved, ids);
-    const { day, instant } = this.database.prepare(`
+    const { day, instant } = this.prepared(`
       SELECT MIN(CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} END) AS day, MIN(${SHOWN_AT}) AS instant
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
@@ -2341,7 +2348,7 @@ export class LedgerStore {
   /** The ids of every transaction that a filter matches, whatever the pages of its list. */
   private matchingIds(owner: string, resolved: ResolvedFilter): string[] {
     const { conditions, params } = this.matching(owner, resolved, undefined);
-    return this.database.prepare(`
+    return this.prepared(`
       SELECT t.id
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
@@ -2391,7 +2398,7 @@ export class LedgerStore {
   }
 
   private changesOf(ids: readonly string[]): Map<string, TransactionChange[]> {
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT transaction_id, kind, at, old_values, new_values
       FROM ledger_changes
       WHERE transaction_id IN (SELECT value FROM json_each(?))
@@ -2421,7 +2428,7 @@ export class LedgerStore {
   }
 
   private adjustmentsOf(ids: readonly string[]): Map<string, AdjustmentRecord[]> {
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values
       FROM ledger_adjustments
       WHERE transaction_id IN (SELECT value FROM json_each(?))
@@ -2438,7 +2445,7 @@ export class LedgerStore {
 
   /** The number of the owner's last stored transaction, 0 before the first. */
   lastSeq(owner: string): number {
-    return this.database.prepare('SELECT COALESCE(MAX(seq), 0) FROM ledger_transactions WHERE owner = ?')
+    return this.prepared('SELECT COALESCE(MAX(seq), 0) FROM ledger_transactions WHERE owner = ?')
       .pluck().get(owner) as number;
   }
 
@@ -2449,14 +2456,14 @@ export class LedgerStore {
    */
   ratesToAsk(owner: string, sources: readonly SourceRef[], read: readonly RateKey[]): RateKey[] {
     const base = this.requireSettings(owner).base_currency;
-    const unvalued = this.database.prepare(
+    const unvalued = this.prepared(
       'SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL',
     );
     const keys = [
       ...read,
       ...sources.flatMap((source) => unvalued.all(owner, this.sourceNumber(owner, source)) as RateKey[]),
     ];
-    const find = this.database.prepare(
+    const find = this.prepared(
       'SELECT rate, asked_at FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
     );
     const now = this.now();
@@ -2493,14 +2500,14 @@ export class LedgerStore {
   ): number {
     const publish = this.database.transaction((): number => {
       const now = this.now();
-      const setCaughtUp = this.database.prepare(`
+      const setCaughtUp = this.prepared(`
         UPDATE ledger_sources SET last_caught_up_at = @at
         WHERE id = @id AND (last_caught_up_at IS NULL OR last_caught_up_at < @at OR last_caught_up_at > @now)
       `);
       for (const { source, at } of caughtUp) {
         setCaughtUp.run({ id: this.sourceNumber(owner, source), at, now });
       }
-      const setError = this.database.prepare('UPDATE ledger_sources SET last_error = @error WHERE id = @id');
+      const setError = this.prepared('UPDATE ledger_sources SET last_error = @error WHERE id = @id');
       for (const { source, error } of errors) {
         setError.run({
           id: this.sourceNumber(owner, source),
@@ -2522,11 +2529,11 @@ export class LedgerStore {
   /** Keeps what a re-request found; an earlier find of a message stays. Returns the transactions added. */
   private markFound(owner: string, { source, ids, afterSeq }: FoundMessages): number {
     const params = { source: this.sourceNumber(owner, source), ids: JSON.stringify(ids), afterSeq };
-    this.database.prepare(`
+    this.prepared(`
       INSERT OR IGNORE INTO ledger_found_messages (owner, source, message_id, after_seq)
       SELECT @owner, @source, value, @afterSeq FROM json_each(@ids)
     `).run({ ...params, owner });
-    return this.database.prepare(`
+    return this.prepared(`
       SELECT COUNT(*) FROM ledger_messages m
       JOIN ledger_transactions t ON t.id = m.transaction_id
       WHERE m.source = @source AND m.message_id IN (SELECT value FROM json_each(@ids)) AND t.seq > @afterSeq
@@ -2534,20 +2541,20 @@ export class LedgerStore {
   }
 
   private setUnread(owner: string, unread: ReadonlyArray<{ source: SourceRef; since: number | null }>): void {
-    const set = this.database.prepare('UPDATE ledger_sources SET unread_since = @since WHERE id = @id');
+    const set = this.prepared('UPDATE ledger_sources SET unread_since = @since WHERE id = @id');
     for (const { source, since } of unread) set.run({ id: this.sourceNumber(owner, source), since });
   }
 
   /** With another revision every message is due; the outcomes written next take theirs off again. */
   private applyRevision(sourceNumber: number, revision: string): void {
-    const { changes } = this.database
-      .prepare('UPDATE ledger_sources SET template_revision = @revision WHERE id = @id AND template_revision IS NOT @revision')
+    const { changes } = this
+      .prepared('UPDATE ledger_sources SET template_revision = @revision WHERE id = @id AND template_revision IS NOT @revision')
       .run({ id: sourceNumber, revision });
-    if (changes > 0) this.database.prepare('UPDATE ledger_messages SET reread_due = 1 WHERE source = ?').run(sourceNumber);
+    if (changes > 0) this.prepared('UPDATE ledger_messages SET reread_due = 1 WHERE source = ?').run(sourceNumber);
   }
 
   private storeRates(owner: string, base: string, rates: readonly RateAnswer[], now: number): void {
-    const store = this.database.prepare(`
+    const store = this.prepared(`
       INSERT INTO ledger_fx_rates (owner, date, from_currency, to_currency, rate, asked_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET rate = excluded.rate, asked_at = excluded.asked_at
@@ -2564,7 +2571,7 @@ export class LedgerStore {
 
   /** Values the unvalued transactions of a source that have a rate by now, whatever their state. */
   private valueLate(owner: string, sourceNumber: number, base: string, now: number): void {
-    const rows = this.database.prepare(`
+    const rows = this.prepared(`
       SELECT id, amount, currency, direction, date, occurred_at, account_identifier, merchant_code, state,
              reversal, base_amount, fx_rate
       FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL ORDER BY seq
@@ -2572,8 +2579,8 @@ export class LedgerStore {
     for (const { id, ...before } of rows.map(fromValuesRow)) {
       const value = valueOf(before, null, base, this.storedRate(owner, before.date, before.currency, base));
       if (value.base_amount === null) continue;
-      this.database
-        .prepare('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
+      this
+        .prepared('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
         .run({ ...value, id });
       this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
     }
@@ -2634,11 +2641,11 @@ export class LedgerStore {
   /** Puts records into one possible-duplicate group, together with every group they are in already. */
   private groupDuplicates(records: readonly number[]): void {
     const params = { records: JSON.stringify(records) };
-    const group = this.database.prepare(`
+    const group = this.prepared(`
       SELECT MIN(COALESCE(duplicate_group, id)) FROM ledger_messages
       WHERE id IN (SELECT value FROM json_each(@records))
     `).pluck().get(params) as number;
-    this.database.prepare(`
+    this.prepared(`
       UPDATE ledger_messages SET duplicate_group = @group
       WHERE id IN (SELECT value FROM json_each(@records))
          OR duplicate_group IN (
@@ -2801,14 +2808,14 @@ export class LedgerStore {
    * conflict; a key with no record proceeds to the write.
    */
   private replay<T>(owner: string, keys: WriteKeys, now: number): T | undefined {
-    this.database
-      .prepare('DELETE FROM ledger_idempotency WHERE owner = ? AND created_at < ?')
+    this
+      .prepared('DELETE FROM ledger_idempotency WHERE owner = ? AND created_at < ?')
       .run(owner, now - IDEMPOTENCY_TTL_MS);
     if (keys.idempotencyKey === undefined) return undefined;
     if (keys.requestHash === undefined) {
       throw new Error('requestHash is required when an idempotency key is set');
     }
-    const row = this.database.prepare(
+    const row = this.prepared(
       `SELECT request_hash, response FROM ledger_idempotency
         WHERE owner = ? AND tool = ? AND key = ?`,
     ).get(owner, keys.tool ?? MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey) as
@@ -2826,15 +2833,15 @@ export class LedgerStore {
   /** Records a successful write's answer. Refused writes are never recorded. */
   private record(owner: string, keys: WriteKeys, now: number, response: unknown): void {
     if (keys.idempotencyKey === undefined || keys.requestHash === undefined) return;
-    this.database.prepare(
+    this.prepared(
       `INSERT INTO ledger_idempotency (owner, tool, key, request_hash, response, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(owner, keys.tool ?? MANAGE_ACCOUNTS_TOOL, keys.idempotencyKey, keys.requestHash, JSON.stringify(response), now);
   }
 
   private findSettings(owner: string): LedgerSettings | undefined {
-    return this.database
-      .prepare(`SELECT ${SETTINGS_COLUMNS} FROM ledger_owners WHERE owner = ?`)
+    return this
+      .prepared(`SELECT ${SETTINGS_COLUMNS} FROM ledger_owners WHERE owner = ?`)
       .get(owner) as LedgerSettings | undefined;
   }
 
@@ -2856,7 +2863,7 @@ export class LedgerStore {
   private findSource<P extends SourceProvider>(
     owner: string, provider: P, sourceId: string,
   ): (LedgerSource & { provider: P }) | undefined {
-    const row = this.database.prepare(`
+    const row = this.prepared(`
       SELECT ${SOURCE_COLUMNS}
       FROM ledger_sources s
       JOIN ledger_owners o ON o.owner = s.owner

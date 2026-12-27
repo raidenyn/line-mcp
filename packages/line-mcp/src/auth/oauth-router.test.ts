@@ -531,13 +531,13 @@ describe('GET /authorize', () => {
   });
 
   it('expires account selection sessions after ten minutes', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['Date'] });
     try {
       writeRouteAuth('u-personal', 'Personal LINE', 'personal-cert');
       writeRouteAuth('u-work', 'Work LINE', 'work-cert');
       const selector = await req(`${base}/authorize?${validParams}`);
       const { selectionSession, workChoice } = parseSelector(bodyAsHtml(selector));
-      vi.advanceTimersByTime(600_001);
+      vi.setSystemTime(Date.now() + 600_001);
 
       expect((await postSelection(selectionSession, workChoice)).status).toBe(400);
     } finally {

@@ -395,8 +395,12 @@ describe('skills', () => {
     expect(body).not.toContain('```');
   });
 
-  it('serves no skill that contradicts the tools', async () => {
-    const texts = (await addresses()).filter((uri) => uri.startsWith('line://skills'));
+  /** Each skill is held against a filled ledger of its own, so the skills are dealt out over some tests. */
+  const PARTS = 5;
+
+  it.each(Array.from({ length: PARTS }, (_, part) => part))('serves no skill that contradicts the tools (part %i)', async (part) => {
+    const texts = (await addresses()).filter((uri) => uri.startsWith('line://skills')).filter((_, index) => index % PARTS === part);
+    expect(texts).not.toEqual([]);
     for (const uri of texts) {
       const text = await read(uri);
       expect(text.length).toBeGreaterThan(200);

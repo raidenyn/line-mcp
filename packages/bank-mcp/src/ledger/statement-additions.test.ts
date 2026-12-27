@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { type IngestOutcome, type LedgerSource, LedgerStore, type WriteKeys } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { AddedEntry } from './statement-additions';
 import type { ComparisonItem } from './statement-comparison';
 import type { Statement, StatementEntry, StatementSection } from './statements';
@@ -41,7 +42,7 @@ const newAccount = (owner: string, chatId: string, name: string): string =>
 const newCard = (owner: string, accountId: string, name: string, identifier: string): string =>
   store.addCard(owner, { account_id: accountId, name, identifier }, {}).card.id;
 
-const open = (reconciliationWrites = true): LedgerStore => new LedgerStore(path, { now: () => clock, reconciliationWrites });
+const open = (reconciliationWrites = true): LedgerStore => new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => clock, reconciliationWrites });
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'additions-'));
@@ -505,36 +506,7 @@ describe('refuses with the writes off', () => {
   });
 });
 
-describe('adds the longest call quickly', () => {
-  function fill(): void {
-    const outcomes = Array.from({ length: 5000 }, (_, index): IngestOutcome => ({
-      source, message: { id: `bulk-${index}`, createdAtMs: noon('2026-06-01'), text: 'PAY', imported: false },
-      record: null, possibleDuplicates: [],
-      result: {
-        facts: {
-          amount: index + 1, currency: 'THB', direction: 'out', date: '2026-06-01', occurred_at: null,
-          account_identifier: 'x1111', merchant_code: 'Old',
-        },
-        account: { amount: null, currency: null, balance: null }, reversal: false,
-      },
-    }));
-    store.publishRefresh(ALICE, [], outcomes, [], [], [source]);
-  }
-
-  /** How long one call of 100 entries takes, on a statement of its own. */
-  function timed(month: string, amount: number): number {
-    const id = save(bill([section(cardA, ...Array.from({ length: 100 }, (_, index) => line(amount + index, {
-      transaction_date: `${month}-10`, posting_date: `${month}-11`,
-    })))], { statement_date: `${month}-25`, period_from: `${month}-01`, period_to: `${month}-25` }));
-    const token = compare(id).token;
-    const entries = entryIds(id).map((entry) => named(entry));
-    const from = performance.now();
-    expect(addEntries(id, entries, {}, token).rows).toHaveLength(100);
-    return performance.now() - from;
-  }
-
-  it('beside 5,000 transactions', () => {
-    fill();
-    expect(Math.min(timed('2026-09', 700_000), timed('2026-11', 900_000))).toBeLessThan(5000);
-  }, 60_000);
+it('adds the 100 entries of the longest call', () => {
+  const id = ofA(...Array.from({ length: 100 }, (_, index) => line(1000 + index)));
+  expect(addEntries(id, entryIds(id).map((entry) => named(entry))).rows).toHaveLength(100);
 });

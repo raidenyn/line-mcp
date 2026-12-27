@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -11,6 +11,7 @@ import { registerBankTools } from './index';
 import { confirmWrite } from '../../../../tests/support/confirm-write';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import type { SourceMessage } from '../ledger/source-port';
 import { PresetStore } from '../preset-store';
 import { RegexExecutionError, RegexExecutor, type RegexExecutorPort } from '../regex-executor';
@@ -48,8 +49,7 @@ let client: Client;
 /** What the message source holds, per owner and chat. */
 let messages: Record<string, SourceMessage[]>;
 
-async function setup(executorOptions?: ConstructorParameters<typeof RegexExecutor>[0]): Promise<void> {
-  executor = new RegexExecutor(executorOptions);
+async function setup(): Promise<void> {
   const real = executor;
   regex = {
     validate: (...args) => real.validate(...args),
@@ -98,8 +98,11 @@ async function setup(executorOptions?: ConstructorParameters<typeof RegexExecuto
 async function teardown(): Promise<void> {
   await client.close();
   await server.close();
-  await executor.close();
 }
+
+// Starting its workers takes longer than most tests, and it keeps nothing between them.
+beforeAll(() => { executor = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => executor.close());
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'manage-templates-'));
@@ -109,7 +112,7 @@ beforeEach(async () => {
   slow = 0;
   hung = new Set();
   messages = {};
-  store = new LedgerStore(':memory:', { now: () => NOW });
+  store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA, now: () => NOW });
   templates = new TemplateStore(join(root, 'templates'));
   await setup();
   register(ALICE);

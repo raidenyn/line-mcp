@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { type DecidedRow, type Override, type Prepared, evidenceOf, purchaseOf, readDecided, shownValues, writeOverride } from './overrides';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
@@ -40,7 +41,7 @@ function pay(id: string, identifier: string | null, date: string): string {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'overrides-'));
   const path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => NOW });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
   db = new Database(path);
   prepared = (sql) => db.prepare(sql);
   store.addSource(ALICE, { provider: 'line', source_id: 'c-1', base_currency: 'THB', owner_timezone: ZONE, review_from: '2026-01-01' }, {});

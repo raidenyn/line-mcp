@@ -38,10 +38,22 @@ pass.
 - **THEN** the command is not run
 
 ### Requirement: Task and turn-end checks are the fast rung
-`scripts/verify-changed.mjs` SHALL be the repository's fast rung, whatever `VERIFY_TRIGGER` says: compare against the
-merge-base with `origin/main` (else `main`, else `HEAD` with a warning), exit 0 when nothing changed, lint the changed
-and untracked JS/TS files, rebuild with `tsc -b` when package sources changed, then run the Vitest suites affected by
-the diff.
+`scripts/verify-changed.mjs` SHALL be the repository's fast rung, whatever `VERIFY_TRIGGER` says. It MUST check the files
+that `VERIFY_PENDING_FILES` lists, else those that differ from the merge-base with `origin/main` (else `main`, else
+`HEAD` with a warning): lint the JS/TS files, build with `tsc -b`, then run the affected
+unit tests.
+
+#### Scenario: One file changed since the last pass
+- **WHEN** the command passed, one file then changed, and the gate runs it again
+- **THEN** it lints that file only and runs only the tests that this file affects
+
+#### Scenario: A file that a test reads from disk
+- **WHEN** a skill text in `packages/bank-mcp/docs` changed
+- **THEN** the tests that read these texts run, although they do not import them
+
+#### Scenario: Source of a package that others load
+- **WHEN** a source file of `packages/line-client` changed
+- **THEN** the tests of `packages/server` that load it through `dist` run too
 
 #### Scenario: Turn end with a lint error in a changed file
 - **WHEN** a turn ends with an ESLint error in a changed file
@@ -66,9 +78,17 @@ On Claude Code, `SessionStart` MUST hold the session-context entry and after it 
 
 ### Requirement: Two verify levels
 `.agents/harness.json` SHALL define `verify-gate.gates` with `base` `origin/main` and task files matching
-`openspec/changes/*/tasks.md`. The `turn-end` level MUST run `scripts/verify-changed.mjs` and, as its own command, the
-complexity check over the whole repository. The `task-end` level MUST add the lint, the build, the strict OpenSpec
-validation, the rule and instruction-file checks, and the unit, architecture, release, harness and smoke suites.
+`openspec/changes/*/tasks.md`. The `turn-end` level MUST run `scripts/verify-changed.mjs` and the complexity check over
+the whole repository, within 60 seconds. The `task-end` level MUST add the lint, the strict OpenSpec validation, the rule and
+instruction-file checks and the affected smoke tests, and MUST NOT run a unit test again.
+
+#### Scenario: Full level after the fast one
+- **WHEN** `./verify` passed and `./verify task-end` then runs on the same content
+- **THEN** no unit test runs again
+
+#### Scenario: First run of a branch
+- **WHEN** `./verify` runs on a branch without an earlier pass
+- **THEN** it tests every file that differs from the base and ends within the limit
 
 #### Scenario: Full level by hand
 - **WHEN** `./verify task-end` runs on a clean checkout, every command passes and the pass is not flagged
@@ -112,7 +132,7 @@ when a command or a test suite has no counterpart there, or when a condition cou
 - **THEN** the release test fails, in the local gate and in the check `check`
 
 #### Scenario: A suite is added to the gate
-- **WHEN** `verify:tests` runs a test folder that neither `test:unit` nor `test:smoke` runs
+- **WHEN** the gate picks tests from a folder that neither `test:unit` nor `test:smoke` runs whole
 - **THEN** the release test fails
 
 #### Scenario: A counterpart is removed from CI

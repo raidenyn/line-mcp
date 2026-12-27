@@ -52,6 +52,8 @@ describe.sequential('fetchMessageRange against the LINE mock', () => {
     });
     owner = mock.state.fixtures.seededAuth.mid;
     api = createLineClient(mock.state.fixtures.seededAuth, { lineApiBaseUrl: origin });
+    // The first signed call of the process starts the signing sandbox, which is slow.
+    await api.getProfileDisplayName();
   });
 
   afterAll(async () => {

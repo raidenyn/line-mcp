@@ -5,6 +5,7 @@ import { join } from 'path';
 
 import { LedgerError } from './errors';
 import { LedgerStore } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
@@ -30,7 +31,7 @@ const newCard = (name: string, identifier: string): string =>
   store.addCard(ALICE, { account_id: account, name, identifier }, {}).card.id;
 
 const open = (options: { reconciliationWrites?: boolean } = {}): void => {
-  store = new LedgerStore(path, { now: () => NOW, ...options });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW, ...options });
 };
 
 beforeEach(() => {

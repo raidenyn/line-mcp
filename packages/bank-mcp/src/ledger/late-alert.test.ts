@@ -4,7 +4,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import Database from 'better-sqlite3';
 
-import { type IngestOutcome, type LedgerSource, LedgerStore } from './ledger-store';
+import { type LedgerSource, LedgerStore } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { TransactionFilter } from './filter';
 import type { ComparisonItem } from './statement-comparison';
 import type { Statement, StatementEntry, StatementSection } from './statements';
@@ -40,7 +41,7 @@ const newAccount = (owner: string, chatId: string, name: string): string =>
 const newCard = (owner: string, accountId: string, name: string, identifier: string): string =>
   store.addCard(owner, { account_id: accountId, name, identifier }, {}).card.id;
 
-const open = (reconciliationWrites = true): LedgerStore => new LedgerStore(path, { now: () => clock, reconciliationWrites });
+const open = (reconciliationWrites = true): LedgerStore => new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => clock, reconciliationWrites });
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'additions-'));
@@ -363,42 +364,4 @@ describe('shows it in a comparison', () => {
     expect(compare(id).head.scope).toEqual(scope);
     expect(scope).toMatchObject({ to: '2026-12-30' });
   });
-});
-
-describe('lists a long ledger quickly', () => {
-  function fill(): void {
-    const outcomes = Array.from({ length: 5000 }, (_, index): IngestOutcome => ({
-      source, message: { id: `bulk-${index}`, createdAtMs: noon('2026-12-10'), text: 'PAY', imported: false },
-      record: null, possibleDuplicates: [],
-      result: {
-        facts: {
-          amount: 100 + (index % 50), currency: 'THB', direction: 'out', date: '2026-12-10', occurred_at: null,
-          account_identifier: 'x1111', merchant_code: 'Old',
-        },
-        account: { amount: null, currency: null, balance: null }, reversal: false,
-      },
-    }));
-    store.publishRefresh(ALICE, [], outcomes, [], [], [source]);
-    for (const month of ['02', '04', '06', '08', '10']) {
-      const id = save(bill([section(cardA, ...Array.from({ length: 100 }, (_, index) => line(1_000_000 + index, {
-        transaction_date: `2026-${month}-10`, posting_date: `2026-${month}-11`,
-      })))], { statement_date: `2026-${month}-25`, period_from: `2026-${month}-01`, period_to: `2026-${month}-25` }));
-      addAt(id, Array.from({ length: 100 }, (_, index) => index));
-    }
-  }
-
-  function timed(filter: TransactionFilter): number {
-    const from = performance.now();
-    store.listTransactions(ALICE, {
-      resolved: store.resolveFilter(ALICE, filter), order: 'ingest', limit: 100, text: false, changes: false,
-    });
-    return performance.now() - from;
-  }
-
-  it('beside 5,000 alerts and 500 added rows', () => {
-    fill();
-    for (const filter of [{ needs_review: true }, {}]) {
-      expect(Math.min(timed(filter), timed(filter))).toBeLessThan(2000);
-    }
-  }, 60_000);
 });

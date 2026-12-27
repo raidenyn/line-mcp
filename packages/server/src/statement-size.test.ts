@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -24,7 +24,7 @@ describe('the longest statement over HTTP', () => {
   let url: URL;
   const headers = { Authorization: 'Bearer t' };
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     dataRoot = mkdtemp('server-statement-size-');
     vi.spyOn(requestClientModule, 'createServerRequestClientFactory')
       .mockImplementation((deps) => fakeCreateRequestClient(deps.cache));
@@ -35,14 +35,16 @@ describe('the longest statement over HTTP', () => {
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
   });
 
-  afterEach(async () => {
+  afterAll(async () => {
     await client.close();
     await server.stop();
     vi.restoreAllMocks();
     fs.rmSync(dataRoot, { recursive: true, force: true });
   });
 
-  it('is previewed, also with every character escaped', async () => {
+  let call: { name: string; arguments: Record<string, unknown> };
+
+  beforeAll(async () => {
     const added = await client.callTool({
       name: 'manage_accounts',
       arguments: {
@@ -51,7 +53,7 @@ describe('the longest statement over HTTP', () => {
     });
     const { account } = added.structuredContent as { account: { id: string } };
     const entry = { page: 1, posting_date: '2026-01-02', description: 'ก'.repeat(200), direction: 'debit', billed_amount: '1.00' };
-    const call = {
+    call = {
       name: 'reconcile_transactions',
       arguments: {
         action: 'preview',
@@ -62,10 +64,14 @@ describe('the longest statement over HTTP', () => {
       },
     };
     expect(Buffer.byteLength(JSON.stringify(call))).toBeGreaterThan(100 * 1024);
+  });
 
+  it('is previewed', async () => {
     const result = await client.callTool(call);
     expect(result.structuredContent).toMatchObject({ entries: ENTRIES });
+  });
 
+  it('is previewed with every character escaped', async () => {
     const response = await fetch(url, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },

@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
 import {
-  TOOL, alert, close, compare, fetched, line, ofA, ok, open, refused, saved, sql, start, state, stop, type Args, type Body,
+  TOOL, alert, close, compare, fetched, line, ofA, ok, open, refused, saved, sql, start, startRegex, state, stop, stopRegex, type Args, type Body,
 } from './statement-test-support';
 
+beforeAll(startRegex);
+afterAll(stopRegex);
 beforeEach(() => start(() => Promise.resolve(null)));
 afterEach(stop);
 

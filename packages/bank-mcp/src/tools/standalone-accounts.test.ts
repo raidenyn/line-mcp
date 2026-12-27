@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -12,7 +12,8 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
-import { LedgerStore } from '../ledger/ledger-store';
+import { LedgerStore, type LedgerStoreOptions } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import type { SourcePort } from '../ledger/source-port';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
 import { TemplateStore } from '../template-store';
@@ -68,8 +69,8 @@ function port(): SourcePort {
   };
 }
 
-async function open(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
-  store = new LedgerStore(dbPath, { now: () => NOW, ...options });
+async function open(options: LedgerStoreOptions = {}): Promise<void> {
+  store = new LedgerStore(dbPath, { steps: FINISHED_SCHEMA, now: () => NOW, ...options });
   templates = new TemplateStore(join(root, 'templates'));
   refresher = new LedgerRefresher({ store, openPort: port, templates, regex, rates: () => Promise.resolve(rate) });
   const createMessageReader = async (): Promise<MessageReader> => {
@@ -159,10 +160,13 @@ function insertTransaction(sourceId: string, currency = 'THB', baseAmount: numbe
   return id;
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'standalone-'));
   dbPath = join(root, 'bank.db');
-  regex = new RegexExecutor();
   asOwner('u-alice');
   asked = [];
   lineDown = false;
@@ -174,7 +178,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   await close();
-  await regex.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -525,7 +528,7 @@ describe('standalone source 3: parents, retries and upgrade', () => {
   it('keeps a ledger of the previous release as it was', async () => {
     await close();
     writePreviousLedger();
-    await open();
+    await open({ steps: LEDGER_SCHEMA_STEPS });
     const read = async (): Promise<Body> => ({
       source: await accounts({ action: 'get_source', provider: 'line', source_id: BANK }),
       accounts: (await accounts({ action: 'list_accounts', provider: 'line', source_id: BANK })).accounts,

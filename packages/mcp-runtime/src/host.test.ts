@@ -202,12 +202,10 @@ describe('createMcpHost — per-request lifecycle', () => {
       expect(theTransport!.closeCount).toBe(1);
       expect(theServer!.closeCount).toBe(1);
     });
-    // Give any late trigger a chance to (wrongly) double-fire.
-    await new Promise((r) => setTimeout(r, 50));
+    // The end of the connection is the last trigger, and must not fire a second cleanup.
+    await close();
     expect(theTransport!.closeCount).toBe(1);
     expect(theServer!.closeCount).toBe(1);
-
-    await close();
   });
 
   it('does not construct a server or transport when authentication fails', async () => {

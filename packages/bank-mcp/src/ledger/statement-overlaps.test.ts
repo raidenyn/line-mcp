@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { LedgerStore } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
@@ -19,7 +20,7 @@ let account: string;
 let cardA: string;
 
 const open = (options: { reconciliationWrites?: boolean } = {}): void => {
-  store = new LedgerStore(path, { now: () => NOW, ...options });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW, ...options });
 };
 
 beforeEach(() => {

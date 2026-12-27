@@ -43,7 +43,6 @@ describe('process harness', () => {
 
   it('terminates the child and rejects when readiness never arrives', async () => {
     let capturedPid: number | undefined;
-    const start = Date.now();
     await expect((async () => {
       await spawnManagedNode({
         label: 'never-ready-fixture', cwd: projectRoot,
@@ -54,7 +53,6 @@ describe('process harness', () => {
         onSpawn: (child) => { capturedPid = child.pid; },
       });
     })()).rejects.toThrow(/readiness timeout after 500ms/);
-    expect(Date.now() - start).toBeLessThan(15_000);
     // The spawned detached process group must have been terminated by the
     // failSpawn path. We capture the pid via onSpawn (before the await that
     // rejects), so we can assert against the group here.

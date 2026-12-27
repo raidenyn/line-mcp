@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -12,7 +12,8 @@ import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import type { MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
-import { LedgerStore } from '../ledger/ledger-store';
+import { LedgerStore, type LedgerStoreOptions } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import type { SourceMessage, SourcePort } from '../ledger/source-port';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
 import { type Override, writeOverride } from '../ledger/overrides';
@@ -71,8 +72,8 @@ function port(): SourcePort {
   };
 }
 
-async function open(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
-  store = new LedgerStore(dbPath, { now: () => now, ...options });
+async function open(options: LedgerStoreOptions = {}): Promise<void> {
+  store = new LedgerStore(dbPath, { steps: FINISHED_SCHEMA, now: () => now, ...options });
   templates = new TemplateStore(join(root, 'templates'));
   refresher = new LedgerRefresher({ store, openPort: port, templates, regex, rates });
   const createMessageReader = async (): Promise<MessageReader> => {
@@ -147,10 +148,13 @@ async function addWallet(args: Args = {}): Promise<{ sourceId: string; accountId
   return { sourceId: body.source.source_id, accountId: body.account.id, body };
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'standalone-'));
   dbPath = join(root, 'bank.db');
-  regex = new RegexExecutor();
   asOwner('u-alice');
   asked = [];
   lineDown = false;
@@ -163,7 +167,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   await close();
-  await regex.close();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -508,7 +511,7 @@ describe('added transaction scenario 1: upgrade and batch', () => {
   it('keeps the rows of the previous release', async () => {
     await close();
     writeRelease13();
-    await open();
+    await open({ steps: LEDGER_SCHEMA_STEPS });
     const shown = async (id: string): Promise<Body> => one(id);
     const old = (id: string, amount: string, currency: string, base: string, rest: Args): Args => ({
       id, amount, currency, base_amount: base, date: '2026-05-30', origin: 'line', revision: 1, hidden: false, ...rest,

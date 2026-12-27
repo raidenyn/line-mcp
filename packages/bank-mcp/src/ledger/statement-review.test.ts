@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { type IngestOutcome, type LedgerSource, LedgerStore, type RateAnswer } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 import type { Review, ReviewItem } from './statement-replacement';
 
@@ -41,7 +42,7 @@ const newCard = (owner: string, accountId: string, name: string, identifier: str
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'review-'));
   path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => NOW });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
   db = new Database(path);
   source = chat(ALICE, 'c-1');
   account = newAccount(ALICE, 'c-1', 'Bank');
@@ -390,7 +391,7 @@ describe('the token of a review', () => {
       answers: [{ transaction_id: transaction, category: 'Food' }], comments: [{ transaction_id: transaction, text: 'lunch' }],
     }, {});
     store.close();
-    store = new LedgerStore(path, { now: () => NOW });
+    store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
     expect(review(id).token).toBe(before);
     expect(() => store.bankStatements.replacement.requireCurrent(ALICE, id, before)).not.toThrow();
   });

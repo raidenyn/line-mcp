@@ -8,7 +8,9 @@ import * as lineClientSqliteModule from '@raidenyn/line-client-sqlite';
 import * as bankMcpModule from '@raidenyn/bank-mcp';
 import * as lineMcpModule from '@raidenyn/line-mcp';
 import type { SourcePort } from '@raidenyn/bank-mcp';
+import * as requestClientModule from './request-client';
 import { createServer, type ComposedServer, type StartResult } from './server';
+import { fakeCreateRequestClient } from './test-support';
 
 function mkdtemp(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -191,11 +193,15 @@ describe('composed server — old volume migration', () => {
 
   beforeEach(() => {
     tempDataRoot = mkdtemp('server-oldvol-');
+    // The sync at the start reads the chats of the migrated account; it must not call LINE.
+    vi.spyOn(requestClientModule, 'createServerRequestClientFactory')
+      .mockImplementation((deps) => fakeCreateRequestClient(deps.cache));
   });
 
   afterEach(async () => {
     if (server) await server.stop();
     server = undefined;
+    vi.restoreAllMocks();
     fs.rmSync(tempDataRoot, { recursive: true, force: true });
   });
 
@@ -361,12 +367,14 @@ describe('composed server — hourly ledger refresh', () => {
 
   it('closes the databases only after a running refresh has settled', async () => {
     const events: string[] = [];
+    let endFetch!: () => void;
     await startWith((_source, _deadlineMs, signal) => new Promise((resolve) => {
       events.push('fetch');
-      signal!.addEventListener('abort', () => setTimeout(() => {
+      endFetch = () => {
         events.push('fetch ended');
         resolve({ ok: false, error: { code: 'unavailable', message: 'aborted' } });
-      }, 50));
+      };
+      signal!.addEventListener('abort', () => { events.push('stopping'); });
     }));
     for (const [name, store] of [
       ['ledger', bankMcpModule.LedgerStore], ['cache', lineClientSqliteModule.SqliteMessageCache],
@@ -381,8 +389,13 @@ describe('composed server — hourly ledger refresh', () => {
     });
 
     await vi.advanceTimersByTimeAsync(HOUR);
-    await server.stop();
-    expect(events).toEqual(['fetch', 'fetch ended', 'published', 'ledger closed', 'cache closed']);
+    const stopped = server.stop();
+    await vi.waitFor(() => { expect(events).toContain('stopping'); });
+    // A stop that does not wait for the fetch would close the databases in these turns.
+    for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    endFetch();
+    await stopped;
+    expect(events).toEqual(['fetch', 'stopping', 'fetch ended', 'published', 'ledger closed', 'cache closed']);
     expect(ledger.listSources('u-owner').sources[0].last_error).toBeNull();
   });
 });

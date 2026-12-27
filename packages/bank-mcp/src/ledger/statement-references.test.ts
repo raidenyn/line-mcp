@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 
 import { LedgerError } from './errors';
 import { type IngestOutcome, type LedgerSource, LedgerStore, type RateAnswer } from './ledger-store';
+import { FINISHED_SCHEMA } from './schema-test-support';
 import { type DecidedRow, type Prepared, readDecided } from './overrides';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 import type { Comparison, ComparisonItem } from './statement-comparison';
@@ -43,7 +44,7 @@ const newCard = (owner: string, accountId: string, name: string, identifier: str
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'comparison-'));
   path = join(dir, 'bank.db');
-  store = new LedgerStore(path, { now: () => NOW });
+  store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
   db = new Database(path);
   source = chat(ALICE, 'c-1');
   account = newAccount(ALICE, 'c-1', 'Bank');

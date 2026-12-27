@@ -139,12 +139,14 @@ describe('agent harness', () => {
       ['node', 'scripts/verify-changed.mjs'],
       ['node', 'scripts/complexity.mjs', '--check'],
     ]);
-    const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
-    const full = gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' ')).join('\n')
-      .replace('pnpm run verify:tests', scripts['verify:tests']);
-    for (const part of ['pnpm run lint', 'pnpm run build', 'openspec validate --all --strict', 'packages', 'tests/architecture', 'tests/release', 'tests/harness', 'tests/smoke']) {
-      expect(full).toContain(part);
-    }
+    // The full level adds the smoke tests to the unit tests of the fast one, and repeats none of them.
+    expect(gate.gates['task-end'].commands.map((entry: { command: string[] }) => entry.command.join(' '))).toEqual([
+      'pnpm run lint',
+      'pnpm exec openspec validate --all --strict',
+      'node .agents/harness/instruction-files/cli.mjs lint',
+      'node .agents/harness/rule-engine/cli.mjs pointers --check',
+      'node scripts/verify-changed.mjs --smoke',
+    ]);
   });
 
   it('guards biome.json next to the default test files', () => {

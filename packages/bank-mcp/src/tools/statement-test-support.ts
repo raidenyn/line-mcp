@@ -15,6 +15,7 @@ import type { MessageReader } from '@raidenyn/line-client';
 import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
+import { FINISHED_SCHEMA } from '../ledger/schema-test-support';
 import type { SourceMessage, SourcePort } from '../ledger/source-port';
 import { TemplateStore } from '../template-store';
 import { PresetStore } from '../preset-store';
@@ -86,7 +87,7 @@ function port(owner: string): SourcePort {
 }
 
 export async function open(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
-  state.store = new LedgerStore(state.dbPath, { now: () => state.now, ...options });
+  state.store = new LedgerStore(state.dbPath, { steps: FINISHED_SCHEMA, now: () => state.now, ...options });
   state.templates = new TemplateStore(join(state.root, 'templates'));
   state.refresher = new LedgerRefresher({
     store: state.store, openPort: port, templates: state.templates, regex: state.regex, rates: () => state.rates(),
@@ -177,11 +178,18 @@ export async function setUp(): Promise<void> {
   state.cardB = await card('B', 'x2222');
 }
 
+/** Starts the regex workers, for `beforeAll`: it takes longer than most tests, and they keep nothing between them. */
+export function startRegex(): void {
+  state.regex = new RegexExecutor({ timeoutMs: 1000 });
+}
+
+/** Stops the regex workers, for `afterAll`. */
+export const stopRegex = (): Promise<void> => state.regex.close();
+
 /** A new ledger of the owner `u-alice` with the account and cards, for `beforeEach`. */
 export async function start(rates: State['rates']): Promise<void> {
   state.root = mkdtempSync(join(tmpdir(), 'statements-'));
   state.dbPath = join(state.root, 'bank.db');
-  state.regex = new RegexExecutor();
   asOwner('u-alice');
   state.asked = [];
   state.lineDown = false;
@@ -195,7 +203,6 @@ export async function start(rates: State['rates']): Promise<void> {
 /** Takes down what `start` made, for `afterEach`. */
 export async function stop(): Promise<void> {
   await close();
-  await state.regex.close();
   rmSync(state.root, { recursive: true, force: true });
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -12,6 +12,7 @@ import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
 import { LedgerRefresher } from './ledger/refresh';
 import { LedgerStore } from './ledger/ledger-store';
+import { FINISHED_SCHEMA } from './ledger/schema-test-support';
 import { confirmWrite } from '../../../tests/support/confirm-write';
 
 // ─── Minimal fakes ─────────────────────────────────────────────────────────
@@ -67,7 +68,7 @@ let regex: RegexExecutor;
 const ledgers: LedgerStore[] = [];
 
 function makeLedger(): LedgerStore {
-  const store = new LedgerStore(':memory:');
+  const store = new LedgerStore(':memory:', { steps: FINISHED_SCHEMA });
   ledgers.push(store);
   return store;
 }
@@ -114,15 +115,17 @@ function makeDeps(messagesByPrincipal: Record<string, Message[]> = {
   };
 }
 
+// Starting its workers takes longer than most tests here, and it keeps nothing between them.
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
+afterAll(() => regex.close());
+
 beforeEach(() => {
   templatesDir = mkdtempSync(join(tmpdir(), 'bank-tmpl-'));
   presetsDir = mkdtempSync(join(tmpdir(), 'bank-presets-'));
   readerCreations = [];
   currentPrincipal = { subject: 'user-a', scopes: [] };
-  regex = new RegexExecutor();
 });
 afterEach(async () => {
-  await regex.close();
   for (const ledger of ledgers.splice(0)) ledger.close();
   rmSync(templatesDir, { recursive: true, force: true });
   rmSync(presetsDir, { recursive: true, force: true });

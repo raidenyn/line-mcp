@@ -205,27 +205,32 @@ interface BoundaryViolation {
   chain: string[];
 }
 
-/** Every module specifier of an import, export-from, dynamic import or require. */
-function importSpecifiers(fileName: string, content: string): string[] {
-  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+/** What a node loads: an import or export from, `import x = require()`, an import type, a dynamic import or a require. */
+function loadedModule(node: ts.Node): ts.Node | undefined {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
+  if (ts.isExternalModuleReference(node)) return node.expression;
+  if (ts.isImportTypeNode(node)) return ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined;
+  if (!ts.isCallExpression(node)) return undefined;
+  const { expression } = node;
+  const loads = expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(expression) && expression.text === 'require');
+  return loads ? node.arguments[0] : undefined;
+}
+
+const specifiersOf = new Map<string, string[]>();
+
+/** Every module specifier in a file, parsed once: a scan of the text or `ts.preProcessFile` misses some forms. */
+function importSpecifiers(file: string): string[] {
+  const known = specifiersOf.get(file);
+  if (known) return known;
   const found: string[] = [];
-  const add = (expression: ts.Expression | undefined): void => {
-    if (expression !== undefined && ts.isStringLiteralLike(expression)) found.push(expression.text);
-  };
   const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      add(node.moduleSpecifier);
-    } else if (ts.isCallExpression(node)) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        add(node.arguments[0]);
-      } else if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
-        add(node.arguments[0]);
-      }
-    }
+    const loaded = loadedModule(node);
+    if (loaded && ts.isStringLiteralLike(loaded)) found.push(loaded.text);
     ts.forEachChild(node, visit);
   };
-  visit(source);
-  return [...new Set(found)];
+  visit(ts.createSourceFile(file, fs.readFileSync(file, 'utf-8'), ts.ScriptTarget.Latest));
+  specifiersOf.set(file, found);
+  return found;
 }
 
 function resolveRelative(fromFile: string, specifier: string): string | undefined {
@@ -242,21 +247,19 @@ function resolveRelative(fromFile: string, specifier: string): string | undefine
 }
 
 /**
- * Reports every file reached from `dir` (through relative imports) that
+ * Reports every file reached from `roots` (through relative imports) that
  * imports @raidenyn/line-client or a subpath, with the import chain.
  */
-function ledgerBoundaryViolations(dir: string): BoundaryViolation[] {
-  const roots = listSourceFiles(dir);
+function ledgerBoundaryViolations(roots: string[], checkedElsewhere: string[] = []): BoundaryViolation[] {
   const violations: BoundaryViolation[] = [];
-  const visited = new Set<string>();
+  const visited = new Set(checkedElsewhere);
   const queue: Array<{ file: string; chain: string[] }> = roots.map((file) => ({ file, chain: [file] }));
 
   while (queue.length > 0) {
     const { file, chain } = queue.shift()!;
     if (visited.has(file)) continue;
     visited.add(file);
-    const content = fs.readFileSync(file, 'utf-8');
-    for (const specifier of importSpecifiers(file, content)) {
+    for (const specifier of importSpecifiers(file)) {
       if (/^@raidenyn\/line-client(\/|$)/.test(specifier)) {
         violations.push({ file, chain });
         continue;
@@ -274,11 +277,18 @@ function ledgerBoundaryViolations(dir: string): BoundaryViolation[] {
 describe('bank-mcp ledger import boundary', () => {
   const ledgerDir = path.join(PACKAGES_DIR, 'bank-mcp', 'src', 'ledger');
 
-  it('exists, has .ts files and reports no line-client import', () => {
-    expect(fs.existsSync(ledgerDir)).toBe(true);
+  it('has files to check', () => {
     expect(listSourceFiles(ledgerDir).length).toBeGreaterThan(0);
-    expect(ledgerBoundaryViolations(ledgerDir)).toEqual([]);
   });
+
+  // One test for each file, as parsing all of them takes long: it follows the imports up to the other files here.
+  it.each(listSourceFiles(ledgerDir).map((file) => ({ file, name: path.relative(ledgerDir, file) })))(
+    'reaches no line-client import from $name',
+    ({ file }) => {
+      const others = listSourceFiles(ledgerDir).filter((other) => other !== file);
+      expect(ledgerBoundaryViolations([file], others)).toEqual([]);
+    },
+  );
 
   const cases: Array<{ label: string; files: Record<string, string>; expected: string }> = [
     {
@@ -299,6 +309,51 @@ describe('bank-mcp ledger import boundary', () => {
     {
       label: 'a subpath import',
       files: { 'checked/a.ts': "import '@raidenyn/line-client/dist/client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a namespace re-export',
+      files: { 'checked/a.ts': "export * as line from '@raidenyn/line-client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a require inside a template literal',
+      files: { 'checked/a.ts': "const x = `${require('@raidenyn/line-client')}`;\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'an import after a pattern with a backtick',
+      files: { 'checked/a.ts': "const tick = /`/;\nimport '@raidenyn/line-client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a re-export after an extended module',
+      files: { 'checked/a.ts': "declare module './b' { interface A { x: 1 } }\nexport * as line from '@raidenyn/line-client';\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a require with a type argument',
+      files: { 'checked/a.ts': "const a = require<any>('@raidenyn/line-client');\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'an import type in an expression',
+      files: { 'checked/a.ts': "// from 'x'\nexport type M = import('@raidenyn/line-client').M;\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'an import by require',
+      files: { 'checked/a.ts': "import m = require('@raidenyn/line-client');\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a dynamic import',
+      files: { 'checked/a.ts': "export const x = () => import('@raidenyn/line-client');\n" },
+      expected: 'a.ts',
+    },
+    {
+      label: 'a require',
+      files: { 'checked/a.ts': "const x = require('@raidenyn/line-client');\n" },
       expected: 'a.ts',
     },
     {
@@ -332,7 +387,7 @@ describe('bank-mcp ledger import boundary', () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, content);
       }
-      const violations = ledgerBoundaryViolations(path.join(root, 'checked'));
+      const violations = ledgerBoundaryViolations(listSourceFiles(path.join(root, 'checked')));
       expect(violations).toHaveLength(1);
       expect(violations[0].file.endsWith(expected)).toBe(true);
       expect(violations[0].chain[0].endsWith(path.join('checked', 'a.ts'))).toBe(true);

@@ -46,12 +46,24 @@ function utcDay(year: number, month: number, day: number): number | null {
     : null;
 }
 
+/** One formatter for each timezone in use: making one costs far more than using it. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterOf(timezone: string): Intl.DateTimeFormat {
+  let formatter = formatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+    formatters.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 /** The wall clock of `timezone` at an instant, as if it were UTC. */
 function wallClockAt(timezone: string, instantMs: number): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  }).formatToParts(new Date(instantMs));
+  const parts = formatterOf(timezone).formatToParts(new Date(instantMs));
   const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
   const midnight = Date.UTC(get('year'), get('month') - 1, get('day'));
   return midnight + (get('hour') * 3600 + get('minute') * 60 + get('second')) * 1000 + (instantMs % 1000);

@@ -23,7 +23,7 @@ const OTHER_PRESET: Preset = {
 
 let dir: string;
 let regex: RegexExecutor;
-beforeAll(() => { regex = new RegexExecutor(); });
+beforeAll(() => { regex = new RegexExecutor({ timeoutMs: 1000 }); });
 afterAll(async () => { await regex.close(); });
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'line-presets-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));

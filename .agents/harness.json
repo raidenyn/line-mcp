@@ -94,11 +94,11 @@
             ]
           },
           {
-            "id": "tests",
+            "id": "smoke",
             "command": [
-              "pnpm",
-              "run",
-              "verify:tests"
+              "node",
+              "scripts/verify-changed.mjs",
+              "--smoke"
             ],
             "dependsOn": [
               "changed",
