@@ -7,22 +7,27 @@
 
 ## State
 
-- Current task: `none started`; planning is complete, and implementation waits for the apply instruction
+- Current task: `3.1` done; next are the whole-branch apply review, the apply receipt, verify and finalize
 - Head commit: the commit that adds this text, on `feat/258-link-existing-purchases-and-undo-incorre`
-- Tasks: `0` of `8` complete
+- Tasks: `8` of `8` complete
 
 ## Verified
 
-- `openspec validate --all --strict` — passed with the change
-- Planning reviews, per artifact, each ended without a critical or high finding: proposal in round 4, design in round 2, specs in round 4, tasks in round 2, plan in round 3
-- No code was changed; no test of the change exists yet
+- `openspec validate --all --strict` — 14 passed
+- `node .agents/harness/verify-gate/cli.mjs run task-end` at the tree of 7a3f00d — lint, complexity, OpenSpec, rules and tests passed
+- `./verify task-end` on the clean checkout — the Verify command of task 3.1, run on the commit that adds this text
+- The Verify command of every other task passed; the results are in `tasks.md`
+- The verify gate twice refused to count a pass because a new test file changed after a failed run; each time a
+  reviewer that edited nothing accepted the change: unused code and an equivalent assertion in
+  `ledger/statement-links.test.ts`, an unused import in `tools/linked-purchases.test.ts`
 
 ## Remaining
 
-- Task 1.1, then the others in the order of `plan.md`
+- The whole-branch apply review, the apply receipt, verify and finalize with the pull request
 
 ## Risks
 
-- The estimate of the task (~950 lines, 16 files) may be low, mostly because of the tests, as it was for m1/4.
-- In `ledger-isolation.test.ts` a second bill needs another statement date or account than the present ones, else the two overlap.
+- The change is larger than the estimate of the task (~950 lines, 16 files), mostly because of the tests.
+- `ledger/statement-links.test.ts` was written after `ledger/statement-links.ts`; its tests were checked by breaking
+  the source and seeing them fail.
 - A row with changed evidence whose tie the owner calls right stays on the review list; no action accepts the new message in place.
