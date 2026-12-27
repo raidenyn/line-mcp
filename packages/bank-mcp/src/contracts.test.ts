@@ -3,7 +3,7 @@
 // those that the tasks of a milestone share: the one call of classify_transactions (Classify request) and
 // the figures of analyze_transactions (Analytics request, Analytics result, Rows behind a group).
 // M4 builds on them: a later milestone adds to these lists and changes or removes nothing.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -1247,5 +1247,95 @@ describe('contract: comparison', () => {
       store.bankStatements.comparison.requireCurrent(OWNER, statement_id as string, token));
     expect(current(answer.comparison_token as string)).not.toThrow();
     expect(current('old')).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'stale_comparison' } }));
+  });
+});
+
+// Contract "entries of a statement" (statement reconciliation RFC, M1): later tasks read these keys.
+describe('contract: entries of a statement', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const error = async (args: Args): Promise<Body> => ((await call('add_transactions', args)).structuredContent as Body).error;
+
+  /** A saved bill of two entries, one without a purchase day; the arguments that add the first. */
+  async function billOfMissing(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    const entries = [
+      { page: 1, transaction_date: '2026-05-20', description: 'bookshop', direction: 'debit', billed_amount: '777.00' },
+      { page: 1, posting_date: '2026-06-02', description: 'fee', direction: 'debit', billed_amount: '5.00' },
+    ];
+    const statement = {
+      account_id: account.id as string, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '782.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '782.00', entries }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'e' });
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id });
+    const [item] = (compared.items as Body[]).filter((one) => one.entry !== null);
+    return {
+      statement_id: statement_id as string, comparison_token: compared.comparison_token as string,
+      entries: [{ entry_id: item.entry.entry_id as string }], idempotency_key: 'add',
+    };
+  }
+
+  const one = { transactions: [{ account_id: 'a', date: '2026-06-01', description: 'd', direction: 'out', amount: '1.00', currency: 'THB' }] };
+  const named = { entry_id: 'e' };
+  const good = { statement_id: 's', comparison_token: 't', entries: [named], idempotency_key: 'k' };
+  const without = (name: string): Args => Object.fromEntries(Object.entries(good).filter(([key]) => key !== name));
+
+  it.each<[string, Args, string]>([
+    ['both forms', { ...good, ...one }, 'transactions'],
+    ['transactions with a token', { ...one, comparison_token: 't', idempotency_key: 'k' }, 'transactions'],
+    ['neither form', { idempotency_key: 'k' }, 'transactions'],
+    ['no statement', without('statement_id'), 'statement_id'],
+    ['no token', without('comparison_token'), 'comparison_token'],
+    ['no entries', without('entries'), 'entries'],
+    ['an empty list', { ...good, entries: [] }, 'entries'],
+    ['101 entries', { ...good, entries: Array.from({ length: 101 }, (_, index) => ({ entry_id: `e${index}` })) }, 'entries'],
+    ['an entry named twice', { ...good, entries: [named, named] }, 'entries[1].entry_id'],
+    ['no day', { ...good, entries: [{ ...named, date: '2026-02-30' }] }, 'entries[0].date'],
+    ['a fact beside an entry', { ...good, entries: [{ ...named, amount: '1.00' }] }, 'entries[0].amount'],
+    ['no key', without('idempotency_key'), 'idempotency_key'],
+  ])('refuses %s before any fetch', async (_, args, field) => {
+    await setUp();
+    const asked = [vi.spyOn(port, 'catchUp'), vi.spyOn(port, 'fetchRange')];
+    expect(await error(args)).toMatchObject({ code: 'invalid_argument', details: { field } });
+    for (const fetch of asked) expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shapes of an answer and of a refused entry', async () => {
+    const args = await billOfMissing();
+    const answer = await ok('add_transactions', args);
+    const rows = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(answer)).toEqual(['base_currency', 'transactions', 'unvalued']);
+    expect(keys((answer.transactions as Body[])[0])).toEqual(keys(rows[0]));
+
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id: args.statement_id });
+    const entries = (compared.items as Body[]).filter((item) => item.entry !== null).map((item) => ({ entry_id: item.entry.entry_id }));
+    const refused = await error({ ...args, comparison_token: compared.comparison_token, entries, idempotency_key: 'two' });
+    expect(refused.code).toBe('conflict');
+    expect((refused.details.refused as Body[]).map(keys)).toEqual([
+      ['entry_id', 'field', 'link_id', 'reason', 'transaction_id'], ['entry_id', 'field', 'reason'],
+    ]);
+  });
+
+  it('refuses while the writes are off, before setup, and for an entry of another owner', async () => {
+    expect(await error(good)).toMatchObject({ code: 'setup_required' });
+    const args = await billOfMissing();
+    expect(await error({ ...args, entries: [{ entry_id: 'nobody' }] })).toMatchObject({
+      code: 'not_found', details: { field: 'entries[0].entry_id' },
+    });
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    expect(await error(args)).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+  });
+
+  it('gives an element of transactions no entry', async () => {
+    const { tools } = await client.listTools();
+    const schema = tools.find((tool) => tool.name === 'add_transactions')!.inputSchema.properties as Body;
+    expect(Object.keys(schema.transactions.items.properties)).not.toContain('entry_id');
+    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date']);
   });
 });

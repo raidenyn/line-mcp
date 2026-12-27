@@ -152,7 +152,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 
 ### What could be done with an entry
 
-`automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; **no tool adds yet**: show the owner what would be possible to add and why not. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
+`automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
 
 | Code | Blocks | What to do |
 |---|---|---|

@@ -32,7 +32,7 @@ const DESCRIPTION =
   'When a source could not be caught up, incomplete names it with the error: the list may not be full, so tell the owner. ' +
   'Without incomplete, LINE was read up to last_caught_up_at; bank messages that no template reads are not listed. ' +
   'account and card name the records of manage_accounts that hold the account_identifier of the row, or that an added payment names, null without one. ' +
-  'origin is line for a row of a bank message and manual for an added payment. revision rises with each change of the facts of the row. ' +
+  'origin is line for a row of a bank message, manual for an added payment and statement for an added entry of a saved statement. revision rises with each change of the facts of the row. ' +
   'hidden marks an added payment that was hidden. statement_links names the statement entry that the row is linked to, empty without a link. ' +
   'date and occurred_at are the shown ones: overrides.purchase keeps those of the message or addition when a purchase date lies over them, null without one; ' +
   'overrides.assigned is true when the row of a bank message was given its account or card. ' +

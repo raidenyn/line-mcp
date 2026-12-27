@@ -1,6 +1,6 @@
 # add_transactions
 
-**When to use:** To record a payment that no bank message reports, such as cash, when the owner says so. It adds transactions to the ledger; they are listed, classified, tagged, commented and totalled like any other. Never use it for a payment that a bank message already reports: look with `list_transactions` first, so that nothing counts twice.
+**When to use:** To record a payment that no bank message reports, such as cash, when the owner says so, or to add the entries of a saved statement that the ledger does not have. It adds transactions to the ledger; they are listed, classified, tagged, commented and totalled like any other. Never send a payment in `transactions` that a bank message already reports: look with `list_transactions` first, so that nothing counts twice. For a statement, [`reconcile_transactions`](reconcile_transactions.md) `compare` does that look.
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -12,7 +12,8 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 | Argument | Meaning |
 |---|---|
-| `transactions` | **Required.** 1 to 100 payments, stored in this order. |
+| `transactions` | 1 to 100 payments, stored in this order. |
+| `statement_id`, `comparison_token`, `entries` | The other form, in place of `transactions`: entries of a saved statement, see [Entries of a statement](#entries-of-a-statement). All three, or none. |
 | `idempotency_key` | **Required.** 1–200 characters, a new one for each request of the owner. A repeat with the same arguments within 24 hours returns the stored answer without writing again; the same key with other arguments is `conflict`. |
 
 An entry of `transactions`:
@@ -37,9 +38,41 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 ] }
 ```
 
+## Entries of a statement
+
+Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`: 1 to 100 objects with the `entry_id` of the current version of the statement. Only an entry whose `automatic_action` is an allowed `add` can be added, also not at the owner's word otherwise. Balances and totals of the bill have no `entry_id` and are never added. The tool fetches new messages first; rates are not asked for.
+
+| Field of an entry | Meaning |
+|---|---|
+| `entry_id` | **Required.** As `compare` shows it. |
+| `date` | Only for an entry that prints no purchase day: the day the owner gives, `YYYY-MM-DD`. Never take the posting day for it. It has to be within the days that the comparison searched, not before 2000-01-01 and not after tomorrow. |
+
+```json
+{ "idempotency_key": "bill-2027-01-add-1", "statement_id": "5e0d0c1e-0b7d-4a0f-9e59-1d6f1b9f4b10", "comparison_token": "9f2c1a0b7d4e", "entries": [
+  { "entry_id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" },
+  { "entry_id": "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e", "date": "2026-12-11" }
+] }
+```
+
+The row of an entry has `origin: "statement"`, `revision: 1`, the card of its section or the account of a section without one, the description of the bill as `merchant_code`, the original amount and currency when the bill prints them, else the billed ones, and the billed amount as `base_amount` with no rate. Its day is the printed purchase day, with the time when the bill prints one, or the `date` you sent. It is linked to its entry: `statement_links` names it, and the next `compare` shows it as `prior_decision` with `linked`.
+
+A call with an entry that cannot be added is `conflict` and stores nothing. `details.refused` names each with `field`, `entry_id` and the first `reason` that holds:
+
+| `reason` | Why | What to do |
+|---|---|---|
+| `entry_linked` | It is linked already (`link_id`, `transaction_id`). | Do not add it. |
+| `not_addable` | Its `automatic_action` is not an allowed `add` (`result`, `reasons`, `blocked_by`). | Show the owner why; resolve what blocks it and compare again. |
+| `date_missing` | The bill prints no purchase day. | Ask the owner for the day. |
+| `date_printed` | The bill prints a purchase day. | Send the entry without `date`. |
+| `date_outside` | The day is outside the accepted days (`from`, `to`). | Ask the owner again. |
+
+`conflict` with `details.reason: "stale_comparison"` means that the ledger changed since the comparison, for example by a new message: compare again. A call whose entries were all added before returns their rows as they are now and stores nothing, whatever the key, token, `date` or time since. A call that mixes such entries with others is refused.
+
+Deleting the statement keeps the added rows with their descriptions and totals; undo one with `hide` of [`adjust_transactions`](adjust_transactions.md). An unlink keeps the row too, and the rejected pairing keeps the entry from being added again.
+
 ## Result
 
-`base_currency`, `unvalued` for the stored payments, and `transactions`, their rows as `list_transactions` returns them, in the order of the entries. An added row has `origin: "manual"`, `revision: 1`, `hidden: false` and `account_identifier: null`; its `account` and `card` are those of the entry.
+`base_currency`, `unvalued` for the stored rows, and `transactions`, their rows as `list_transactions` returns them, in the order of the entries. A row of `transactions` has `origin: "manual"`, `revision: 1`, `hidden: false` and `account_identifier: null`; its `account` and `card` are those of the entry.
 
 ## Rules
 
@@ -48,7 +81,7 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 - The category comes from the owner's merchants, as for a bank message: `auto`, `suggested` or `unidentified`. A row dated before the review start of its account is not on the review list: classify it by its id.
 - **Value:** an amount in the base currency is its own base amount. Another one is converted at the published rate of its day; without a rate the row is stored with `base_amount: null` and valued later, as any other.
 - **Undo:** an added row has no editor. Hide a wrong one with [`adjust_transactions`](adjust_transactions.md) and add it again; `list_transactions` shows hidden rows with `filter: { "hidden": true }`.
-- It works on the stored ledger and does not ask LINE.
+- With `transactions` it works on the stored ledger and does not ask LINE.
 
 ## Errors
 
@@ -56,6 +89,6 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 |---|---|
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field, a card sent as `account_id`, a card of another account, or a day out of range. `details.field` names it, such as `transactions[1].amount`. |
-| `not_found` | An account or card that this account does not have; another account's looks the same. |
-| `conflict` | The key was used with other arguments (`details.reason: "idempotency_key_reused"`), or the operator turned these writes off (`"writes_disabled"`): tell the owner and do not retry. |
+| `not_found` | An account or card that this account does not have, or a statement or entry that is not yours, of another statement or of an old version; another account's looks the same. |
+| `conflict` | A refused entry or a stale comparison, see above; the key was used with other arguments (`details.reason: "idempotency_key_reused"`), or the operator turned these writes off (`"writes_disabled"`): tell the owner and do not retry. |
 | `internal_error` | An unexpected failure. |

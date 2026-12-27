@@ -1,11 +1,11 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment.
 
 | Operation | Rows | What it does |
 |---|---|---|
-| `hide` | `origin: "manual"` | Takes an added payment out of lists, review and totals. |
-| `restore` | `origin: "manual"` | Shows a hidden payment again. |
+| `hide` | `origin: "manual"` or `"statement"` | Takes an added row out of lists, review and totals. |
+| `restore` | `origin: "manual"` or `"statement"` | Shows a hidden row again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
 | `revert` | any row with `overrides.purchase` or `overrides.assigned: true` | Takes the purchase date and, on a row of a bank message, the assigned account or card away. |
 
@@ -86,7 +86,7 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | List | Why | What to do |
 |---|---|---|
 | `not_added` | `hide` or `restore` of a row of a bank message. | Do not hide it. For a double of it, mark it with `duplicates` of `classify_transactions`. |
-| `not_line` | `assign` of an added payment, which names its account itself. | To move it, hide it and add it again. |
+| `not_line` | `assign` of an added row, which names its account itself. | To move it, hide it and add it again. |
 | `stale` | `expected_revision` is not the current one, given as `current_revision`. | Read the row again, show the owner what changed, and repeat with a new key only when it still holds. |
 | `linked` | `assign` or `revert` of a row with a link (`link_id`, `statement_id`). | Use `unlink` of `reconcile_transactions`, after asking the owner. |
 | `has_account` | `assign` of a row that already belongs to an account or card (`account_id`, `card_id`). | Tell the owner where it is. An assigned one can be freed with `revert` first. |

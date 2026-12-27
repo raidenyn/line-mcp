@@ -35,7 +35,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'manage_categories', description: 'When to use manage_categories, category and tag names, the built-in internal transfer, categories and tags in use, write keys' },
   { name: 'manage_merchants', description: 'When to use manage_merchants, patterns for merchant codes, automatic and suggested categories, merchants in use, write keys' },
   { name: 'list_transactions', description: 'When to use list_transactions, the filter fields, periods, the summary by category, ack_token, paging with next_cursor, raw text' },
-  { name: 'add_transactions', description: 'When to use add_transactions, the fields of an entry, the whole call or nothing, retries, value in the base currency, undo' },
+  { name: 'add_transactions', description: 'When to use add_transactions, payments the owner reports and missing entries of a saved statement, their fields and refusals, retries, undo' },
   { name: 'adjust_transactions', description: 'When to use adjust_transactions, hiding and restoring an added payment, assigning a transaction to a card, reverting a purchase date, the revision, the refusals, undo' },
   { name: 'reconcile_transactions', description: 'When to use reconcile_transactions, the fields of a statement, balances and sections, problems, saving, correcting a draft, overlaps, comparing with the ledger, linking and unlinking entries, what is never sent' },
   { name: 'analyze_transactions', description: 'When to use analyze_transactions, the breakdowns, shares, the group limit, overlapping tags, what is left out, the rows behind a figure' },

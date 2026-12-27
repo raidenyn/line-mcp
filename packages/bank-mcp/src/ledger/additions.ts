@@ -2,6 +2,8 @@ import { invalidArgument } from './errors';
 import { holdsCardNumber } from './standalone';
 import { LIST_MAX, normalizeCurrency, optionalChoice, parseDay, requireString } from './validation';
 import { exactMinor, minorDigits } from './money';
+import type { AddedEntry } from './statement-additions';
+import type { Target } from './statement-links';
 
 /** A payment the owner reports that no bank message does, checked and in stored form. */
 export interface AddedTransaction {
@@ -50,6 +52,24 @@ export const ADDITIONS_SCHEMA = {
   },
 };
 
+export const ENTRIES_SCHEMA = {
+  type: 'array',
+  minItems: 1,
+  maxItems: LIST_MAX,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['entry_id'],
+    properties: {
+      entry_id: text('An entry_id of the current version of the statement, as compare shows it.'),
+      date: text('The purchase day the owner gives, YYYY-MM-DD, only for an entry that prints none.'),
+    },
+  },
+};
+
+/** The two forms of an addition: payments the owner reports, or entries of a saved statement. */
+export type Addition = { transactions: AddedTransaction[] } | { target: Target; entries: AddedEntry[] };
+
 /** Minor units of an exact decimal above zero, `null` for anything else. It never rounds. */
 export function exactAmount(value: string, digits: number): number | null {
   const minor = exactMinor(value, digits);
@@ -91,16 +111,7 @@ function parseDirection(value: unknown, field: string): 'in' | 'out' {
 }
 
 function parseEntry(value: unknown, place: string): AddedTransaction {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw invalidArgument(place, `${place} must be an object`);
-  }
-  const input = value as Record<string, unknown>;
-  const { properties } = ADDITIONS_SCHEMA.items;
-  for (const name of Object.keys(input)) {
-    if (!Object.hasOwn(properties, name)) {
-      throw invalidArgument(`${place}.${name}`, `an entry has no field ${JSON.stringify(name)}`);
-    }
-  }
+  const input = fieldsOf(value, place, ADDITIONS_SCHEMA.items.properties);
   const at = (name: string): string => `${place}.${name}`;
   const account = requireString(input.account_id, at('account_id'));
   const card = input.card_id === undefined ? null : requireString(input.card_id, at('card_id'));
@@ -111,6 +122,61 @@ function parseEntry(value: unknown, place: string): AddedTransaction {
   const currency = normalizeCurrency(input.currency, at('currency'));
   const amount = parseAmount(input.amount, at('amount'), currency);
   return { account_id: account, card_id: card, date, time, description, direction, amount, currency };
+}
+
+/** An object with no field that its schema does not have. */
+function fieldsOf(value: unknown, place: string, properties: object): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalidArgument(place, `${place} must be an object`);
+  }
+  const input = value as Record<string, unknown>;
+  for (const name of Object.keys(input)) {
+    if (!Object.hasOwn(properties, name)) {
+      throw invalidArgument(`${place}.${name}`, `an entry has no field ${JSON.stringify(name)}`);
+    }
+  }
+  return input;
+}
+
+function parseAddedEntry(value: unknown, place: string): AddedEntry {
+  const input = fieldsOf(value, place, ENTRIES_SCHEMA.items.properties);
+  return {
+    entry_id: requireString(input.entry_id, `${place}.entry_id`),
+    date: input.date === undefined ? null : parseDay(input.date, `${place}.date`),
+  };
+}
+
+/** The `entries` of `add_transactions`, none named twice; needs no store. */
+export function parseEntries(value: unknown): AddedEntry[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > LIST_MAX) {
+    throw invalidArgument('entries', `entries must be a list of 1 to ${LIST_MAX} entries`);
+  }
+  const entries = value.map((entry, index) => parseAddedEntry(entry, `entries[${index}]`));
+  const seen = new Set<string>();
+  entries.forEach(({ entry_id }, index) => {
+    if (seen.has(entry_id)) throw invalidArgument(`entries[${index}].entry_id`, 'two entries name one entry_id');
+    seen.add(entry_id);
+  });
+  return entries;
+}
+
+const ENTRY_ARGUMENTS = ['statement_id', 'comparison_token', 'entries'] as const;
+
+/** Either `transactions`, or all of the three arguments of entries. */
+export function parseAddition(input: Record<string, unknown>): Addition {
+  const missing = ENTRY_ARGUMENTS.filter((name) => input[name] === undefined);
+  if (missing.length === ENTRY_ARGUMENTS.length) return { transactions: parseAdditions(input.transactions) };
+  if (input.transactions !== undefined) {
+    throw invalidArgument('transactions', `send transactions, or ${ENTRY_ARGUMENTS.join(', ')}, not both`);
+  }
+  if (missing.length > 0) throw invalidArgument(missing[0], `${missing[0]} is required with the entries of a statement`);
+  return {
+    target: {
+      statementId: requireString(input.statement_id, 'statement_id'),
+      token: requireString(input.comparison_token, 'comparison_token'),
+    },
+    entries: parseEntries(input.entries),
+  };
 }
 
 /** The `transactions` of `add_transactions`; needs no store. */

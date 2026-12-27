@@ -27,7 +27,7 @@ const DESCRIPTION =
   'A draft is corrected by saving it again with statement_id and expected_revision; an open statement is never replaced. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
-  'It changes nothing, and no action adds yet. ' +
+  'It changes nothing; add_transactions adds the entries that may be added. ' +
   '"link" fetches new messages and ties entries to payments that are there, with the comparison_token of "compare": each gets the printed day of purchase and, on a row of no account, the card of the bill; nothing is added or removed. ' +
   '"unlink" takes such a tie back, when the owner says so, and puts back what the payment had. ' +
   '"list" and "get" return saved statements. ' +

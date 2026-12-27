@@ -15,7 +15,7 @@ const TOOL = 'adjust_transactions';
 const DESCRIPTION =
   'Undo an added payment of the expense ledger or bring it back, put a bank transaction of no account under a card, or take back a purchase date and an assignment, when the owner says so. ' +
   '`adjustments` has one entry per transaction, and either the whole call is stored or nothing of it. ' +
-  'operation "hide" takes a payment with origin "manual" out of lists, review and totals; "restore" shows it again, with its category, tags and comment. ' +
+  'operation "hide" takes a payment with origin "manual" or "statement" out of lists, review and totals; "restore" shows it again, with its category, tags and comment. ' +
   'expected_revision is the revision of the row that the owner saw, from list_transactions. reason says why and evidence what it rests on: both are kept and shown with include_adjustment_history. ' +
   'operation "assign" puts a row of a bank message that has account null under account_id or card_id, one of the two, of its own source; its facts and category stay. ' +
   'operation "revert" takes away the purchase date and, on a row of a bank message, the assigned account or card, so that it shows what its message says. A linked row is refused: unlink it with reconcile_transactions first. ' +

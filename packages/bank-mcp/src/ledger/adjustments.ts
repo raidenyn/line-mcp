@@ -37,7 +37,7 @@ export const ADJUSTMENTS_SCHEMA = {
     additionalProperties: false,
     required: ['transaction_id', 'expected_revision', 'operation', 'reason', 'evidence'],
     properties: {
-      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual", "assign" one with origin "line".'),
+      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual" or "statement", "assign" one with origin "line".'),
       expected_revision: { type: 'integer', minimum: 1, description: 'The revision of the row that the owner saw.' },
       operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date and the assigned account that lie over a row.' },
       account_id: text('For "assign" without a card: an account id of manage_accounts.'),
