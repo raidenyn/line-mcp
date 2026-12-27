@@ -137,6 +137,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
   const removeSteps14To18 = (file: string): void => {
     const db = new Database(file);
     db.exec(`
+      DROP TABLE ledger_refund_pairs;
       DROP INDEX ledger_transactions_added;
       DROP TABLE ledger_decided_evidence;
       ALTER TABLE ledger_transactions DROP COLUMN purchase_at;

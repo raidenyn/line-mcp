@@ -925,6 +925,7 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
     ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
+    ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -1337,5 +1338,57 @@ describe('contract: entries of a statement', () => {
     const schema = tools.find((tool) => tool.name === 'add_transactions')!.inputSchema.properties as Body;
     expect(Object.keys(schema.transactions.items.properties)).not.toContain('entry_id');
     expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date']);
+  });
+});
+
+// Contract "refund pairs" (statement reconciliation RFC, M1): later tasks read these keys.
+describe('contract: refund pairs', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+
+  /** A purchase and a credit of one amount in a wallet; the arguments that pair the two. */
+  async function twoOfOneAmount(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    const entry = { account_id: account.id, date: '2026-06-01', description: 'Lunch', amount: '1.00', currency: 'THB' };
+    const added = await ok('add_transactions', {
+      transactions: [{ ...entry, direction: 'out' }, { ...entry, direction: 'in' }], idempotency_key: 'two',
+    });
+    const [purchase, credit] = added.transactions as Body[];
+    return {
+      adjustments: [{
+        transaction_id: purchase.id, expected_revision: 1, operation: 'pair_refund', refund_id: credit.id, refund_revision: 1,
+        reason: 'r', evidence: 'e',
+      }],
+      idempotency_key: 'pair',
+    };
+  }
+
+  const error = async (args: Args): Promise<Body> => ((await call('adjust_transactions', args)).structuredContent as Body).error;
+
+  it('keeps the shapes of an answer and of a paired row', async () => {
+    const args = await twoOfOneAmount();
+    const answer = await ok('adjust_transactions', args);
+    const [adjusted] = answer.adjusted as Body[];
+    expect(keys(adjusted)).toEqual(['hidden', 'refund', 'revision', 'transaction_id']);
+    expect(keys(adjusted.refund as Body)).toEqual(['revision', 'transaction_id']);
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(row.refund_pair as Body)).toEqual(['date', 'fits', 'transaction_id']);
+  });
+
+  it('knows no refund of another owner, and refuses both operations while the writes are off', async () => {
+    const args = await twoOfOneAmount();
+    const [entry] = args.adjustments as Body[];
+    expect(await error({ ...args, adjustments: [{ ...entry, refund_id: 'nobody' }] })).toMatchObject({
+      code: 'not_found', details: { field: 'adjustments[0].refund_id' },
+    });
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error(args)).toMatchObject(off);
+    const { transaction_id, expected_revision, reason, evidence } = entry;
+    const undo = { transaction_id, expected_revision, reason, evidence };
+    expect(await error({ adjustments: [{ ...undo, operation: 'unpair_refund' }], idempotency_key: 'un' })).toMatchObject(off);
   });
 });

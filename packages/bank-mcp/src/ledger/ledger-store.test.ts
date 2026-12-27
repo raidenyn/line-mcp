@@ -645,6 +645,37 @@ describe('LedgerStore statement step', () => {
     }
   });
 
+  it('adds step 18 to a ledger at step 17 and changes no row', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 17), 1000);
+      db.pragma('foreign_keys = OFF');
+      db.exec(`INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, state, base_amount, origin)
+        VALUES ('t1', 'u-alice', 1, 1, 6, 100, 'THB', 'out', '2026-01-02', 'unidentified', 100, 'line')`);
+      const transactions = db.prepare('SELECT * FROM ledger_transactions').all();
+      expect(applySchemaSteps(db, undefined, 1500)).toEqual([18]);
+      expect(db.prepare('SELECT * FROM ledger_transactions').all()).toEqual(transactions);
+      expect(db.prepare('SELECT * FROM ledger_refund_pairs').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('refuses a row twice in pairs', () => {
+    const db = new Database(':memory:');
+    try {
+      applySchemaSteps(db, undefined, 1000);
+      db.pragma('foreign_keys = OFF');
+      const pair = db.prepare("INSERT INTO ledger_refund_pairs (purchase, credit, owner, paired_at) VALUES (?, ?, 'u-alice', 1)");
+      pair.run('t1', 't2');
+      expect(() => pair.run('t1', 't3')).toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_PRIMARYKEY' }));
+      expect(() => pair.run('t3', 't2')).toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_UNIQUE' }));
+      expect(() => pair.run('t4', 't4')).toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_CHECK' }));
+    } finally {
+      db.close();
+    }
+  });
+
   it('refuses a time without a day and a half of the evidence', () => {
     const db = new Database(':memory:');
     try {

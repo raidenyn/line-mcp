@@ -23,8 +23,11 @@ const FOUND = `EXISTS (
 export const HAS_CORRECTION = `EXISTS (
   SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
 /** The day and instant that lie over a transaction `t`, or else those of its message or addition. */
-export const SHOWN_DATE = 'COALESCE(t.purchase_date, t.date)';
-export const SHOWN_AT = 'CASE WHEN t.purchase_date IS NULL THEN t.occurred_at ELSE t.purchase_at END';
+export const shownDate = (alias: string): string => `COALESCE(${alias}.purchase_date, ${alias}.date)`;
+export const shownAt = (alias: string): string =>
+  `CASE WHEN ${alias}.purchase_date IS NULL THEN ${alias}.occurred_at ELSE ${alias}.purchase_at END`;
+export const SHOWN_DATE = shownDate('t');
+export const SHOWN_AT = shownAt('t');
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
 const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
@@ -148,6 +151,16 @@ const MESSAGE_COPIES = `(
 export const POSSIBLE_DUPLICATES = `(
   SELECT json_group_array(value) FROM (
     SELECT value FROM json_each(${MESSAGE_COPIES}) UNION ALL SELECT value FROM json_each(${LATE_ALERTS})))`;
+
+/** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
+const STILL_FITS = '(o.currency = t.currency AND o.amount = t.amount AND o.direction <> t.direction)';
+const OTHER_SIDE = `ledger_refund_pairs y
+  JOIN ledger_transactions o ON o.id = CASE WHEN y.purchase = t.id THEN y.credit ELSE y.purchase END
+  WHERE (y.purchase = t.id OR y.credit = t.id)`;
+
+/** The other side of the refund pair of a transaction `t` as JSON, or NULL without one. */
+export const REFUND_PAIR = `(
+  SELECT json_object('transaction_id', o.id, 'date', ${shownDate('o')}, 'fits', ${STILL_FITS}) FROM ${OTHER_SIDE})`;
 
 /** The names of a transaction's tags, as a JSON list in the order in which the owner added the tags. */
 export const TAG_NAMES = `(

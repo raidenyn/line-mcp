@@ -104,6 +104,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "statement_links": [],
       "evidence_changed": false,
       "overrides": { "purchase": null, "assigned": false },
+      "refund_pair": null,
       "hidden": false,
       "correction": null
     }
@@ -138,6 +139,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `merchant` is the name of the merchant that matches, `null` without one. A checked transaction keeps the merchant it had.
 - `suggested_categories` lists the categories to choose from, in the owner's order. It is empty unless the state is `suggested`.
 - `category` is the name of the transaction's category, `null` without one. A category or merchant that was renamed shows its new name on every row.
+- `refund_pair` is `null`, or `{ "transaction_id", "date", "fits" }`: the other side of a pair of a purchase and its full refund ([`adjust_transactions`](adjust_transactions.md)), and its shown day. `fits` is `false` when a later reading or correction changed an amount, currency or direction: both then count, so tell the owner. `adjustment_history` has the pairing and its undoing.
 - `reversal` is `true` when the row is a message in which the bank reports a cancelled charge: its template has the `reversal` hint (`manage_templates`). The cancelled charge is a row of its own that still counts until the owner marks it as refunded.
 - `refunded` is `true` when the owner marked the transaction as refunded in full. Such a row, a reversal, a marked duplicate and one in `internal transfer` have `counts_in_totals: false`.
 - `tags` holds the names of the transaction's tags, in the order in which the owner added the tags, and is empty without one. `classify_transactions` puts them on and takes them off; they change neither `state` nor `counts_in_totals`, and are not in the change log.

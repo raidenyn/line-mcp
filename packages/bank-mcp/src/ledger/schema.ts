@@ -528,9 +528,17 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
   },
   {
     // The rows added from a statement, few beside those of messages, which the search for a late alert reads.
+    // A row of ledger_refund_pairs is an active pair; the history of the two transactions has the rest.
     step: 18,
     sql: `
       CREATE INDEX ledger_transactions_added ON ledger_transactions (owner, source, date) WHERE origin = 'statement';
+      CREATE TABLE ledger_refund_pairs (
+        purchase  TEXT PRIMARY KEY REFERENCES ledger_transactions(id),
+        credit    TEXT NOT NULL UNIQUE REFERENCES ledger_transactions(id),
+        owner     TEXT NOT NULL,
+        paired_at INTEGER NOT NULL,
+        CHECK (purchase <> credit)
+      );
     `,
   },
 ];

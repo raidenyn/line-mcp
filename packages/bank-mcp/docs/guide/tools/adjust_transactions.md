@@ -1,6 +1,6 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that.
 
 | Operation | Rows | What it does |
 |---|---|---|
@@ -8,10 +8,12 @@
 | `restore` | `origin: "manual"` or `"statement"` | Shows a hidden row again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
 | `revert` | any row with `overrides.purchase` or `overrides.assigned: true` | Takes the purchase date and, on a row of a bank message, the assigned account or card away. |
+| `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
+| `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
-**Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `assign`, the `account_id` or `card_id` from `manage_accounts`.
+**Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `pair_refund`, the `id` and `revision` of both rows. For `assign`, the `account_id` or `card_id` from `manage_accounts`.
 
 **Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong payment has no editor: hide it and add it again.
 
@@ -28,10 +30,11 @@ An entry of `adjustments`, the first five fields required:
 |---|---|
 | `transaction_id` | The `id` of the row. |
 | `expected_revision` | The `revision` of the row that the owner saw. |
-| `operation` | `hide`, `restore`, `assign` or `revert`, see above. |
+| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund` or `unpair_refund`, see above. |
 | `reason` | Why, 1 to 500 characters. No full card number. |
 | `evidence` | What it rests on, such as what the owner said, 1 to 500 characters. No full card number. |
 | `account_id`, `card_id` | For `assign` exactly one of the two: the account, or the card, to put the row under. Other operations refuse both. |
+| `refund_id`, `refund_revision` | For `pair_refund` both are required: the `id` and `revision` of the refund, with the purchase as `transaction_id`. Other operations refuse both. A transaction is named at most once in a call, as `transaction_id` or as `refund_id`. |
 
 To hide a payment:
 
@@ -69,6 +72,24 @@ To take back what a deleted statement left on a row:
 
 The row then shows the date of its message and, without an account of its identifier, no account. `revert` takes both away together. The `base_amount` and `rate` never change: they are those of the day of the message.
 
+To pair a purchase with its full refund, only when the owner says that they belong together:
+
+```json
+{ "idempotency_key": "pair-2026-12-03-shoes", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 1, "operation": "pair_refund", "refund_id": "8c3d4e5f-2222-4c43-9a55-0f1f7d2f9a10", "refund_revision": 1, "reason": "the shoes went back", "evidence": "the owner said so on 2026-12-03" }
+] }
+```
+
+Both rows then name each other in `refund_pair`. A pair changes no fact, category, tag, comment or link, and statements of both months are compared and linked as before. When the period of a question holds only one side, that one counts: a purchase of November stays in the outcome of November, and its refund of December is income of December. The server pairs nothing by itself, also not for equal amounts. A partial refund is not paired: both count. When the credit is not in the ledger, there is nothing to pair: mark the purchase `refunded` with `classify_transactions`.
+
+To take a pair off, with either side:
+
+```json
+{ "idempotency_key": "unpair-2026-12-04-shoes", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 2, "operation": "unpair_refund", "reason": "that credit was for another order", "evidence": "the owner's message of 2026-12-04" }
+] }
+```
+
 While a row has a link (`statement_links`), `assign` and `revert` are refused: take the link back with `unlink` of `reconcile_transactions`, which restores what was there before.
 
 ## Result
@@ -77,7 +98,7 @@ While a row has a link (`statement_links`), `assign` and `revert` are refused: t
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`.
+The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals.
 
 ## Refused adjustments
 
@@ -93,13 +114,17 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | `wrong_source` | `assign` to an account or card of another source. | Name a record of the chat that the message came from. |
 | `no_change` | It is hidden or shown already (`hidden`), or `revert` found nothing over the row. | Tell the owner; nothing is to be done. |
 | `pointed_to` | Other rows are marked as duplicates of it (`duplicates`). | Ask the owner which row stays, take the marks off with `classify_transactions`, then hide. |
+| `paired` | `pair_refund` of a row that is in a pair (`refund_pair`: the other id). | Tell the owner what it is paired with; `unpair_refund` first, when they want another pair. |
+| `left_out` | `pair_refund` of a row that is left out of totals already (`because`: `hidden`, `duplicate`, `reversal`, `refunded` or `internal_transfer`). | Tell the owner. Restore the row, or take the mark or the category off, only when they say it was wrong. |
+| `not_refund` | `pair_refund` of rows that are no full refund (`because`: `direction`, `currency` or `amount`; `refund_id`). | Do not pair them. The purchase is `transaction_id` and the credit `refund_id`. |
+| `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
 
 ## Errors
 
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. |
-| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice. `details.field` names it. |
-| `not_found` | A transaction, account or card that this account does not have; another account's looks the same. `details.transaction_id` names the transaction, `details.field` the place of an account or card. |
+| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice (as `transaction_id` or `refund_id`). `details.field` names it. |
+| `not_found` | A transaction, account or card that this account does not have; another account's looks the same. `details.transaction_id` names the transaction, `details.field` the place of an account, a card or a `refund_id`. |
 | `conflict` | The lists above, a key used with other arguments, or `writes_disabled`: the operator turned these writes off; tell the owner and do not retry. |
 | `internal_error` | An unexpected failure. |

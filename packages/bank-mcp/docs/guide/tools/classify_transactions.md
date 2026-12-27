@@ -43,6 +43,7 @@ An entry of `answers`:
 
 - An open transaction needs a category, `refunded: true` or both. With the mark alone it is checked with the category it has: that of its merchant when the state was `auto`, else none.
 - A transaction with `reversal: true`, a message in which the bank reports a cancelled charge, needs neither: an entry with only its `transaction_id` checks it with the category it has. It stays out of the totals. The cancelled charge itself is another transaction, which the ledger does not look for: the owner marks that one with `refunded: true`.
+- A full refund whose credit is a row of the ledger is paired with its purchase by `pair_refund` of [`adjust_transactions`](adjust_transactions.md), so that the credit does not count as income either. `refunded: true` is for a refund whose credit is not in the ledger.
 - What an entry leaves out stays as it is: a new category keeps the refunded mark, and the mark keeps the category.
 - All or nothing: when one entry of `answers`, `acknowledge`, `corrections`, `duplicates`, `tags` or `comments` is refused, nothing of the call is stored.
 - An internal transfer, a reversal and a refunded transaction have `counts_in_totals: false`: they are no income or spending. Their amounts stay as the bank reported them.

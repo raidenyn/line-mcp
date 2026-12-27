@@ -535,7 +535,7 @@ describe('list_transactions answer', () => {
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [], comment: null,
         needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], origin: 'line', revision: 1, statement_links: [], hidden: false,
-        evidence_changed: false, overrides: { purchase: null, assigned: false },
+        evidence_changed: false, overrides: { purchase: null, assigned: false }, refund_pair: null,
         correction: null,
       }],
       classification_revision: 1,
