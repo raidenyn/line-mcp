@@ -14,6 +14,8 @@ You read the file; the ledger gets only what you write down as structured data. 
 6. Compare it with the ledger, see [Compare](#compare).
 7. Link what fits, see [Link](#link).
 8. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
+9. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
+10. Say what is left, see [Report what is left](#report-what-is-left).
 
 To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To remove one, see [Delete](#delete).
 
@@ -121,17 +123,17 @@ Send the same `statement` as in the preview, with its `validation_token`:
 ## Compare
 
 ```json reconcile_transactions
-{ "action": "compare", "statement_id": "<statement id>" }
+{ "action": "compare", "statement_id": "<statement id>", "include_raw_text": true }
 ```
 
-It says what of the statement the ledger has. For an account of a LINE chat it fetches the new messages first, so do not ask LINE for them before. A missing alert alone is no reason to ask again: banks leave some out. Only on `refresh_failed` read `ledger_status`, say why it failed, and compare again later. For an account without LINE nothing is fetched, and no alert is missing. Read every page: send the same call with `cursor` set to `next_cursor` until that is `null`. When a later page answers `conflict` with `details.reason` `stale_comparison`, something changed in between: begin again without a `cursor` and report only the new comparison.
+It says what of the statement the ledger has. For an account of a LINE chat it fetches the new messages first, so do not ask LINE for them before. A missing alert alone is no reason to ask again: banks leave some out. Only on `refresh_failed` read `ledger_status`, say why it failed, and compare again later. For an account without LINE nothing is fetched, and no alert is missing. Read every page: send the same call, `include_raw_text` included, with `cursor` set to `next_cursor` until that is `null`. When a later page answers `conflict` with `details.reason` `stale_comparison`, something changed in between: begin again without a `cursor` and report only the new comparison.
 
 Tell the owner in plain words, with the day, description and amount of each:
 
 - **What fits:** `matched` and `settlement_difference`; for the latter also what differs.
 - **What is missing:** `statement_only`. Spending does not have it. An addition that is blocked is said with its reason.
 - **What the ledger has besides:** `ledger_only`. It may belong to the next bill.
-- **What is not clear, and why:** `ambiguous`, `description_difference` and `amount_difference`, with the candidates and the `reasons`. Show equal purchases with all their candidates, and do not say which belongs to which.
+- **What is not clear, and why:** `ambiguous`, `description_difference` and `amount_difference`, with the candidates and the `reasons`. Show equal purchases with all their candidates, and do not say which belongs to which. For an `amount_difference` show the bank message (`raw_text`) beside the description, day and amount of the entry.
 - **What was decided before:** `prior_decision`.
 - **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
 
@@ -159,7 +161,7 @@ A statement that shares days and a card with another one has the gap `overlap`, 
 A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; its amount never changes. The guide lists what changes.
 
 - Link every pair whose `automatic_action` is `link` with `allowed: true`, all in one call, without asking.
-- For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: show the bank message and the entry with both amounts, ask, and do not link it.
+- For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: show the bank message and the entry with both amounts, ask what happened, and do not link it. Change nothing of this pair by yourself: no link, addition, hiding or correction.
 
 ```json reconcile_transactions
 {
@@ -209,9 +211,37 @@ Link first, then compare again. Then add every entry whose `automatic_action` is
 - An entry that prints only a posting day needs `date`, the day of the purchase: ask the owner for it, and never take the posting day.
 - When you do not know whether the call arrived, send the same call again: each posting is stored once.
 - With `stale_comparison`, something changed in between: compare again and add what is still allowed. The guide `line://guide/tools/add_transactions` lists the refusals.
-- Say what was added, with day, description and amount. Then settle the categories of the added rows as `line://skills/daily-report` says.
+- Say what was added, with day, description and amount. Then [settle the added payments](#settle-the-added-payments).
 - To undo an addition, `hide` it with `adjust_transactions`, only when the owner says so.
 - A row added from a statement and a later bank alert that name each other in `possible_duplicates` may be one payment: ask the owner. For one payment mark the alert as the duplicate of the added row, which has the value of the bill, with `duplicates` of `classify_transactions`; for two, mark nothing. An added row that you unlink so that its alert can take the entry is hidden as well, with the owner's yes, since both count otherwise.
+
+### Settle the added payments
+
+Show every added payment with its category, and ask about those that have none, with the unknown merchants first as `line://skills/identify-merchant` says. Take the ids from the answer of `add_transactions`: a payment older than the review start is on no review list, so settle it now. Store what the owner said, with an answer also for a row whose category they only confirmed:
+
+```json classify_transactions
+{ "answers": [{ "transaction_id": "<added transaction id>", "category": "<category>" }], "idempotency_key": "<new key>" }
+```
+
+Then compare again. An entry that was linked or added is `prior_decision` with the reason `linked` now:
+
+```json reconcile_transactions
+{ "action": "compare", "statement_id": "<statement id>", "include_raw_text": true }
+```
+
+## Report what is left
+
+End every review with this report, from all pages of the last comparison:
+
+- **The statement:** its date and cards, its `version` and `revision`, and whether it is open or a draft.
+- **The numbers:** `counts` in plain words, and how many of the `entries` of `arithmetic` are linked (`linked_entries`).
+- **The differences:** `difference` of `linked` in `arithmetic`, for each card and for the whole. It is what the linked payments do not explain. Name it as it is, never explain it away, and never set two differences off against each other. Payments without a value are left out of it: `unvalued` counts them.
+- **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not.
+- **Other values:** every `settlement` with a `difference` or without a `base_amount`, also of an entry that is `linked`. The ledger keeps its own value.
+
+Two things are left for later, because the server cannot do them yet: taking over the final value of a purchase in another currency, and opening an investigation of an amount. Say so, and offer no way round it, such as hiding a payment and adding it again with another amount.
+
+Never say that a statement is closed, settled or reconciled, also when nothing is open and every difference is zero: `open` is the last state of a saved statement. Say instead that every entry is linked and that no difference is left.
 
 ## Go on later
 

@@ -286,6 +286,11 @@ function partOf(text: string, heading: string): string {
   return rest.split(/^#{1,6} /m)[0];
 }
 
+/** The calls of a section, in the order of the text. */
+function callsUnder(text: string, heading: string): Array<{ tool: string; body: string }> {
+  return [...partOf(text, heading).matchAll(FENCE)].map(([, info, body]) => ({ tool: info.trim().replace(/^json /, ''), body }));
+}
+
 type Entry = Record<string, unknown> & { direction: 'debit' | 'credit'; billed_amount: string };
 
 /** A bill of June 2026 of one card whose balances add up; `more` replaces fields of the statement. */
@@ -508,7 +513,7 @@ describe('skills', () => {
       remember(values, answer);
     }
     expect(actions).toEqual([
-      'preview', 'save', 'compare', 'confirm_overlap', 'link', 'unlink', 'compare', 'add', 'list', 'get',
+      'preview', 'save', 'compare', 'confirm_overlap', 'link', 'unlink', 'compare', 'add', 'compare', 'list', 'get',
       'preview', 'stage', 'activate', 'activate', 'preview', 'stage', 'discard', 'delete', 'delete',
     ]);
     // The added purchase outlives the statement.
@@ -585,6 +590,145 @@ describe('skills', () => {
     expect(refused!.message).not.toContain('4111');
     const statement_id = await saveBill(ask, bill(account, card, [{ ...entry, description: 'SHOP' }]));
     expect(await ask('reconcile_transactions', { action: 'compare', statement_id })).toMatchObject({ sources: [], gaps: [] });
+  });
+
+  /** The calls of the review, section by section. */
+  const REVIEW: Array<[heading: string, tools: string[]]> = [
+    ['Check', ['reconcile_transactions']],
+    ['Save', ['reconcile_transactions']],
+    ['Go on later', ['reconcile_transactions', 'reconcile_transactions']],
+    ['Compare', ['reconcile_transactions']],
+    ['Link', ['reconcile_transactions', 'reconcile_transactions']],
+    ['Add what is missing', ['reconcile_transactions', 'add_transactions']],
+    ['Settle the added payments', ['classify_transactions', 'reconcile_transactions']],
+  ];
+
+  /** Takes from a comparison the pair to link and the entry to add. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function rememberPairs(values: Record<string, unknown>, answer: any): void {
+    values['comparison token'] = answer.comparison_token ?? values['comparison token'];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const items = (answer.items ?? []) as Array<Record<string, any>>;
+    const pair = items.find((one) => one.entry !== null && one.transactions?.length === 1);
+    values['entry id'] = pair?.entry.entry_id ?? values['entry id'];
+    values['transaction id'] = pair?.transactions[0].id ?? values['transaction id'];
+    const missing = items.find((one) => one.automatic_action?.allowed && one.automatic_action.action === 'add' && one.entry.transaction_date);
+    values['missing entry id'] = missing?.entry.entry_id ?? values['missing entry id'];
+    values['added transaction id'] = answer.transactions?.[0].id ?? values['added transaction id'];
+  }
+
+  /** Runs the calls of the review as the skill writes them, and returns the last answer. `unlink` is left out. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function runReview(ask: Ask, text: string, values: Record<string, unknown>): Promise<any> {
+    let last: unknown;
+    for (const [heading, tools] of REVIEW) {
+      const calls = callsUnder(text, heading);
+      expect(calls.map(({ tool }) => tool), heading).toEqual(tools);
+      for (const [index, { tool, body }] of calls.slice(0, heading === 'Link' ? 1 : calls.length).entries()) {
+        const { args, missing } = fillIn(body, { ...values, 'new key': `review-${heading}-${index}` });
+        expect(missing, heading).toEqual([]);
+        last = await ask(tool, args);
+        remember(values, last);
+        rememberPairs(values, last);
+      }
+    }
+    return last;
+  }
+
+  it('agent procedure scenario 3: runs the review and reports what is left', async () => {
+    const text = await read('line://skills/save-statement');
+    const { ask } = await reviewer('u-skill-review');
+    const { account, card } = await accountAndCard(ask);
+    await ask('manage_categories', { action: 'add_category', name: CATEGORY });
+    await ask('add_transactions', {
+      transactions: [{
+        account_id: account, card_id: card, date: '2026-01-12', description: 'COFFEE BANGKOK', direction: 'out', amount: '50.00', currency: 'THB',
+      }],
+      idempotency_key: 'review-payment',
+    });
+    const values: Record<string, unknown> = { 'account id': account, 'card id': card, category: CATEGORY, reason: 'The owner said so' };
+
+    const last = await runReview(ask, text, values);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((last.items as Array<Record<string, any>>).map((item) => [item.entry.description, item.result, item.reasons])).toEqual([
+      ['COFFEE BANGKOK', 'prior_decision', ['linked']],
+      ['PAYMENT RECEIVED', 'statement_only', []],
+      ['BOOKSHOP', 'prior_decision', ['linked']],
+    ]);
+    expect(last.counts).toMatchObject({ prior_decision: 2, statement_only: 1 });
+    expect(last.statement).toMatchObject({ state: 'open', revision: expect.any(Number) });
+    expect(last.arithmetic.linked.at(-1)).toMatchObject({ place: 'statement', difference: '-20.00' });
+    const { transactions } = await ask('list_transactions', { transaction_ids: [values['added transaction id']] });
+    expect(transactions).toMatchObject([{ state: 'checked', category: CATEGORY }]);
+  });
+
+  /** A ledger of a LINE chat with one bank message of 2026-06-03 on the card x1111. */
+  async function chatLedger(owner: string, chat: string): Promise<{ ask: Ask; account: string; card: string }> {
+    fixture.templates.upsert(chat, {
+      name: 'paid', amount_sign: 'debit', pattern: '<(?<account>\\S+)> PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+)',
+    });
+    fixture.cache.upsertMessages(owner, chat, [{
+      id: 'm-1', from: 'bank', to: chat, toType: 2, createdTime: String(Date.UTC(2026, 5, 3, 5)),
+      contentType: 0, hasContent: false, text: '<x1111> PAID 120.00 THB at Shop A',
+    }]);
+    const { ask } = await reviewer(owner);
+    await ask('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: chat, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-06-01',
+    });
+    const { account } = await ask('manage_accounts', { action: 'add_account', provider: 'line', source_id: chat, name: 'Bank' });
+    const { card } = await ask('manage_accounts', { action: 'add_card', account_id: account.id, name: 'Visa', identifier: 'x1111' });
+    return { ask, account: account.id as string, card: card.id as string };
+  }
+
+  it('agent procedure scenario 3: shows the bank message beside an amount conflict', async () => {
+    const text = await read('line://skills/save-statement');
+    const { ask, account, card } = await chatLedger('u-skill-conflict', 'c-skill-conflict');
+    const entry: Entry = { transaction_date: '2026-06-03', description: 'SHOP A', direction: 'debit', billed_amount: '125.00' };
+    const statement_id = await saveBill(ask, bill(account, card, [entry]));
+
+    const [compare] = callsUnder(text, 'Compare');
+    const { args, missing } = fillIn(compare.body, { 'statement id': statement_id });
+    expect(missing).toEqual([]);
+    const { items: [item] } = await ask(compare.tool, args);
+
+    expect(item).toMatchObject({
+      result: 'amount_difference', entry: { billed_amount: '125.00' },
+      transactions: [{ amount: '120.00', raw_text: '<x1111> PAID 120.00 THB at Shop A' }],
+      automatic_action: { action: null, allowed: false },
+    });
+    expect(partOf(text, 'Link')).toMatch(/amount_difference.*do not link it/);
+  });
+
+  it('agent procedure scenario 3: reports a linked entry whose value is open', async () => {
+    const text = await read('line://skills/save-statement');
+    const { ask } = await reviewer('u-skill-value');
+    const { account, card } = await accountAndCard(ask);
+    const payment = { account_id: account, card_id: card, date: '2026-06-05', description: 'HOTEL', direction: 'out', amount: '10.00', currency: 'USD' };
+    const { transactions: [added] } = await ask('add_transactions', { transactions: [payment], idempotency_key: 'value-payment' });
+    const statement_id = await saveBill(ask, bill(account, card, [{
+      transaction_date: '2026-06-05', description: 'HOTEL', direction: 'debit', billed_amount: '349.50',
+      original_amount: '10.00', original_currency: 'USD',
+    }]));
+    const compare = async (): Promise<Awaited<ReturnType<Ask>>> => ask('reconcile_transactions', { action: 'compare', statement_id });
+    const before = await compare();
+    await ask('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: before.comparison_token, idempotency_key: 'value-link',
+      links: [{ entry_id: before.items[0].entry.entry_id, transaction_id: added.id }],
+    });
+    const linked = await compare();
+    expect(linked.items).toMatchObject([{ result: 'prior_decision', settlement: { billed_amount: '349.50', base_amount: null, difference: null } }]);
+    expect(linked.arithmetic).toMatchObject({ unvalued: 1 });
+
+    const { transactions: [current] } = await ask('list_transactions', { transaction_ids: [added.id] });
+    const hide = { transaction_id: added.id, operation: 'hide', expected_revision: current.revision, reason: 'entered twice', evidence: 'the owner said so' };
+    await ask('adjust_transactions', { adjustments: [hide], idempotency_key: 'value-hide' });
+    expect((await compare()).items).toMatchObject([{ result: 'prior_decision', reasons: ['linked'], transactions: [{ hidden: true }] }]);
+
+    const report = partOf(text, 'Report what is left');
+    for (const word of ['`counts`', '`revision`', '`arithmetic`', '`settlement`', '`unvalued`', '`hidden: true`']) expect(report).toContain(word);
+    expect(report).toMatch(/never say .*(closed|reconciled)/i);
+    expect(report).toMatch(/left for later/);
   });
 
   const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;
