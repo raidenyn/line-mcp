@@ -280,9 +280,7 @@ class Switch {
     this.requireFitting();
     const kept = matches.filter(({ reasons }) => reasons.length === 0);
     this.keep(kept);
-    const moved = this.decided.filter(({ entryId }) => entryId !== null)
-      .map((one) => this.move(one, before.get(one.match.link_id)!));
-    const gone = dropped.map(({ match }) => this.drop(match, before.get(match.link_id)!));
+    const { moved, gone } = this.settle(before);
     this.carryRejected(dropped, bare);
     const revision = putInForce();
     confirmOverlaps();
@@ -291,6 +289,21 @@ class Switch {
       previous_version_id: staged.active.version_id, revision, kept: kept.length, moved, dropped: gone,
       overlaps_confirmed: [...overlapIds],
     };
+  }
+
+  /**
+   * Moves and drops what the owner decided, and answers in the order of the decisions. Links go first, so that
+   * the answer for a reference shows its payment as the switch leaves it.
+   */
+  private settle(before: ReadonlyMap<string, DecidedRow>): { moved: MovedMatch[]; gone: DroppedMatch[] } {
+    const links = this.decided.filter(({ match }) => match.kind === 'link');
+    const references = this.decided.filter(({ match }) => match.kind === 'reference');
+    const done = new Map([...links, ...references].map((one) => [one, one.entryId === null
+      ? this.drop(one.match, before.get(one.match.link_id)!)
+      : this.move(one, before.get(one.match.link_id)!)]));
+    const answers = (moving: boolean) => this.decided.filter(({ entryId }) => (entryId !== null) === moving)
+      .map((one) => done.get(one)!);
+    return { moved: answers(true) as MovedMatch[], gone: answers(false) as DroppedMatch[] };
   }
 
   private row(id: string): DecidedRow {
@@ -399,8 +412,10 @@ class Switch {
     `);
     const reject = (entry: string, id: string) => insert.run(this.owner, entry, id, this.host.now(), this.host.now());
     const { partner, added } = this.found.correspondence;
-    const could = (entry: string, id: string): boolean => [bare.get(id)!, this.row(id)]
-      .some((row) => couldPair(this.facts.get(entry)!, row, this.account));
+    // Each payment is read once: a switch can drop 500 links, and each is held against every new entry.
+    const now = new Map([...bare.keys()].map((id) => [id, this.row(id)]));
+    const could = (entry: string, id: string): boolean => [bare, now]
+      .some((rows) => couldPair(this.facts.get(entry)!, rows.get(id)!, this.account));
     for (const { entry, transaction_id: id } of this.rejected) {
       const same = partner.get(entry);
       if (same !== undefined) reject(same, id);
@@ -501,7 +516,11 @@ export class StatementReplacement {
     const { record, next, overlaps } = staged;
     const about = [
       'activation', owner, record.statement_id, record.revision, next.version_id,
-      rows.map((row) => [row.link_id, row.state, row.revision, row.transaction_revision, row.evidence_changed, row.correction_id]).sort(),
+      rows.map((row) => [
+        row.link_id, row.state, row.revision, row.transaction_revision, row.evidence_changed, row.correction_id,
+        // A duplicate mark changes no revision.
+        row.hidden, row.duplicate_of,
+      ]).sort(),
       rejected,
       overlaps.map(({ shown, revision }) => [shown.statement_id, revision, shown.reviewed === true]).sort(),
     ];

@@ -354,6 +354,8 @@ describe('the token of a review', () => {
         expected_revision: db.prepare('SELECT revision FROM ledger_transactions WHERE id = ?').pluck().get(transaction) as number, reason: 'no', evidence: 'e',
       }], {});
     }],
+    ['a duplicate mark of a linked transaction', ({ transaction, second }) =>
+      store.classify(ALICE, { duplicates: [{ transaction_id: transaction, duplicate_of: second }] }, {})],
     ['a rejected pairing', ({ id, second }) => {
       db.prepare(`INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at)
         VALUES (?, ?, ?, 'rejected', 1, 1)`).run(ALICE, entryId(id), second);

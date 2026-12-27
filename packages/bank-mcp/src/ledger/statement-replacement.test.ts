@@ -484,6 +484,24 @@ describe('treats references like links', () => {
     expect(answer.moved).toMatchObject([{ kind: 'reference', revision: before.revision }]);
     expect(row(transaction)).toEqual(before);
   });
+
+  it('answers a reference with what the payment is after all moves, also when it is decided first', () => {
+    const transaction = pay('m1', 100);
+    const restated = { description: 'Coffee again', informational: true };
+    const id = save(bill([section(cardA, coffee(), coffee(restated))], { closing_balance: 100 }));
+    link(id, 0, transaction);
+    links().link(ALICE, target(id), [{
+      entry_id: entryId(id, 1), transaction_id: transaction, owner_confirmed: true, reason: 'the same',
+    }], {});
+    const day = { transaction_date: '2026-12-11', posting_date: '2026-12-12' };
+    stageA(id, coffee(day), coffee({ ...restated, ...day }));
+    const decisions = [move(id, transaction, 'Coffee again'), move(id, transaction, 'Coffee')];
+    decisions[0].link_id = review(id).matches.find(({ kind }) => kind === 'reference')!.link_id;
+    decisions[1].link_id = review(id).matches.find(({ kind }) => kind === 'link')!.link_id;
+    const { moved } = activate(id, { decisions });
+    const { revision, date } = row(transaction);
+    expect(moved.map((one) => [one.kind, one.revision, one.date])).toEqual([['reference', revision, date], ['link', revision, date]]);
+  });
 });
 
 describe('takes confirmed overlaps along', () => {
