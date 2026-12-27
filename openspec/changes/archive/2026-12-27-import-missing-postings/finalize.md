@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/259-import-genuinely-missing-postings-exactl`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/276`
+- **Archive**: `openspec/changes/archive/2026-12-27-import-missing-postings/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-259-import-genuine-c7833a845db67327`
