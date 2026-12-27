@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: verify and finalize of the ship flow; the apply reviews are done (2 rounds, clean)
+- Current task: `none — change complete`; the pull request is being carried to its merge
 - Head commit: the commit that holds this file, on `feat/260-replace-a-statement-without-double-count`
 - Tasks: `10` of `10` complete
 
@@ -16,11 +16,11 @@
 
 - The `Verify:` command of each task of `tasks.md` — passed, at the commits its evidence names
 - `pnpm exec openspec validate --all --strict` — passed
-- `./verify task-end` — passed at `a656043`
+- `./verify task-end` — passed at `66ab066`
 
 ## Remaining
 
-- Receipt, verify and finalize of the schema, then the pull request (`Closes raidenyn/line-mcp#260`).
+- The head review, the checks and the merge of the pull request (`Closes raidenyn/line-mcp#260`).
 
 ## Risks
 
