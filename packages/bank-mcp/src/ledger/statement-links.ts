@@ -31,7 +31,7 @@ export interface ActiveLink {
   transaction_date: string | null;
 }
 
-const WRITES = 'Linking and unlinking statement entries';
+export const LINK_WRITES = 'Linking and unlinking statement entries';
 const CERTAIN = 'The comparison gives this as the only pair that fits.';
 const DELETED = 'The statement was deleted.';
 
@@ -118,7 +118,7 @@ export class StatementLinks {
   /** Links all pairs or none. */
   link(owner: string, target: Target, pairs: readonly LinkPair[], keys: WriteKeys): LinkAnswer {
     return this.host.write(owner, keys, () => {
-      this.host.requireWrites(WRITES);
+      this.host.requireWrites(LINK_WRITES);
       const comparison = this.comparison.requireCurrent(owner, target.statementId, target.token);
       const current = this.statements.current(owner, target.statementId);
       this.requireUnblocked(current);
@@ -133,7 +133,7 @@ export class StatementLinks {
     owner: string, target: Target, link: { link_id: string; expected_revision: number; reason: string }, keys: WriteKeys,
   ): UnlinkAnswer {
     return this.host.write(owner, keys, () => {
-      this.host.requireWrites(WRITES);
+      this.host.requireWrites(LINK_WRITES);
       this.comparison.requireCurrent(owner, target.statementId, target.token);
       const found = this.match(owner, target.statementId, link.link_id);
       if (found.state !== 'active' || found.revision !== link.expected_revision) {

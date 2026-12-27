@@ -77,12 +77,33 @@ const saveTemplates = (args: Args): Promise<Body> =>
   confirmWrite(async (input) => ({ structuredContent: await ok('manage_templates', input) }), args)
     .then((result) => result.structuredContent);
 
+/** The ledger of `root` and a server with a client on it; also again, with the writes turned off. */
+async function connect(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
+  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, ...options });
+  const readChat = (chat: string): Promise<Message[]> => failure
+    ? Promise.reject(new LineNotAuthenticatedError('no session'))
+    : Promise.resolve(line.filter((held) => held.to === chat));
+  server = new McpServer({ name: 'test', version: '0.0.0' });
+  const context = { principal: { subject: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<Principal>;
+  registerBankTools(server, context, {
+    createMessageReader: () => Promise.resolve({ getMessages: readChat, getMessagesInRange: readChat }),
+    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(2), openPort: () => port }),
+    templates,
+    presets: new PresetStore(join(root, 'presets')),
+    regex,
+    ledger: store,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(clientSide);
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'bank-contracts-'));
   line = [];
   cached = [];
   failure = null;
-  store = new LedgerStore(join(root, 'bank.db'), { now: () => NOW });
   regex = new RegexExecutor();
   templates = new TemplateStore(join(root, 'templates'));
   const presets = join(root, 'presets');
@@ -112,23 +133,7 @@ beforeEach(async () => {
     }),
     now: () => NOW,
   });
-  const readChat = (chat: string): Promise<Message[]> => failure
-    ? Promise.reject(new LineNotAuthenticatedError('no session'))
-    : Promise.resolve(line.filter((held) => held.to === chat));
-  server = new McpServer({ name: 'test', version: '0.0.0' });
-  const context = { principal: { subject: OWNER, scopes: [] }, request: {} } as unknown as RequestContext<Principal>;
-  registerBankTools(server, context, {
-    createMessageReader: () => Promise.resolve({ getMessages: readChat, getMessagesInRange: readChat }),
-    refresher: new LedgerRefresher({ store, templates, regex, rates: () => Promise.resolve(2), openPort: () => port }),
-    templates,
-    presets: new PresetStore(presets),
-    regex,
-    ledger: store,
-  });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverSide);
-  client = new Client({ name: 'test', version: '0.0.0' });
-  await client.connect(clientSide);
+  await connect();
 });
 
 afterEach(async () => {
@@ -285,7 +290,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['save', 'delete'],
+      writes: ['link', 'unlink', 'save', 'delete'],
     },
   };
 
@@ -1128,6 +1133,77 @@ describe('contract: saved version', () => {
 
     const other = { ...whole, statement_date: '2026-05-02', bank_reference: 'second' };
     expect((await tool({ action: 'preview', statement: other })).automatic_actions).toEqual({ allowed: false, blocked_by: ['draft', 'overlap'] });
+  });
+});
+
+// Contract "links" (statement reconciliation RFC, M2): later tasks read these keys.
+describe('contract: links', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const error = async (args: Args): Promise<Body> => ((await call('reconcile_transactions', args)).structuredContent as Body).error;
+
+  /** A payment of the bank chat and a saved bill with its entry; the arguments that link the two. */
+  async function billOfPayment(): Promise<Args> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    pay(BANK, '-100.00 THB 2026-06-01 lunch');
+    const entry = { page: 1, transaction_date: '2026-06-01', description: 'lunch', direction: 'debit', billed_amount: '100.00' };
+    const statement = {
+      account_id: account.id as string, statement_date: '2026-06-05', currency: 'THB', period_from: '2026-05-06', period_to: '2026-06-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '100.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '100.00', entries: [entry] }],
+    };
+    const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'l' });
+    const compared = await ok('reconcile_transactions', { action: 'compare', statement_id });
+    const [item] = (compared.items as Body[]).filter((one) => one.entry !== null);
+    const [row] = (await ok('list_transactions')).transactions as Body[];
+    return {
+      action: 'link', statement_id: statement_id as string, comparison_token: compared.comparison_token as string,
+      links: [{ entry_id: item.entry.entry_id as string, transaction_id: row.id as string, owner_confirmed: true, reason: 'Mine.' }],
+      idempotency_key: 'link',
+    };
+  }
+
+  const token = async (statementId: unknown): Promise<string> =>
+    (await ok('reconcile_transactions', { action: 'compare', statement_id: statementId })).comparison_token as string;
+
+  const pairKeys = [
+    'account_id', 'card_id', 'date', 'entry_id', 'link_id', 'link_revision', 'occurred_at', 'revision', 'transaction_id',
+  ];
+
+  it('keeps the shapes of both answers, of a refused pair and of a row', async () => {
+    const args = await billOfPayment();
+    const linked = await ok('reconcile_transactions', args);
+    expect(keys(linked)).toEqual(['linked', 'statement_id']);
+    const [pair] = linked.linked as Body[];
+    expect(keys(pair)).toEqual(pairKeys);
+    const [{ statement_links: [link] }] = (await ok('list_transactions')).transactions as Body[];
+    expect(keys(link as Body)).toEqual(['entry_id', 'link_id', 'linked_at', 'revision', 'statement_date', 'statement_id']);
+
+    const again = { ...args, comparison_token: await token(args.statement_id), idempotency_key: 'again' };
+    const refused = await error(again);
+    expect(refused.code).toBe('conflict');
+    expect(keys((refused.details.refused as Body[])[0])).toEqual(['entry_id', 'field', 'link_id', 'reason', 'transaction_id']);
+
+    const unlinked = await ok('reconcile_transactions', {
+      action: 'unlink', statement_id: args.statement_id, comparison_token: await token(args.statement_id), link_id: pair.link_id,
+      expected_revision: 1, reason: 'Wrong.', idempotency_key: 'unlink',
+    });
+    expect(keys(unlinked)).toEqual([...pairKeys, 'statement_id'].sort());
+  });
+
+  it('refuses both while the writes are off', async () => {
+    const args = await billOfPayment();
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error(args)).toMatchObject(off);
+    expect(await error({
+      action: 'unlink', statement_id: args.statement_id, comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r',
+      idempotency_key: 'u',
+    })).toMatchObject(off);
   });
 });
 

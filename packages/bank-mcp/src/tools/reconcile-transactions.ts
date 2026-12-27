@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
+import { parseProof } from '../ledger/adjustments';
 import { decodeCursor, encodeCursor, isPosition, queryHash } from '../ledger/cursor';
 import { invalidArgument } from '../ledger/errors';
 import type { WriteKeys } from '../ledger/ledger-store';
 import { requestHash } from '../ledger/request-hash';
 import type { Comparison, ComparisonItem } from '../ledger/statement-comparison';
+import { LINK_WRITES, type LinkPair, type Target } from '../ledger/statement-links';
 import { STATEMENT_SCHEMA, parseStatement } from '../ledger/statements';
 import { optionalBoolean, optionalIdempotencyKey, optionalRevision, parseLimit, requireString } from '../ledger/validation';
 import { field, parseAction, refuseUnusedFields } from './actions';
@@ -25,28 +27,51 @@ const DESCRIPTION =
   'A draft is corrected by saving it again with statement_id and expected_revision; an open statement is never replaced. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
-  'It changes nothing, and no action links or adds yet. ' +
+  'It changes nothing, and no action adds yet. ' +
+  '"link" fetches new messages and ties entries to payments that are there, with the comparison_token of "compare": each gets the printed day of purchase and, on a row of no account, the card of the bill; nothing is added or removed. ' +
+  '"unlink" takes such a tie back, when the owner says so, and puts back what the payment had. ' +
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save and delete answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink and delete answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
+const PAIRS_MAX = 500;
+const PAIR_FIELDS = ['entry_id', 'transaction_id', 'owner_confirmed', 'reason'];
+
+const LINKS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      entry_id: { type: 'string' },
+      transaction_id: { type: 'string' },
+      owner_confirmed: { type: 'boolean', description: 'true: the owner says that these two are one purchase.' },
+      reason: { type: 'string', description: 'With owner_confirmed only: why, in their words.' },
+    },
+    required: ['entry_id', 'transaction_id'],
+  },
+};
+
 const INPUT = {
-  action: field('One of preview, save, compare, list, get, delete.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview and save: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for compare, get and delete, and for a correction of a draft with preview and save.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected. For the confirming delete: the current_revision of the first call.', 'integer'),
+  statement_id: field('A saved statement: for compare, link, unlink, get and delete, and for a correction of a draft with preview and save.', 'string'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link.', 'integer'),
   version_id: field('For get: an earlier version. The current one without it.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
   validation_token: field('For save: the validation_token of the preview.', 'string'),
   confirm_token: field('For the confirming delete: the confirm_token of the first call.', 'string'),
   include_raw_text: field('For compare: with the raw message text of the transactions, shortened.', 'boolean'),
-  idempotency_key: field('For save and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  comparison_token: field('For link and unlink: the comparison_token of compare.', 'string'),
+  links: z.unknown().optional().meta({ ...LINKS_SCHEMA, description: 'For link: the pairs, 1 to 500, no entry and no transaction twice.' }),
+  link_id: field('For unlink: the link_id of the link.', 'string'),
+  reason: field('For unlink: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
+  idempotency_key: field('For save, link, unlink and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'list', 'get', 'delete'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -56,6 +81,14 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
     required: ['statement', 'validation_token', 'idempotency_key'],
   },
   compare: { allowed: ['statement_id', 'include_raw_text', 'limit', 'cursor'], required: ['statement_id'] },
+  link: {
+    allowed: ['statement_id', 'comparison_token', 'links', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'links', 'idempotency_key'],
+  },
+  unlink: {
+    allowed: ['statement_id', 'comparison_token', 'link_id', 'expected_revision', 'reason', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'link_id', 'expected_revision', 'reason', 'idempotency_key'],
+  },
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
   delete: { allowed: ['statement_id', 'confirm_token', 'expected_revision', 'idempotency_key'], required: ['statement_id'] },
@@ -86,8 +119,70 @@ function save<P extends Principal>({ owner, input, deps }: Call<P>): Record<stri
     throw invalidArgument('statement_id', 'expected_revision needs a statement_id');
   }
   const target = { validationToken: requireString(input.validation_token, 'validation_token'), statementId, expectedRevision };
-  const keys: WriteKeys = { tool: TOOL, idempotencyKey: optionalIdempotencyKey(input.idempotency_key), requestHash: requestHash(input) };
-  return { ...deps.ledger.bankStatements.save(owner, statement, target, keys) };
+  return { ...deps.ledger.bankStatements.save(owner, statement, target, keysOf(input)) };
+}
+
+const keysOf = (input: Record<string, unknown>): WriteKeys =>
+  ({ tool: TOOL, idempotencyKey: optionalIdempotencyKey(input.idempotency_key), requestHash: requestHash(input) });
+
+/** The statement and the comparison that a link or unlink acts on. */
+const targetOf = (input: Record<string, unknown>): Target => ({
+  statementId: requireString(input.statement_id, 'statement_id'),
+  token: requireString(input.comparison_token, 'comparison_token'),
+});
+
+/** A pair of `links`; `reason` comes with `owner_confirmed: true` and only with it. */
+function parsePair(value: unknown, at: string): LinkPair {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidArgument(at, `${at} must be an object`);
+  const pair = value as Record<string, unknown>;
+  const unknown = Object.keys(pair).find((name) => !PAIR_FIELDS.includes(name));
+  if (unknown !== undefined) throw invalidArgument(`${at}.${unknown}`, `${at} has no field ${unknown}`);
+  const confirmed = optionalBoolean(pair.owner_confirmed, `${at}.owner_confirmed`) ?? false;
+  if (!confirmed && pair.reason !== undefined) throw invalidArgument(`${at}.reason`, 'a reason needs owner_confirmed: true');
+  return {
+    entry_id: requireString(pair.entry_id, `${at}.entry_id`),
+    transaction_id: requireString(pair.transaction_id, `${at}.transaction_id`),
+    owner_confirmed: confirmed,
+    reason: confirmed ? parseProof(pair.reason, `${at}.reason`) : null,
+  };
+}
+
+/** The `links` of a call, with no entry and no transaction twice. */
+function parseLinks(value: unknown): LinkPair[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PAIRS_MAX) {
+    throw invalidArgument('links', `links must be a list of 1 to ${PAIRS_MAX} pairs`);
+  }
+  const pairs = value.map((pair, index) => parsePair(pair, `links[${index}]`));
+  for (const name of ['entry_id', 'transaction_id'] as const) {
+    const seen = new Set<string>();
+    pairs.forEach((pair, index) => {
+      if (seen.has(pair[name])) throw invalidArgument(`links[${index}].${name}`, `two pairs name one ${name}`);
+      seen.add(pair[name]);
+    });
+  }
+  return pairs;
+}
+
+/** Fetches before it links, so that a message that came since the comparison refuses its token. */
+async function link<P extends Principal>({ owner, input, deps }: Call<P>): Promise<Record<string, unknown>> {
+  const target = targetOf(input);
+  const pairs = parseLinks(input.links);
+  const keys = keysOf(input);
+  const stored = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+  if (stored !== undefined) return stored;
+  deps.ledger.requireReconciliationWrites(LINK_WRITES);
+  const statements = deps.ledger.bankStatements;
+  await deps.refresher.refresh(owner, [statements.comparison.source(owner, target.statementId)]);
+  return { ...statements.links.link(owner, target, pairs, keys) };
+}
+
+function unlink<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const found = {
+    link_id: requireString(input.link_id, 'link_id'),
+    expected_revision: optionalRevision(input.expected_revision)!,
+    reason: parseProof(input.reason, 'reason'),
+  };
+  return { ...deps.ledger.bankStatements.links.unlink(owner, targetOf(input), found, keysOf(input)) };
 }
 
 /** The most transactions and messages that an item of a comparison lists. */
@@ -162,11 +257,10 @@ function remove<P extends Principal>({ owner, input, deps }: Call<P>): Record<st
     token: requireString(input.confirm_token, 'confirm_token'),
     expectedRevision: optionalRevision(input.expected_revision)!,
   };
-  const keys: WriteKeys = { tool: TOOL, idempotencyKey: optionalIdempotencyKey(input.idempotency_key), requestHash: requestHash(input) };
-  return { ...statements.delete(owner, statementId, confirm, keys) };
+  return { ...statements.delete(owner, statementId, confirm, keysOf(input)) };
 }
 
-const WORK = { preview, save, compare, list, get, delete: remove };
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {

@@ -582,9 +582,14 @@ describe('saved version scenario 3: refusals', () => {
     expect(counts()[1]).toBe(2);
   });
 
+  const linking = (links: unknown): Args => ({ action: 'link', statement_id: 's', comparison_token: 't', idempotency_key: 'k', links });
+  const unlinking = (more: Args): Args => ({
+    action: 'unlink', statement_id: 's', comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r', idempotency_key: 'k', ...more,
+  });
+
   it.each<[Args, string]>([
     [{}, 'action'],
-    [{ action: 'link' }, 'action'],
+    [{ action: 'replace' }, 'action'],
     [{ action: 'compare' }, 'statement_id'],
     [{ action: 'compare', statement_id: 's', version_id: 'v' }, 'version_id'],
     [{ action: 'compare', statement_id: 's', include_raw_text: 'yes' }, 'include_raw_text'],
@@ -597,6 +602,32 @@ describe('saved version scenario 3: refusals', () => {
     [{ action: 'list', statement_id: 's' }, 'statement_id'],
     [{ action: 'list', limit: 0 }, 'limit'],
     [{ action: 'list', status: 'open' }, 'status'],
+    [{ action: 'compare', statement_id: 's', comparison_token: 't' }, 'comparison_token'],
+    [{ action: 'link', comparison_token: 't', links: [], idempotency_key: 'k' }, 'statement_id'],
+    [{ action: 'link', statement_id: 's', links: [], idempotency_key: 'k' }, 'comparison_token'],
+    [{ action: 'link', statement_id: 's', comparison_token: 't', idempotency_key: 'k' }, 'links'],
+    [{ action: 'link', statement_id: 's', comparison_token: 't', links: [] }, 'idempotency_key'],
+    [linking([]), 'links'],
+    [linking({}), 'links'],
+    [linking(Array.from({ length: 501 }, (_, at) => ({ entry_id: `e${at}`, transaction_id: `t${at}` }))), 'links'],
+    [linking(['e1']), 'links[0]'],
+    [linking([{ transaction_id: 't' }]), 'links[0].entry_id'],
+    [linking([{ entry_id: 'e' }]), 'links[0].transaction_id'],
+    [linking([{ entry_id: 'e', transaction_id: 't', note: 'x' }]), 'links[0].note'],
+    [linking([{ entry_id: 'e', transaction_id: 't' }, { entry_id: 'e', transaction_id: 'u' }]), 'links[1].entry_id'],
+    [linking([{ entry_id: 'e', transaction_id: 't' }, { entry_id: 'f', transaction_id: 't' }]), 'links[1].transaction_id'],
+    [linking([{ entry_id: 'e', transaction_id: 't', owner_confirmed: 'yes' }]), 'links[0].owner_confirmed'],
+    [linking([{ entry_id: 'e', transaction_id: 't' }, { entry_id: 'f', transaction_id: 'u', owner_confirmed: true }]), 'links[1].reason'],
+    [linking([{ entry_id: 'e', transaction_id: 't', reason: 'r' }]), 'links[0].reason'],
+    [linking([{ entry_id: 'e', transaction_id: 't', owner_confirmed: true, reason: ' ' }]), 'links[0].reason'],
+    [linking([{ entry_id: 'e', transaction_id: 't', owner_confirmed: true, reason: 'r'.repeat(501) }]), 'links[0].reason'],
+    [unlinking({ link_id: undefined }), 'link_id'],
+    [unlinking({ expected_revision: undefined }), 'expected_revision'],
+    [unlinking({ expected_revision: 0 }), 'expected_revision'],
+    [unlinking({ reason: undefined }), 'reason'],
+    [unlinking({ comparison_token: undefined }), 'comparison_token'],
+    [unlinking({ idempotency_key: undefined }), 'idempotency_key'],
+    [unlinking({ links: [] }), 'links'],
   ])('refuses the arguments %j', async (args, field) => {
     const error = await refused(TOOL, args);
     expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
@@ -605,9 +636,9 @@ describe('saved version scenario 3: refusals', () => {
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"compare"', '"delete"', '"get"', '"list"', '"preview"', '"save"',
+      '"compare"', '"delete"', '"get"', '"link"', '"list"', '"preview"', '"save"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, list, get, delete.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {
@@ -781,10 +812,10 @@ describe('saved version scenario 4: deletion', () => {
     expect(await listed()).toEqual([]);
   });
 
-  it.each(['link', 'replace'])('has no action %s', async (action) => {
+  it.each(['add', 'replace'])('has no action %s', async (action) => {
     const error = await refused(TOOL, { action });
     expect([error.code, error.details]).toEqual(['invalid_argument', { field: 'action' }]);
-    expect(error.message).toContain('preview, save, compare, list, get, delete');
+    expect(error.message).toContain('preview, save, compare, link, unlink, list, get, delete');
   });
 });
 
@@ -792,6 +823,8 @@ describe('statements before setup', () => {
   it.each<Args>([
     { action: 'compare', statement_id: 's' },
     { action: 'list' }, { action: 'get', statement_id: 's' }, { action: 'delete', statement_id: 's' },
+    { action: 'link', statement_id: 's', comparison_token: 't', links: [{ entry_id: 'e', transaction_id: 't' }], idempotency_key: 'k' },
+    { action: 'unlink', statement_id: 's', comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r', idempotency_key: 'k' },
     { action: 'delete', statement_id: 's', confirm_token: 't', expected_revision: 1, idempotency_key: 'k' },
     { action: 'preview', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
     { action: 'save', validation_token: 't', idempotency_key: 'k', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
