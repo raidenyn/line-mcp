@@ -20,14 +20,20 @@ function wholeUnits(text: string, digits: number): number | null {
   return WHOLE.test(text) ? Number(text.replace(/\D/g, '')) * 10 ** digits : null;
 }
 
+/** Zeros beyond the currency's decimals say nothing, but three of them are a group of thousands. */
+function fits(fraction: string, digits: number): boolean {
+  if (fraction.length <= digits) return true;
+  return fraction.length !== 3 && /^0*$/.test(fraction.slice(digits));
+}
+
 /** The minor units with a last `.` or `,` as the decimal point, or `null` when the text cannot be read so. */
 function decimalUnits(text: string, digits: number): number | null {
   const match = /^(.*)([.,])(\d+)$/u.exec(text);
   if (!match) return null;
   const [, whole, point, fraction] = match;
-  if (fraction.length > digits || whole.includes(point)) return null;
+  if (!fits(fraction, digits) || whole.includes(point)) return null;
   const units = wholeUnits(whole, digits);
-  return units === null ? null : units + Number(fraction.padEnd(digits, '0'));
+  return units === null ? null : units + Number(fraction.slice(0, digits).padEnd(digits, '0'));
 }
 
 const readsAs = (text: string, minor: number, digits: number): boolean =>

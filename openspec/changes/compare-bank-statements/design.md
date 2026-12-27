@@ -122,7 +122,7 @@ not rejected for this entry.
 
    The near days are the pair days when a purchase date is printed, else all search days: a posting date says little about the day of the purchase.
 
-   A row marked as a duplicate is left out when the transaction it duplicates is a candidate too.
+   A row marked as a duplicate is left out when the transaction it duplicates is a candidate too, or is settled with the same direction, currency and amount. A rejected pairing with the marked row stays.
 5. **Result.** An entry that steps 2 or 3 made `ambiguous` stays so, with its candidates and their reasons, and always with `several_candidates`. For the others:
    - no candidate: `statement_only`; an entry without a complete day is `ambiguous` with the reason `date_incomplete` instead;
    - every candidate is a prior decision (hidden, marked, linked elsewhere, or rejected for this entry): `prior_decision`;
@@ -146,7 +146,7 @@ Without a period the days are those from the earliest to the latest day of an en
 Significant are words of at least 3 characters that are not only digits and not fillers (`the`, `and`, `www`, `com`, `net`, `ltd`, `inc`, `tha`, `thailand`, `bangkok`, `bkk`, `payment`, `purchase`, `card`). They are the `same` when a significant word of one equals one
 of the other, or one of at least 4 characters is the start of one of the other, or when the texts are equal without blanks. A text without a significant word is compared whole.
 
-`statesAmount(text, minor, digits)`: a number in the text reads as the amount, exactly, with `.` or `,` as the decimal point and the other one or a blank between thousands; missing decimals are zero. Digits of any script count. A blank can also end a number: `30 120.00` has 120.00 as well as 30,120.00.
+`statesAmount(text, minor, digits)`: a number in the text reads as the amount, exactly, with `.` or `,` as the decimal point and the other one or a blank between thousands; missing decimals are zero, and zeros beyond the decimals of the currency say nothing, unless they are a group of three. Digits of any script count. A blank can also end a number: `30 120.00` has 120.00 as well as 30,120.00.
 `isHold(text)`: `\bhold\b`, `authori[sz]ation hold`, `pre-?authori[sz]`, or `กันวงเงิน`, in any case.
 
 ### What blocks an action

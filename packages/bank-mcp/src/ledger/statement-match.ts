@@ -390,10 +390,17 @@ function candidate(state: State, entry: EntryFacts, row: RowFacts): Candidate | 
 
 const rejectedCandidate = (row: RowFacts): Candidate => ({ row, reasons: ['pairing_rejected'], decided: true });
 
-/** A transaction marked as a duplicate adds nothing beside the one it duplicates. */
-function withoutDoubles(found: readonly Candidate[]): Candidate[] {
+/** Whether the row repeats the money of a settled one. */
+function repeatsSettled(state: State, row: RowFacts): boolean {
+  const original = state.settled.has(row.duplicate_of!) ? state.rows.get(row.duplicate_of!)! : null;
+  return original !== null && original.direction === row.direction && original.currency === row.currency
+    && original.amount === row.amount;
+}
+
+/** A transaction marked as a duplicate adds nothing beside the one it duplicates, or once that one is settled. */
+function withoutDoubles(state: State, found: readonly Candidate[]): Candidate[] {
   const ids = new Set(found.map(({ row }) => row.id));
-  return found.filter(({ row }) => row.duplicate_of === null || !ids.has(row.duplicate_of));
+  return found.filter(({ row }) => row.duplicate_of === null || !(ids.has(row.duplicate_of) || repeatsSettled(state, row)));
 }
 
 // Step 4.
@@ -402,7 +409,7 @@ function candidatesOf(state: State, entry: EntryFacts): Candidate[] {
   const others = rowsIn(state, searchDays(entry))
     .filter((row) => !state.settled.has(row.id) && !isRejected(state, entry, row))
     .map((row) => candidate(state, entry, row)).filter((one) => one !== null);
-  return withoutDoubles([...rejected.map(rejectedCandidate), ...others]).sort((a, b) => a.row.seq - b.row.seq);
+  return [...rejected.map(rejectedCandidate), ...withoutDoubles(state, others)].sort((a, b) => a.row.seq - b.row.seq);
 }
 
 /** Entries that are open after the pairs: ambiguous by a group, or without a result. */

@@ -183,7 +183,7 @@ For a certain pair whose value in the base currency is not the billed amount, th
 - **THEN** the entry is `settlement_difference` with the difference `-5.00`, and the transaction keeps 345.00
 
 ### Requirement: Prior decisions
-When every candidate of an entry is hidden, marked as a duplicate, linked elsewhere or rejected for it, the entry SHALL be `prior_decision` with the reasons `hidden`, `marked_duplicate`, `linked_elsewhere` and `pairing_rejected`. `linked_elsewhere` SHALL mean a link to any entry that is not of the compared version. A transaction marked as a duplicate SHALL be left out when the one it duplicates is there too.
+When every candidate of an entry is hidden, marked as a duplicate, linked elsewhere or rejected for it, the entry SHALL be `prior_decision` with the reasons `hidden`, `marked_duplicate`, `linked_elsewhere` and `pairing_rejected`. `linked_elsewhere` SHALL mean a link to any entry that is not of the compared version. A transaction marked as a duplicate SHALL be left out when it adds nothing to the one it duplicates.
 
 #### Scenario: Hidden addition
 - **WHEN** the only transaction that fits an entry was added by hand and hidden
@@ -192,6 +192,10 @@ When every candidate of an entry is hidden, marked as a duplicate, linked elsewh
 #### Scenario: Marked duplicate
 - **WHEN** an entry fits two transactions and one is marked as a duplicate of the other
 - **THEN** the entry is `matched` with the other one
+
+#### Scenario: Copy of an alert that another entry has
+- **WHEN** a marked duplicate repeats the money of a transaction already paired with or linked to another entry
+- **THEN** it is no candidate, so a second purchase without an alert is `statement_only`, unless its own pairing was rejected
 
 #### Scenario: Linked to another statement
 - **WHEN** the only transaction that fits an entry is linked to an entry of another statement

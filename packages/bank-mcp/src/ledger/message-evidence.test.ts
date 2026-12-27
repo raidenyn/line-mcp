@@ -32,4 +32,14 @@ describe('statesAmount reads amounts of any script and currency', () => {
     expect(statesAmount('จ่าย 1,500 เยน', 1500, 0)).toBe(true);
     expect(statesAmount('1.500', 1500, 3)).toBe(true);
   });
+
+  it.each(['ใช้จ่าย 1,200.00 JPY', 'JPY 1200.00', '1.200,00 JPY'])(
+    'reads an amount without decimals that is printed with zeros: %s', (text) => {
+      expect(statesAmount(text, 1200, 0)).toBe(true);
+    });
+
+  it('keeps a group of three zeros as thousands, and refuses other surplus digits', () => {
+    expect(statesAmount('1,000', 1, 0)).toBe(false);
+    expect(statesAmount('1,200.50 JPY', 1200, 0)).toBe(false);
+  });
 });

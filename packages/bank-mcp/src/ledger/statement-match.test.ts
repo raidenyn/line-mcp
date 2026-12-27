@@ -300,6 +300,32 @@ describe('collects candidates', () => {
 });
 
 describe('takes what is settled', () => {
+  describe('with a copy of an alert that is marked as its duplicate', () => {
+    const coffees = [e('e1'), e('e2', { transaction_date: '2026-12-12', posting_date: '2026-12-12' })];
+    const copy = t('t2', { duplicate_of: 't1' });
+
+    it('finds the second coffee missing when the original is matched', () => {
+      expect(run(coffees, [row(), copy])).toEqual({
+        entries: { e1: ['matched', [], ['t1']], e2: ['statement_only', [], []] },
+        left: [['t2', 'prior_decision', ['marked_duplicate']]],
+      });
+    });
+
+    it('finds it missing when the original is linked', () => {
+      expect(run(coffees, [row({ linked_entry: 'e1' }), copy]).entries.e2).toEqual(['statement_only', [], []]);
+    });
+
+    it('keeps a marked row of another amount', () => {
+      expect(run(coffees, [row(), t('t2', { date: '2026-12-12', duplicate_of: 't1', amount: 12500 })]).entries.e2[0])
+        .toBe('prior_decision');
+    });
+
+    it('keeps the copy whose pairing with the entry was rejected', () => {
+      expect(run(coffees, [row(), copy], { rejected: [['e2', 't2']] }).entries.e2)
+        .toEqual(['prior_decision', ['pairing_rejected'], ['t2']]);
+    });
+  });
+
   it('finds the second coffee without an alert', () => {
     const entries = [e('e1'), e('e2', { transaction_date: '2026-12-12', posting_date: '2026-12-12' })];
     expect(run(entries, [row()]).entries).toEqual({ e1: ['matched', [], ['t1']], e2: ['statement_only', [], []] });
