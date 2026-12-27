@@ -177,8 +177,9 @@ function changedSinceMain() {
       `verify:changed: warning: no origin/main or main ref; comparing against ${resolved.ref}`,
     );
   }
+  // A renamed file counts as a deleted and a new one, as its importers may still name the old one.
   // `-z` keeps non-ASCII and unusual names intact instead of quoting them.
-  const tracked = git(['diff', '--name-only', '-z', resolved.base, '--']);
+  const tracked = git(['diff', '--name-only', '--no-renames', '-z', resolved.base, '--']);
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z', '--']);
   if (tracked === null || untracked === null) return fail('git could not list changed files');
   return [...new Set(`${tracked}\0${untracked}`.split('\0').filter(Boolean))];
@@ -222,8 +223,10 @@ function importersOfDeleted(files) {
     .map((file) => basename(file).replace(LINTABLE, ''));
   if (names.length === 0) return [];
   const patterns = names.flatMap((name) => ["'", '"', '.js'].flatMap((end) => ['-e', `/${name}${end}`]));
-  const listed = git(['grep', '--untracked', '-lzF', ...patterns, '--', '*.ts', '*.mts', '*.mjs']);
-  return (listed ?? '').split('\0').filter(Boolean);
+  const found = spawnSync('git', ['grep', '--untracked', '-lzF', ...patterns, '--', '*.ts', '*.mts', '*.mjs'], { encoding: 'utf8' });
+  // 1 is no match.
+  if (found.status !== 0 && found.status !== 1) return fail('git could not search for the importers of a deleted file');
+  return found.stdout.split('\0').filter(Boolean);
 }
 
 /** Builds what the tests load from `dist` and runs the affected ones. Gives the exit status. */

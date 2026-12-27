@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -42,7 +42,7 @@ const newAccount = (owner: string, chatId: string, name: string): string =>
 const newCard = (owner: string, accountId: string, name: string, identifier: string): string =>
   store.addCard(owner, { account_id: accountId, name, identifier }, {}).card.id;
 
-beforeEach(() => {
+function setUp(): void {
   dir = mkdtempSync(join(tmpdir(), 'comparison-'));
   path = join(dir, 'bank.db');
   store = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW });
@@ -52,13 +52,16 @@ beforeEach(() => {
   cardA = newCard(ALICE, account, 'A', 'x1111');
   cardB = newCard(ALICE, account, 'B', 'x2222');
   caughtUp(NOW);
-});
+}
 
-afterEach(() => {
+function tearDown(): void {
   db.close();
   store.close();
   rmSync(dir, { recursive: true, force: true });
-});
+}
+
+beforeEach(setUp);
+afterEach(tearDown);
 
 const caughtUp = (at: number): void => {
   db.prepare('UPDATE ledger_sources SET last_caught_up_at = ? WHERE source_id = ?').run(at, 'c-1');
@@ -597,7 +600,12 @@ describe('takes the longest call', () => {
   let current: ReturnType<typeof target>;
   let wanted: Parameters<ReturnType<typeof links>['link']>[2];
 
-  beforeEach(() => {
+  let own: { dir: string; store: LedgerStore; db: Database.Database };
+
+  // Preparing takes longer than the call, so it stands outside the test, on a ledger of its own.
+  beforeAll(() => {
+    setUp();
+    own = { dir, store, db };
     const amounts = Array.from({ length: 500 }, (_, index) => 1000 + index);
     store.publishRefresh(ALICE, [], amounts.map((amount): IngestOutcome => ({
       source, message: { id: `n${amount}`, createdAtMs: noon('2026-12-10'), text: `PAY ${amount}`, imported: false }, record: null,
@@ -617,8 +625,13 @@ describe('takes the longest call', () => {
     current = target(id);
   });
 
+  afterAll(() => {
+    ({ dir, store, db } = own);
+    tearDown();
+  });
+
   it('links 500 pairs', () => {
-    expect(links().link(ALICE, current, wanted, {}).linked).toHaveLength(500);
+    expect(own.store.bankStatements.links.link(ALICE, current, wanted, {}).linked).toHaveLength(500);
   });
 });
 
