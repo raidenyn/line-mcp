@@ -1,6 +1,6 @@
 # save-statement
 
-**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, says that an entry was matched to the wrong payment, asks which statements are saved, or wants one deleted.
+**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, says that an entry was matched to the wrong payment or that a saved bill is wrong, asks which statements are saved, or wants one deleted.
 
 You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Adding a missing entry makes a new payment of the ledger. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount.
 
@@ -15,7 +15,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 7. Link what fits, see [Link](#link).
 8. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
 
-To go on with a statement, see [Go on later](#go-on-later). To remove one, see [Delete](#delete).
+To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To remove one, see [Delete](#delete).
 
 ## Before you send anything
 
@@ -41,6 +41,7 @@ Match the card the bill prints by its last digits. When the account or a card is
 - Each entry with its page: description as printed, `direction` (`debit` raises what is owed, `credit` lowers it) and the billed amount as a text. Leave out balances, subtotals and totals: they are no entries.
 - Never guess a year or a period. A day printed without a year is sent as `MM-DD`. For the period, ask the owner, or take it from an adjacent statement and say so in `period_basis`.
 - Leave out what the bill does not show.
+- A line that the bill prints for information and does not post, such as a purchase of an earlier bill named beside its adjustment, is sent with `informational: true`; it counts in no sum. An amount that the bill posts by itself is an entry of its own. When the bill does not tell the two apart, ask the owner.
 
 ## Check
 
@@ -115,6 +116,23 @@ Tell the owner in plain words, with the day, description and amount of each:
 
 The comparison changed nothing. Only an entry whose `automatic_action` is an allowed `add` is added from the bill, see [Add what is missing](#add-what-is-missing), and what is not clear is never settled by guessing.
 
+An informational line is `prior_decision` with the reason `informational`. It is never added. When it names the payment it is about, you may `link` it to it with `owner_confirmed: true`, only after the owner's yes: that changes nothing of the payment.
+
+### Two bills that overlap
+
+A statement that shares days and a card with another one has the gap `overlap`, and nothing of either is linked or added. Show the owner both, with their dates and cards. When they are one bill saved twice, offer to delete one. Only when the owner says that they are two bills, confirm with the token of the comparison of now, the ids from `overlaps` and their reason, then compare again:
+
+```json reconcile_transactions
+{
+  "action": "confirm_overlap",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "overlap_ids": ["<overlap id>"],
+  "reason": "<reason>",
+  "idempotency_key": "<new key>"
+}
+```
+
 ## Link
 
 A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; its amount never changes. The guide lists what changes.
@@ -186,11 +204,133 @@ Find the statement, then read it:
 { "action": "get", "statement_id": "<statement id>" }
 ```
 
-A draft is completed by sending the whole statement again, with all pages: preview it with its `statement_id`, and save it with `statement_id` and `expected_revision`, which makes its next version. An open statement cannot be replaced. When one turns out to be wrong, say so and offer to delete it and save it again, with both warnings of [Delete](#delete).
+A draft is completed by sending the whole statement again, with all pages: preview it with its `statement_id`, and save it with `statement_id` and `expected_revision`, which makes its next version. An open statement that is wrong is corrected as [Replace a saved bill](#replace-a-saved-bill) says, not deleted.
+
+## Replace a saved bill
+
+For an open statement that was read wrong, or that the bank sent again corrected. Never delete it for that. Send the whole corrected bill, all pages, with the `statement_id` to `preview`, and show the owner its `problems`:
+
+```json reconcile_transactions
+{
+  "action": "preview",
+  "statement_id": "<statement id>",
+  "statement": {
+    "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
+    "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
+    "sections": [{
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
+      "entries": [
+        { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE BANGKOK", "direction": "debit", "billed_amount": "50.00" },
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-27", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
+      ]
+    }]
+  }
+}
+```
+
+Then keep it beside the saved one with `replacement.validation_token` of that preview and its `current_revision`. The saved version stays in force:
+
+```json reconcile_transactions
+{
+  "action": "stage",
+  "statement_id": "<statement id>",
+  "expected_revision": "<statement revision>",
+  "validation_token": "<replacement token>",
+  "statement": {
+    "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
+    "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
+    "sections": [{
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
+      "entries": [
+        { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE BANGKOK", "direction": "debit", "billed_amount": "50.00" },
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-27", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
+      ]
+    }]
+  },
+  "idempotency_key": "<new key>"
+}
+```
+
+Review it. Read every page with `cursor`; when a later page answers `stale_token`, begin again:
+
+```json reconcile_transactions
+{ "action": "activate", "statement_id": "<statement id>" }
+```
+
+Show the owner what stays, what changes and what disappears, and every item with a `link_id`. For each of them ask which entry of the corrected bill the payment belongs to, or whether its link is dropped. Never choose by yourself. With `blocked_by` `draft` there is no token: stage the bill again with all its pages. Confirm only after the answers, with their reason, one decision for every such item, and `overlap_ids` when the review shows an overlap that the owner says is another bill:
+
+```json reconcile_transactions
+{
+  "action": "activate",
+  "statement_id": "<statement id>",
+  "confirm_token": "<confirm token>",
+  "expected_revision": "<statement revision>",
+  "reason": "<reason>",
+  "decisions": [{ "link_id": "<link id>", "entry_id": "<new entry id>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+A link that is dropped is sent as `{ "link_id": "…", "drop": true }`. On `stale_token` or a changed revision, review again, show what differs and ask again.
+
+A dropped link with `still_counted: true` leaves a payment that was added from the bill and still counts. Say so and ask whether it was wrong. When its card, direction or amount was wrong, only after a yes `hide` it with `adjust_transactions`, then compare and add the corrected entry, see [Add what is missing](#add-what-is-missing); the purchase then counts once. The amount here is the original one of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move its link instead of dropping it, and tell the owner about a `settlement` difference. Hidden, such a payment can keep the corrected entry from being added: bring it back with `restore` and link it with `owner_confirmed`.
+
+When the owner does not want the corrected bill, discard it and say that the saved statement is as before. For example after staging it again:
+
+```json reconcile_transactions
+{
+  "action": "preview",
+  "statement_id": "<statement id>",
+  "statement": {
+    "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
+    "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
+    "sections": [{
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
+      "entries": [
+        { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE SHOP BANGKOK", "direction": "debit", "billed_amount": "50.00" },
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-27", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
+      ]
+    }]
+  }
+}
+```
+
+```json reconcile_transactions
+{
+  "action": "stage",
+  "statement_id": "<statement id>",
+  "expected_revision": "<statement revision>",
+  "validation_token": "<replacement token>",
+  "statement": {
+    "account_id": "<account id>", "statement_date": "2026-01-31", "currency": "THB",
+    "period_from": "2026-01-01", "period_to": "2026-01-31", "period_basis": "statement",
+    "page_count": 1, "pages": [1], "opening_balance": "100.00", "closing_balance": "160.00",
+    "sections": [{
+      "card_id": "<card id>", "opening_balance": "100.00", "closing_balance": "160.00",
+      "entries": [
+        { "page": 1, "posting_date": "2026-01-12", "description": "COFFEE SHOP BANGKOK", "direction": "debit", "billed_amount": "50.00" },
+        { "page": 1, "posting_date": "2026-01-20", "description": "PAYMENT RECEIVED", "direction": "credit", "billed_amount": "20.00" },
+        { "page": 1, "transaction_date": "2026-01-25", "posting_date": "2026-01-27", "description": "BOOKSHOP", "direction": "debit", "billed_amount": "30.00" }
+      ]
+    }]
+  },
+  "idempotency_key": "<new key>"
+}
+```
+
+```json reconcile_transactions
+{ "action": "discard", "statement_id": "<statement id>", "version_id": "<version id>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }
+```
 
 ## Delete
 
-Only when the owner says so. The first call changes nothing:
+Only when the owner says so; a wrong bill is replaced and not deleted. The first call changes nothing:
 
 ```json reconcile_transactions
 { "action": "delete", "statement_id": "<statement id>" }

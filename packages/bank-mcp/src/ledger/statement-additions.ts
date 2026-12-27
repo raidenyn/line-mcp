@@ -49,7 +49,8 @@ function notAddable({ item }: Prepared): ReturnType<Check> {
 
 /** In the order in which an entry is refused: the first that holds is its reason. */
 const CHECKS: readonly Check[] = [
-  ({ item }) => item.link !== null && ['entry_linked', { link_id: item.link.link_id, transaction_id: item.transactions[0]?.id }],
+  // A reference is no link: an informational entry is refused as not addable.
+  ({ item, entry }) => !entry.informational && item.link !== null && ['entry_linked', { link_id: item.link.link_id, transaction_id: item.transactions[0]?.id }],
   notAddable,
   ({ entry, date }) => entry.transaction_date === null && date === null && ['date_missing'],
   ({ entry, date }) => entry.transaction_date !== null && date !== null && ['date_printed'],

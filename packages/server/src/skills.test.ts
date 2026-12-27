@@ -95,6 +95,11 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'statement id': saved.statement_id,
     'statement revision': saved.revision,
     'validation token': validation_token,
+    // A saved draft has no staged version, no replacement and no overlap: the tool reads the whole call, then refuses.
+    'replacement token': 'skill-check',
+    'version id': '00000000-0000-4000-8000-000000000004',
+    'new entry id': '00000000-0000-4000-8000-000000000005',
+    'overlap id': '00000000-0000-4000-8000-000000000006',
     'first day': '2026-06-01',
     'last day': '2026-06-30',
     'day of the last report': '2026-06-20',
@@ -256,6 +261,24 @@ async function checkSkill(skill: string, text: string, surface: Surface): Promis
   return problems.map((problem) => `${skill}: ${problem}`);
 }
 
+/** Takes from an answer of the walk what a later call of the skill names. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function remember(values: Record<string, unknown>, answer: any): void {
+  values['validation token'] = answer.validation_token ?? values['validation token'];
+  values['statement id'] = answer.statement_id ?? values['statement id'];
+  values['statement revision'] = answer.revision ?? answer.current_revision ?? values['statement revision'];
+  values['confirm token'] = answer.confirm_token ?? values['confirm token'];
+  values['link id'] = answer.linked?.[0].link_id ?? values['link id'];
+  values['link revision'] = answer.linked?.[0].link_revision ?? values['link revision'];
+  values['replacement token'] = answer.replacement?.validation_token ?? values['replacement token'];
+  values['version id'] = answer.staged?.version_id ?? values['version id'];
+  // The link to decide in a review, and the entry it moves to.
+  const toReview = (answer.items as Array<{ link_id?: string; candidates?: Array<{ entry_id: string }> }> | undefined)
+    ?.find((one) => one.link_id !== undefined);
+  values['link id'] = toReview?.link_id ?? values['link id'];
+  values['new entry id'] = toReview?.candidates?.[0].entry_id ?? values['new entry id'];
+}
+
 describe('skills', () => {
   let fixture: ComposedFixture;
   let client: Client;
@@ -397,6 +420,18 @@ describe('skills', () => {
     });
     const { card } = await ask('manage_accounts', { action: 'add_card', provider: 'standalone', account_id: account.id, name: 'Visa' });
     const values: Record<string, unknown> = { 'account id': account.id, 'card id': card.id, reason: 'The owner said so' };
+    // Another bill of the card that shares days with the one of the skill, so that there is an overlap to confirm.
+    const earlier = {
+      account_id: account.id, statement_date: '2026-01-05', currency: 'THB', period_from: '2025-12-06', period_to: '2026-01-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '10.00',
+      sections: [{ card_id: card.id, opening_balance: '0.00', closing_balance: '10.00', entries: [
+        { page: 1, transaction_date: '2026-01-02', posting_date: '2026-01-03', description: 'GROCER', direction: 'debit', billed_amount: '10.00' },
+      ] }],
+    };
+    const { validation_token: earlierToken } = await ask('reconcile_transactions', { action: 'preview', statement: earlier });
+    values['overlap id'] = (await ask('reconcile_transactions', {
+      action: 'save', statement: earlier, validation_token: earlierToken, idempotency_key: 'walk-earlier',
+    })).statement_id;
     // The payment that the first entry of the skill's example is linked to.
     await ask('add_transactions', {
       transactions: [{
@@ -427,18 +462,16 @@ describe('skills', () => {
       expect(missing).toEqual([]);
       const answer = await ask(tool, args);
       actions.push(tool === 'add_transactions' ? 'add' : args.action as string);
-      values['validation token'] = answer.validation_token ?? values['validation token'];
-      values['statement id'] = answer.statement_id ?? values['statement id'];
-      values['statement revision'] = answer.revision ?? answer.current_revision ?? values['statement revision'];
-      values['confirm token'] = answer.confirm_token ?? values['confirm token'];
-      values['link id'] = answer.linked?.[0].link_id ?? values['link id'];
-      values['link revision'] = answer.linked?.[0].link_revision ?? values['link revision'];
+      remember(values, answer);
     }
-    expect(actions).toEqual(['preview', 'save', 'compare', 'link', 'unlink', 'compare', 'add', 'list', 'get', 'delete', 'delete']);
+    expect(actions).toEqual([
+      'preview', 'save', 'compare', 'confirm_overlap', 'link', 'unlink', 'compare', 'add', 'list', 'get',
+      'preview', 'stage', 'activate', 'activate', 'preview', 'stage', 'discard', 'delete', 'delete',
+    ]);
     // The added purchase outlives the statement.
     expect((await ask('list_transactions', { filter: { has_statement_link: false } })).transactions)
       .toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'statement' })]));
-    expect((await ask('reconcile_transactions', { action: 'list' })).statements).toEqual([]);
+    expect((await ask('reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: values['overlap id'] }]);
   });
 
   const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;

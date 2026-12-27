@@ -11,7 +11,7 @@ const minutes = (count: number): number => NOON + count * 60_000;
 const entry = (change: Partial<EntryFacts> = {}): EntryFacts => ({
   entry_id: 'e1', section: 0, card_id: 'card-a', transaction_date: '2026-12-10', transaction_time: null,
   posting_date: '2026-12-10', occurred_at: null, description: 'Starbucks Silom', direction: 'out', billed: 12000,
-  amount: 12000, currency: 'THB', merchant: null, ...change,
+  amount: 12000, currency: 'THB', merchant: null, informational: false, ...change,
 });
 
 const row = (change: Partial<RowFacts> = {}): RowFacts => ({
@@ -522,5 +522,40 @@ describe('gives the same result for a shuffled input', () => {
     for (let round = 0; round < 20; round += 1) {
       expect(byId(match(shuffled(entries, next), shuffled(rows, next), { rejected }))).toEqual(expected);
     }
+  });
+});
+
+describe('takes a transaction that another decision holds by its amount', () => {
+  const held = (change: Partial<RowFacts> = {}): RowFacts => row({ amount: 348500, linked_entry: 'elsewhere', ...change });
+  const small = (change: Partial<EntryFacts> = {}): EntryFacts => entry({ amount: 1000, billed: 1000, ...change });
+  const hidden = (change: Partial<RowFacts> = {}): RowFacts =>
+    row({ amount: 105000, hidden: true, origin: 'statement', ...change });
+
+  it.each<[string, RowFacts[], EntryFacts, string]>([
+    ['a linked purchase and a small adjustment', [held()], small(), 'statement_only'],
+    ['a linked purchase in another currency with a base amount',
+      [held({ currency: 'USD', amount: 10000, base_amount: 348500 })], small(), 'statement_only'],
+    ['a linked purchase in another currency without a base amount',
+      [held({ currency: 'USD', amount: 10000, base_amount: null })], small(), 'prior_decision'],
+    ['the exact amount four days later', [held()], small({ amount: 348500, billed: 348500, transaction_date: '2026-12-14' }),
+      'prior_decision'],
+    ['an amount within a tenth', [held()], small({ amount: 340000, billed: 340000 }), 'prior_decision'],
+    ['a duplicate of a linked purchase',
+      [held(), row({ id: 't2', amount: 348500, duplicate_of: 't1' })], small(), 'statement_only'],
+    ['a hidden addition with another amount', [hidden()], small({ amount: 100000, billed: 100000 }), 'statement_only'],
+    ['a hidden addition with the same amount', [hidden()], small({ amount: 105000, billed: 105000 }), 'prior_decision'],
+    ['a hidden addition on the account without a card', [hidden({ card: null })], small({ amount: 105000, billed: 105000 }),
+      'statement_only'],
+    ['a hidden addition that is linked elsewhere', [hidden({ linked_entry: 'elsewhere' })],
+      small({ amount: 100000, billed: 100000 }), 'statement_only'],
+    ['a hidden manual payment, as before', [hidden({ origin: 'manual' })], small({ amount: 100000, billed: 100000 }),
+      'prior_decision'],
+    ['a purchase that is not linked, as before', [row({ amount: 348500 })], small(), 'amount_difference'],
+  ])('%s', (_name, rows, one, result) => {
+    expect(run([one], rows).entries.e1[0]).toBe(result);
+  });
+
+  it('names the hidden payment that could be the entry', () => {
+    expect(run([small({ amount: 105000, billed: 105000 })], [hidden()]).entries.e1[1]).toContain('hidden');
   });
 });

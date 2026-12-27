@@ -544,6 +544,41 @@ describe.sequential('mock-backed LINE smoke', () => {
       expect((await call('adjust_transactions', pairing('unpair_refund', paired.revision, 'smoke-unpair'))).adjusted)
         .toMatchObject([{ transaction_id: bought.id, refund: { transaction_id: back.id } }]);
 
+      // The bill comes again with a corrected day; the added purchase moves to the new entry.
+      const corrected = {
+        ...lacking,
+        sections: [{
+          card_id: card.id, opening_balance: '0.00', closing_balance: '30.00',
+          entries: [{ page: 1, transaction_date: '2026-06-11', description: 'Bookshop', direction: 'debit', billed_amount: '30.00' }],
+        }],
+      };
+      const replacing = await call('reconcile_transactions', { action: 'preview', ...lackingBill, statement: corrected });
+      const stage = {
+        action: 'stage', ...lackingBill, statement: corrected, validation_token: replacing.replacement.validation_token,
+        expected_revision: replacing.current_revision,
+      };
+      await call('reconcile_transactions', { ...stage, idempotency_key: 'smoke-stage' });
+      const review = await call('reconcile_transactions', { action: 'activate', ...lackingBill });
+      const moving = (review.items as Array<{ link_id?: string; candidates: Array<{ entry_id: string }> }>)
+        .find((item) => item.link_id !== undefined)!;
+      const activated = await call('reconcile_transactions', {
+        action: 'activate', ...lackingBill, confirm_token: review.confirm_token, expected_revision: review.current_revision,
+        decisions: [{ link_id: moving.link_id, entry_id: moving.candidates[0].entry_id }], reason: 'The owner said so',
+        idempotency_key: 'smoke-activate',
+      });
+      expect(activated.error).toBeUndefined();
+      const replaced = await call('reconcile_transactions', { action: 'get', ...lackingBill });
+      expect(replaced.entries).toMatchObject([{ transaction_date: '2026-06-11' }]);
+      const rowsReplaced = (await call('list_transactions')).transactions;
+      expect((rowsReplaced as Array<{ id: string }>).find((row) => row.id === bought.id))
+        .toMatchObject({ date: '2026-06-11', statement_links: [{ statement_id: lackingSaved.statement_id }] });
+
+      await start('off');
+      expect(await call('reconcile_transactions', { action: 'get', ...lackingBill })).toEqual(replaced);
+      expect((await call('list_transactions')).transactions).toEqual(rowsReplaced);
+      expect((await call('reconcile_transactions', { ...stage, idempotency_key: 'smoke-stage-off' })).error.details)
+        .toEqual({ reason: 'writes_disabled' });
+
       const report = await mock.report();
       expect(report.verificationErrors).toEqual([]);
       expect(report.ok).toBe(true);

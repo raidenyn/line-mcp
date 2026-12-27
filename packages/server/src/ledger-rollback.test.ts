@@ -133,10 +133,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
-  /** Takes steps 14 to 18 out of a ledger, which gives the file that the release before this one left. */
-  const removeSteps14To18 = (file: string): void => {
+  /** Takes steps 14 to 19 out of a ledger, which gives the file that the release before this one left. */
+  const removeSteps14To19 = (file: string): void => {
     const db = new Database(file);
     db.exec(`
+      DROP TABLE ledger_statement_overlap_reviews;
+      DROP INDEX ledger_transactions_added_shown;
       DROP TABLE ledger_refund_pairs;
       DROP INDEX ledger_transactions_added;
       DROP TABLE ledger_decided_evidence;
@@ -153,7 +155,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       ALTER TABLE ledger_transactions DROP COLUMN revision;
       ALTER TABLE ledger_transactions DROP COLUMN direct_account;
       ALTER TABLE ledger_transactions DROP COLUMN origin;
-      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18);
+      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19);
     `);
     db.close();
   };
@@ -201,7 +203,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { transactions } = await call!('list_transactions');
     expect(transactions).toMatchObject([{ amount: '100.00' }]);
     await stop();
-    removeSteps14To18(paths!.bankDbPath);
+    removeSteps14To19(paths!.bankDbPath);
     const old = oldRows(paths!.bankDbPath);
     expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
 
@@ -316,5 +318,98 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       { name: 'spent' }, { name: 'cancelled', reversal: true }, { name: 'other' },
     ]);
     expect(read(paths!.bankDbPath, (db) => db.prepare('SELECT name FROM categories').pluck().all())).toEqual(['Rent']);
+  });
+
+  it('shows a staged version, a confirmed overlap and a reference with the guard off, and changes none', async () => {
+    type Args = Record<string, unknown>;
+    type Answer = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    let call: (args: Args, name?: string) => Promise<Answer>;
+    const start = async (bankReconciliationWrites: boolean): Promise<void> => {
+      await client?.close();
+      await server?.stop();
+      server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }], bankReconciliationWrites });
+      const { port } = await server.start();
+      const opened = client = new Client({ name: 'ledger-rollback-test', version: '0.0.0' });
+      await opened.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { Authorization: 'Bearer t' } },
+      }));
+      call = async (args, name = 'reconcile_transactions') =>
+        (await opened.callTool({ name, arguments: args })).structuredContent as Answer;
+    };
+
+    await start(true);
+    const { account } = await call!({
+      action: 'add_account', provider: 'standalone', name: 'Card', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    }, 'manage_accounts');
+    const [{ id: payment }] = (await call!({
+      transactions: [{ account_id: account.id, date: '2026-03-20', description: 'Cab', direction: 'out', amount: '2.00', currency: 'THB' }],
+      idempotency_key: 'cab',
+    }, 'add_transactions')).transactions;
+    const cab = { page: 1, transaction_date: '2026-03-20', description: 'Cab', direction: 'debit', billed_amount: '2.00' };
+    const bill = (from: string, to: string, entries: Args[], closing = '2.00'): Args => ({
+      account_id: account.id, statement_date: to, currency: 'THB', period_from: from, period_to: to, period_basis: 'statement',
+      page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: closing,
+      sections: [{ opening_balance: '0.00', closing_balance: closing, entries }],
+    });
+    const save = async (statement: Args, key: string): Promise<string> => {
+      const { validation_token } = await call({ action: 'preview', statement });
+      return (await call({ action: 'save', statement, validation_token, idempotency_key: key })).statement_id as string;
+    };
+    const first = await save(bill('2026-03-01', '2026-03-31', [cab]), 'first');
+    const second = await save(bill('2026-03-15', '2026-04-15', [
+      { ...cab, informational: true }, { ...cab, transaction_date: '2026-04-02', description: 'Tram', billed_amount: '1.00' },
+    ], '1.00'), 'second');
+    const compare = (statement_id: string): Promise<Answer> => call({ action: 'compare', statement_id });
+    const confirm = {
+      action: 'confirm_overlap', statement_id: second, comparison_token: (await compare(second)).comparison_token,
+      overlap_ids: [first], reason: 'Two bills', idempotency_key: 'overlap',
+    };
+    expect(await call!(confirm)).toMatchObject({ confirmed: [first] });
+    const link = async (statement_id: string, key: string): Promise<Answer> => {
+      const compared = await compare(statement_id);
+      return call({
+        action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: key,
+        links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: payment, owner_confirmed: true, reason: 'the same' }],
+      });
+    };
+    expect((await link(first, 'link')).linked).toHaveLength(1);
+    await link(second, 'reference');
+    expect((await compare(second)).items[0].reasons).toEqual(['informational', 'referenced']);
+    const corrected = bill('2026-03-01', '2026-03-31', [{ ...cab, description: 'Cab to the airport' }]);
+    const preview = { action: 'preview', statement_id: first, statement: corrected };
+    const checked = await call!(preview);
+    const stage = {
+      action: 'stage', statement_id: first, statement: corrected, validation_token: checked.replacement.validation_token,
+      expected_revision: checked.current_revision, idempotency_key: 'stage',
+    };
+    const { staged } = await call!(stage);
+    const review = await call!({ action: 'activate', statement_id: first });
+    const reads = async (): Promise<unknown[]> => [
+      await call(preview), await compare(first), await compare(second), await call({ action: 'list' }),
+      await call({ action: 'get', statement_id: first }),
+    ];
+    const before = await reads();
+    expect(before[4]).toMatchObject({ statement: { staged: { version_id: staged.version_id } } });
+    expect(before[3]).toMatchObject({ statements: expect.arrayContaining([expect.objectContaining({
+      overlaps: [expect.objectContaining({ reviewed: true })],
+    })]) });
+
+    await start(false);
+    for (const args of [
+      { ...stage, idempotency_key: 'stage-off' },
+      {
+        action: 'discard', statement_id: first, version_id: staged.version_id, expected_revision: review.current_revision,
+        idempotency_key: 'discard-off',
+      },
+      { ...confirm, idempotency_key: 'overlap-off' },
+      { action: 'activate', statement_id: first },
+      {
+        action: 'activate', statement_id: first, confirm_token: review.confirm_token, expected_revision: review.current_revision,
+        reason: 'mine', idempotency_key: 'activate-off',
+      },
+    ]) {
+      expect((await call!(args)).error, JSON.stringify(args)).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await reads()).toEqual(before);
   });
 });

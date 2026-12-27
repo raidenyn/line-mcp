@@ -541,6 +541,31 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       );
     `,
   },
+  {
+    // A staged version is one more version that current_version does not name. A match with the state reference refers
+    // an informational entry to a transaction and lays nothing over it. A confirmed overlap is two bills that share
+    // coverage; it holds while the coverage stored for both is the present one. An alert looks for the added rows by
+    // the day they show, which a switch can move.
+    step: 19,
+    sql: `
+      ALTER TABLE ledger_statements ADD COLUMN staged_version INTEGER NULL;
+      ALTER TABLE ledger_statement_entries ADD COLUMN informational INTEGER NOT NULL DEFAULT 0 CHECK (informational IN (0, 1));
+      CREATE UNIQUE INDEX ledger_statement_matches_reference ON ledger_statement_matches (entry) WHERE state = 'reference';
+      CREATE INDEX ledger_transactions_added_shown ON ledger_transactions (owner, source, COALESCE(purchase_date, date))
+        WHERE origin = 'statement';
+      CREATE TABLE ledger_statement_overlap_reviews (
+        one            TEXT NOT NULL REFERENCES ledger_statements(id) ON DELETE CASCADE,
+        other          TEXT NOT NULL REFERENCES ledger_statements(id) ON DELETE CASCADE,
+        owner          TEXT NOT NULL,
+        one_coverage   TEXT NOT NULL,
+        other_coverage TEXT NOT NULL,
+        reason         TEXT NOT NULL,
+        reviewed_at    INTEGER NOT NULL,
+        PRIMARY KEY (one, other),
+        CHECK (one < other)
+      );
+    `,
+  },
 ];
 
 /**

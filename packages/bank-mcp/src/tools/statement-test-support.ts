@@ -210,7 +210,7 @@ export const line = (amount: string, description = 'Starbucks Silom', more: Body
   page: 1, transaction_date: '2026-12-10', posting_date: '2026-12-11', description, direction: 'debit', billed_amount: amount, ...more,
 });
 
-const sum = (entries: Body[]): string => entries
+const sum = (entries: Body[]): string => entries.filter((e) => e.informational !== true)
   .reduce((total, e) => total + (e.direction === 'debit' ? 1 : -1) * Number(e.billed_amount), 0).toFixed(2);
 
 /** Saves a complete bill of the sections and returns its id. */

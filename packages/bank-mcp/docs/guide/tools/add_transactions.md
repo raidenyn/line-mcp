@@ -40,7 +40,7 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 
 ## Entries of a statement
 
-Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`: 1 to 100 objects with the `entry_id` of the current version of the statement. Only an entry whose `automatic_action` is an allowed `add` can be added, also not at the owner's word otherwise. Balances and totals of the bill have no `entry_id` and are never added. The tool fetches new messages first; rates are not asked for.
+Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`: 1 to 100 objects with the `entry_id` of the current version of the statement. Only an entry whose `automatic_action` is an allowed `add` can be added, also not at the owner's word otherwise. Balances and totals of the bill have no `entry_id` and are never added. An informational entry, a line that the bill prints and does not post, is never added either: it is refused as `not_addable`. The tool fetches new messages first; rates are not asked for.
 
 | Field of an entry | Meaning |
 |---|---|

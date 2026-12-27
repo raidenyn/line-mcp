@@ -329,3 +329,41 @@ describe('an amount too large to store', () => {
     expect(error.message).toContain('not too large');
   });
 });
+
+describe('an informational entry', () => {
+  const informational = (amount: string, more: Raw = {}): Raw => entry(amount, 'debit', { informational: true, ...more });
+  const withLine = (line: Raw): Raw => bill((s) => { s.sections[0].entries.push(line); });
+
+  it('is in no sum, and the bill has no problem', () => {
+    const checked = checkStatement(parseStatement(withLine(informational('3485.00'))));
+    expect(checked.problems).toEqual([]);
+    expect(checked.checks).toEqual(check().checks);
+  });
+
+  it('needs no date and gets no posting warning', () => {
+    const none = checkStatement(parseStatement(withLine(informational('1.00', { transaction_date: undefined, posting_date: undefined }))));
+    expect(codes(none.problems)).toEqual([]);
+    const outside = checkStatement(parseStatement(withLine(informational('1.00', { posting_date: '2025-01-01' }))));
+    expect(outside.warnings).toEqual([]);
+  });
+
+  it('is taken only as a boolean, and false is left out', () => {
+    expect(refusal(() => parseStatement(withLine(entry('1.00', 'debit', { informational: 'yes' })))).details?.field)
+      .toBe('statement.sections[0].entries[3].informational');
+    const [first] = parseStatement(bill((s) => { s.sections[0].entries[0].informational = false; })).sections[0].entries;
+    expect(first).not.toHaveProperty('informational');
+    expect(contentHash(parseStatement(bill((s) => { s.sections[0].entries[0].informational = false; }))))
+      .toBe(contentHash(parseStatement(bill())));
+    expect(contentHash(parseStatement(bill((s) => { s.sections[0].entries[0].informational = true; }))))
+      .not.toBe(contentHash(parseStatement(bill())));
+  });
+
+  it('keeps the hash of a bill without the field', () => {
+    const plain = {
+      account_id: 'a-1', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], period_from: '2026-12-06',
+      period_to: '2027-01-05', period_basis: 'statement', opening_balance: '0.00', closing_balance: '50.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '50.00', entries: [entry('50.00', 'debit')] }],
+    };
+    expect(contentHash(parseStatement(plain))).toBe('7747e5ee12c7af1c4ccb66f22bd56baa450cb2e44028fdeff4f3769b89157a55');
+  });
+});
