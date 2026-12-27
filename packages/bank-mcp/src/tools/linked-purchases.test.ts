@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'crypto';
+import { readFileSync } from 'fs';
 import {
   type Args, BANK, TOOL, accounts, alert, asOwner, close, compare, fetched, line, ok, open, ofA, refused, saved, say, sql, start,
   state, stop,
@@ -422,5 +423,123 @@ describe('links through the tool', () => {
     const bad = await unlinkArgs(statementId, { link_id: 'l', link_revision: 1 }, { reason: 'Card 4111 1111 1111 1111' });
     expect(await refused(TOOL, bad)).toMatchObject({ code: 'invalid_argument', details: { field: 'reason' } });
     expect(links()).toEqual([]);
+  });
+});
+
+describe('what a link leaves behind', () => {
+  /** Deletes a statement in its two calls; returns both answers. */
+  async function remove(statementId: string): Promise<[Body, Body]> {
+    const plan = await ok(TOOL, { action: 'delete', statement_id: statementId }) as Body;
+    const done = await ok(TOOL, {
+      action: 'delete', statement_id: statementId, confirm_token: plan.confirm_token, expected_revision: plan.current_revision,
+      idempotency_key: randomUUID(),
+    }) as Body;
+    return [plan, done];
+  }
+
+  const historyOf = async (id: string): Promise<Body[]> =>
+    (await rows({ transaction_ids: [id], include_adjustment_history: true }))[0].adjustment_history as Body[];
+
+  it('keeps a link and an unlink in the history, with who, why and the values', async () => {
+    alert('120.00', { account: 'x0000', date: '2026-12-11' });
+    const [id] = await ids();
+    const statementId = await ofA(line('120.00'));
+    const [linked] = await link(statementId, { entry: 0, transaction: id, confirmed: 'Mine.' });
+    await unlink(statementId, linked);
+
+    expect(await historyOf(id)).toMatchObject([
+      {
+        operation: 'link', actor: 'owner', reason: 'Mine.', evidence: `Statement entry ${linked.entry_id as string}`,
+        old_values: { linked: false, date: '2026-12-11', account_id: null },
+        new_values: { linked: true, date: '2026-12-10', account_id: state.bank },
+      },
+      {
+        operation: 'unlink', actor: 'owner', reason: 'Not this purchase.',
+        old_values: { linked: true, date: '2026-12-10', account_id: state.bank },
+        new_values: { linked: false, date: '2026-12-11', account_id: null },
+      },
+    ]);
+  });
+
+  it('counts the links of a deletion and changes no row or figure', async () => {
+    alert('120.00', { account: 'x0000' });
+    alert('130.00');
+    const [first, second] = await ids();
+    const statementId = await ofA(line('120.00'), line('130.00'));
+    await link(statementId, { entry: 0, transaction: first, confirmed: 'Mine.' }, { entry: 1, transaction: second });
+    expect((await historyOf(second))[0]).toMatchObject({ operation: 'link', actor: 'agent' });
+    const seen = async (): Promise<unknown> => [
+      (await rows()).map(({ date, account, origin, category, amount }) => ({ date, account, origin, category, amount })),
+      (await ok('analyze_transactions', { group_by: ['category'] }) as Body).total,
+    ];
+    const before = await seen();
+
+    const [plan, done] = await remove(statementId);
+
+    expect([plan.would_delete.links, plan.warnings.length, done.links]).toEqual([2, 3, 2]);
+    expect(await seen()).toEqual(before);
+  });
+
+  it('leaves no text of a linked statement in the file', async () => {
+    alert('120.00');
+    const [id] = await ids();
+    const statementId = await ofA(line('120.00', 'Starbucks PRIVATEWORDS'));
+    await link(statementId, { entry: 0, transaction: id });
+    const held = async (): Promise<boolean> => {
+      await close();
+      const bytes = readFileSync(state.dbPath);
+      await open();
+      return bytes.includes('PRIVATEWORDS');
+    };
+    expect(await held()).toBe(true);
+    await remove(statementId);
+    expect(await held()).toBe(false);
+  });
+
+  it('gives the card of an assignment to the next comparison of its bill', async () => {
+    alert('120.00', { account: 'x0000' });
+    const [id] = await ids();
+    const statementId = await ofA(line('120.00'));
+    expect((await entries(statementId)).items[0].reasons).toEqual(['unassigned']);
+    const { revision, merchant_code, amount } = await row(id);
+
+    await ok('adjust_transactions', adjustArgs(id, revision, 'assign', { card_id: state.cardA }));
+
+    expect(await row(id)).toMatchObject({ revision: revision + 1, merchant_code, amount });
+    expect((await entries(statementId)).items[0]).toMatchObject({ result: 'matched', reasons: [] });
+  });
+
+  it('flags a checked linked row once its correction of the amount is accepted', async () => {
+    changing({ amount: '150.00' });
+    const [id] = await ids();
+    await classified(id);
+    const statementId = await ofA(line('120.00'));
+    await link(statementId, { entry: 0, transaction: id });
+
+    await retemplate(SECOND);
+    const { correction, evidence_changed } = await row(id);
+    expect(evidence_changed).toBe(false);
+    await ok('classify_transactions', { corrections: [{ correction_id: correction.id, decision: 'accept' }] });
+
+    expect(await row(id)).toMatchObject({ amount: '150.00', evidence_changed: true });
+  });
+
+  it('answers a stored link and unlink again with the writes off, and repeats no card number', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    alert('120.00');
+    const [id] = await ids();
+    const statementId = await ofA(line('120.00'));
+    const refusedReason = await linkArgs(statementId, { entry: 0, transaction: id, confirmed: 'Card 4111 1111 1111 1111' });
+    expect(JSON.stringify(await refused(TOOL, refusedReason))).not.toContain('4111');
+    const linking = await linkArgs(statementId, { entry: 0, transaction: id });
+    const linked = await ok(TOOL, linking) as Body;
+    const unlinking = await unlinkArgs(statementId, linked.linked[0]);
+    const unlinked = await ok(TOOL, unlinking);
+    await close();
+    await open({ reconciliationWrites: false });
+
+    expect(await ok(TOOL, linking)).toEqual(linked);
+    expect(await ok(TOOL, unlinking)).toEqual(unlinked);
+    expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toContain('4111');
   });
 });
