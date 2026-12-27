@@ -14,6 +14,7 @@ import { registerBankTools, type BankToolDeps } from './index';
 import { LedgerRefresher } from '../ledger/refresh';
 import { LedgerStore } from '../ledger/ledger-store';
 import type { SourceMessage, SourcePort } from '../ledger/source-port';
+import { LEDGER_SCHEMA_STEPS, applySchemaSteps } from '../ledger/schema';
 import { TemplateStore } from '../template-store';
 import { PresetStore } from '../preset-store';
 import { RegexExecutor } from '../regex-executor';
@@ -93,6 +94,11 @@ async function close(): Promise<void> {
   await server.close().catch(() => {});
   await refresher.close();
   store.close();
+}
+
+async function restart(options: { reconciliationWrites?: boolean } = {}): Promise<void> {
+  await close();
+  await open(options);
 }
 
 const call = (name: string, args: Args = {}): Promise<CallToolResult> =>
@@ -435,5 +441,354 @@ describe('added transaction rows', () => {
     expect((page.transactions as Body[])[0].id).toBe(id);
     const [next] = await list({ limit: 1, cursor: page.next_cursor, include_adjustment_history: true });
     expect(next.adjustment_history).toHaveLength(1);
+  });
+});
+
+interface Accounts { cash: string; prepaid: string; bank: string; visa: string; wallet: string }
+
+/** A standalone account with a card, and a LINE source with an account and a card. */
+async function setUpAccounts(args: Args = SETUP): Promise<Accounts> {
+  const wallet = await addWallet(args);
+  const card = await addCard(wallet.accountId);
+  await addBank();
+  const bank = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank' })).account;
+  const visa = (await accounts({ action: 'add_card', provider: 'line', account_id: bank.id, name: 'Visa', identifier: 'x5678' })).card;
+  return { cash: wallet.accountId, prepaid: card.id, bank: bank.id, visa: visa.id, wallet: wallet.sourceId };
+}
+
+/** An entry of a payment of 350.00 THB; `changes` replaces fields. */
+const entry = (accountId: string, changes: Args = {}): Args => ({
+  account_id: accountId, date: '2026-05-30', description: 'Lunch', direction: 'out', amount: '350.00', currency: 'THB', ...changes,
+});
+
+const addArgs = (transactions: Args[], key: string = randomUUID()): Args => ({ transactions, idempotency_key: key });
+const add = (transactions: Args[], key?: string): Promise<Body> => ok('add_transactions', addArgs(transactions, key));
+const addRefused = (transactions: Args[], key?: string): Promise<Body> => refused('add_transactions', addArgs(transactions, key));
+
+async function addOne(accountId: string, changes: Args = {}): Promise<Body> {
+  return (await add([entry(accountId, changes)])).transactions[0] as Body;
+}
+
+const count = (table: string): number => sql((db) => db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number);
+const total = async (filter: Args = {}): Promise<Body> => (await ok('analyze_transactions', { filter })).total as Body;
+const changeKinds = (id: string): string[] =>
+  sql((db) => db.prepare('SELECT kind FROM ledger_changes WHERE transaction_id = ? ORDER BY id').pluck().all(id) as string[]);
+
+/** A ledger as the release before stores it: a checked, a marked, a converted and a card transaction of a LINE source. */
+function writeRelease13(): void {
+  dbPath = join(root, 'previous.db');
+  const db = new Database(dbPath);
+  applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 13), NOW);
+  db.exec(`
+    INSERT INTO ledger_owners (owner, base_currency, timezone, revision, created_at, updated_at)
+    VALUES ('u-alice', 'THB', 'Asia/Bangkok', 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_categories (owner, name, name_key, built_in, revision, created_at, updated_at)
+    VALUES ('u-alice', 'internal transfer', 'internal transfer', 1, 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_tags (owner, name, name_key, revision, created_at, updated_at) VALUES ('u-alice', 'Trip', 'trip', 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_sources
+      (id, owner, provider, native_id, source_id, review_from, last_caught_up_at, revision, created_at, updated_at)
+    VALUES (1, 'u-alice', 'line', '${BANK}', '${BANK}', '2026-02-28', ${NOW}, 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_accounts (id, owner, source, parent, name, identifier, revision, created_at, updated_at)
+    VALUES ('acc-1', 'u-alice', 1, NULL, 'Bank', 'x1234', 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_accounts (id, owner, source, parent, name, identifier, revision, created_at, updated_at)
+    VALUES ('card-1', 'u-alice', 1, 'acc-1', 'Visa', 'x5678', 1, ${NOW}, ${NOW});
+    INSERT INTO ledger_transactions
+      (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier, state, comment, base_amount, fx_rate, duplicate_of)
+    VALUES ('t-checked', 'u-alice', 1, 1, ${NOW}, 100, 'THB', 'out', '2026-05-30', 'x1234', 'checked', 'lunch', 100, NULL, NULL),
+           ('t-marked', 'u-alice', 1, 2, ${NOW}, 100, 'THB', 'out', '2026-05-30', 'x1234', 'unidentified', NULL, 100, NULL, 't-checked'),
+           ('t-usd', 'u-alice', 1, 3, ${NOW}, 1000, 'USD', 'out', '2026-05-30', NULL, 'unidentified', NULL, 33835, 33.835, NULL),
+           ('t-card', 'u-alice', 1, 4, ${NOW}, 200, 'THB', 'out', '2026-05-30', 'x5678', 'unidentified', NULL, 200, NULL, NULL);
+    INSERT INTO ledger_transaction_tags VALUES ('u-alice', 't-checked', 1);
+  `);
+  db.close();
+}
+
+describe('added transaction scenario 1: upgrade and batch', () => {
+  it('keeps the rows of the previous release', async () => {
+    await close();
+    writeRelease13();
+    await open();
+    const shown = async (id: string): Promise<Body> => one(id);
+    const old = (id: string, amount: string, currency: string, base: string, rest: Args): Args => ({
+      id, amount, currency, base_amount: base, date: '2026-05-30', origin: 'line', revision: 1, hidden: false, ...rest,
+    });
+    const bank = { account: { id: 'acc-1', name: 'Bank' }, card: null };
+    const expected = [
+      old('t-checked', '1.00', 'THB', '1.00', { ...bank, state: 'checked', comment: 'lunch', tags: ['Trip'], duplicate_of: null }),
+      old('t-marked', '1.00', 'THB', '1.00', { ...bank, duplicate_of: 't-checked', counts_in_totals: false }),
+      old('t-usd', '10.00', 'USD', '338.35', { account: null, card: null, rate: '33.835', converted: true }),
+      old('t-card', '2.00', 'THB', '2.00', { account: bank.account, card: { id: 'card-1', name: 'Visa' } }),
+    ];
+    const figures = { income: '0.00', outcome: '341.35', net: '-341.35', count: 3 };
+    expect(await total({ sources: [BANK] })).toMatchObject(figures);
+    const wallet = await addWallet();
+    await addOne(wallet.accountId);
+    for (const row of expected) expect(await shown(row.id as string)).toMatchObject(row);
+    expect(await total({ sources: [BANK] })).toMatchObject(figures);
+  });
+
+  it('stores a batch for both kinds of account', async () => {
+    const { cash, prepaid, bank, wallet } = await setUpAccounts();
+    const messages = count('ledger_messages');
+    asked = [];
+    const { transactions } = await add([
+      entry(cash, { time: '12:30' }),
+      entry(cash, { card_id: prepaid, amount: '20.50' }),
+      entry(bank, { direction: 'in', amount: '1000' }),
+    ]);
+    expect(asked).toEqual([]);
+    expect(count('ledger_messages')).toBe(messages);
+    const rows = await list();
+    expect(rows).toEqual(transactions);
+    expect(rows.map((row) => [row.account.id, row.card?.id ?? null, row.date, row.direction, row.amount, row.occurred_at])).toEqual([
+      [cash, null, '2026-05-30', 'out', '350.00', Date.parse('2026-05-30T05:30:00Z')],
+      [cash, prepaid, '2026-05-30', 'out', '20.50', null],
+      [bank, null, '2026-05-30', 'in', '1000.00', null],
+    ]);
+    expect(rows.map((row) => row.source_id)).toEqual([wallet, wallet, BANK]);
+    expect(changeKinds(rows[0].id)).toEqual(['new']);
+    await restart();
+    expect(await list()).toEqual(rows);
+  });
+
+  it('reads a time in the timezone of the source', async () => {
+    const { accountId } = await addWallet({ ...SETUP, timezone: 'Asia/Tokyo' });
+    expect(await addOne(accountId, { time: '13:05' })).toMatchObject({
+      date: '2026-05-30', occurred_at: Date.parse('2026-05-30T04:05:00Z'),
+    });
+  });
+
+  it('stores two equal payments', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const { transactions } = await add([entry(accountId), entry(accountId)]);
+    expect(new Set((transactions as Body[]).map((row) => row.id)).size).toBe(2);
+    expect(await total()).toMatchObject({ outcome: '700.00', count: 2 });
+  });
+
+  it('answers with the rows in the order of the entries', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const answer = await add([
+      entry(accountId, { date: '2026-05-30' }), entry(accountId, { date: '2026-05-29', amount: '7', currency: 'JPY' }),
+      entry(accountId, { amount: '1.250', currency: 'KWD', description: '  Lunch   at  Som Tam ' }),
+    ]);
+    expect(Object.keys(answer)).toEqual(['base_currency', 'unvalued', 'transactions']);
+    expect(answer.base_currency).toBe('THB');
+    expect(answer.unvalued.count).toBe(2);
+    expect(answer.transactions[2]).toMatchObject({
+      origin: 'manual', revision: 1, statement_links: [], hidden: false, comment: null, state: 'unidentified',
+      amount: '1.250', merchant_code: 'Lunch at Som Tam', account_identifier: null,
+    });
+    expect((answer.transactions as Body[]).map((row) => row.amount)).toEqual(['350.00', '7', '1.250']);
+    for (const row of answer.transactions as Body[]) expect(await one(row.id)).toEqual(row);
+  });
+});
+
+describe('added transaction scenario 2: refusals, retries and lists', () => {
+  it('stores nothing of a call with one bad entry', async () => {
+    const { cash, bank, visa } = await setUpAccounts();
+    const changes = count('ledger_changes');
+    const bad: Array<[Args, string]> = [
+      [entry(cash, { amount: '10.005' }), 'transactions[1].amount'],
+      [entry(cash, { amount: 350 }), 'transactions[1].amount'],
+      [entry(cash, { date: '1999-12-31' }), 'transactions[1].date'],
+      [entry(cash, { date: '2026-06-02' }), 'transactions[1].date'],
+      [entry(cash, { card_id: visa }), 'transactions[1].card_id'],
+      [entry(visa), 'transactions[1].account_id'],
+      [entry(cash, { entry_id: 'e-1' }), 'transactions[1].entry_id'],
+    ];
+    for (const [second, field] of bad) {
+      const error = await addRefused([entry(cash, { amount: '1.00', currency: 'USD' }), second, entry(bank)]);
+      expect(error, field).toMatchObject({ code: 'invalid_argument', details: { field } });
+    }
+    expect((await addRefused([entry(visa)])).message).toContain('card_id');
+    expect([count('ledger_transactions'), count('ledger_fx_rates'), count('ledger_changes')]).toEqual([0, 0, changes]);
+    expect(rates).not.toHaveBeenCalled();
+    await add([entry(cash, { date: '2000-01-01' }), entry(cash, { date: '2026-06-01' })]);
+    expect(count('ledger_transactions')).toBe(2);
+  });
+
+  it('takes tomorrow from the timezone of the source', async () => {
+    const { accountId } = await addWallet({ ...SETUP, timezone: 'Pacific/Kiritimati' });
+    await add([entry(accountId, { date: '2026-06-02' })]);
+    expect(await addRefused([entry(accountId, { date: '2026-06-03' })])).toMatchObject({ details: { field: 'transactions[0].date' } });
+  });
+
+  it('answers another owner like an unknown id', async () => {
+    const theirs = await setUpAccounts();
+    asOwner('u-bob');
+    const own = await addWallet(SETUP);
+    for (const field of ['account_id', 'card_id']) {
+      const stolen = field === 'account_id' ? theirs.cash : theirs.prepaid;
+      const unknown = randomUUID();
+      const refusedWith = (id: string): Promise<Body> =>
+        addRefused([entry(own.accountId), entry(own.accountId, { [field]: id })]);
+      const answer = await refusedWith(stolen);
+      expect(answer).toMatchObject({ code: 'not_found', details: { field: `transactions[1].${field}`, value: stolen } });
+      expect(JSON.stringify(answer)).toBe(JSON.stringify(await refusedWith(unknown)).replace(unknown, stolen));
+    }
+    expect(count('ledger_transactions')).toBe(0);
+  });
+
+  it('needs the setup', async () => {
+    expect(await addRefused([entry('a-1')])).toMatchObject({ code: 'setup_required' });
+    expect(rates).not.toHaveBeenCalled();
+  });
+
+  it('returns the stored answer', async () => {
+    const { accountId } = await addWallet(SETUP);
+    const first = await add([entry(accountId)], 'k-1');
+    expect(await add([entry(accountId)], 'k-1')).toEqual(first);
+    expect(count('ledger_transactions')).toBe(1);
+    expect(await addRefused([entry(accountId, { amount: '1.00' })], 'k-1'))
+      .toMatchObject({ code: 'conflict', details: { reason: 'idempotency_key_reused' } });
+    expect(await refused('add_transactions', { transactions: [entry(accountId)] }))
+      .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
+  });
+
+  it('stores a call sent twice at once only once', async () => {
+    const { accountId } = await addWallet(SETUP);
+    let release = (): void => undefined;
+    const answered = new Promise<number>((resolve) => { release = () => resolve(35); });
+    rates.mockImplementation(() => answered);
+    const args = addArgs([entry(accountId, { currency: 'USD' })], 'k-2');
+    const both = Promise.all([ok('add_transactions', args), ok('add_transactions', args)]);
+    await vi.waitFor(() => expect(rates).toHaveBeenCalledTimes(2));
+    release();
+    const [first, second] = await both;
+    expect(second).toEqual(first);
+    expect(count('ledger_transactions')).toBe(1);
+  });
+
+  it('shows each row once', async () => {
+    const { cash, prepaid, wallet } = await setUpAccounts();
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    const row = await addOne(cash, { card_id: prepaid });
+    await ok('classify_transactions', { answers: [{ transaction_id: row.id, category: 'Food' }] });
+    for (const group of ['account', 'card', 'source', 'category', 'day']) {
+      const figures = await ok('analyze_transactions', { group_by: [group] });
+      expect((figures.groups as Body[]).map((found) => found.count).filter((found) => found > 0), group).toEqual([1]);
+      expect(figures.total).toMatchObject({ outcome: '350.00', count: 1 });
+    }
+    for (const filter of [{ accounts: [cash] }, { cards: [prepaid] }, { sources: [wallet] }, { amount_min: '350', amount_max: '350' }, { has_card: true }]) {
+      expect(await ids(filter), JSON.stringify(filter)).toEqual([row.id]);
+    }
+    hold('m1', 'PAY 10 THB');
+    await list();
+    templates.upsert(BANK, { ...TEMPLATE, pattern: `${TEMPLATE.pattern} ?` });
+    hold('m2', 'PAY 11 THB');
+    await list();
+    expect(await one(row.id)).toMatchObject({ revision: 1, amount: '350.00', date: '2026-05-30', account: { id: cash } });
+  });
+
+  it('keeps the day of a time that a clock change skips', async () => {
+    const { accountId } = await addWallet({ ...SETUP, timezone: 'Europe/Berlin' });
+    const change = { date: '2026-03-29', time: '02:30' };
+    const first = await addOne(accountId, change);
+    expect(first.date).toBe('2026-03-29');
+    expect((await addOne(accountId, change)).occurred_at).toBe(first.occurred_at);
+  });
+
+  it('follows a card to another account', async () => {
+    const { bank, visa } = await setUpAccounts();
+    const savings = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Savings' })).account;
+    const row = await addOne(bank, { card_id: visa });
+    await accounts({ action: 'update_card', card_id: visa, account_id: savings.id });
+    expect(await one(row.id)).toMatchObject({ account: { id: savings.id }, card: { id: visa }, revision: 1 });
+    expect(await ids({ accounts: [savings.id] })).toEqual([row.id]);
+    expect(await ids({ accounts: [bank] })).toEqual([]);
+  });
+
+  it('refuses while the writes are off', async () => {
+    const { cash, bank } = await setUpAccounts();
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    await ok('manage_categories', { action: 'add_tag', name: 'Trip' });
+    const stored = await add([entry(cash)], 'k-3');
+    const [{ id }] = stored.transactions as Body[];
+    await restart({ reconciliationWrites: false });
+    for (const account of [cash, bank]) {
+      const error = await addRefused([entry(account)]);
+      expect(error).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+      expect(error.message).toMatch(/^Adding and adjusting transactions are turned off/);
+    }
+    await ok('classify_transactions', {
+      answers: [{ transaction_id: id, category: 'Food' }], tags: [{ add: ['Trip'], transaction_ids: [id] }],
+      comments: [{ transaction_id: id, text: 'обед' }],
+    });
+    expect(await one(id)).toMatchObject({ category: 'Food', tags: ['Trip'], comment: 'обед' });
+    expect(await add([entry(cash)], 'k-3')).toEqual(stored);
+  });
+});
+
+describe('added transaction scenario 3: classification and value', () => {
+  it('classifies by the merchants of the owner', async () => {
+    const { accountId } = await addWallet(SETUP);
+    for (const name of ['Food', 'Fun']) await ok('manage_categories', { action: 'add_category', name });
+    await ok('manage_merchants', { action: 'add_merchant', name: 'Som Tam', patterns: ['som tam*'], categories: ['Food'] });
+    await ok('manage_merchants', { action: 'add_merchant', name: 'Mall', patterns: ['mall*'], categories: ['Food', 'Fun'] });
+    const { transactions } = await add([
+      entry(accountId, { description: 'Som Tam Nua' }), entry(accountId, { description: 'Mall 1' }), entry(accountId, { description: 'Other' }),
+    ]);
+    expect((transactions as Body[]).map((row) => [row.state, row.merchant, row.category, row.suggested_categories])).toEqual([
+      ['auto', 'Som Tam', 'Food', []], ['suggested', 'Mall', null, ['Food', 'Fun']], ['unidentified', null, null, []],
+    ]);
+    await ok('manage_merchants', { action: 'update_merchant', name: 'Som Tam', categories: ['Fun'] });
+    expect((await one(transactions[0].id)).category).toBe('Fun');
+  });
+
+  it('is answered by its id before the review start', async () => {
+    const { accountId } = await addWallet({ ...SETUP, review_from: '2026-05-01' });
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    const row = await addOne(accountId, { date: '2026-01-05' });
+    expect(await ids({ needs_review: true })).toEqual([]);
+    await ok('classify_transactions', { answers: [{ transaction_id: row.id, category: 'Food' }] });
+    expect(await one(row.id)).toMatchObject({ state: 'checked', category: 'Food', needs_review: false });
+    expect(await total({ date_from: '2026-01-05', date_to: '2026-01-05' })).toMatchObject({ outcome: '350.00', count: 1 });
+  });
+
+  it('is valued at once', async () => {
+    const { accountId } = await addWallet(SETUP);
+    rates.mockResolvedValue(33.835);
+    expect(await addOne(accountId, { amount: '10.00', currency: 'USD' }))
+      .toMatchObject({ base_amount: '338.35', rate: '33.835', converted: true });
+  });
+
+  it('asks for no rate that is stored or in the base currency', async () => {
+    const { accountId } = await addWallet(SETUP);
+    await addOne(accountId);
+    expect(rates).not.toHaveBeenCalled();
+    rates.mockResolvedValue(35);
+    await addOne(accountId, { currency: 'USD' });
+    await addOne(accountId, { currency: 'USD', amount: '1.00' });
+    expect(rates).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for no rate when the call is refused', async () => {
+    await addWallet(SETUP);
+    await addRefused([entry(randomUUID(), { currency: 'USD' })]);
+    expect(rates).not.toHaveBeenCalled();
+  });
+
+  it.each(['cash', 'bank'] as const)('is valued late on the %s account', async (kind) => {
+    const all = await setUpAccounts();
+    const { transactions, unvalued } = await add([entry(all[kind], { amount: '10.00', currency: 'USD' })]);
+    const [row] = transactions as Body[];
+    expect(row).toMatchObject({ base_amount: null, revision: 1 });
+    expect(unvalued.count).toBe(1);
+    expect((await ok('list_transactions')).unvalued.count).toBe(1);
+    now += HALF_HOUR;
+    rates.mockResolvedValue(35);
+    expect(await one(row.id)).toMatchObject({ base_amount: '350.00', revision: 2 });
+    expect(changeKinds(row.id)).toEqual(['new', 'valued']);
+  });
+
+  it('stores the payment when the server stops during a lookup', async () => {
+    const { accountId } = await addWallet(SETUP);
+    rates.mockImplementation(() => new Promise<number>(() => {}));
+    const pending = ok('add_transactions', addArgs([entry(accountId, { currency: 'USD' })]));
+    await vi.waitFor(() => expect(rates).toHaveBeenCalled());
+    await refresher.close();
+    const answer = await pending;
+    expect(answer.transactions[0]).toMatchObject({ base_amount: null });
+    expect(count('ledger_transactions')).toBe(1);
   });
 });

@@ -219,3 +219,9 @@ export function readDate(
   const instant = wall - clock.offset * 60_000;
   return { date: dayAt(timezone, instant), occurred_at: instant };
 }
+
+/** The instant of a wall-clock time `HH:MM` or `HH:MM:SS` on a day in `timezone`. */
+export function instantAt(timezone: string, day: string, time: string): number {
+  const [hour, minute, second = 0] = time.split(':').map(Number);
+  return instantOf(timezone, dayMs(day) + ((hour * 60 + minute) * 60 + second) * 1000);
+}

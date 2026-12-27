@@ -5,7 +5,7 @@ import { compareMessages, type RecordedMessage } from './compare';
 import { readFacts } from './facts';
 import type { FoundMessages, IngestOutcome, LedgerSource, LedgerStore } from './ledger-store';
 import { FAILURE_LIMIT, checkWrite, type TemplateEffect, type WriteSnapshot } from './template-check';
-import { askRates, type RateKey, type RateLookup } from './rates';
+import { askRates, type RateAnswer, type RateKey, type RateLookup } from './rates';
 import { isLineSource, type RangeResult, type SourceError, type SourcePort } from './source-port';
 import { normalizeTimezone } from './validation';
 import { needsRate } from './valuation';
@@ -471,6 +471,18 @@ export class LedgerRefresher {
       });
       return { refreshed, added };
     });
+  }
+
+  /**
+   * Asks for the rates of `keys` that are not stored and runs `write` with the answers at once. A stopping server
+   * ends the lookups and waits for the write.
+   */
+  withRates<T>(owner: string, keys: readonly RateKey[], write: (rates: readonly RateAnswer[]) => T): Promise<T> {
+    return this.track((async () => {
+      const { store, rates } = this.options;
+      const base = store.getSettings(owner).base_currency;
+      return write(await askRates(rates, base, store.ratesToAsk(owner, [], keys), this.stopping.signal));
+    })());
   }
 
   /** Asks for the rates that the outcomes and the unvalued transactions of the sources need. */

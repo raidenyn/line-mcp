@@ -1,4 +1,4 @@
-import type { LedgerTransaction } from '../ledger/ledger-store';
+import type { LedgerTransaction, UnvaluedTotal } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
 import { toFactValues, toLoggedValues } from './logged-values';
 import { truncateRawText } from './raw-text';
@@ -71,4 +71,17 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     },
     ...parts(row, base, wanted),
   };
+}
+
+/** The `unvalued` of rows at hand, by currency; a list sums what its query matches in the store. */
+export function unvaluedOf(rows: readonly LedgerTransaction[]): UnvaluedTotal[] {
+  const totals = new Map<string, UnvaluedTotal>();
+  for (const { currency, direction, amount, base_amount: base } of rows) {
+    if (base !== null) continue;
+    const total = totals.get(currency) ?? { currency, count: 0, in: 0n, out: 0n };
+    total.count += 1;
+    total[direction] += BigInt(amount);
+    totals.set(currency, total);
+  }
+  return [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }

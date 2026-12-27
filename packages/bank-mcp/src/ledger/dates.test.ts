@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { dayFinder, dayMs, dayText, readDate, startOfDay } from './dates';
+import { dayFinder, dayMs, dayText, instantAt, readDate, startOfDay } from './dates';
 
 const BANGKOK = 'Asia/Bangkok';
 const MESSAGE = Date.parse('2026-06-01T03:00:00Z');
@@ -97,6 +97,14 @@ describe('readDate', () => {
     expect(gap).toEqual({ date: '2026-03-08', occurred_at: at('2026-03-08T06:30:00Z') });
     const twice = readDate('1 Nov 2026 01:30', undefined, MESSAGE, 'America/New_York');
     expect(twice).toEqual({ date: '2026-11-01', occurred_at: at('2026-11-01T05:30:00Z') });
+  });
+});
+
+describe('instantAt', () => {
+  it('reads a wall-clock time in the timezone', () => {
+    const at = Date.parse('2026-05-30T04:05:00Z');
+    expect(instantAt('Asia/Tokyo', '2026-05-30', '13:05')).toBe(at);
+    expect(instantAt('Asia/Tokyo', '2026-05-30', '13:05:09')).toBe(at + 9000);
   });
 });
 

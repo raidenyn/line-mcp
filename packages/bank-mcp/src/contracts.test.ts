@@ -201,6 +201,8 @@ describe('contract: Source port', () => {
 
 describe('contract: Tool envelope', () => {
   const TOOLS: Record<string, Args> = {
+    // Its arguments name an account, so the test fills them in.
+    add_transactions: {},
     analyze_transactions: { group_by: ['category'] },
     // Its arguments name a stored transaction, so the test fills them in.
     classify_transactions: {},
@@ -218,6 +220,11 @@ describe('contract: Tool envelope', () => {
     expect((await client.listTools()).tools.map(({ name }) => name).sort()).toEqual(Object.keys(TOOLS));
     const [{ id }] = (await ok('list_transactions')).transactions;
     TOOLS.classify_transactions = { answers: [{ transaction_id: id, refunded: true }] };
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    TOOLS.add_transactions = {
+      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '1.00', currency: 'THB' }],
+      idempotency_key: 'add-1',
+    };
     for (const [name, args] of Object.entries(TOOLS)) {
       const good = await call(name, args);
       expect(good.isError, name).toBeFalsy();
@@ -901,7 +908,12 @@ describe('contract: standalone source', () => {
     const { card } = await accounts({ action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid' });
     const off = new LedgerStore(join(root, 'bank.db'), { now: () => NOW, reconciliationWrites: false });
     // A later task adds each of its writes for accounts without LINE to this list.
+    const entry = {
+      account_id: added.account.id as string, card_id: null, date: '2026-06-01', time: null, description: 'Lunch', direction: 'out' as const,
+      amount: 100, currency: 'THB',
+    };
     const writes = [
+      () => off.addTransactions(OWNER, [entry], [], {}),
       () => off.addStandaloneAccount(OWNER, { name: 'Safe', identifier: null }, {}),
       () => off.updateSource(OWNER, 'standalone', added.source.source_id, { label: 'Home' }, {}),
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),

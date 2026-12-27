@@ -5,6 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
+import type { AddedTransaction } from './additions';
 import type { AdjustmentRecord } from './adjustments';
 import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
@@ -24,7 +25,7 @@ import type { PlannedRead, RecordedMessage } from './compare';
 import { markResult, type DuplicateMark } from './duplicates';
 import { LedgerError, atField, fetchError, invalidArgument } from './errors';
 import type { MessageRead, TransactionFacts } from './facts';
-import { dayAt, dayFinder } from './dates';
+import { dayAt, dayFinder, dayMs, dayText, instantAt } from './dates';
 import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from './figures';
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
@@ -213,6 +214,32 @@ export interface TransactionQuery {
   /** Read the adjustments too. */
   adjustments?: boolean;
 }
+
+/** What an addition will store: the facts, the number of its source and the account or card it names. */
+export interface PlannedAddition {
+  source: number;
+  account: string;
+  facts: TransactionFacts;
+}
+
+/** The rows an addition stored, as a list shows them. */
+export interface AddedTransactions {
+  base_currency: string;
+  rows: LedgerTransaction[];
+}
+
+/** What a new row has beside what was read: where it comes from and how it is tied to its account. */
+interface RowExtra {
+  origin: LedgerTransaction['origin'];
+  directAccount: string | null;
+  balanceMismatch: boolean;
+}
+
+/** The tools that add and adjust rows, for the answer of a server that has turned them off. */
+export const ADDING = 'Adding and adjusting transactions';
+const FIRST_ADDED_DAY = '2000-01-01';
+/** A payment may be reported for today and, across timezones, for tomorrow. */
+const DAY_AHEAD_MS = 86_400_000;
 
 /** What a log entry holds of a transaction; entries written before base amounts or reversals existed lack those names. */
 export type LoggedValues = TransactionFacts & { state: LedgerTransaction['state']; reversal?: boolean } & Partial<Valuation>;
@@ -799,9 +826,9 @@ export class LedgerStore {
   }
 
   /** Throws when the operator has turned the new writes off; every such write calls this first. */
-  requireReconciliationWrites(): void {
+  requireReconciliationWrites(what = 'New writes for accounts without LINE'): void {
     if (this.reconciliationWrites) return;
-    throw new LedgerError('conflict', 'New writes for accounts without LINE are turned off on this server; everything can still be read.', {
+    throw new LedgerError('conflict', `${what} are turned off on this server; everything can still be read.`, {
       action: 'Tell the owner that the operator of the server has turned them off. Do not retry.',
       details: { reason: 'writes_disabled' },
     });
@@ -1598,6 +1625,72 @@ export class LedgerStore {
     return { id, wasChecked, categoryId, refunded };
   }
 
+  /** What each entry of an addition would store, checked against the ledger; it writes nothing. */
+  planAdditions(owner: string, rows: readonly AddedTransaction[]): PlannedAddition[] {
+    this.requireReconciliationWrites(ADDING);
+    this.requireSettings(owner);
+    return rows.map((row, index) => this.planAddition(owner, row, `transactions[${index}]`));
+  }
+
+  private planAddition(owner: string, row: AddedTransaction, place: string): PlannedAddition {
+    const account = this.requireAddedAccount(owner, row.account_id, `${place}.account_id`);
+    const card = this.requireAddedCard(owner, account, row.card_id, `${place}.card_id`);
+    const timezone = this.database.prepare(`
+      SELECT COALESCE(s.timezone, o.timezone) FROM ledger_sources s JOIN ledger_owners o ON o.owner = s.owner WHERE s.id = ?
+    `).pluck().get(account.source) as string;
+    const last = dayText(dayMs(dayAt(timezone, this.now())) + DAY_AHEAD_MS);
+    if (row.date < FIRST_ADDED_DAY || row.date > last) {
+      throw invalidArgument(`${place}.date`, `${place}.date must be from ${FIRST_ADDED_DAY} to ${last}`);
+    }
+    return {
+      source: account.source,
+      account: card ?? account.id,
+      facts: {
+        amount: row.amount, currency: row.currency, direction: row.direction, date: row.date,
+        occurred_at: row.time === null ? null : instantAt(timezone, row.date, row.time),
+        account_identifier: null, merchant_code: row.description,
+      },
+    };
+  }
+
+  private requireAddedAccount(owner: string, id: string, field: string): AccountRow {
+    const row = this.findAccount(owner, id);
+    if (row && kindOf(row) === 'card') {
+      throw invalidArgument(field, `${field} names a card; send it as card_id, with the account of the card as account_id`);
+    }
+    return this.requireAccount(owner, 'account', id, field);
+  }
+
+  private requireAddedCard(owner: string, account: AccountRow, id: string | null, field: string): string | null {
+    if (id === null) return null;
+    if (this.requireAccount(owner, 'card', id, field).parent !== account.id) {
+      throw invalidArgument(field, `${field} names a card of another account`);
+    }
+    return id;
+  }
+
+  /** Stores the payments of one call, all or none, in the order of the call. */
+  addTransactions(
+    owner: string, rows: readonly AddedTransaction[], rates: readonly RateAnswer[], keys: WriteKeys,
+  ): AddedTransactions {
+    return this.write(owner, keys, () => {
+      // Planned again: the ledger may have changed while the rates were asked for.
+      const planned = this.planAdditions(owner, rows);
+      const base = this.requireSettings(owner).base_currency;
+      const now = this.now();
+      this.storeRates(owner, base, rates, now);
+      const rules = this.merchantRules(owner);
+      const ids = planned.map(({ source, account, facts }) => this.storeTransaction(
+        owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+        { origin: 'manual', directAccount: account, balanceMismatch: false }, base, rules, now,
+      ));
+      const listed = this.listTransactions(owner, {
+        resolved: this.resolveFilter(owner, {}), ids, order: 'ingest', limit: ids.length, text: false, changes: false,
+      });
+      return { base_currency: base, rows: listed.rows };
+    });
+  }
+
   /** Records the classification a transaction has now. Call it in the transaction that set or changed it. */
   private traceClassification(id: string, setBy: 'auto' | 'owner', now: number): void {
     this.prepared(`
@@ -2320,6 +2413,15 @@ export class LedgerStore {
   private insertTransaction(
     owner: string, sourceNumber: number, read: MessageRead, recordId: number, base: string, rules: MerchantRules, now: number,
   ): string {
+    const balanceMismatch = this.crossCheck(sourceNumber, read, recordId, this.value(owner, read, base), base);
+    return this.storeTransaction(
+      owner, sourceNumber, read, { origin: 'line', directAccount: null, balanceMismatch }, base, rules, now,
+    );
+  }
+
+  private storeTransaction(
+    owner: string, sourceNumber: number, read: MessageRead, extra: RowExtra, base: string, rules: MerchantRules, now: number,
+  ): string {
     const id = randomUUID();
     const values = this.newValues(owner, read, base, rules);
     const { merchant, category } = rules.classify(values.merchant_code);
@@ -2327,12 +2429,12 @@ export class LedgerStore {
       INSERT INTO ledger_transactions
         (id, owner, source, seq, first_seen_at, amount, currency, direction, date, occurred_at,
          account_identifier, merchant_code, state, merchant_id, category_id, reversal, base_amount, fx_rate, balance, balance_currency,
-         balance_mismatch)
+         balance_mismatch, origin, direct_account)
       VALUES
         (@id, @owner, @source,
          (SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger_transactions WHERE owner = @owner),
          @now, @amount, @currency, @direction, @date, @occurred_at, @account_identifier, @merchant_code, @state,
-         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch)
+         @merchant_id, @category_id, @reversal, @base_amount, @fx_rate, @balance, @balance_currency, @balance_mismatch, @origin, @direct_account)
     `).run({
       ...values, id, owner, source: sourceNumber, now,
       merchant_id: merchant?.id ?? null,
@@ -2340,7 +2442,9 @@ export class LedgerStore {
       reversal: read.reversal ? 1 : 0,
       balance: read.account.balance,
       balance_currency: read.account.currency,
-      balance_mismatch: this.crossCheck(sourceNumber, read, recordId, values, base) ? 1 : 0,
+      balance_mismatch: extra.balanceMismatch ? 1 : 0,
+      origin: extra.origin,
+      direct_account: extra.directAccount,
     });
     this.logChange(owner, id, 'new', now, null, values);
     this.traceClassification(id, 'auto', now);
