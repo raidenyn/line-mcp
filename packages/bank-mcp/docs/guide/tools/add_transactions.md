@@ -48,7 +48,7 @@ Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`
 | `date` | Only for an entry that prints no purchase day: the day the owner gives, `YYYY-MM-DD`. Never take the posting day for it. It has to be within the days that the comparison searched, not before 2000-01-01 and not after tomorrow. |
 
 ```json
-{ "idempotency_key": "bill-2027-01-add-1", "statement_id": "5e0d0c1e-0b7d-4a0f-9e59-1d6f1b9f4b10", "comparison_token": "9f2c1a0b7d4e", "entries": [
+{ "idempotency_key": "bill-2027-01-add-1", "statement_id": "5e0d0c1e-0b7d-4a0f-9e59-1d6f1b9f4b10", "comparison_token": "000000000000", "entries": [
   { "entry_id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" },
   { "entry_id": "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e", "date": "2026-12-11" }
 ] }

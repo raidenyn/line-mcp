@@ -123,4 +123,8 @@ None.
 
 ## Questions to the owner
 
-None were needed.
+### 2026-12-27: secret-scan finding on PR #276
+
+Question: gitleaks reads a made-up example `comparison_token` in the `add_transactions` guide (commit 0e8bc25) as an API key, so `check` fails. May a secret-scan exception be added for this one finding?
+
+Answer: yes, one fingerprint in `.gitleaksignore`, and the example value changed so the squashed commit scans clean.
