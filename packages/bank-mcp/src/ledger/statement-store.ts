@@ -412,6 +412,12 @@ const statementExists = (details: Record<string, unknown>): LedgerError =>
     details: { reason: 'statement_exists', ...details },
   });
 
+const nothingStaged = (): LedgerError =>
+  new LedgerError('conflict', 'Nothing is staged for this statement.', {
+    action: 'Stage the changed statement with action stage.',
+    details: { reason: 'nothing_staged' },
+  });
+
 const stale = (current: number): LedgerError =>
   new LedgerError('conflict', 'The statement has changed since it was read.', {
     action: 'Read it again and show the owner what differs.',
@@ -484,7 +490,7 @@ export class StatementStore {
     this.links = new StatementLinks(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
-    this.replacement = new StatementReplacement(host, this);
+    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -529,18 +535,51 @@ export class StatementStore {
     };
   }
 
+  /**
+   * That the staged version of a statement can be put in force, as far as the statement says; throws `not_found`,
+   * `conflict` for another revision, `nothing_staged`, a `blocked` draft and `statement_exists`.
+   */
+  requireActivatable(owner: string, statementId: string, expectedRevision: number): void {
+    this.host.settings(owner);
+    const row = this.require(this.rows(owner), statementId);
+    if (expectedRevision !== row.revision) throw stale(row.revision);
+    const staged = this.stagedRow(owner, row);
+    if (!staged) throw nothingStaged();
+    if (staged.state === 'draft') {
+      throw new LedgerError('conflict', 'The staged version is a draft.', {
+        action: 'Stage the statement again with all its pages.',
+        details: { reason: 'blocked', blocked_by: ['draft'] },
+      });
+    }
+    const version = this.versionRow(owner, staged.version_id);
+    const cards = this.sections(owner, staged.version_id).map(({ card }) => card ?? '').sort();
+    const other = this.host.prepared(`
+      SELECT id FROM ledger_statements
+      WHERE owner = ? AND account = ? AND statement_date = ? AND cards = ? AND COALESCE(bank_reference, '') = ? AND id <> ?
+    `).pluck().get(owner, row.account, version.statement_date, JSON.stringify(cards), version.bank_reference ?? '', row.id);
+    if (other !== undefined) throw statementExists({ statement_id: other });
+  }
+
+  /** The statement takes all that the staged version says of it; inside a write. The new revision. */
+  putInForce(owner: string, statementId: string): number {
+    const row = this.require(this.rows(owner), statementId);
+    const staged = this.stagedRow(owner, row)!;
+    const version = this.versionRow(owner, staged.version_id);
+    const cards = this.sections(owner, staged.version_id).map(({ card }) => card ?? '').sort();
+    return this.host.prepared(`
+      UPDATE ledger_statements SET statement_date = ?, cards = ?, bank_reference = ?, current_version = ?, staged_version = NULL,
+        state = 'open', revision = revision + 1, updated_at = ?
+      WHERE owner = ? AND id = ? RETURNING revision
+    `).pluck().get(version.statement_date, JSON.stringify(cards), version.bank_reference, version.version, this.host.now(), owner, statementId) as number;
+  }
+
   /** Both versions of a statement; throws `setup_required`, `not_found` and `nothing_staged`. */
   staged(owner: string, statementId: string): StagedContent {
     this.host.settings(owner);
     const all = this.rows(owner);
     const row = this.require(all, statementId);
     const staged = this.stagedRow(owner, row);
-    if (!staged) {
-      throw new LedgerError('conflict', 'Nothing is staged for this statement.', {
-        action: 'Stage the changed statement with action stage.',
-        details: { reason: 'nothing_staged' },
-      });
-    }
+    if (!staged) throw nothingStaged();
     const next = this.content(owner, row.account, staged.version_id);
     const { statement } = next;
     const coverage = {

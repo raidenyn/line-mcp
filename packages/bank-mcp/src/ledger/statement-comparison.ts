@@ -119,7 +119,7 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
 export interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
 
 /** The entries with what was sent of them: both lists are in the order of saving. */
-function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
+function entriesOf(current: Pick<CurrentStatement, 'statement' | 'entries'>, context: ReadContext): Entry[] {
   const taken = current.statement.sections.map(() => 0);
   return current.entries.map((record) => {
     const printed = current.statement.sections[record.section].entries[taken[record.section]++];
@@ -128,7 +128,7 @@ function entriesOf(current: CurrentStatement, context: ReadContext): Entry[] {
 }
 
 /** The entries of the current version of a statement as they are compared. */
-export function entryFactsOf(current: CurrentStatement, context: ReadContext): EntryFacts[] {
+export function entryFactsOf(current: Pick<CurrentStatement, 'statement' | 'entries'>, context: ReadContext): EntryFacts[] {
   return entriesOf(current, context).map(({ facts }) => facts);
 }
 

@@ -6,7 +6,9 @@
 import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
-import { evidenceOf, purchaseOf, readDecided, shownValues, writeOverride, type DecidedRow, type Override } from './overrides';
+import {
+  evidenceOf, purchaseOf, readDecided, shownValues, writeOverride, type DecidedRow, type Override, type Prepared as SqlOf,
+} from './overrides';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { pairDays, relationOf, type EntryFacts } from './statement-match';
 import type { CurrentStatement, StatementHost } from './statement-store';
@@ -38,13 +40,13 @@ export const LINK_WRITES = 'Linking and unlinking statement entries';
 const CERTAIN = 'The comparison gives this as the only pair that fits.';
 const DELETED = 'The statement was deleted.';
 
+/** An entry, the transaction it would be linked to and the account of the statement. */
+export interface Facing { entry: EntryFacts; row: DecidedRow; account: string }
+
 /** One pair of a call with all that says whether it fits, as the ledger is before the call. */
-interface Prepared {
+interface Prepared extends Facing {
   pair: LinkPair;
-  entry: EntryFacts;
-  row: DecidedRow;
   item: ComparisonItem;
-  account: string;
   source: number;
   /** An item of the comparison names the transaction. */
   compared: boolean;
@@ -58,17 +60,24 @@ function certain({ item, row }: Prepared): boolean {
   return action === 'link' && allowed && item.transactions.length === 1 && item.transactions[0].id === row.id;
 }
 
-/** In the order in which a pair is refused: the first that holds is its reason. */
-const CHECKS: readonly Check[] = [
-  ({ item }) => item.link !== null && ['entry_linked', { link_id: item.link.link_id }],
-  ({ row, entry }) => !entry.informational && row.link !== null && ['transaction_linked', { link_id: row.link.link_id, statement_id: row.link.statement_id }],
-  ({ row, source }) => row.source !== source && ['wrong_source'],
+type FactCheck = (pair: Facing) => ReturnType<Check>;
+
+/** Whether the facts of the two fit; a link and a move of one share these, in this order. */
+export const FACT_CHECKS: readonly FactCheck[] = [
   ({ row, entry, account }) => relationOf(row, entry.card_id, account) === null && ['wrong_account'],
   ({ row }) => row.hidden && ['hidden'],
   ({ row }) => row.duplicate_of !== null && ['marked_duplicate', { duplicate_of: row.duplicate_of }],
   ({ row }) => row.correction && ['correction_pending'],
   ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'],
   ({ row, entry }) => row.own.currency === entry.currency && row.own.amount !== entry.amount && ['amount_differs'],
+];
+
+/** In the order in which a pair is refused: the first that holds is its reason. */
+const CHECKS: readonly Check[] = [
+  ({ item }) => item.link !== null && ['entry_linked', { link_id: item.link.link_id }],
+  ({ row, entry }) => !entry.informational && row.link !== null && ['transaction_linked', { link_id: row.link.link_id, statement_id: row.link.statement_id }],
+  ({ row, source }) => row.source !== source && ['wrong_source'],
+  ...FACT_CHECKS,
   ({ compared }) => !compared && ['not_compared'],
   (prepared) => !prepared.pair.owner_confirmed && !certain(prepared) && ['not_certain', {
     result: prepared.item.result, reasons: prepared.item.reasons, blocked_by: prepared.item.automatic_action!.blocked_by,
@@ -96,7 +105,7 @@ function requireFitting(pairs: readonly Prepared[]): void {
 }
 
 /** What a link lays over the transaction of a pair. */
-function laidOver({ entry, row, account }: Prepared): Override {
+export function laidOver({ entry, row, account }: Facing): Override {
   const { purchase_date, purchase_at, direct_account } = row.override;
   const unassigned = row.origin === 'line' && row.account === null;
   const direct = unassigned ? entry.card_id ?? account : direct_account;
@@ -106,6 +115,18 @@ function laidOver({ entry, row, account }: Prepared): Override {
     direct_account: direct,
     evidence: evidenceOf(decided, row.own, pairDays(entry)),
   };
+}
+
+/** The transaction as it would be without its active link, of whatever statement; inside a write, which it leaves as it was. */
+export function withoutLink(sql: SqlOf, owner: string, id: string): DecidedRow {
+  const row = readDecided(sql, owner, id)!;
+  if (row.link === null) return row;
+  const replaced = sql('SELECT replaced FROM ledger_statement_matches WHERE owner = ? AND link_id = ?')
+    .pluck().get(owner, row.link.link_id) as string;
+  writeOverride(sql, owner, id, JSON.parse(replaced) as Override);
+  const bare = readDecided(sql, owner, id)!;
+  writeOverride(sql, owner, id, row.override);
+  return bare;
 }
 
 const unknown = (field: string): LedgerError =>
@@ -272,20 +293,21 @@ export class StatementLinks {
     };
   }
 
-  /** One entry of the history of a transaction; `linked` goes from what the operation ends to what it makes. */
-  private history(
-    owner: string, operation: 'link' | 'unlink' | 'statement_deleted',
+  /** One entry of the history of a transaction, with whether it was linked before and after. */
+  history(
+    owner: string, operation: 'link' | 'unlink' | 'relink' | 'statement_deleted',
     { id, link_id, entry_id, reason, actor = 'owner' }: {
       id: string; link_id: string; entry_id?: string; reason: string; actor?: 'owner' | 'agent';
     },
     before: DecidedRow, after: DecidedRow,
   ): number {
-    const linked = operation === 'link';
+    // A move ends one link and makes another: the transaction was linked and stays so.
+    const [was, is] = { link: [false, true], relink: [true, true], unlink: [true, false], statement_deleted: [true, false] }[operation];
     return this.host.adjusted(owner, id, {
       operation, actor, reason,
       evidence: entry_id === undefined ? `Link ${link_id}` : `Statement entry ${entry_id}`,
-      old_values: { linked: !linked, ...shownValues(before) },
-      new_values: { linked, ...shownValues(after) },
+      old_values: { linked: was, ...shownValues(before) },
+      new_values: { linked: is, ...shownValues(after) },
     });
   }
 

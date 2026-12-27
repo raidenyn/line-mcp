@@ -4,6 +4,7 @@
  */
 import { dayMs, dayText } from './dates';
 import { type Fit, merchantComparer } from './merchant-words';
+import type { DecidedRow } from './overrides';
 
 export interface EntryFacts {
   entry_id: string; section: number; card_id: string | null;
@@ -88,6 +89,15 @@ export function relationOf(row: Pick<RowFacts, 'account' | 'card'>, cardId: stri
   if (row.account === null) return 'unsure';
   if (row.card === cardId) return cardId !== null || row.account === account ? 'own' : null;
   return row.account === account && (row.card === null || cardId === null) ? 'unsure' : null;
+}
+
+/**
+ * Whether an entry and a transaction could be a pair: the question a rejected pairing is carried over by. The entry is
+ * posted and the card, direction, amount and day fit.
+ */
+export function couldPair(entry: EntryFacts, row: DecidedRow, account: string): boolean {
+  return !entry.informational && relationOf(row, entry.card_id, account) !== null && row.own.direction === entry.direction
+    && row.own.currency === entry.currency && row.own.amount === entry.amount && within(row.shown.date, pairDays(entry));
 }
 
 /** The facts of a transaction that a proposed correction can change. */
