@@ -9,7 +9,7 @@
 
 ## 2. The way to it
 
-- [ ] 2.1 Name bank statements where an agent looks: the row in `packages/bank-mcp/docs/skills/index.md`, the description in `packages/bank-mcp/docs/skills/expense-ledger.md`, `packages/bank-mcp/src/resources.ts` and `packages/bank-mcp/src/skill-offer.ts`, with a test in `packages/server/src/skills.test.ts`; and describe the review in `README.md` and `docs/ARCHITECTURE.md` (spec Way to the statement skill).
+- [x] 2.1 Name bank statements where an agent looks: the row in `packages/bank-mcp/docs/skills/index.md`, the description in `packages/bank-mcp/docs/skills/expense-ledger.md`, `packages/bank-mcp/src/resources.ts` and `packages/bank-mcp/src/skill-offer.ts`, with a test in `packages/server/src/skills.test.ts`; and describe the review in `README.md` and `docs/ARCHITECTURE.md` (spec Way to the statement skill). (evidence: ./verify at 7345ae5)
   Verify: `./verify && grep -q 'what is left' docs/ARCHITECTURE.md && grep 'save-statement' README.md | grep -q 'what is left'`
 
 ## 3. Gate
