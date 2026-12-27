@@ -7,22 +7,23 @@
 
 ## State
 
-- Current task: `1.1 Add schema step 16 and store from when on a refresh left messages unread`; nothing is implemented, the planning files are complete
+- Current task: `3.1 Gate`; the implementation is complete
 - Head commit: the commit that adds this text, on `feat/257-compare-a-bill-with-ledger-and-alert-evi`
-- Tasks: `0` of `8` complete
+- Tasks: `8` of `8` complete
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — 14 passed, 0 failed
-- Planning reviews (per artifact, claudeAgent/claude-opus-5-6#medium), each ended without a critical or high finding: proposal 1 round,
-  design 5, specs 2, tasks 2, plan 2
+- `./verify task-end` — passed on the clean checkout at `d06ce43` (lint, strict OpenSpec validation, instructions, rules, tests)
+- `pnpm run verify` — passed at `beaf7d0`: 123 test files, 3120 tests
+- `Dockerfile`, `docker-compose.yml` and line-client packaging are unchanged, so `verify:all` is not required
 
 ## Remaining
 
-- Apply from task 1.1 with `plan.md` (Execution: direct), then `apply.md`, `verify.md` and finalize with one pull request that closes #257
+- The whole-branch apply review, `apply.md`, `verify.md`, then finalize with one pull request that closes #257
 
 ## Risks
 
-- The pairing rules were corrected in four of the five design rounds. Work each spec scenario through `design.md` § Pairing before changing a rule.
 - Nothing writes `ledger_statement_matches` before m1/5; the tests put rows into it by SQL.
-- The estimate of the task (~750 lines, 12 files) is likely too low, mostly because of the tests.
+- `statement-comparison.test.ts` limits one comparison of 500 entries and 5,000 transactions to 2 seconds; it takes about 1.2 s alone
+  and reached 1.96 s with the whole suite, so the test takes the faster of two runs.
+- The estimate of the task (~750 lines, 12 files) is too low, mostly because of the tests.

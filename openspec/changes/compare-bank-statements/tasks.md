@@ -20,7 +20,7 @@
 
 ## 3. Gate
 
-- [ ] 3.1 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
+- [x] 3.1 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
   Verify: `grep -q 'task-end' openspec/changes/compare-bank-statements/handoff.md && ./verify task-end`
 
-After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
+After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify. (evidence: handoff.md written; ./verify task-end passed at d06ce43)
