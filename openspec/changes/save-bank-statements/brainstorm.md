@@ -107,6 +107,7 @@ Source: criteria
 
 - Review mode: `per-artifact`, because of the schema step and the deletion.
 - Reviewer: claude-opus-5-6 for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claude-opus-5-6 for apply reviews and head review (conductor instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for all reviews (the conductor's instruction names 5, which is also the default).
 - A changed submission for an open statement is refused; replacing it comes with m1/7.
 - An overlap ends only when one of the statements is deleted or a draft is corrected; reviewing one comes with m1/7.
