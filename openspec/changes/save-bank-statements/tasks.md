@@ -20,7 +20,7 @@
 
 ## 3. Gate
 
-- [ ] 3.1 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout, with `verify:all`, because 2.3 edits comments of `Dockerfile` and `docker-compose.yml`.
+- [x] 3.1 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout, with `verify:all`, because 2.3 edits comments of `Dockerfile` and `docker-compose.yml`. (evidence: handoff names ./verify task-end; verify:all passed at 168f7d8)
   Verify: `grep -q 'task-end' openspec/changes/save-bank-statements/handoff.md && ./verify task-end && pnpm run verify:all`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
