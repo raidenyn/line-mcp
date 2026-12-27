@@ -866,7 +866,7 @@ describe('contract: Ledger data model', () => {
     ledger_transactions: [
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
-      'origin', 'direct_account', 'revision', 'hidden',
+      'origin', 'direct_account', 'revision', 'hidden', 'purchase_date', 'purchase_at',
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
@@ -880,7 +880,8 @@ describe('contract: Ledger data model', () => {
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
       'direction', 'billed_amount', 'original_amount', 'original_currency',
     ],
-    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at'],
+    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
+    ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [

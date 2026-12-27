@@ -36,6 +36,28 @@ export const LEFT_OUT_REASON = `CASE
   WHEN t.refunded = 1 THEN 'refunded'
   ELSE 'internal_transfer' END`;
 
+/** The day and instant that lie over a transaction `t`, or else those of its message or addition. */
+export const SHOWN_DATE = 'COALESCE(t.purchase_date, t.date)';
+export const SHOWN_AT = 'CASE WHEN t.purchase_date IS NULL THEN t.occurred_at ELSE t.purchase_at END';
+
+/** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
+const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
+
+/**
+ * What a transaction `t` says now no longer fits what was said when a link or the owner decided about it: its
+ * identifier names another record; after a link, also another account or card, amount, currency or direction,
+ * or another day that is also outside the days of a pair of the entry.
+ */
+export const EVIDENCE_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (
+  COALESCE(${NAMED_RECORD} <> e.account, 0)
+  OR (e.amount IS NOT NULL AND (
+    COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account
+    OR t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
+    OR (t.date <> e.date AND NOT COALESCE(t.date BETWEEN e.day_from AND e.day_to, 0))))))`;
+
+/** A purchase date lies over a transaction `t`, or an account over one of a bank message. */
+export const HAS_OVERRIDE = `(t.purchase_date IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
+
 /**
  * Ties a transaction `t` to its record `a`: the one an added row names itself,
  * or else the record of its source that holds its account identifier, compared
@@ -43,8 +65,7 @@ export const LEFT_OUT_REASON = `CASE
  * transaction without a match has neither.
  */
 export const ACCOUNT_JOIN = `
-  LEFT JOIN ledger_accounts a ON a.id = COALESCE(t.direct_account,
-    (SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier))
+  LEFT JOIN ledger_accounts a ON a.id = COALESCE(t.direct_account, ${NAMED_RECORD})
   LEFT JOIN ledger_accounts p ON p.id = a.parent`;
 
 /** Ties a transaction `t` to its category `g`; one without a category has none. */

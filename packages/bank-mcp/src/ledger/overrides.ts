@@ -1,0 +1,167 @@
+/**
+ * What lies over the facts of a transaction: a purchase date, an account of its own and the evidence that a
+ * decision about it rests on. Only this module writes them.
+ */
+import type Database from 'better-sqlite3';
+import { ACCOUNT_JOIN } from './filter-sql';
+import type { Days, EntryFacts } from './statement-match';
+
+export type Prepared = (sql: string) => Database.Statement;
+
+export interface Evidence {
+  /** The card, or the account itself, that the transaction had once the decision was made. */
+  account: string;
+  /** The own facts at a link and the days of a pair of the entry; `null` for a transaction only assigned. */
+  amount: number | null;
+  currency: string | null;
+  direction: 'in' | 'out' | null;
+  date: string | null;
+  day_from: string | null;
+  day_to: string | null;
+}
+
+/** What lies over the facts of a transaction. */
+export interface Override {
+  purchase_date: string | null;
+  purchase_at: number | null;
+  direct_account: string | null;
+  evidence: Evidence | null;
+}
+
+export interface OwnFacts {
+  amount: number;
+  currency: string;
+  direction: 'in' | 'out';
+  date: string;
+  occurred_at: number | null;
+}
+
+/** A transaction as links and adjustments see it. */
+export interface DecidedRow {
+  id: string;
+  source: number;
+  origin: 'line' | 'manual' | 'statement';
+  revision: number;
+  hidden: boolean;
+  duplicate_of: string | null;
+  /** It has a pending correction. */
+  correction: boolean;
+  own: OwnFacts;
+  shown: { date: string; occurred_at: number | null };
+  account: string | null;
+  card: string | null;
+  override: Override;
+  /** The active link. */
+  link: { link_id: string; revision: number; entry_id: string; statement_id: string } | null;
+}
+
+interface Row extends OwnFacts {
+  id: string; source: number; origin: DecidedRow['origin']; revision: number; hidden: number; duplicate_of: string | null;
+  correction: number; purchase_date: string | null; purchase_at: number | null; direct_account: string | null;
+  account: string | null; card: string | null;
+  e_account: string | null; e_amount: number | null; e_currency: string | null; e_direction: 'in' | 'out' | null;
+  e_date: string | null; e_day_from: string | null; e_day_to: string | null;
+  link_id: string | null; link_revision: number; entry_id: string; statement_id: string;
+}
+
+const DECIDED = `
+  SELECT t.id, t.source, t.origin, t.revision, t.hidden, t.duplicate_of,
+    EXISTS (SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending') AS correction,
+    t.amount, t.currency, t.direction, t.date, t.occurred_at, t.purchase_date, t.purchase_at, t.direct_account,
+    CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
+    CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
+    e.account AS e_account, e.amount AS e_amount, e.currency AS e_currency, e.direction AS e_direction,
+    e.date AS e_date, e.day_from AS e_day_from, e.day_to AS e_day_to,
+    m.link_id, m.revision AS link_revision, m.entry AS entry_id, v.statement AS statement_id
+  FROM ledger_transactions t
+  ${ACCOUNT_JOIN}
+  LEFT JOIN ledger_decided_evidence e ON e.transaction_id = t.id
+  LEFT JOIN ledger_statement_matches m ON m.transaction_id = t.id AND m.state = 'active' AND m.link_id IS NOT NULL
+  LEFT JOIN ledger_statement_entries n ON n.id = m.entry
+  LEFT JOIN ledger_statement_versions v ON v.id = n.version
+  WHERE t.owner = ? AND t.id = ?`;
+
+function evidenceFrom(row: Row): Evidence | null {
+  if (row.e_account === null) return null;
+  return {
+    account: row.e_account, amount: row.e_amount, currency: row.e_currency, direction: row.e_direction,
+    date: row.e_date, day_from: row.e_day_from, day_to: row.e_day_to,
+  };
+}
+
+const shownDay = (row: Row): DecidedRow['shown'] =>
+  row.purchase_date === null ? { date: row.date, occurred_at: row.occurred_at } : { date: row.purchase_date, occurred_at: row.purchase_at };
+
+export function readDecided(prepared: Prepared, owner: string, id: string): DecidedRow | undefined {
+  const row = prepared(DECIDED).get(owner, id) as Row | undefined;
+  if (!row) return undefined;
+  const { amount, currency, direction, date, occurred_at, purchase_date, purchase_at, direct_account } = row;
+  return {
+    id: row.id,
+    source: row.source,
+    origin: row.origin,
+    revision: row.revision,
+    hidden: row.hidden === 1,
+    duplicate_of: row.duplicate_of,
+    correction: row.correction === 1,
+    own: { amount, currency, direction, date, occurred_at },
+    shown: shownDay(row),
+    account: row.account,
+    card: row.card,
+    override: { purchase_date, purchase_at, direct_account, evidence: evidenceFrom(row) },
+    link: row.link_id === null
+      ? null
+      : { link_id: row.link_id, revision: row.link_revision, entry_id: row.entry_id, statement_id: row.statement_id },
+  };
+}
+
+/** Sets all of what lies over a transaction; its revision is left to the caller. */
+export function writeOverride(prepared: Prepared, owner: string, id: string, { evidence, ...columns }: Override): void {
+  prepared(`
+    UPDATE ledger_transactions SET purchase_date = @purchase_date, purchase_at = @purchase_at, direct_account = @direct_account
+    WHERE owner = @owner AND id = @id
+  `).run({ ...columns, owner, id });
+  prepared('DELETE FROM ledger_decided_evidence WHERE owner = ? AND transaction_id = ?').run(owner, id);
+  if (evidence === null) return;
+  prepared(`
+    INSERT INTO ledger_decided_evidence
+      (transaction_id, owner, account, amount, currency, direction, date, day_from, day_to)
+    VALUES (@id, @owner, @account, @amount, @currency, @direction, @date, @day_from, @day_to)
+  `).run({ ...evidence, owner, id });
+}
+
+/** For the history and the answers. */
+export function shownValues(row: DecidedRow): { date: string; occurred_at: number | null; account_id: string | null; card_id: string | null } {
+  return { ...row.shown, account_id: row.account, card_id: row.card };
+}
+
+export type Printed = Pick<EntryFacts, 'transaction_date' | 'transaction_time' | 'occurred_at'>;
+
+const minute = (instant: number): number => Math.floor(instant / 60_000);
+
+/** The instant of a printed time; the shown one, more exact, when only the minute is printed and it lies in it. */
+function printedAt({ transaction_time: time, occurred_at: printed }: Printed, shown: number | null): number | null {
+  const exact = time!.length > 'HH:MM'.length;
+  if (!exact && shown !== null && printed !== null && minute(shown) === minute(printed)) return shown;
+  return printed;
+}
+
+/** The instant that is known for a printed day without a time, and none for a day that nothing else names. */
+function knownAt(day: string, { own, shown }: Pick<DecidedRow, 'own' | 'shown'>): number | null {
+  if (day === shown.date) return shown.occurred_at;
+  return day === own.date ? own.occurred_at : null;
+}
+
+/** What a link lays over the date; `null` without a complete purchase day. A time is never made up. */
+export function purchaseOf(printed: Printed, row: Pick<DecidedRow, 'own' | 'shown'>): Pick<Override, 'purchase_date' | 'purchase_at'> | null {
+  const day = printed.transaction_date;
+  if (day === null) return null;
+  const instant = printed.transaction_time === null ? knownAt(day, row) : printedAt(printed, row.shown.occurred_at);
+  return { purchase_date: day, purchase_at: instant };
+}
+
+/** What a decision rests on: the own facts and the days of a pair, when there is one. */
+export function evidenceOf(account: string, own: OwnFacts, days: Days | null): Evidence {
+  const { amount, currency, direction, date } = own;
+  return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null };
+}

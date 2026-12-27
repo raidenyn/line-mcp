@@ -495,6 +495,37 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       ALTER TABLE ledger_sources ADD COLUMN unread_since INTEGER NULL;
     `,
   },
+  {
+    // date and occurred_at of a transaction stay what the message, or the addition, says; purchase_date and
+    // purchase_at lie over them, and every reader of the day shows these first. A link is an active match with a
+    // link_id; replaced holds what the transaction had before it, so that an unlink puts exactly that back.
+    // ledger_decided_evidence is what the message said when a link or the owner decided about a transaction. The
+    // days of a pair are kept there, since the entry may be deleted. ledger/overrides.ts is the only writer.
+    step: 17,
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN purchase_date TEXT NULL;
+      ALTER TABLE ledger_transactions ADD COLUMN purchase_at INTEGER NULL
+        CHECK (purchase_at IS NULL OR purchase_date IS NOT NULL);
+      ALTER TABLE ledger_statement_matches ADD COLUMN link_id TEXT NULL;
+      ALTER TABLE ledger_statement_matches ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE ledger_statement_matches ADD COLUMN replaced TEXT NULL;
+      CREATE UNIQUE INDEX ledger_statement_matches_link ON ledger_statement_matches (link_id);
+      CREATE TABLE ledger_decided_evidence (
+        transaction_id TEXT PRIMARY KEY REFERENCES ledger_transactions(id),
+        owner TEXT NOT NULL,
+        account TEXT NOT NULL REFERENCES ledger_accounts(id),
+        amount INTEGER NULL,
+        currency TEXT NULL,
+        direction TEXT NULL,
+        date TEXT NULL,
+        day_from TEXT NULL,
+        day_to TEXT NULL,
+        CHECK ((amount IS NULL) = (date IS NULL) AND (amount IS NULL) = (currency IS NULL)
+          AND (amount IS NULL) = (direction IS NULL)),
+        CHECK ((day_from IS NULL) = (day_to IS NULL))
+      );
+    `,
+  },
 ];
 
 /**
