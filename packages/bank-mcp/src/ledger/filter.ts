@@ -46,6 +46,10 @@ export interface TransactionFilter {
   has_merchant?: boolean;
   has_tag?: boolean;
   has_comment?: boolean;
+  has_statement_link?: boolean;
+  statements?: string[];
+  evidence_changed?: boolean;
+  has_override?: boolean;
 }
 
 const texts = (description: string): object => ({ type: 'array', items: { type: 'string' }, description });
@@ -80,6 +84,10 @@ export const FILTER_SCHEMA = {
     has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
     has_tag: { type: 'boolean', description: 'false: only transactions without a tag. true: only the others.' },
     has_comment: { type: 'boolean', description: 'true: only transactions with a comment of the owner. false: only the others.' },
+    has_statement_link: { type: 'boolean', description: 'true: only transactions linked to a statement entry. false: only the others.' },
+    statements: texts('statement_id values of reconcile_transactions: transactions linked to an entry of any of them.'),
+    evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer fits a link or an assignment. false: only the others.' },
+    has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, or with an assigned account or card. false: only the others.' },
   },
 };
 
@@ -127,6 +135,10 @@ export function parseFilter(value: unknown): TransactionFilter {
     has_merchant: optionalBoolean(input.has_merchant, 'filter.has_merchant'),
     has_tag: optionalBoolean(input.has_tag, 'filter.has_tag'),
     has_comment: optionalBoolean(input.has_comment, 'filter.has_comment'),
+    has_statement_link: optionalBoolean(input.has_statement_link, 'filter.has_statement_link'),
+    statements: names('statements'),
+    evidence_changed: optionalBoolean(input.evidence_changed, 'filter.evidence_changed'),
+    has_override: optionalBoolean(input.has_override, 'filter.has_override'),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {
     throw invalidArgument('filter.period', 'filter takes a period or dates, not both');

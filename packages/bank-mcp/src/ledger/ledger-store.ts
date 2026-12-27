@@ -30,7 +30,7 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, TAG_NAMES,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -287,7 +287,21 @@ export interface ProposedCorrection {
   new_values: TransactionFacts & Valuation;
 }
 
+export interface StatementLinkRecord {
+  link_id: string;
+  revision: number;
+  statement_id: string;
+  statement_date: string;
+  entry_id: string;
+  linked_at: number;
+}
+
+/** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 export interface LedgerTransaction extends TransactionFacts {
+  statement_links: StatementLinkRecord[];
+  /** Its message no longer fits a link or an assignment. */
+  evidence_changed: boolean;
+  overrides: { purchase: { date: string; occurred_at: number | null } | null; assigned: boolean };
   id: string;
   provider: SourceProvider;
   source_id: string;
@@ -497,6 +511,19 @@ function withoutValue<T>(field: string, check: () => T): T {
     if (!(error instanceof LedgerError) || error.code !== 'not_found') throw error;
     throw new LedgerError(error.code, error.message, { details: { field } });
   }
+}
+
+/** What the query of a list reads about the shown values beside the fields of a row. */
+interface LaidOver {
+  own_date: string;
+  own_at: number | null;
+  has_purchase: number;
+  assigned: number;
+  evidence_changed: number;
+}
+
+function overridesOf({ own_date: date, own_at: at, has_purchase: moved, assigned }: Omit<LaidOver, 'evidence_changed'>): LedgerTransaction['overrides'] {
+  return { purchase: moved === 1 ? { date, occurred_at: at } : null, assigned: assigned === 1 };
 }
 
 /**
@@ -1983,6 +2010,7 @@ export class LedgerStore {
       : this.listSources(owner);
     for (const id of filter.accounts ?? []) this.requireAccount(owner, 'account', id, 'filter.accounts');
     for (const id of filter.cards ?? []) this.requireAccount(owner, 'card', id, 'filter.cards');
+    this.requireStatements(owner, filter.statements ?? []);
     const now = this.now();
     return {
       filter,
@@ -2004,6 +2032,15 @@ export class LedgerStore {
       timezone: settings.timezone,
       today: dayAt(settings.timezone, now),
     };
+  }
+
+  private requireStatements(owner: string, ids: readonly string[]): void {
+    const find = this.prepared('SELECT 1 FROM ledger_statements WHERE owner = ? AND id = ?');
+    for (const id of ids) {
+      if (!find.get(owner, id)) {
+        throw new LedgerError('not_found', 'No such statement.', { details: { field: 'filter.statements', value: id } });
+      }
+    }
   }
 
   private resolveCategories(owner: string, names: readonly string[]): CategoryChoice {
@@ -2037,12 +2074,14 @@ export class LedgerStore {
   } {
     const { resolved, ids, order, limit, after, until, text, changes, adjustments } = query;
     const { conditions, params } = this.matching(owner, resolved, ids);
-    const position = order === 'ingest' ? 't.seq' : 't.date, COALESCE(t.occurred_at, 0), t.seq';
+    const position = order === 'ingest' ? 't.seq' : `${SHOWN_DATE}, COALESCE(${SHOWN_AT}, 0), t.seq`;
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     if (until !== undefined) conditions.push('t.seq <= @until');
     const found = this.database.prepare(`
-      SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction, t.date,
-             t.occurred_at, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
+      SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction,
+             ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.date AS own_date, t.occurred_at AS own_at,
+             t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
+             ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
              t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
@@ -2065,8 +2104,8 @@ export class LedgerStore {
     }) as Array<Omit<
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
-      | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments'
-    > & {
+      | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
+    > & LaidOver & {
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
@@ -2076,11 +2115,19 @@ export class LedgerStore {
     if (found.length > limit) last = order === 'ingest' ? [end.seq] : [end.date, end.occurred_at ?? 0, end.seq];
     const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
-    const corrections = this.pendingCorrections(owner, page);
+    // A correction is between what the messages say, so the shown day does not take part.
+    const corrections = this.pendingCorrections(owner, page.map((row) => ({ ...row, date: row.own_date, occurred_at: row.own_at })));
+    const linked = this.statementLinksOf(page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
-      rows: page.map(({ seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName, ...row }) => ({
+      rows: page.map(({
+        seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName,
+        own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned, ...row
+      }) => ({
         ...row,
+        statement_links: linked.get(row.id) ?? [],
+        evidence_changed: row.evidence_changed === 1,
+        overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
         account: accountId === null ? null : { id: accountId, name: accountName },
         card: cardId === null ? null : { id: cardId, name: ownName },
         suggested_categories: row.state === 'suggested' ? rules!.classify(row.merchant_code).suggested.map(({ name }) => name) : [],
@@ -2170,7 +2217,7 @@ export class LedgerStore {
   firstDay(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): string | null {
     const { conditions, params } = this.matching(owner, resolved, ids);
     const { day, instant } = this.database.prepare(`
-      SELECT MIN(CASE WHEN t.occurred_at IS NULL THEN t.date END) AS day, MIN(t.occurred_at) AS instant
+      SELECT MIN(CASE WHEN (${SHOWN_AT}) IS NULL THEN ${SHOWN_DATE} END) AS day, MIN(${SHOWN_AT}) AS instant
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
@@ -2248,6 +2295,19 @@ export class LedgerStore {
       log.get(id)!.push({ kind, at, old_values: values(before), new_values: values(after) });
     }
     return log;
+  }
+
+  /** The active links of listed transactions. */
+  private statementLinksOf(ids: readonly string[]): Map<string, StatementLinkRecord[]> {
+    const rows = this.prepared(`
+      SELECT m.transaction_id, m.link_id, m.revision, v.statement AS statement_id, v.statement_date, m.entry AS entry_id,
+             m.updated_at AS linked_at
+      FROM ledger_statement_matches m
+      JOIN ledger_statement_entries n ON n.id = m.entry
+      JOIN ledger_statement_versions v ON v.id = n.version
+      WHERE m.transaction_id IN (SELECT value FROM json_each(?)) AND m.state = 'active' AND m.link_id IS NOT NULL
+    `).all(JSON.stringify(ids)) as Array<StatementLinkRecord & { transaction_id: string }>;
+    return new Map(rows.map(({ transaction_id: id, ...link }) => [id, [link]]));
   }
 
   private adjustmentsOf(ids: readonly string[]): Map<string, AdjustmentRecord[]> {

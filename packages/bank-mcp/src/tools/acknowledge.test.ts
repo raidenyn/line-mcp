@@ -293,6 +293,27 @@ describe('classify_transactions acknowledge', () => {
     for (const row of auto) expect(after[row.merchant_code]).toMatchObject({ state: 'checked', category: row.category, base_amount: row.base_amount });
   });
 
+  /** A link over the first auto row, by SQL: its account, its day and the facts it was decided on. */
+  function linked(shop: string): void {
+    const account = store.addAccount(ALICE, { source_id: CHAT, name: 'Bank', identifier: null }, {}).account.id;
+    database().prepare('UPDATE ledger_transactions SET direct_account = ?, purchase_date = date WHERE id = ?').run(account, ids[shop]);
+    database().prepare(`
+      INSERT INTO ledger_decided_evidence (transaction_id, owner, account, amount, currency, direction, date, day_from, day_to)
+      SELECT id, owner, ?, amount, currency, direction, date, date, date FROM ledger_transactions WHERE id = ?
+    `).run(account, ids[shop]);
+  }
+
+  it('refuses a page whose linked row has changed evidence since, although it shows the same day', async () => {
+    linked('cafe_1');
+    const [first, second, third] = await pages();
+    rewrite('cafe_1', '2026-06-05', '2026-06-04');
+    await call('ledger_status');
+    expect((await rows()).cafe_1).toMatchObject({ date: '2026-06-05', evidence_changed: true });
+    await refused({ acknowledge: tokens([first, second, third]) }, {
+      code: 'conflict', details: { field: 'acknowledge', stale_tokens: [{ field: 'acknowledge[0]', ack_token: first.ack_token }] },
+    });
+  });
+
   it('is not disturbed by a change of rows without an automatic category, or of tags', async () => {
     const shown = await pages();
     rewrite('misc', '300.00', '310.00');

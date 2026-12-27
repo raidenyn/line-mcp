@@ -5,7 +5,8 @@ describe('parseFilter', () => {
   it('declares every field of the filter set', () => {
     expect(Object.keys(FILTER_SCHEMA.properties).sort()).toEqual([
       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
-      'date_from', 'date_to', 'direction', 'has_account', 'has_card', 'has_comment', 'has_merchant', 'has_tag', 'hidden', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'tags',
+      'date_from', 'date_to', 'direction', 'evidence_changed', 'has_account', 'has_card', 'has_comment', 'has_merchant', 'has_override',
+      'has_statement_link', 'has_tag', 'hidden', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'sources', 'state', 'statements', 'tags',
     ]);
   });
 
@@ -51,6 +52,11 @@ describe('parseFilter', () => {
     ['filter.has_merchant', { has_merchant: 0 }],
     ['filter.has_tag', { has_tag: [] }],
     ['filter.direction', { direction: 'debit' }],
+    ['filter.has_statement_link', { has_statement_link: 'true' }],
+    ['filter.evidence_changed', { evidence_changed: 'false' }],
+    ['filter.has_override', { has_override: 1 }],
+    ['filter.statements', { statements: [] }],
+    ['filter.statements', { statements: 'x' }],
     ['filter.amount_min', { amount_min: -1 }],
     ['filter.amount_min', { amount_min: '1,000' }],
     ['filter.amount_min', { amount_min: 1e21 }],

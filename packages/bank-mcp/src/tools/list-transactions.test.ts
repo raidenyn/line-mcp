@@ -535,6 +535,7 @@ describe('list_transactions answer', () => {
         direction: 'out', base_amount: '1234.50', rate: null, converted: false, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [], comment: null,
         needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], origin: 'line', revision: 1, statement_links: [], hidden: false,
+        evidence_changed: false, overrides: { purchase: null, assigned: false },
         correction: null,
       }],
       classification_revision: 1,
@@ -1005,6 +1006,83 @@ describe('list_transactions arguments', () => {
     const { filter } = tool?.inputSchema.properties as Record<string, { type: string; properties: Record<string, unknown> }>;
     expect(filter.type).toBe('object');
     expect(filter.properties.sources).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(Object.keys(filter.properties)).toHaveLength(24);
+    expect(Object.keys(filter.properties)).toHaveLength(28);
+  });
+});
+
+describe('list_transactions reconciliation filters', () => {
+  const db = (): Database => (store as unknown as { db: Database }).db;
+
+  /** A saved statement of one entry of the account; its id. */
+  function statementOf(account: string, day: string): string {
+    const statement = {
+      account_id: account, statement_date: day, currency: 'THB', bank_reference: null, period_from: null, period_to: null,
+      period_basis: null, page_count: 1, pages: [1], opening_balance: null, closing_balance: null,
+      sections: [{
+        card_id: null, opening_balance: null, closing_balance: null, entries: [{
+          page: 1, transaction_date: day, transaction_time: null, posting_date: day, description: 'Shop', direction: 'debit' as const,
+          billed_amount: 100, original_amount: null, original_currency: null,
+        }],
+      }],
+    };
+    const { validation_token: token } = store.bankStatements.preview(owner, statement);
+    return store.bankStatements.save(owner, statement, { validationToken: token! }, {}).statement_id;
+  }
+
+  /** Ties the entry of a statement to the transaction of a shop. */
+  function link(statement: string, shop: string): void {
+    db().prepare(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id)
+      SELECT t.owner, e.id, t.id, 'active', 5, 5, 'l-' || t.merchant_code FROM ledger_transactions t, ledger_statement_entries e
+        JOIN ledger_statement_versions v ON v.id = e.version
+      WHERE t.merchant_code = ? AND v.statement = ?
+    `).run(shop, statement);
+  }
+
+  async function threeShops(): Promise<{ first: string; second: string }> {
+    for (const shop of ['one', 'two', 'three']) pay(CARD, `-1.00 THB 2026-06-01 ${shop}`);
+    await list();
+    const account = store.addAccount(owner, { source_id: CARD, name: 'Bank', identifier: null }, {}).account.id;
+    return { first: statementOf(account, '2026-06-02'), second: statementOf(account, '2026-06-03') };
+  }
+
+  it('finds the linked and the others, in the list and in an analysis', async () => {
+    const { first } = await threeShops();
+    link(first, 'one');
+    expect(await shops({ has_statement_link: false })).toEqual(['two', 'three']);
+    expect(await shops({ has_statement_link: true })).toEqual(['one']);
+    const analysis = await call('analyze_transactions', { filter: { has_statement_link: false } });
+    expect(analysis.structuredContent).toMatchObject({ total: { count: 2 } });
+    const [row] = (await list({ filter: { has_statement_link: true } })).transactions;
+    expect(row.statement_links).toEqual([{
+      link_id: 'l-one', revision: 1, statement_id: first, statement_date: '2026-06-02', entry_id: expect.any(String), linked_at: 5,
+    }]);
+  });
+
+  it('finds those of any of the named statements', async () => {
+    const { first, second } = await threeShops();
+    link(first, 'one');
+    link(second, 'two');
+    expect(await shops({ statements: [first] })).toEqual(['one']);
+    expect(await shops({ statements: [first, second] })).toEqual(['one', 'two']);
+  });
+
+  it('refuses the statement of another owner like an unknown one, without a fetch', async () => {
+    const { first } = await threeShops();
+    store.addSource('u-bob', { provider: 'line', source_id: CARD, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
+    const before = fetches;
+    for (const [subject, statement] of [['u-bob', first], ['u-alice', 'nobody']]) {
+      owner = subject;
+      expect(await refused({ filter: { statements: [statement] } })).toMatchObject({
+        code: 'not_found', details: { field: 'filter.statements' },
+      });
+    }
+    expect(fetches).toBe(before);
+  });
+
+  it('names the links in its description, and does not say that they are empty', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
+    expect(tool.description).toContain('statement_links');
+    expect(tool.description).not.toMatch(/is empty|is reconciled yet/);
   });
 });

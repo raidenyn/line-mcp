@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN } from './filter-sql';
+import { ACCOUNT_JOIN, SHOWN_AT, SHOWN_DATE } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
@@ -133,19 +133,19 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, t.date, t.occurred_at, t.amount, t.currency, t.direction, t.base_amount, t.merchant_code, t.origin,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, t.base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
-    c.id AS correction_id, c.date AS next_date, c.amount AS next_amount, c.currency AS next_currency,
+    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date, c.amount AS next_amount, c.currency AS next_currency,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier
   FROM ledger_transactions t
   LEFT JOIN ledger_messages m ON m.transaction_id = t.id
   LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
   ${ACCOUNT_JOIN}
   WHERE t.owner = @owner AND t.source = @source AND (
-    t.date BETWEEN @from AND @to OR c.date BETWEEN @from AND @to
+    ${SHOWN_DATE} BETWEEN @from AND @to OR COALESCE(t.purchase_date, c.date) BETWEEN @from AND @to
     OR t.id IN (SELECT transaction_id FROM ledger_statement_matches WHERE owner = @owner AND entry IN (SELECT value FROM json_each(@entries)))
   )
   ORDER BY t.seq`;

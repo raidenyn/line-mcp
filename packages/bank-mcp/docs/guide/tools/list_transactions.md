@@ -14,7 +14,7 @@ All are optional. Without any, the answer is the first page of every transaction
 |---|---|
 | `filter` | An object with the fields below. Every field given must match; within a list, any entry matches. |
 | `transaction_ids` | Only these transactions, 1 to 100 ids, marked duplicates included. Together with `filter`, both must match. |
-| `order` | `ingest` (default): the order in which the ledger stored them, so new rows always come last. `date`: by transaction date. |
+| `order` | `ingest` (default): the order in which the ledger stored them, so new rows always come last. `date`: by the `date` of each row, the shown one. |
 | `limit` | Rows per page, 1 to 200, default 50. |
 | `cursor` | The `next_cursor` of the page before. |
 | `include_summary` | `true` adds `summary`: income, outcome, net and count by category over everything the query matches. See [Summary](#summary). |
@@ -32,7 +32,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `accounts` | Account ids of `manage_accounts` `list_accounts`. Returns the transactions of the account and of its cards. |
 | `cards` | Card ids of `manage_accounts` `list_cards`. |
 | `state` | `auto`, `suggested`, `unidentified`, `checked`, or `open` for the first three. |
-| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction`, whatever its date. A hidden row never needs review. `false`: all others, without marked duplicates and hidden ones. `state: "open"` also returns the older ones. |
+| `needs_review` | `true`: open, dated on or after the source's `review_from` or found by `request_range`, and not a marked duplicate; and every checked row with a `correction` and every row with `evidence_changed: true`, whatever its date. A hidden row never needs review. `false`: all others, without marked duplicates and hidden ones. `state: "open"` also returns the older ones. |
 | `changed_since` | `YYYY-MM-DD` in the owner timezone: rows with a change-log entry or an adjustment on or after that day, whatever their own date. Includes rows first stored since then. With a past `period` it explains why a total moved. |
 | `merchants` | Merchant names of `manage_merchants`, in any case. |
 | `categories` | Category names of `manage_categories`, in any case, such as `["Groceries"]`. `uncategorised` stands for the transactions without a category and can be combined with names. |
@@ -48,8 +48,18 @@ All are optional. Without any, the answer is the first page of every transaction
 | `has_merchant` | `false`: only rows with `merchant: null`. `true`: only the others. |
 | `has_tag` | `false`: only rows without a tag. `true`: only the others. |
 | `has_comment` | `true`: only rows with a `comment`. `false`: only the others. |
+| `has_statement_link` | `true`: only rows with an entry in `statement_links`. `false`: only the others. |
+| `statements` | `statement_id` values of `reconcile_transactions`: rows linked to an entry of any of them. An id that this account does not have is `not_found`. |
+| `evidence_changed` | `true`: only rows with `evidence_changed: true`. `false`: only the others. |
+| `has_override` | `true`: only rows with `overrides.purchase` or `overrides.assigned: true`. `false`: only the others. |
 
-A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. A source with another timezone can therefore show a `date` one day off the period.
+For example, what of the current month no statement has confirmed yet:
+
+```json
+{ "filter": { "period": "this_month", "has_statement_link": false } }
+```
+
+A transaction with a known time belongs to the day of that time in the owner timezone; one whose message states only a day belongs to that day. The day and time are those of the row, which a purchase date can move away from its message. A source with another timezone can therefore show a `date` one day off the period.
 
 ## Result
 
@@ -92,6 +102,8 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "origin": "line",
       "revision": 1,
       "statement_links": [],
+      "evidence_changed": false,
+      "overrides": { "purchase": null, "assigned": false },
       "hidden": false,
       "correction": null
     }
@@ -114,7 +126,10 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `duplicate_of` is the id of the row that this one is a duplicate of, by the owner's word, else `null`. Such a row has `counts_in_totals: false` and is hidden, see `marked_duplicate` under [Filter](#filter).
 - `origin` is `line` for a row of a bank message and `manual` for an added payment, one that the owner reported and no bank message does, stored by [`add_transactions`](add_transactions.md). An added payment has `account_identifier: null`: it names its `account` and `card` itself.
 - `revision` is 1 for a new row and rises when a new read or an accepted correction changes its facts, when it is valued later, and with each adjustment. Classification, tags, comments and duplicate marks leave it.
-- `statement_links` is always empty: no statement is reconciled yet.
+- `statement_links` is empty, or names the one entry of a saved statement that the row is linked to with `reconcile_transactions`: `{ "link_id": "…", "revision": 1, "statement_id": "…", "statement_date": "2026-07-05", "entry_id": "…", "linked_at": 1783400000000 }`. `linked_at` is epoch milliseconds.
+- `date` and `occurred_at` are the shown ones. A link can lay the purchase date that a statement prints over the date of the message. `overrides.purchase` then keeps the `date` and `occurred_at` of the message or addition, and is `null` otherwise; with a printed day alone, `occurred_at` of the row can be `null`. Periods, figures, the review start and comparisons use the shown ones; `base_amount` and `rate` stay those of the day of the message.
+- `overrides.assigned` is `true` when the row of a bank message was given its account or card by a link or by [`adjust_transactions`](adjust_transactions.md); its `account_identifier` stays what the message says.
+- `evidence_changed` is `true` when the message of a linked or assigned row no longer fits: it says another amount, currency or direction than at the link, or another day outside the days of the statement entry, or names another account or card; for a row that was only assigned, another account or card. Such a row has `needs_review: true` whatever its date and state, until its message fits again or the link or assignment is taken back.
 - `hidden` is `true` for an added payment that was hidden with [`adjust_transactions`](adjust_transactions.md). Such a row has `needs_review: false` and `counts_in_totals: false`, and is left out unless asked for, see `hidden` under [Filter](#filter).
 - `correction` is `null`, or facts proposed for a checked row. See [Proposed corrections](#proposed-corrections).
 - `period` is the resolved period, `null` without one.
@@ -144,7 +159,7 @@ The facts of a checked transaction never change by themselves. When its bank mes
 ```
 
 - `old_values` are the facts of the row, `new_values` the proposed ones. `base_amount` and `rate` of `new_values` are what the proposed facts are worth now, `null` while their rate is not known. `at` is when they were proposed, epoch milliseconds.
-- Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. A marked duplicate is on the review list too while its correction waits. `filter: { "needs_review": true, "state": "checked" }` lists exactly these rows.
+- Such a row is `checked` and has `needs_review: true`, also when it is dated before `review_from`. A marked duplicate is on the review list too while its correction waits. `filter: { "needs_review": true, "state": "checked" }` lists these rows and the checked ones with `evidence_changed: true`. `old_values` and `new_values` hold the dates of the message, not a purchase date laid over them.
 - Show the owner both sets. `classify_transactions` takes their decision in `corrections`, with this `id` and `accept` or `reject`, any number in one call. Until then the proposal waits on the list; neither an answer nor an `ack_token` decides it.
 - The latest read counts. Other facts replace the proposal under a new `id`. It goes away when the message gives the stored facts again or when no template reads it any more; a template that failed to run leaves it. Facts the owner rejected are not proposed again until another correction of the row is accepted.
 - A changed `reversal` hint, merchant or category is never proposed.

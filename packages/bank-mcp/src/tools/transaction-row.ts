@@ -60,8 +60,9 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     possible_duplicates: row.possible_duplicates,
     origin: row.origin,
     revision: row.revision,
-    // No statement is reconciled yet, so no row has a link.
-    statement_links: [],
+    statement_links: row.statement_links,
+    evidence_changed: row.evidence_changed,
+    overrides: row.overrides,
     hidden: row.hidden,
     correction: correction && {
       id: correction.id,

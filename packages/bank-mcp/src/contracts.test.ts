@@ -551,6 +551,17 @@ describe('contract: Classify request', () => {
   });
 });
 
+/** A saved statement of one entry; its id. */
+async function savedStatement(accountId: string): Promise<string> {
+  const statement = {
+    account_id: accountId, statement_date: '2026-05-02', currency: 'THB', page_count: 1, pages: [1],
+    sections: [{ entries: [{ page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' }] }],
+  };
+  const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+  const saved = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'statement' });
+  return saved.statement_id as string;
+}
+
 describe('contract: Filter set', () => {
   it('declares every field', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'list_transactions')!;
@@ -564,6 +575,8 @@ describe('contract: Filter set', () => {
       'has_comment',
       // Manual ledger entries
       'hidden',
+      // Links of statement entries
+      'has_statement_link', 'statements', 'evidence_changed', 'has_override',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -615,6 +628,7 @@ describe('contract: Filter set', () => {
     };
     const own = await add('Savings', 'x1');
     const other = await add('Daily', 'x9');
+    const statementId = await savedStatement(own.account);
     for (const name of ['Food', 'Books']) {
       await ok('manage_categories', { action: 'add_category', name });
       await ok('manage_categories', { action: 'add_tag', name: `${name} tag` });
@@ -643,6 +657,7 @@ describe('contract: Filter set', () => {
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
+      has_statement_link: false, evidence_changed: false, has_override: false,
     };
     const all = { ...dated, period: 'this_week' };
     expect(await found(all)).toEqual(['lunch']);
@@ -658,6 +673,7 @@ describe('contract: Filter set', () => {
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
       has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
+      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true,
     };
     for (const [field, value] of Object.entries(others)) expect(await found({ ...all, [field]: value }), field).toEqual([]);
     expect(await found({ ...all, amount_min: 100.01, amount_max: 200 })).toEqual([]);
@@ -695,6 +711,7 @@ describe('contract: Analytics', () => {
   let ids: Record<string, string>;
   let account: string;
   let card: string;
+  let statement: string;
 
   /** Two sources, an account with a card, merchants, categories, tags, and every reason to leave a transaction out. */
   beforeEach(async () => {
@@ -730,7 +747,26 @@ describe('contract: Analytics', () => {
     db.prepare(`UPDATE ledger_changes SET at = at - 86400000 WHERE transaction_id =
       (SELECT id FROM ledger_transactions WHERE merchant_code = 'book' AND currency = 'USD')`).run();
     db.close();
+    statement = await savedStatement(account);
+    layOver(ids.lunch, ids.book);
   });
+
+  /** A link to the entry of the statement, and over another row a day of its own with evidence that no longer fits. */
+  function layOver(linked: string, decided: string): void {
+    const db = new Database(join(root, 'bank.db'));
+    db.prepare(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id)
+      SELECT t.owner, e.id, t.id, 'active', 1, 1, 'l-1' FROM ledger_transactions t, ledger_statement_entries e
+        JOIN ledger_statement_versions v ON v.id = e.version
+      WHERE t.id = ? AND v.statement = ?
+    `).run(linked, statement);
+    db.prepare('UPDATE ledger_transactions SET purchase_date = date, purchase_at = occurred_at WHERE id = ?').run(decided);
+    db.prepare(`
+      INSERT INTO ledger_decided_evidence (transaction_id, owner, account, amount, currency, direction, date)
+      SELECT id, owner, ?, amount + 1, currency, direction, date FROM ledger_transactions WHERE id = ?
+    `).run(account, decided);
+    db.close();
+  }
 
   /** One value of each field that finds some transactions and not all. `counts_in_totals: false` is the case Nothing counts, tested by itself. */
   const FILTERS: Record<string, () => Args> = {
@@ -743,6 +779,8 @@ describe('contract: Analytics', () => {
     has_account: () => ({ has_account: false }), has_card: () => ({ has_card: false }), has_merchant: () => ({ has_merchant: false }),
     has_tag: () => ({ has_tag: false }), has_comment: () => ({ has_comment: true }),
     hidden: () => ({ hidden: false }),
+    has_statement_link: () => ({ has_statement_link: true }), statements: () => ({ statements: [statement] }),
+    evidence_changed: () => ({ evidence_changed: true }), has_override: () => ({ has_override: true }),
   };
 
   it('declares every argument, every breakdown and the filter of list_transactions', async () => {
