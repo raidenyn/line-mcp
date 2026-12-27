@@ -15,7 +15,7 @@
 
 ## 4. Gate
 
-- [ ] 4.1 Bring `handoff.md` of this change up to date with the evidence for each acceptance criterion, commit, and run the pre-PR gate on the clean checkout (acceptance criterion 5).
+- [x] 4.1 Bring `handoff.md` of this change up to date with the evidence for each acceptance criterion, commit, and run the pre-PR gate on the clean checkout (acceptance criterion 5). (evidence: ./verify task-end on this commit)
   Verify: `grep -q 'task-end' openspec/changes/verify-statement-reconciliation/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
