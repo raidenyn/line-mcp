@@ -352,15 +352,38 @@ describe.sequential('mock-backed LINE smoke', () => {
       const { card } = await call('manage_accounts', {
         action: 'add_card', provider: 'standalone', account_id: added.account.id, name: 'Prepaid',
       });
+      expect((await call('list_transactions')).transactions).toEqual([]);
+      const payment = (description: string): Record<string, unknown> => ({
+        account_id: added.account.id, date: '2026-06-01', description, direction: 'out', amount: '350.00', currency: 'THB',
+      });
+      const [kept, mistaken] = (await call('add_transactions', {
+        transactions: [payment('Lunch'), payment('Lunch again')], idempotency_key: 'smoke-add',
+      })).transactions;
+      const hide = (transaction: { id: string; revision: number }): Record<string, unknown> => ({
+        adjustments: [{
+          transaction_id: transaction.id, expected_revision: transaction.revision, operation: 'hide',
+          reason: 'Added twice', evidence: 'The owner said so',
+        }],
+        idempotency_key: `smoke-hide-${transaction.id}`,
+      });
+      expect((await call('adjust_transactions', hide(mistaken))).adjusted).toMatchObject([{ transaction_id: mistaken.id, hidden: true }]);
 
       await start('off');
       expect((await call('ledger_status')).sources.map((source: { source_id: string }) => source.source_id))
         .toEqual([added.source.source_id]);
       expect((await call('manage_accounts', { action: 'list_accounts' })).accounts).toEqual([added.account]);
       expect((await call('manage_accounts', { action: 'list_cards' })).cards).toEqual([card]);
-      expect((await call('list_transactions')).transactions).toEqual([]);
+      expect((await call('list_transactions')).transactions).toMatchObject([{ id: kept.id, origin: 'manual', amount: '350.00' }]);
+      expect((await call('list_transactions', { filter: { hidden: true }, include_adjustment_history: true })).transactions)
+        .toMatchObject([{ id: mistaken.id, hidden: true, adjustment_history: [{ operation: 'hide' }] }]);
       const change = await call('manage_accounts', { action: 'update_account', account_id: added.account.id, name: 'B' });
       expect(change.error.details).toEqual({ reason: 'writes_disabled' });
+      for (const [tool, args] of [
+        ['add_transactions', { transactions: [payment('Dinner')], idempotency_key: 'smoke-add-off' }],
+        ['adjust_transactions', hide(kept)],
+      ] as const) {
+        expect((await call(tool, args)).error.details).toEqual({ reason: 'writes_disabled' });
+      }
 
       const report = await mock.report();
       expect(report.verificationErrors).toEqual([]);

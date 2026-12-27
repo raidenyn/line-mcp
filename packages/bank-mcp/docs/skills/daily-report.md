@@ -80,6 +80,7 @@ What else the owner may say goes into the same call. Only one row that was `chec
 
 - **"That was refunded", or "they cancelled that charge":** an answer with `refunded` for the payment itself. The message of the bank about a cancelled charge is a row of its own with `reversal`: when it has no category, an answer with only its id checks it. A refund of only a part cannot be stored: say so.
 - **A tag, such as a trip:** an entry of `tags` with `add` and the ids of the rows. A tag that does not exist yet is added first, with `manage_categories`.
+- **"I recorded this one by hand"** about a listed row that the bank reported: it is no entry of `duplicates`. Follow `line://skills/record-payment` for this pair.
 - **"That is always Food":** this holds for the merchant and not only for the row. Change it with `manage_merchants` before the call, and read the list again as after [Merchants first](#merchants-first).
 
 **When the call is refused with `conflict`,** nothing of it was stored. Never leave the page or the row out only to get the rest through.
@@ -116,7 +117,13 @@ Show the rows as before, and the summary, copied from this answer. Say what was 
 - **"Why did the total change?"** The facts of a row can change after a report. List the rows that changed since then, within the days of that total, and ask the owner for the day of that report when this conversation does not have it. Read `changes` of each row: which amount it had, and when it changed. Only `new`, `revised`, `valued` and `correction_accepted` move a total; a correction that is only proposed or was rejected does not. What counts now is the `base_amount` of the row. When these rows do not explain it, repeat the call without the days: a row may have moved to another day.
 
   ```json list_transactions
-  { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "limit": 50 }
+  { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "include_adjustment_history": true, "limit": 50 }
+  ```
+
+  A restored payment is on this list, with what happened in `adjustment_history`. A payment that was hidden since then is not, so search for those too:
+
+  ```json list_transactions
+  { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>", "hidden": true }, "include_adjustment_history": true, "limit": 50 }
   ```
 
   A category, a refund, a duplicate or a comment that the owner set is not in `changes`: say that this can be the reason too.
@@ -127,4 +134,4 @@ Show the rows as before, and the summary, copied from this answer. Say what was 
   { "action": "request_range", "provider": "line", "source_id": "<source id>", "date_from": "<first day>", "date_to": "<last day>" }
   ```
 
-  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat, as `line://skills/on-board-owner` describes. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` as the start of the first day and `until` as the end of the last day, each with a time and the UTC offset of the owner, such as 2026-12-20T00:00:00+07:00 and 2026-12-20T23:59:59.999+07:00. Follow `next_cursor` to the end. Then tell the owner what you found. Never add a payment by hand, because there is no way to.
+  While its `status` is `running`, send the same call again. When it is `failed`, LINE could not be read: say so and why, and offer to try later. What it finds needs review, whatever its day: start again with [Read the list](#read-the-list). Say whether the missing payment is there now. When `reached_start` is `false`, LINE does not have the first of those days any more: say that the ledger may have a gap there, and offer to import an export of the chat, as `line://skills/on-board-owner` describes. When the payment is still missing and `reached_start` is `true`, the bank sent no message, or no template reads it: look at the messages of those days with `sample_messages`, as `line://guide/tools/sample_messages` describes. Give `since` as the start of the first day and `until` as the end of the last day, each with a time and the UTC offset of the owner, such as 2026-12-20T00:00:00+07:00 and 2026-12-20T23:59:59.999+07:00. Follow `next_cursor` to the end. Then tell the owner what you found. When the days were read in full and no message has the payment, or LINE no longer has them, offer to record it as `line://skills/record-payment` describes.

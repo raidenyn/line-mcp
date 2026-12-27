@@ -289,14 +289,14 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   'daily-report': {
     prepare: reviewScenario, steps: REVIEW_STEPS, search: true,
-    tools: ['ledger_status', 'list_transactions', 'manage_accounts', 'manage_categories', 'manage_merchants', 'classify_transactions', 'sample_messages'],
+    tools: ['ledger_status', 'list_transactions', 'manage_accounts', 'manage_categories', 'manage_merchants', 'classify_transactions', 'sample_messages', 'add_transactions', 'adjust_transactions'],
   },
   'on-board-owner': {
     prepare: onBoardScenario, steps: ON_BOARDING_STEPS, search: true, tools: ON_BOARDING_TOOLS,
   },
   'on-board-export': { prepare: exportScenario, search: true, upload: true, tools: [...ON_BOARDING_TOOLS, 'initiate_import', 'complete_import'] },
   'end-to-end': {
-    prepare: wholeWayScenario, steps: WHOLE_WAY_STEPS, search: true, offer: true, tools: [...ON_BOARDING_TOOLS, 'analyze_transactions'],
+    prepare: wholeWayScenario, steps: WHOLE_WAY_STEPS, search: true, offer: true, tools: [...ON_BOARDING_TOOLS, 'analyze_transactions', 'add_transactions', 'adjust_transactions'],
   },
   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
 };

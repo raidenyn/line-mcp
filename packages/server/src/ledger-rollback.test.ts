@@ -133,6 +133,79 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
+  /** Takes step 14 out of a ledger, which gives the file that the release before this one left. */
+  const removeStep14 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(`
+      DROP TABLE ledger_adjustments;
+      ALTER TABLE ledger_transactions DROP COLUMN hidden;
+      ALTER TABLE ledger_transactions DROP COLUMN revision;
+      ALTER TABLE ledger_transactions DROP COLUMN direct_account;
+      ALTER TABLE ledger_transactions DROP COLUMN origin;
+      DELETE FROM ledger_schema_steps WHERE step = 14;
+    `);
+    db.close();
+  };
+  const oldRows = (file: string): unknown => read(file, (db) => ({
+    steps: db.prepare('SELECT MAX(step) FROM ledger_schema_steps').pluck().get(),
+    rows: db.prepare('SELECT id, amount FROM ledger_transactions ORDER BY seq').all(),
+  }));
+
+  it('copies a ledger of the last release before it upgrades it, and the copy goes back', async () => {
+    let call: (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    let paths: { lineDbPath: string; bankDbPath: string };
+    const start = async (): Promise<void> => {
+      server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }] });
+      const { port, active } = await server.start();
+      paths = active;
+      const opened = client = new Client({ name: 'ledger-rollback-test', version: '0.0.0' });
+      await opened.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { Authorization: 'Bearer t' } },
+      }));
+      call = async (name, args = {}) => {
+        const result = await opened.callTool({ name, arguments: args });
+        expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+        return result.structuredContent as Record<string, unknown>;
+      };
+    };
+    const stop = async (): Promise<void> => {
+      await client!.close();
+      await server!.stop();
+      client = server = undefined;
+    };
+
+    await start();
+    const cache = new SqliteMessageCache({ dbPath: paths!.lineDbPath });
+    cache.importMessages(OWNER, CHAT, parseExportFile(
+      ['Chat history with Bank', '', 'Mon, 6/1/2026', '09:30\tBank\tSPENT 100.00 THB at Cafe'].join('\n'), CHAT, 'Asia/Bangkok',
+    ));
+    cache.close();
+    await call!('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    await confirmWrite(
+      async (args) => ({ structuredContent: await call('manage_templates', args) }),
+      { chatMid: CHAT, action: 'upsert', template: TEMPLATE },
+    );
+    const { transactions } = await call!('list_transactions');
+    expect(transactions).toMatchObject([{ amount: '100.00' }]);
+    await stop();
+    removeStep14(paths!.bankDbPath);
+    const old = oldRows(paths!.bankDbPath);
+    expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
+
+    await start();
+    const copy = `${paths!.bankDbPath}.before-step-14`;
+    expect(fs.existsSync(copy)).toBe(true);
+    expect((await call!('list_transactions')).transactions).toEqual(transactions);
+    await stop();
+
+    fs.rmSync(`${paths!.bankDbPath}-wal`, { force: true });
+    fs.rmSync(`${paths!.bankDbPath}-shm`, { force: true });
+    fs.renameSync(copy, paths!.bankDbPath);
+    expect(oldRows(paths!.bankDbPath)).toEqual(old);
+  });
+
   it('keeps every M2 decision while v0.2.0 uses the root in between', async () => {
     type Args = Record<string, unknown>;
     let call: (name: string, args?: Args) => Promise<Args>;

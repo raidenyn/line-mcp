@@ -344,4 +344,43 @@ describe('composed server — ledger owner isolation', () => {
     expect((await manage(bobClient, { action: 'list_cards' })).cards).toEqual([]);
     expect((await manage(bobClient, wallet)).account).toMatchObject({ name: 'Cash' });
   });
+
+  it('keeps an added payment and its key to its owner', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    type Answer = Record<string, any>;
+    const call = async (client: Client, name: string, args: Record<string, unknown> = {}): Promise<Answer> =>
+      (await client.callTool({ name, arguments: args })).structuredContent as Answer;
+    const addToCash = async (client: Client, accountId?: string): Promise<Answer> => {
+      const { accounts } = await call(client, 'manage_accounts', { action: 'list_accounts' });
+      const own = (accounts as Answer[]).find(({ name }) => name === 'Cash')!.id as string;
+      return call(client, 'add_transactions', {
+        transactions: [{
+          account_id: accountId ?? own, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '350.00', currency: 'THB',
+        }],
+        idempotency_key: accountId ? 'another-owners-account' : 'same-key-add',
+      });
+    };
+    /** What Bob sees: his rows and his figures. */
+    const seenByBob = async (): Promise<unknown> => [
+      (await call(bobClient, 'list_transactions')).transactions, (await call(bobClient, 'analyze_transactions')).total,
+    ];
+    const before = await seenByBob();
+
+    const alices = (await addToCash(aliceClient)).transactions[0];
+    const { accounts } = await call(aliceClient, 'manage_accounts', { action: 'list_accounts' });
+    const aliceCash = (accounts as Answer[]).find(({ name }) => name === 'Cash')!.id as string;
+    expect((await addToCash(bobClient, aliceCash)).error?.code).toBe('not_found');
+    const hide = {
+      transaction_id: alices.id, expected_revision: alices.revision, operation: 'hide', reason: 'mine now', evidence: 'none',
+    };
+    expect((await call(bobClient, 'adjust_transactions', { adjustments: [hide], idempotency_key: 'hide-hers' })).error?.code).toBe('not_found');
+    expect((await call(bobClient, 'list_transactions', { transaction_ids: [alices.id] })).error?.code).toBe('not_found');
+    expect(await seenByBob()).toEqual(before);
+
+    // The same key of the other owner is a new write of their own.
+    const bobs = (await addToCash(bobClient)).transactions[0];
+    expect(bobs.id).not.toBe(alices.id);
+    expect((await call(aliceClient, 'list_transactions', { transaction_ids: [alices.id] })).transactions)
+      .toMatchObject([{ id: alices.id, amount: '350.00', hidden: false }]);
+  });
 });

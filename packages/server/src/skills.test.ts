@@ -28,6 +28,9 @@ type Ask = (tool: string, args: Record<string, unknown>) => Promise<any>;
 
 /** What a `<placeholder>` of a call stands for: a value of the ledger of the check, of any type. A new skill adds its own. */
 async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
+  const cash = await ask('manage_accounts', { action: 'add_account', provider: 'standalone', name: 'Cash' });
+  const payment = { account_id: cash.account.id, date: '2026-06-04', description: 'Lunch', direction: 'out', amount: '80.00', currency: 'THB' };
+  const [added] = (await ask('add_transactions', { transactions: [payment], idempotency_key: 'skill-check-set-up' })).transactions;
   const page = await ask('list_transactions', { filter: { needs_review: true } });
   return {
     'first day': '2026-06-01',
@@ -65,7 +68,15 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'confirm token': 'skill-check',
     'account name': 'Savings',
     'account identifier': 'x1234',
-    'account id': '00000000-0000-4000-8000-000000000003',
+    'account id': cash.account.id,
+    'added transaction id': added.id,
+    revision: added.revision,
+    day: '2026-06-04',
+    amount: '350.00',
+    currency: 'THB',
+    'what was paid': 'Lunch',
+    reason: 'The amount was wrong',
+    evidence: 'The owner said so',
     'card name': 'Visa',
     'card identifier': 'x5678',
   };
@@ -269,7 +280,7 @@ describe('skills', () => {
 
   it('lists every skill but the installed one once in the index, with when to use it and its address', async () => {
     const skills = (await addresses()).filter((uri) => uri.startsWith('line://skills/') && uri !== INSTALLED);
-    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner']));
+    expect(skills).toEqual(expect.arrayContaining(['line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner', 'line://skills/record-payment']));
     const rows = [...(await read('line://skills')).matchAll(/^\| `([\w-]+)` \| (.{20,}) \| `(line:\/\/skills\/[\w-]+)` \|$/gm)];
     expect(rows.map(([, , , address]) => address).sort()).toEqual([...skills].sort());
     for (const [, name, , address] of rows) expect(address).toBe(`line://skills/${name}`);
@@ -279,7 +290,7 @@ describe('skills', () => {
     const texts = await Promise.all((await addresses()).filter((uri) => uri.startsWith('line://skills/')).map(read));
     const called = new Set(texts.flatMap((text) => [...text.matchAll(FENCE)].map(([, info]) => info.trim().replace(/^json /, ''))));
     const bankTools = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !MESSENGER_TOOLS.includes(name));
-    expect(bankTools).toHaveLength(9);
+    expect(bankTools).toHaveLength(11);
     expect(bankTools.filter((name) => !called.has(name))).toEqual([]);
   });
 
