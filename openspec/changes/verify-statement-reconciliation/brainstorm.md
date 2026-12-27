@@ -87,6 +87,8 @@ Source: criteria
 - Planning review round 1: two high findings, both fixed. The crashes "inside" a batch killed an idle server, so they now happen inside the write. The new requirement ignored a stale token, so it now follows "Idempotent writes" and the check of the comparison. Four low findings (wrong words on the rollback run, activation specified twice, order of task 4.1, the LINE sign-in in the rehearsal), all fixed.
 - Planning review round 2: two high findings, both fixed. The scenario ran on the real clock and would have failed from July 2027 on; its clock is now fixed. Overlaps, informational lines, `discard`, `restore`, `assign`, `revert` and `unpair_refund` never ran on the compiled server; two more tests run them. One low finding (the state after the commit of an activation was not checked), fixed.
 - Planning review round 3: one low finding (the cost in time was that of the file, not of the suite), fixed.
+- Apply review: 1 of 5 rounds, 0 critical, 0 high, 4 low. Deferred low findings: `README.md` names the folder of the copy as `bank/`, while it is `persistence-generations/<id>/bank/` (older wording); three `conflict` checks of the smoke file assert the code and not the reason; the copy of the rehearsal test stays when an assertion there fails; the smoke file reuses one port for every server start.
+- Task-start of Superpowers reads whole task numbers only; the plan was read directly. The two breaks of task 2.1 ran on copies of the worktree.
 
 ## Open Questions
 
