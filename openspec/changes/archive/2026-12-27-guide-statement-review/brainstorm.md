@@ -85,6 +85,7 @@ Source: criteria
 - Apply review: 2 of 5 rounds, ending at 0 critical, 0 high, 1 low. Two low findings of round 1 (a report that could miss an unanswered credit, an unlinked addition counted twice) were re-graded to high and fixed.
 - Deferred low findings: the test of the partial refund checks only `conflict`; no test pins "twice the amount", an unchanged difference after hiding, or that an unlinked payment still counts; "What is open" does not say that a pair removes a credit only in a period with both sides, or that a linked credit counts like an added one.
 - The verify gate flagged `skills.test.ts` (an unused helper was removed after a failed lint and added back with its first use); the round 1 reviewer, who edited nothing, accepted it.
+- Head review low findings, left as they are: the report asks for the statement date, which `compare` does not return (`get` does); the skill does not say what to do when the owner declines a card; the archived `handoff.md` shows the state of task 3.1.
 
 ## Open Questions
 
