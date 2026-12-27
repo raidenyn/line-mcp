@@ -33,15 +33,36 @@ To go on with a statement, see [Go on later](#go-on-later). To correct a saved o
 { "action": "list_cards", "account_id": "<account id>" }
 ```
 
-Match the card the bill prints by its last digits. When the account or a card is not in the ledger, ask the owner before you add it, as `line://guide/tools/manage_accounts` describes, and never take another one instead.
+Match the card the bill prints by its last digits. When the account or cards are not in the ledger, ask the owner before you add them, as `line://guide/tools/manage_accounts` describes, and never take another one instead. Put all unknown cards into one question, each with its last digits and the name that the bill prints. Do not ask again for the same bill. Save the bill only when each of them has its section: a card that opens and closes at zero is missed by no sum.
 
 ## Take the entries
 
 - A section for every card the bill prints, also one without entries, with its opening and closing balance. What belongs to no card is a section without `card_id`.
-- Each entry with its page: description as printed, `direction` (`debit` raises what is owed, `credit` lowers it) and the billed amount as a text. Leave out balances, subtotals and totals: they are no entries.
-- Never guess a year or a period. A day printed without a year is sent as `MM-DD`. For the period, ask the owner, or take it from an adjacent statement and say so in `period_basis`.
+- The heading of a card holds for every entry up to the next heading, also on the next page, where the bill may not print it again. When a page before was not read, you do not know the card: ask for that page.
+- Each entry with its page: description as printed, `direction` (`debit` raises what is owed, `credit` lowers it) and the billed amount as a text without a sign.
+- A credit is printed in several ways: a minus before or after the amount, brackets, or letters such as CR. The sign can be lost when a text is taken from a file. Look at the page itself when a payment or a refund has none. A wrong sign shows in the preview as a difference of twice the amount.
+- Balances are no entries and no spending: leave out an earlier balance, a subtotal, a total, the smallest payment due and a credit limit. An earlier balance holds old debt.
+- Never guess a year or a period. For the period, ask the owner, or take it from an adjacent statement and say so in `period_basis`. For a day, see [Days without a year](#days-without-a-year).
 - Leave out what the bill does not show.
 - A line that the bill prints for information and does not post, such as a purchase of an earlier bill named beside its adjustment, is sent with `informational: true`; it counts in no sum. An amount that the bill posts by itself is an entry of its own. When the bill does not tell the two apart, ask the owner.
+
+### Days without a year
+
+Many bills print only the day and the month. Work the year out from the statement date and the period, which have one:
+
+1. A posting day takes the year in which it lies in the period.
+2. A purchase day takes the latest year in which it is not after its posting day. Without a posting day, it is treated like one.
+3. The order agrees: within a card the posting days go forward as they are printed, and a step from December to January is the New Year.
+
+For a statement of 2026-01-05 with the period from 2025-12-06 to 2026-01-05:
+
+| Posted, as printed | Bought, as printed | `posting_date` | `transaction_date` |
+|---|---|---|---|
+| 12-28 | 12-27 | 2025-12-28 | 2025-12-27 |
+| 01-02 | 12-31 | 2026-01-02 | 2025-12-31 |
+| 01-04 | 01-03 | 2026-01-04 | 2026-01-03 |
+
+Ask the owner when the statement date or the period has no year, a posting day lies in no year of the period, the order does not agree, or a purchase would be more than three months before its posting. Until the answer, send the day as `MM-DD`: one such day makes the statement a draft, also when the other day of the entry is complete. When you show the preview, say which years you worked out. The warning `posting_outside_period` means that a year may be wrong.
 
 ## Check
 
@@ -103,7 +124,7 @@ Send the same `statement` as in the preview, with its `validation_token`:
 { "action": "compare", "statement_id": "<statement id>" }
 ```
 
-It fetches new messages and says what of the statement the ledger has. Read every page: send the same call with `cursor` set to `next_cursor` until that is `null`. When a later page answers `conflict` with `details.reason` `stale_comparison`, something changed in between: begin again without a `cursor` and report only the new comparison.
+It says what of the statement the ledger has. For an account of a LINE chat it fetches the new messages first, so do not ask LINE for them before. A missing alert alone is no reason to ask again: banks leave some out. Only on `refresh_failed` read `ledger_status`, say why it failed, and compare again later. For an account without LINE nothing is fetched, and no alert is missing. Read every page: send the same call with `cursor` set to `next_cursor` until that is `null`. When a later page answers `conflict` with `details.reason` `stale_comparison`, something changed in between: begin again without a `cursor` and report only the new comparison.
 
 Tell the owner in plain words, with the day, description and amount of each:
 

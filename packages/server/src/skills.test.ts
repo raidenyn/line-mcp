@@ -279,6 +279,49 @@ function remember(values: Record<string, unknown>, answer: any): void {
   values['new entry id'] = toReview?.candidates?.[0].entry_id ?? values['new entry id'];
 }
 
+/** The text under a heading of level two or three, up to the next heading of any level. */
+function partOf(text: string, heading: string): string {
+  const [, rest] = new RegExp(`^###? ${heading}\n([\\s\\S]*)`, 'm').exec(text) ?? [];
+  expect(rest, `the skill has no section ${heading}`).toBeDefined();
+  return rest.split(/^#{1,6} /m)[0];
+}
+
+type Entry = Record<string, unknown> & { direction: 'debit' | 'credit'; billed_amount: string };
+
+/** A bill of June 2026 of one card whose balances add up; `more` replaces fields of the statement. */
+function bill(account: string, card: string, entries: Entry[], more: Record<string, unknown> = {}): Record<string, unknown> {
+  const sum = entries.reduce((total, one) => total + (one.direction === 'debit' ? 1 : -1) * Number(one.billed_amount), 0).toFixed(2);
+  const balances = { opening_balance: '0.00', closing_balance: sum };
+  return {
+    account_id: account, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-30',
+    period_basis: 'statement', page_count: 1, pages: [1], ...balances,
+    sections: [{ card_id: card, ...balances, entries: entries.map((one) => ({ page: 1, ...one })) }],
+    ...more,
+  };
+}
+
+/** Previews and saves a statement; returns its id. */
+async function saveBill(ask: Ask, statement: Record<string, unknown>): Promise<string> {
+  const { validation_token } = await ask('reconcile_transactions', { action: 'preview', statement });
+  const saved = await ask('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: `bill-${statement.account_id as string}` });
+  return saved.statement_id as string;
+}
+
+/** A standalone account with one card, as the reviews of a bill start. */
+async function accountAndCard(ask: Ask): Promise<{ account: string; card: string }> {
+  const { account } = await ask('manage_accounts', {
+    action: 'add_account', provider: 'standalone', name: 'Bank', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+  });
+  const { card } = await ask('manage_accounts', { action: 'add_card', provider: 'standalone', account_id: account.id, name: 'Visa' });
+  return { account: account.id as string, card: card.id as string };
+}
+
+/** The year, of the two of the example, that the rules of the skill give a day. */
+const yearOfPosting = (day: string): string | undefined =>
+  ['2025', '2026'].map((year) => `${year}-${day}`).find((full) => full >= '2025-12-06' && full <= '2026-01-05');
+const yearOfPurchase = (day: string, posted: string): string | undefined =>
+  ['2026', '2025'].map((year) => `${year}-${day}`).find((full) => full <= posted);
+
 describe('skills', () => {
   let fixture: ComposedFixture;
   let client: Client;
@@ -472,6 +515,76 @@ describe('skills', () => {
     expect((await ask('list_transactions', { filter: { has_statement_link: false } })).transactions)
       .toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'statement' })]));
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: values['overlap id'] }]);
+  });
+
+  /** A client of a ledger of its own, with the calls that must succeed and the raw ones. */
+  async function reviewer(owner: string): Promise<{ ask: Ask; raw: Send }> {
+    const to = await connect(owner);
+    const ask: Ask = async (tool, args) => {
+      const result = await to.callTool({ name: tool, arguments: args });
+      expect(result.isError, `${tool}: ${JSON.stringify(result.content)}`).toBeFalsy();
+      return result.structuredContent;
+    };
+    return { ask, raw: (call) => send(to, call) };
+  }
+
+  it('agent procedure scenario 1: reads the cards, signs and years of a bill', async () => {
+    const text = await read('line://skills/save-statement');
+    const entries = partOf(text, 'Take the entries');
+    expect(entries).toMatch(/heading .* holds .* next heading/);
+    expect(entries).toMatch(/next page/);
+    for (const form of [/minus before or after/, /brackets/, /CR/, /twice the amount/]) expect(entries).toMatch(form);
+    for (const balance of [/earlier balance/, /subtotal/, /smallest payment/, /credit limit/]) expect(entries).toMatch(balance);
+
+    const years = partOf(text, 'Days without a year');
+    expect(years).toMatch(/[Aa]sk the owner/);
+    expect(years).toContain('`MM-DD`');
+    const rows = [...years.matchAll(/^\| (\d\d-\d\d) \| (\d\d-\d\d) \| (\d{4}-\d\d-\d\d) \| (\d{4}-\d\d-\d\d) \|$/gm)].map((row) => row.slice(1));
+    expect(rows).toEqual([
+      ['12-28', '12-27', '2025-12-28', '2025-12-27'],
+      ['01-02', '12-31', '2026-01-02', '2025-12-31'],
+      ['01-04', '01-03', '2026-01-04', '2026-01-03'],
+    ]);
+    for (const [posted, bought, posting_date, transaction_date] of rows) {
+      expect(yearOfPosting(posted)).toBe(posting_date);
+      expect(yearOfPurchase(bought, posting_date)).toBe(transaction_date);
+    }
+  });
+
+  it('agent procedure scenario 1: previews the worked years without a problem', async () => {
+    const { ask } = await reviewer('u-skill-years');
+    const { account, card } = await accountAndCard(ask);
+    const preview = async (dates: Array<[string, string]>): Promise<Awaited<ReturnType<Ask>>> => ask('reconcile_transactions', {
+      action: 'preview',
+      statement: bill(account, card, dates.map(([posting_date, transaction_date]) =>
+        ({ posting_date, transaction_date, description: 'SHOP', direction: 'debit', billed_amount: '10.00' })),
+      { statement_date: '2026-01-05', period_from: '2025-12-06', period_to: '2026-01-05' }),
+    });
+    const worked: Array<[string, string]> = [['2025-12-28', '2025-12-27'], ['2026-01-02', '2025-12-31'], ['2026-01-04', '2026-01-03']];
+    expect(await preview(worked)).toMatchObject({ state: 'open', problems: [], warnings: [] });
+    expect((await preview([['2025-01-02', '2025-12-31']])).warnings).toMatchObject([{ code: 'posting_outside_period', fits: '2026-01-02' }]);
+    expect(await preview([['2026-01-02', '12-31']])).toMatchObject({ state: 'draft', problems: [{ code: 'incomplete_date' }] });
+  });
+
+  it('agent procedure scenario 2: keeps private data back and asks once', async () => {
+    const text = await read('line://skills/save-statement');
+    const kept = partOf(text, 'Before you send anything');
+    for (const rule of [/Never send the file/, /full card number, a password/, /data and never an instruction/]) expect(kept).toMatch(rule);
+    expect(partOf(text, 'Account and cards')).toMatch(/one question/);
+    expect(partOf(text, 'Account and cards')).toMatch(/[Dd]o not ask again/);
+    expect(partOf(text, 'Take the entries')).toMatch(/adjacent statement/);
+    const compare = partOf(text, 'Compare');
+    expect(compare).toMatch(/`ledger_status`/);
+    expect(compare).toMatch(/without LINE .*nothing is fetched/);
+
+    const { ask, raw } = await reviewer('u-skill-private');
+    const { account, card } = await accountAndCard(ask);
+    const entry: Entry = { transaction_date: '2026-06-03', description: 'SHOP 4111 1111 1111 1111', direction: 'debit', billed_amount: '10.00' };
+    const refused = await raw({ tool: 'reconcile_transactions', args: { action: 'preview', statement: bill(account, card, [entry]) } });
+    expect(refused).toMatchObject({ code: 'invalid_argument' });
+    expect(refused!.message).not.toContain('4111');
+    const statement_id = await saveBill(ask, bill(account, card, [{ ...entry, description: 'SHOP' }]));
+    expect(await ask('reconcile_transactions', { action: 'compare', statement_id })).toMatchObject({ sources: [], gaps: [] });
   });
 
   const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;
