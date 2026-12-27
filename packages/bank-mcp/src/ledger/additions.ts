@@ -18,6 +18,11 @@ export interface AddedTransaction {
   currency: string;
 }
 
+/** The tools that add and adjust rows, for the answer of a server that has turned them off. */
+export const ADDING = 'Adding and adjusting transactions';
+/** No payment is added for an earlier day. */
+export const FIRST_ADDED_DAY = '2000-01-01';
+
 const DIRECTIONS = ['in', 'out'] as const;
 const DESCRIPTION_MAX = 200;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;

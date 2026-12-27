@@ -5,7 +5,7 @@ import { dirname } from 'path';
 import {
   ACCOUNT_ROWS, kindOf, toAccount, type AccountKind, type AccountRow, type LedgerAccount, type LedgerCard,
 } from './accounts';
-import type { AddedTransaction } from './additions';
+import { ADDING, FIRST_ADDED_DAY, type AddedTransaction } from './additions';
 import type { Adjustment, AdjustmentRecord, AdjustmentValues, AdjustResult } from './adjustments';
 import { copyBeforeSteps } from './backup';
 import { fingerprint, type Acknowledged } from './acknowledge';
@@ -43,7 +43,7 @@ import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
 import type { SourceError, SourceProvider, SourceRef } from './source-port';
 import { holdsCardNumber } from './standalone';
-import { StatementStore, type StatementHost } from './statement-store';
+import { StatementStore, type StatementHost, type NewStatementRow } from './statement-store';
 import { TAGS_MAX, TAG_ROWS, toTag, type LedgerTag, type TagEntry, type TagResult, type TagRow } from './tags';
 import { defaultReviewFrom, labelKey, normalizeTimezone } from './validation';
 import { balanceDisagrees, valueOf, type AccountEntry, type Valuation } from './valuation';
@@ -238,15 +238,14 @@ interface RowExtra {
   origin: LedgerTransaction['origin'];
   directAccount: string | null;
   balanceMismatch: boolean;
+  /** The value of a row that does not take it from a rate. */
+  value?: Valuation;
 }
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0], Array<Record<string, unknown>>>;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 
-/** The tools that add and adjust rows, for the answer of a server that has turned them off. */
-export const ADDING = 'Adding and adjusting transactions';
-const FIRST_ADDED_DAY = '2000-01-01';
 /** A payment may be reported for today and, across timezones, for tomorrow. */
 const DAY_AHEAD_MS = 86_400_000;
 
@@ -583,6 +582,8 @@ export class LedgerStore {
         return (text) => rules.classify(text).merchant?.id ?? null;
       },
       read: (work) => this.database.transaction(work)(),
+      store: (owner, rows) => this.storeStatementRows(owner, rows),
+      answer: (owner, ids) => this.answerRows(owner, ids),
     };
   }
 
@@ -1784,11 +1785,28 @@ export class LedgerStore {
         owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
         { origin: 'manual', directAccount: account, balanceMismatch: false }, base, rules, now,
       ));
-      const listed = this.listTransactions(owner, {
-        resolved: this.resolveFilter(owner, {}), ids, order: 'ingest', limit: ids.length, text: false, changes: false,
-      });
-      return { base_currency: base, rows: listed.rows };
+      return this.answerRows(owner, ids);
     });
+  }
+
+  /** The rows of some transactions as a list shows them, in the order of `ids`. */
+  private answerRows(owner: string, ids: readonly string[]): AddedTransactions {
+    const listed = this.listTransactions(owner, {
+      resolved: this.resolveFilter(owner, {}), ids: [...ids], order: 'ingest', limit: ids.length, text: false, changes: false,
+    });
+    const byId = new Map(listed.rows.map((row) => [row.id, row]));
+    return { base_currency: this.requireSettings(owner).base_currency, rows: ids.map((id) => byId.get(id)!) };
+  }
+
+  /** The rows of the entries of a statement that are added, with the merchants as they are now. */
+  private storeStatementRows(owner: string, rows: readonly NewStatementRow[]): string[] {
+    const base = this.requireSettings(owner).base_currency;
+    const now = this.now();
+    const rules = this.merchantRules(owner);
+    return rows.map(({ source, account, facts, value }) => this.storeTransaction(
+      owner, source, { facts, account: { amount: null, currency: null, balance: null }, reversal: false },
+      { origin: 'statement', directAccount: account, balanceMismatch: false, value }, base, rules, now,
+    ));
   }
 
   /** Hides, restores, assigns and reverts, all entries or none, and keeps who, why and when. */
@@ -2671,7 +2689,7 @@ export class LedgerStore {
     owner: string, sourceNumber: number, read: MessageRead, extra: RowExtra, base: string, rules: MerchantRules, now: number,
   ): string {
     const id = randomUUID();
-    const values = this.newValues(owner, read, base, rules);
+    const values = { ...this.newValues(owner, read, base, rules), ...extra.value };
     const { merchant, category } = rules.classify(values.merchant_code);
     this.prepared(`
       INSERT INTO ledger_transactions

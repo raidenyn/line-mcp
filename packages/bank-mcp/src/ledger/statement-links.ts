@@ -108,6 +108,21 @@ function laidOver({ entry, row, account }: Prepared): Override {
 const unknown = (field: string): LedgerError =>
   new LedgerError('not_found', 'No such entry of this statement or transaction.', { details: { field } });
 
+/** Makes the pair of an entry and a transaction active; `replaced` is what an unlink puts back. */
+export function writeMatch(
+  host: Pick<StatementHost, 'prepared' | 'now'>, owner: string, entry: string, id: string, replaced: Override,
+): { link_id: string; revision: number } {
+  return host.prepared(`
+    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced)
+    VALUES (@owner, @entry, @id, 'active', @now, @now, @link_id, @replaced)
+    ON CONFLICT (entry, transaction_id) DO UPDATE SET state = 'active', link_id = COALESCE(link_id, excluded.link_id),
+      revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at
+    RETURNING link_id, revision
+  `).get({
+    owner, entry, id, now: host.now(), link_id: randomUUID(), replaced: JSON.stringify(replaced),
+  }) as { link_id: string; revision: number };
+}
+
 export class StatementLinks {
   constructor(
     private readonly host: StatementHost,
@@ -224,16 +239,7 @@ export class StatementLinks {
     const { pair, row } = prepared;
     const id = row.id;
     writeOverride(this.sql, owner, id, laidOver(prepared));
-    const now = this.host.now();
-    const match = this.host.prepared(`
-      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced)
-      VALUES (@owner, @entry, @id, 'active', @now, @now, @link_id, @replaced)
-      ON CONFLICT (entry, transaction_id) DO UPDATE SET state = 'active', link_id = COALESCE(link_id, excluded.link_id),
-        revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at
-      RETURNING link_id, revision
-    `).get({
-      owner, entry: pair.entry_id, id, now, link_id: randomUUID(), replaced: JSON.stringify(row.override),
-    }) as { link_id: string; revision: number };
+    const match = writeMatch(this.host, owner, pair.entry_id, id, row.override);
     const after = this.row(owner, id)!;
     const revision = this.history(owner, 'link', {
       id, link_id: match.link_id, entry_id: pair.entry_id, reason: pair.reason ?? CERTAIN, actor: pair.owner_confirmed ? 'owner' : 'agent',

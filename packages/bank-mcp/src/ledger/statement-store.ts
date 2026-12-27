@@ -7,10 +7,13 @@ import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { AccountKind, AccountRow } from './accounts';
 import type { AdjustmentValues } from './adjustments';
+import type { TransactionFacts } from './facts';
 import { LedgerError, invalidArgument } from './errors';
-import type { LedgerSettings, LedgerSource, WriteKeys } from './ledger-store';
+import type { AddedTransactions, LedgerSettings, LedgerSource, WriteKeys } from './ledger-store';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
+import type { Valuation } from './valuation';
+import { StatementAdditions } from './statement-additions';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
 import {
@@ -42,6 +45,20 @@ export interface StatementHost {
   merchantOf(owner: string): (text: string | null) => number | null;
   /** One database transaction, nested in a running one. */
   read<T>(work: () => T): T;
+  /** New rows of origin `statement`, in the order given; their ids. */
+  store(owner: string, rows: readonly NewStatementRow[]): string[];
+  /** The rows as a list shows them, in the order of `ids`. */
+  answer(owner: string, ids: readonly string[]): AddedTransactions;
+}
+
+/** The transaction of an entry that is added: what the statement says of it. */
+export interface NewStatementRow {
+  source: number;
+  /** The card of the section, or the account of a section without one. */
+  account: string;
+  facts: TransactionFacts;
+  /** The billed amount, which no rate replaces. */
+  value: Valuation;
 }
 
 /** A saved statement as it is compared: its current version with its ids. */
@@ -360,10 +377,12 @@ function statementOf(accountId: string, row: VersionRow, sections: readonly Sect
 export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
+  readonly additions: StatementAdditions;
 
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
+    this.additions = new StatementAdditions(host, this, this.comparison, this.links);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */

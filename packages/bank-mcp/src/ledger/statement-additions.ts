@@ -1,0 +1,154 @@
+/**
+ * Entries of a saved statement that the ledger does not have, added as transactions. Only a verified absence is
+ * added: the comparison of the ledger as it is now says so for every entry, inside the write that stores them.
+ */
+import { FIRST_ADDED_DAY, ADDING } from './additions';
+import { LedgerError } from './errors';
+import type { AddedTransactions, WriteKeys } from './ledger-store';
+import { readDecided } from './overrides';
+import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
+import { searchDays, type EntryFacts } from './statement-match';
+import { writeMatch, type StatementLinks, type Target } from './statement-links';
+import type { CurrentStatement, NewStatementRow, StatementHost } from './statement-store';
+
+/** One entry of a call, with the purchase day the owner gives for one that prints none. */
+export interface AddedEntry { entry_id: string; date: string | null }
+
+export type EntryRefusal = 'entry_linked' | 'not_addable' | 'date_missing' | 'date_printed' | 'date_outside';
+
+/** One entry of a call with all that says whether it can be added, as the ledger is before the call. */
+interface Prepared {
+  date: string | null;
+  entry: EntryFacts;
+  item: ComparisonItem;
+  /** The last day a payment of the source can have. */
+  lastDay: string;
+}
+
+type Check = (prepared: Prepared) => [EntryRefusal, Record<string, unknown>?] | false;
+
+/** The searched days of an entry, cut to the days a payment can be added for. */
+function acceptedDays({ entry, lastDay }: Prepared): { from: string; to: string } {
+  const searched = searchDays(entry)!;
+  return {
+    from: searched.from > FIRST_ADDED_DAY ? searched.from : FIRST_ADDED_DAY,
+    to: searched.to < lastDay ? searched.to : lastDay,
+  };
+}
+
+function outsideDays(prepared: Prepared): ReturnType<Check> {
+  if (prepared.date === null) return false;
+  const { from, to } = acceptedDays(prepared);
+  return (prepared.date < from || prepared.date > to) && ['date_outside', { from, to }];
+}
+
+function notAddable({ item }: Prepared): ReturnType<Check> {
+  const { action, allowed, blocked_by } = item.automatic_action!;
+  return !(action === 'add' && allowed) && ['not_addable', { result: item.result, reasons: item.reasons, blocked_by }];
+}
+
+/** In the order in which an entry is refused: the first that holds is its reason. */
+const CHECKS: readonly Check[] = [
+  ({ item }) => item.link !== null && ['entry_linked', { link_id: item.link.link_id, transaction_id: item.transactions[0]?.id }],
+  notAddable,
+  ({ entry, date }) => entry.transaction_date === null && date === null && ['date_missing'],
+  ({ entry, date }) => entry.transaction_date !== null && date !== null && ['date_printed'],
+  outsideDays,
+];
+
+function refusalOf(prepared: Prepared, index: number): Record<string, unknown> | undefined {
+  for (const check of CHECKS) {
+    const found = check(prepared);
+    if (!found) continue;
+    const [reason, more] = found;
+    return { field: `entries[${index}]`, entry_id: prepared.entry.entry_id, reason, ...more };
+  }
+  return undefined;
+}
+
+function requireAddable(entries: readonly Prepared[]): void {
+  const refused = entries.map(refusalOf).filter((found) => found !== undefined);
+  if (refused.length === 0) return;
+  throw new LedgerError('conflict', 'An entry cannot be added, so nothing was stored.', {
+    action: 'Compare again and show the owner the refused entries.',
+    details: { refused },
+  });
+}
+
+export class StatementAdditions {
+  constructor(
+    private readonly host: StatementHost,
+    private readonly statements: { current(owner: string, statementId: string): CurrentStatement },
+    private readonly comparison: StatementComparison,
+    private readonly links: StatementLinks,
+  ) {}
+
+  /** Adds all entries or none; the rows of their transactions in the order of the call. */
+  add(owner: string, target: Target, entries: readonly AddedEntry[], keys: WriteKeys): AddedTransactions {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites(ADDING);
+      const current = this.statements.current(owner, target.statementId);
+      this.requireKnown(current, entries);
+      const added = this.addedBefore(owner, target.statementId, entries);
+      if (added) return this.host.answer(owner, added);
+      const comparison = this.comparison.requireCurrent(owner, target.statementId, target.token);
+      const prepared = this.prepare(owner, current, comparison, entries);
+      requireAddable(prepared);
+      return this.host.answer(owner, this.store(owner, current, prepared));
+    });
+  }
+
+  private requireKnown({ entries: known }: CurrentStatement, entries: readonly AddedEntry[]): void {
+    const ids = new Set(known.map(({ entry_id }) => entry_id));
+    const unknown = entries.findIndex(({ entry_id }) => !ids.has(entry_id));
+    if (unknown === -1) return;
+    throw new LedgerError('not_found', 'No such entry of this statement.', { details: { field: `entries[${unknown}].entry_id` } });
+  }
+
+  /** The transactions of the entries, when every one of them was added before and still has its link. */
+  private addedBefore(owner: string, statementId: string, entries: readonly AddedEntry[]): string[] | null {
+    const links = new Map(this.links.active(owner, statementId).map((link) => [link.entry_id, link.transaction_id]));
+    const ids = entries.flatMap(({ entry_id }) => {
+      const id = links.get(entry_id);
+      return id !== undefined && readDecided(this.sql, owner, id)!.origin === 'statement' ? [id] : [];
+    });
+    return ids.length === entries.length ? ids : null;
+  }
+
+  private prepare(
+    owner: string, current: CurrentStatement, comparison: Comparison, entries: readonly AddedEntry[],
+  ): Prepared[] {
+    const { timezone } = this.host.source(current.account.source);
+    const facts = entryFactsOf(current, { timezone, currency: current.statement.currency, merchantOf: this.host.merchantOf(owner) });
+    const byId = new Map(facts.map((entry) => [entry.entry_id, entry]));
+    const items = new Map(comparison.items.flatMap((item) => (item.entry ? [[item.entry.entry_id, item] as const] : [])));
+    const lastDay = this.host.lastDay(current.account.source);
+    return entries.map(({ entry_id, date }) => ({ date, entry: byId.get(entry_id)!, item: items.get(entry_id)!, lastDay }));
+  }
+
+  /** One row and one active match for each entry, in the order of the call. */
+  private store(owner: string, current: CurrentStatement, entries: readonly Prepared[]): string[] {
+    const rows = entries.map((prepared) => rowOf(current, prepared));
+    const ids = this.host.store(owner, rows);
+    ids.forEach((id, index) => writeMatch(this.host, owner, entries[index].entry.entry_id, id, {
+      purchase_date: null, purchase_at: null, direct_account: rows[index].account, evidence: null,
+    }));
+    return ids;
+  }
+
+  private readonly sql = (text: string) => this.host.prepared(text);
+}
+
+/** What a statement says of one entry, as a new row. */
+function rowOf({ account }: CurrentStatement, { entry, date }: Prepared): NewStatementRow {
+  return {
+    source: account.source,
+    account: entry.card_id ?? account.id,
+    facts: {
+      amount: entry.amount, currency: entry.currency, direction: entry.direction,
+      date: entry.transaction_date ?? date!, occurred_at: entry.transaction_date === null ? null : entry.occurred_at,
+      account_identifier: null, merchant_code: entry.description,
+    },
+    value: { base_amount: entry.billed, fx_rate: null },
+  };
+}
