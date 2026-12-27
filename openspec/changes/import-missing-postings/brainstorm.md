@@ -112,6 +112,10 @@ Source: criteria
 - A refund is paired only when both amounts are equal in one currency. A refund that the bank booked in another currency cannot be paired; the mark `refunded` stays for it.
 - A transaction with a mark that leaves it out of totals cannot be paired before the mark is taken off.
 - A new filter field `report_period` names the days by which refund pairs are judged when the rows of a time bucket are listed.
+- Apply ruling: the statement write takes a list of rows in one call, so that the base currency and merchant rules are read once.
+- Apply ruling: schema step 18 also has a partial index on added rows, without which comparing with 5,000 rows took 2.3 s against a 2 s limit.
+- Apply, whole-branch review (round 1 of 5: 0 critical, 0 high, 3 low). Open low: the speed test of an addition dates its 5,000 rows outside the bills, so the comparison reads none; the speed test of the late alert puts no added row near its alerts; `docs/ARCHITECTURE.md` says "unreviewed possible duplicate", which reads as if a review made it addable.
+- The same reviewer accepted, for the verify gate, the changes to `ledger-isolation.test.ts`, `skills.test.ts` and `mock-line-smoke.test.ts` after a red run: they only add cases.
 
 ## Open Questions
 
