@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'crypto';
 import {
-  TOOL, alert, compare, fetched, line, ofA, ok, refused, start, state, stop, type Args, type Body,
+  TOOL, alert, compare, fetched, line, ofA, ok, refused, saved, start, state, stop, type Args, type Body,
 } from './statement-test-support';
 
 beforeEach(() => start(() => Promise.resolve(null)));
@@ -86,5 +86,26 @@ describe('active version scenario 1: staging', () => {
     expect(await ok(TOOL, discard)).toEqual(gone);
     expect(await refused(TOOL, { ...discard, idempotency_key: 'discard-2', expected_revision: gone.revision }))
       .toMatchObject({ details: { reason: 'nothing_staged' } });
+  });
+});
+
+describe('active version scenario 3: an adjustment on the next bill', () => {
+  it('adds the posted adjustment and keeps the purchase on its own bill', async () => {
+    alert('3485.00', { date: '2026-12-04' });
+    const first = await saved([[state.cardA, [line('3485.00', 'Starbucks Silom', {
+      transaction_date: '2026-12-04', posting_date: '2026-12-05',
+    })]]], { statement_date: '2026-12-05', period_from: '2026-11-06', period_to: '2026-12-05' });
+    const [purchase] = await fetched();
+    await linkEntry(first, entryIdOf(await compare(first), '3485.00'), purchase.id as string);
+
+    const second = await ofA(line('10.00', 'Starbucks Silom', { transaction_date: '2026-12-04', posting_date: '2026-12-07' }));
+    const [item] = items(await compare(second));
+    expect(item).toMatchObject({ result: 'statement_only', transactions: [], automatic_action: { action: 'add', allowed: true } });
+    await addEntry(second, entryOf(item).entry_id as string);
+
+    const rows = (await ok('list_transactions', { order: 'date' })).transactions as Body[];
+    expect(rows.map((row) => [row.amount, (row.statement_links as Body[]).map((link) => link.statement_id)]))
+      .toEqual(expect.arrayContaining([['3485.00', [first]], ['10.00', [second]]]));
+    expect(rows).toHaveLength(2);
   });
 });

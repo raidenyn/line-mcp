@@ -171,6 +171,8 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `evidence_changed` | The message of a linked payment no longer says what it said when it was linked. Show both, and ask whether the link still holds. |
 | `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
+A transaction that is linked to another statement, or marked as a duplicate of one that is, is a candidate of an entry only by its amount: the same amount and currency, or an amount (the base amount for a purchase in another currency) within a tenth on the days of the purchase, or a purchase in another currency that has no base amount. Its merchant alone does not make it one. So an amount more than a tenth apart, such as an adjustment of 10.00 posted beside a purchase of 3485.00, is a posting of its own and can be added. A hidden transaction that was added from a statement is a candidate only of an entry of its own card with exactly its amount and currency.
+
 ### What could be done with an entry
 
 `automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.

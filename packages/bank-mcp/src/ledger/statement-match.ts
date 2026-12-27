@@ -341,11 +341,28 @@ interface Candidate { row: RowFacts; reasons: string[]; decided: boolean }
 
 const near = (value: number, of: number): boolean => Math.abs(value - of) * 10 <= of;
 
+/** Whether a day is within the days that an amount alone can speak for. */
+const nearDaysOf = (entry: EntryFacts, date: string): boolean =>
+  within(date, entry.transaction_date === null ? searchDays(entry) : pairDays(entry));
+
+/** The amount within a tenth, or no base amount to compare one in another currency with. */
+const nearAmount = (entry: EntryFacts, facts: Facts, baseAmount: number | null): boolean => (facts.currency === entry.currency
+  ? near(facts.amount, entry.amount) : baseAmount === null || near(baseAmount, entry.billed));
+
+/**
+ * Whether a transaction that another decision holds is a candidate: by its amount only, since its merchant is evidence
+ * for the entry that holds it.
+ */
+export function candidateByAmount(entry: EntryFacts, facts: Facts, baseAmount: number | null): boolean {
+  if (facts.direction !== entry.direction || !within(facts.date, searchDays(entry))) return false;
+  return exact(entry, facts) || (nearDaysOf(entry, facts.date) && nearAmount(entry, facts, baseAmount));
+}
+
 /** Whether the facts of a transaction with a base amount make it a candidate of the entry. */
 function isCandidate(state: State, entry: EntryFacts, facts: Facts, baseAmount: number | null): boolean {
   if (facts.direction !== entry.direction || !within(facts.date, searchDays(entry))) return false;
   if (exact(entry, facts)) return true;
-  const nearDays = within(facts.date, entry.transaction_date === null ? searchDays(entry) : pairDays(entry));
+  const nearDays = nearDaysOf(entry, facts.date);
   const same = state.fitOf(entry, facts) === 'same';
   if (facts.currency === entry.currency) {
     return (same && within(facts.date, pairDays(entry))) || (nearDays && near(facts.amount, entry.amount));
@@ -376,6 +393,26 @@ const decisions = (state: State, row: RowFacts): Array<string | null> => [
   linkedElsewhere(state, row) ? 'linked_elsewhere' : null,
 ];
 
+/** Linked to another statement, or marked as a duplicate of a transaction that is. */
+function heldElsewhere(state: State, row: RowFacts): boolean {
+  const original = row.duplicate_of === null ? undefined : state.rows.get(row.duplicate_of);
+  return linkedElsewhere(state, row) || (original !== undefined && linkedElsewhere(state, original));
+}
+
+type Rule = (entry: EntryFacts, facts: Facts, baseAmount: number | null, of: Relation) => boolean;
+
+/**
+ * Which rule says what a candidate the transaction is. A hidden one that was added from a statement stands for what
+ * its bill said, so only the same card, amount and currency make it one.
+ */
+function ruleOf(state: State, row: RowFacts): Rule {
+  if (row.hidden && row.origin === 'statement') {
+    return (entry, facts, _base, of) => of === 'own' && facts.direction === entry.direction && exact(entry, facts)
+      && within(facts.date, searchDays(entry));
+  }
+  return heldElsewhere(state, row) ? candidateByAmount : (entry, facts, base) => isCandidate(state, entry, facts, base);
+}
+
 const unclear = (row: RowFacts, of: Relation): string | null => {
   if (of !== 'unsure') return null;
   return row.account === null ? 'unassigned' : 'card_unclear';
@@ -383,10 +420,11 @@ const unclear = (row: RowFacts, of: Relation): string | null => {
 
 /** A row as a candidate by its stored facts, or by its proposed ones, or `null`. */
 function candidate(state: State, entry: EntryFacts, row: RowFacts): Candidate | null {
+  const rule = ruleOf(state, row);
   const stored = relation(state, row, entry);
-  const byStored = stored !== null && isCandidate(state, entry, row, row.base_amount);
+  const byStored = stored !== null && rule(entry, row, row.base_amount, stored);
   const next = proposed(state, entry, row);
-  const byProposal = !byStored && next !== null && next.relation !== null && isCandidate(state, entry, next.facts, null);
+  const byProposal = !byStored && next !== null && next.relation !== null && rule(entry, next.facts, null, next.relation);
   if (!byStored && !byProposal) return null;
   const decided = decisions(state, row);
   const reasons = new Set(present([
