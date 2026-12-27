@@ -51,7 +51,7 @@ const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'daily-report', description: 'How to run the daily report and review: reading what needs review, what to show and ask, storing everything in one call, a refused write, the final list' },
   { name: 'identify-merchant', description: 'How to identify a payment without a known merchant: what a web search may contain, what to ask the owner, what to store and with which pattern' },
   { name: 'record-payment', description: 'How to add a payment that no bank message reports: looking for it first, what to ask, its category, undoing it' },
-  { name: 'save-statement', description: 'How to save a bank statement the owner gives: what is never sent, the account and its cards, checking it, saving it, going on later, deleting it' },
+  { name: 'save-statement', description: 'How to review a bank statement the owner gives: what is never sent, its cards, credits and missing years, saving it, comparing, linking and adding, refunds, the report of what is left, going on later, replacing and deleting it' },
   { name: 'on-board-owner', description: 'How to set the ledger up with the owner: what to ask first, importing older history, templates, merchants and accounts, the first review, going on later' },
   { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
 ];

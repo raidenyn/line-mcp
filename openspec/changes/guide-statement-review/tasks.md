@@ -4,7 +4,7 @@
   Verify: `./verify`
 - [x] 1.2 Lead the review to its end in the same skill: the bank message in "Compare" and "Link", "Settle the added payments" with `classify_transactions` and a second `compare`, and "Report what is left". Test "agent procedure scenario 3", and the one more `compare` in the list of `runs the calls of save-statement in their order` (spec Evidence of an amount conflict, Settling payments added from a bill, Report of what is left, Work left for later). (evidence: ./verify at 98d8d51)
   Verify: `./verify`
-- [ ] 1.3 Tell credits apart in the same skill: "Credits of the bill" with the call of `pair_refund`, and "Unlink, hide or delete". Test "agent procedure scenario 4" with the totals of each month and of both (spec Credits of a bill, Credits and holds that are not clear, Confirming a refund during a review, Unlinking, hiding and deleting).
+- [x] 1.3 Tell credits apart in the same skill: "Credits of the bill" with the call of `pair_refund`, and "Unlink, hide or delete". Test "agent procedure scenario 4" with the totals of each month and of both (spec Credits of a bill, Credits and holds that are not clear, Confirming a refund during a review, Unlinking, hiding and deleting). (evidence: ./verify at 03ab577)
   Verify: `./verify`
 
 ## 2. The way to it

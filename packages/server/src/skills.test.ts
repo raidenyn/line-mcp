@@ -6,6 +6,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext } from '@raidenyn/mcp-runtime';
 import type { LinePrincipal } from '@raidenyn/line-mcp';
+import { LEDGER_INSTRUCTIONS } from '@raidenyn/bank-mcp';
 import { buildComposedFixture, buildRegistrations, type ComposedFixture } from './test-support';
 
 /**
@@ -774,6 +775,13 @@ describe('skills', () => {
     const undo = partOf(text, 'Unlink, hide or delete');
     for (const tool of ['unlink', 'hide', 'delete']) expect(undo).toMatch(new RegExp(`^\\|.*\\| .*\\b${tool}\\b.*\\|`, 'm'));
     expect(undo).toMatch(/[Nn]either .* removes a payment/);
+  });
+
+  it('leads an owner\'s bill to save-statement', async () => {
+    expect(LEDGER_INSTRUCTIONS).toMatch(/bank statement/);
+    expect(/^description: (.+)$/m.exec(await read(INSTALLED))![1]).toMatch(/bank statement or card bill/);
+    const row = (await read('line://skills')).split('\n').find((line) => line.startsWith('| `save-statement`'))!;
+    for (const part of [/[Cc]heck/, /refund/, /what is left/]) expect(row).toMatch(part);
   });
 
   const block = (tool: string, args: unknown): string => `\`\`\`json ${tool}\n${JSON.stringify(args)}\n\`\`\``;
