@@ -10,7 +10,7 @@ export const SKILL_OFFER =
 /** What the composed server says when a client connects. Clients cut long instructions, so they stay short. */
 export const LEDGER_INSTRUCTIONS = [
   'This server keeps the expense ledger of its owner, and skills that say how to work with it. ' +
-    'Before you answer a question about spending or set the ledger up, read the resource line://skills and follow the skill that fits.',
+    'Before you answer a question about spending, work on a bank statement or set the ledger up, read the resource line://skills and follow the skill that fits.',
   'If you have no skill named expense-ledger, offer the owner to install it the first time you use the ledger in a conversation: ' +
     'do what they asked, and end the same reply with the offer. ' +
     'Say that it is a small text file that lets you find these skills by yourself in later sessions.',

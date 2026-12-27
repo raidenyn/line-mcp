@@ -111,9 +111,9 @@ const ENTRY_SCHEMA = {
   required: ['page', 'description', 'direction', 'billed_amount'],
   properties: {
     page: int('Page of the bill the entry is on.'),
-    transaction_date: str('YYYY-MM-DD, or MM-DD when the bill shows no year.'),
+    transaction_date: str('YYYY-MM-DD, or MM-DD while the year of the day is not settled.'),
     transaction_time: str('HH:MM or HH:MM:SS; only with transaction_date.'),
-    posting_date: str('YYYY-MM-DD, or MM-DD when the bill shows no year.'),
+    posting_date: str('YYYY-MM-DD, or MM-DD while the year of the day is not settled.'),
     description: str('As printed, 1 to 200 characters. Never a full card number or a credential.'),
     direction: { type: 'string', enum: [...DIRECTIONS], description: '"debit" raises the balance owed, "credit" lowers it.' },
     billed_amount: str('A decimal above zero as a text, in the billing currency.'),

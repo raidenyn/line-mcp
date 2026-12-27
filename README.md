@@ -104,7 +104,7 @@ The server also serves skills, texts that tell an agent how to do one job with y
 | `period-report` | Answers the weekly report and every question about a period, a category or a trip, without calculating a figure itself. |
 | `identify-merchant` | Finds out by a web search what an unknown merchant code is, and asks you before it stores anything. |
 | `record-payment` | Stores a payment that you report and no bank message does, such as cash, and undoes one on your word. |
-| `save-statement` | Takes a bank statement or card bill that you give it, checks it, saves it and says what of it the ledger has, so that it can be continued or corrected later, also by replacing it with a corrected one. |
+| `save-statement` | Reviews a bank statement or card bill that you give it: checks and saves it, links what the ledger has, adds what it lacks, asks you about unclear amounts, refunds and other credits, and says what is left. A review can be continued later, and a wrong bill replaced. |
 
 A small skill, `expense-ledger`, lets the agent find them by itself. The first time an agent without it uses the ledger, it offers to install it, and writes the file only after your yes. The server
 keeps no record of the offer.

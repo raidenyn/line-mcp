@@ -48,7 +48,7 @@ A section has `entries` (required, may be empty), `card_id` (absent for what bel
 | `description` | **Required.** As printed, 1 to 200 characters. |
 | `direction` | **Required.** `debit` raises what is owed (purchase, fee, interest); `credit` lowers it (payment, refund, reversal). |
 | `billed_amount` | **Required.** A decimal above zero as a text, in the billing currency. |
-| `transaction_date`, `posting_date` | `YYYY-MM-DD`, or `MM-DD` when the bill shows no year. Do not add a year. |
+| `transaction_date`, `posting_date` | `YYYY-MM-DD`. When the bill shows no year, work it out from the period and the posting order as `line://skills/save-statement` says; `MM-DD` only for a day whose year is not settled. |
 | `transaction_time` | `HH:MM` or `HH:MM:SS`, only with `transaction_date`. |
 | `original_amount`, `original_currency` | The amount of a purchase in another currency, both or none. |
 | `informational` | `true` for a line that the bill prints and does not post, such as a purchase of an earlier bill shown again; see [Lines that a bill only repeats](#lines-that-a-bill-only-repeats). |
@@ -92,7 +92,7 @@ A problem makes a draft:
 |---|---|
 | `missing_pages` | Read the pages in `pages`, or ask the owner for them. |
 | `period_unknown` | Take the period from a neighbouring statement or ask the owner. Do not guess. |
-| `incomplete_date` | The entry at `place` has no date with a year. Ask the owner when it matters. |
+| `incomplete_date` | The entry at `place` has no day, or one without a year. Work it out from the period; ask the owner when that does not settle it. |
 | `balance_missing` | Look for the balance at `place`; leave it out when the bill has none. |
 | `arithmetic`, `sections_total` | Read the amounts and directions of that part again. Never change a number only to make it fit. |
 
