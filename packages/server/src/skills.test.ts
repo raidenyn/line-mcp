@@ -356,7 +356,7 @@ describe('skills', () => {
       values['statement revision'] = answer.revision ?? answer.current_revision ?? values['statement revision'];
       values['confirm token'] = answer.confirm_token ?? values['confirm token'];
     }
-    expect(actions).toEqual(['preview', 'save', 'list', 'get', 'delete', 'delete']);
+    expect(actions).toEqual(['preview', 'save', 'compare', 'list', 'get', 'delete', 'delete']);
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toEqual([]);
   });
 

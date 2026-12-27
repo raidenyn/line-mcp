@@ -405,7 +405,7 @@ describe('composed server — ledger owner isolation', () => {
     const own = await statementOf(bobClient, 'USD');
     expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toEqual([]);
     for (const args of [
-      { action: 'get' }, { action: 'delete' },
+      { action: 'get' }, { action: 'compare' }, { action: 'delete' },
       { action: 'save', statement: own, expected_revision: 1, validation_token: 't', idempotency_key: 'foreign' },
     ]) {
       const theirs = await call(bobClient, 'reconcile_transactions', { ...args, statement_id: id });
@@ -413,7 +413,17 @@ describe('composed server — ledger owner isolation', () => {
       expect(theirs.error.code).toBe('not_found');
       expect(theirs).toEqual(nobodys);
     }
-    await save(bobClient, own);
+    // A payment of Alice that would fit the entry of Bob's bill.
+    const [{ id: account }] = (await call(aliceClient, 'manage_accounts', { action: 'list_accounts' })).accounts
+      .filter((one: { name: string }) => one.name === 'Card');
+    await call(aliceClient, 'add_transactions', {
+      transactions: [{ account_id: account, date: '2026-05-20', description: 'Shop', direction: 'out', amount: '1.00', currency: 'THB' }],
+      idempotency_key: 'payment',
+    });
+    const bobs = await save(bobClient, own);
+    const compared = await call(bobClient, 'reconcile_transactions', { action: 'compare', statement_id: bobs });
+    expect(compared.items.map((item: { result: string; transactions: unknown[] }) => [item.result, item.transactions]))
+      .toEqual([['statement_only', []]]);
     expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ overlaps: [] }]);
     expect((await call(aliceClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: id, overlaps: [] }]);
   });

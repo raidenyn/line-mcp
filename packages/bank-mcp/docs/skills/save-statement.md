@@ -1,8 +1,8 @@
 # save-statement
 
-**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks which statements are saved, or wants one deleted.
+**When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, asks which statements are saved, or wants one deleted.
 
-You read the file; the ledger gets only what you write down as structured data. Saving a statement changes no transaction and no figure, and the ledger does not yet compare a statement with its transactions.
+You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure.
 
 ## Order of work
 
@@ -11,6 +11,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 3. Take the entries from the file, see [Take the entries](#take-the-entries).
 4. Check them, see [Check](#check).
 5. Save, see [Save](#save).
+6. Compare it with the ledger, see [Compare](#compare).
 
 To go on with a statement, see [Go on later](#go-on-later). To remove one, see [Delete](#delete).
 
@@ -90,6 +91,25 @@ Send the same `statement` as in the preview, with its `validation_token`:
 - `idempotency_key` is a new text of your own for each request of the owner. Send the same key with the same arguments again only when the answer was lost.
 - Then say that the statement is saved, whether it is open or a draft, and that spending did not change.
 - On `conflict`, `details.reason` says why: see the guide. With `stale_token`, preview again and show what differs. With `writes_disabled`, tell the owner that nothing was stored and do not try again.
+
+## Compare
+
+```json reconcile_transactions
+{ "action": "compare", "statement_id": "<statement id>" }
+```
+
+It fetches new messages and says what of the statement the ledger has. Read every page: send the same call with `cursor` set to `next_cursor` until that is `null`. When a later page answers `conflict` with `details.reason` `stale_comparison`, something changed in between: begin again without a `cursor` and report only the new comparison.
+
+Tell the owner in plain words, with the day, description and amount of each:
+
+- **What fits:** `matched` and `settlement_difference`; for the latter also what differs.
+- **What is missing:** `statement_only`. Spending does not have it. An addition that is blocked is said with its reason.
+- **What the ledger has besides:** `ledger_only`. It may belong to the next bill.
+- **What is not clear, and why:** `ambiguous`, `description_difference` and `amount_difference`, with the candidates and the `reasons`. Show equal purchases with all their candidates, and do not say which belongs to which.
+- **What was decided before:** `prior_decision`.
+- **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
+
+The comparison changed nothing. No tool links or adds from a statement yet, so do not add a missing entry by yourself, and never settle what is not clear by guessing.
 
 ## Go on later
 

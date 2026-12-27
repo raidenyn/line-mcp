@@ -386,11 +386,26 @@ describe.sequential('mock-backed LINE smoke', () => {
         action: 'save', statement: bill('2026-06-01'), validation_token: checked.validation_token, idempotency_key: 'smoke-statement',
       });
       expect(saved).toMatchObject({ state: 'open', version: 1 });
+      const comparison = { action: 'compare', statement_id: saved.statement_id };
+      const compared = await call('reconcile_transactions', comparison);
+      // No entry names a "Lunch" row: both are of the account without a card, on the last day of the period.
+      expect(compared.counts).toEqual({
+        matched: 0, settlement_difference: 0, description_difference: 0, amount_difference: 0, ambiguous: 0, statement_only: 2,
+        ledger_only: 1, prior_decision: 1,
+      });
+      expect((compared.items as Array<{ entry: unknown; result: string; reasons: string[] }>)
+        .filter((item) => item.entry === null).map((item) => [item.result, item.reasons])).toEqual([
+        ['ledger_only', ['card_unclear', 'near_cutoff']], ['prior_decision', ['hidden']],
+      ]);
+      expect(compared.comparison_token).toHaveLength(64);
+      expect((await call('list_transactions')).transactions).toEqual(ledgerRows);
       const removal = { action: 'delete', statement_id: saved.statement_id };
 
       await start('off');
       expect((await call('reconcile_transactions', { action: 'get', statement_id: saved.statement_id })).entries)
         .toMatchObject([{ description: 'Coffee', billed_amount: '70.00' }, { description: 'Payment' }]);
+      const unchanged = await call('reconcile_transactions', comparison);
+      expect([unchanged.counts, unchanged.comparison_token]).toEqual([compared.counts, compared.comparison_token]);
       const next = await call('reconcile_transactions', { action: 'preview', statement: bill('2026-06-02') });
       expect(next.save_as).toBe('open');
       for (const args of [
