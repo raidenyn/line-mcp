@@ -10,7 +10,7 @@
 
 ## 3. The way back
 
-- [ ] 3.1 Say in "The copy before an upgrade" of `README.md` everything that a restore loses, how to try it on a copy of the data root and what that means for the LINE sign-in, and what an older version shows without the restore (acceptance criterion 3).
+- [x] 3.1 Say in "The copy before an upgrade" of `README.md` everything that a restore loses, how to try it on a copy of the data root and what that means for the LINE sign-in, and what an older version shows without the restore (acceptance criterion 3). (evidence: ./verify at 673bd96)
   Verify: `./verify && grep -q 'Try it on a copy first' README.md && grep -q 'refund pairs and hidden payments' README.md`
 
 ## 4. Gate
