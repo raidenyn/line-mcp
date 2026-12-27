@@ -594,7 +594,10 @@ describe('after the same bill is saved again', () => {
 });
 
 describe('takes the longest call', () => {
-  it('links 500 pairs', () => {
+  let current: ReturnType<typeof target>;
+  let wanted: Parameters<ReturnType<typeof links>['link']>[2];
+
+  beforeEach(() => {
     const amounts = Array.from({ length: 500 }, (_, index) => 1000 + index);
     store.publishRefresh(ALICE, [], amounts.map((amount): IngestOutcome => ({
       source, message: { id: `n${amount}`, createdAtMs: noon('2026-12-10'), text: `PAY ${amount}`, imported: false }, record: null,
@@ -608,10 +611,14 @@ describe('takes the longest call', () => {
       },
     })), [], [], [source]);
     const id = ofA(...amounts.map((amount) => line(amount)));
-    const wanted = items(id).filter((item) => item.entry).map((item) => ({
+    wanted = items(id).filter((item) => item.entry).map((item) => ({
       entry_id: item.entry!.entry_id, transaction_id: item.transactions[0].id, owner_confirmed: false, reason: null,
     }));
-    expect(links().link(ALICE, target(id), wanted, {}).linked).toHaveLength(500);
+    current = target(id);
+  });
+
+  it('links 500 pairs', () => {
+    expect(links().link(ALICE, current, wanted, {}).linked).toHaveLength(500);
   });
 });
 

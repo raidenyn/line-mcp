@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The in-process suites. Smoke tests start servers and run with `--smoke`;
@@ -214,6 +215,17 @@ async function lint(files) {
   return status ?? 1;
 }
 
+/** The files that name a deleted module: it is no longer in the import graph, which would lead to them. */
+function importersOfDeleted(files) {
+  const names = files
+    .filter((file) => LINTABLE.test(file) && !existsSync(file))
+    .map((file) => basename(file).replace(LINTABLE, ''));
+  if (names.length === 0) return [];
+  const patterns = names.flatMap((name) => ["'", '"', '.js'].flatMap((end) => ['-e', `/${name}${end}`]));
+  const listed = git(['grep', '--untracked', '-lzF', ...patterns, '--', '*.ts', '*.mts', '*.mjs']);
+  return (listed ?? '').split('\0').filter(Boolean);
+}
+
 /** Builds what the tests load from `dist` and runs the affected ones. Gives the exit status. */
 function test(files) {
   // Tests load other packages from `dist`. A source that was changed back is not in `files`, while `dist`
@@ -222,7 +234,7 @@ function test(files) {
   if (built !== 0) return built;
   const frozen = (readJson('biome.json').overrides ?? []).flatMap((entry) => entry.includes);
   const { run: readers, skip } = selectReaders(files, frozen);
-  const seeds = [...files, ...selectEntries(files, packageDependencies()), ...testFilesIn(readers)];
+  const seeds = [...files, ...importersOfDeleted(files), ...selectEntries(files, packageDependencies()), ...testFilesIn(readers)];
   const excluded = ['tests/smoke/**', 'tests/docker/**', 'tests/artifacts/**', 'tests/*.test.ts', ...skip];
   // See vitest.config.ts for what this asks for.
   process.env.VITEST_SHARE_MODULES = JSON.stringify(excluded);
