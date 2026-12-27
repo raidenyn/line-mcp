@@ -149,6 +149,7 @@ describe('composed server — legacy categories table', () => {
     const [added] = JSON.parse(await ok('add_transactions', { transactions: [payment], idempotency_key: 'add' })).transactions;
     const hide = { transaction_id: added.id, expected_revision: added.revision, operation: 'hide', reason: 'a test', evidence: 'a test' };
     await ok('adjust_transactions', { adjustments: [hide], idempotency_key: 'hide' });
+    await ok('reconcile_transactions', { action: 'list' });
 
     const bankTools = (await client.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());

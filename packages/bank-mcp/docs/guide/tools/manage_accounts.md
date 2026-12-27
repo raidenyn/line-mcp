@@ -91,7 +91,7 @@ Later, leave the settings out:
 - **Names** of accounts without LINE are unique for the owner, and the cards of one such account differ in name, without regard to case. So a repeated call makes no second account; send an `idempotency_key` to get the first answer again instead of `conflict`.
 - **No full card number is stored:** a name, identifier or label that holds one is refused with `invalid_argument`. The last digits are enough.
 
-**`conflict` with `details.reason: "writes_disabled"`** means that the operator of the server has turned off new writes (`BANK_RECONCILIATION_WRITES`): new records of accounts without LINE, and `add_transactions` and `adjust_transactions` on every account, those of LINE chats included. Everything can still be read, and the ledger of the LINE chats goes on as before. Tell the owner and do not retry.
+**`conflict` with `details.reason: "writes_disabled"`** means that the operator of the server has turned off new writes (`BANK_RECONCILIATION_WRITES`): new records of accounts without LINE, `add_transactions` and `adjust_transactions` on every account, those of LINE chats included, and the `save` and `delete` of `reconcile_transactions`. Everything can still be read, and the ledger of the LINE chats goes on as before. Tell the owner and do not retry.
 
 ## Ask for a time range again
 

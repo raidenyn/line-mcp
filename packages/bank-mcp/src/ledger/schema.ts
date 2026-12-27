@@ -395,6 +395,83 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       CREATE INDEX ledger_adjustments_transaction ON ledger_adjustments (transaction_id);
     `,
   },
+  {
+    // Saved bank statements. `cards` is the sorted JSON list of the card ids of
+    // the current version, "" for the account itself, so that the unique index
+    // can keep one statement for an identity. `state` has no CHECK: later tasks
+    // add values, and SQLite cannot change a CHECK without rebuilding the table.
+    // Versions, sections and entries are only inserted and deleted, never updated.
+    step: 15,
+    sql: `
+      CREATE TABLE ledger_statements (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        account TEXT NOT NULL REFERENCES ledger_accounts(id),
+        statement_date TEXT NOT NULL,
+        cards TEXT NOT NULL,              -- JSON, sorted card ids; "" stands for the account itself
+        bank_reference TEXT NULL,
+        current_version INTEGER NOT NULL, -- the number of the version in force
+        state TEXT NOT NULL,              -- draft or open; no CHECK, later tasks add values
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX ledger_statements_identity
+        ON ledger_statements (owner, account, statement_date, cards, COALESCE(bank_reference, ''));
+      CREATE TABLE ledger_statement_versions (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        statement TEXT NOT NULL REFERENCES ledger_statements(id),
+        version INTEGER NOT NULL,
+        statement_date TEXT NOT NULL,
+        bank_reference TEXT NULL,
+        currency TEXT NOT NULL,
+        period_from TEXT NULL,
+        period_to TEXT NULL,
+        period_basis TEXT NULL,
+        page_count INTEGER NOT NULL,
+        pages TEXT NOT NULL,              -- JSON
+        opening_balance INTEGER NULL,
+        closing_balance INTEGER NULL,
+        state TEXT NOT NULL,              -- as it was saved
+        problems TEXT NOT NULL,           -- JSON
+        warnings TEXT NOT NULL,           -- JSON
+        content_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (statement, version)
+      );
+      CREATE TABLE ledger_statement_sections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        version TEXT NOT NULL REFERENCES ledger_statement_versions(id),
+        position INTEGER NOT NULL,
+        card TEXT NULL REFERENCES ledger_accounts(id),
+        opening_balance INTEGER NULL,
+        closing_balance INTEGER NULL,
+        UNIQUE (version, position)
+      );
+      CREATE TABLE ledger_statement_entries (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        version TEXT NOT NULL REFERENCES ledger_statement_versions(id),
+        section INTEGER NOT NULL REFERENCES ledger_statement_sections(id),
+        position INTEGER NOT NULL,        -- order as sent, no identity
+        page INTEGER NOT NULL,
+        transaction_date TEXT NULL,
+        transaction_time TEXT NULL,
+        posting_date TEXT NULL,
+        description TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        billed_amount INTEGER NOT NULL CHECK (billed_amount > 0),
+        original_amount INTEGER NULL,
+        original_currency TEXT NULL,
+        CHECK ((original_amount IS NULL) = (original_currency IS NULL))
+      );
+      CREATE INDEX ledger_statement_entries_version ON ledger_statement_entries (version, seq);
+    `,
+  },
 ];
 
 /**

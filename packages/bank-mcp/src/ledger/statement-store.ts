@@ -1,0 +1,653 @@
+/**
+ * Saved bank statements: what a save would do, the save itself and the reads.
+ * A statement keeps its versions; a version and its entries never change.
+ * Saving one touches no transaction and no figure.
+ */
+import { createHash, randomUUID } from 'crypto';
+import type Database from 'better-sqlite3';
+import type { AccountKind, AccountRow } from './accounts';
+import { LedgerError, invalidArgument } from './errors';
+import type { LedgerSettings, WriteKeys } from './ledger-store';
+import { formatAmount, minorDigits } from './money';
+import { canonicalJson } from './request-hash';
+import {
+  cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
+  type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
+} from './statements';
+
+/** What the store needs of the ledger. */
+export interface StatementHost {
+  prepared(sql: string): Database.Statement;
+  now(): number;
+  write<T>(owner: string, keys: WriteKeys, work: () => T): T;
+  /** Throws `setup_required`. */
+  settings(owner: string): LedgerSettings;
+  /** Throws when the operator has turned these writes off. */
+  requireWrites(): void;
+  /** `not_found` without the sent id, or `invalid_argument` for the other kind. */
+  account(owner: string, kind: AccountKind, id: string, field: string): AccountRow;
+  /** The last day a payment of a source can have: tomorrow in its timezone. */
+  lastDay(source: number): string;
+}
+
+export interface SaveTarget {
+  validationToken: string;
+  statementId?: string;
+  expectedRevision?: number;
+}
+
+export type BlockedBy = Array<'draft' | 'overlap'>;
+
+export interface Overlap {
+  statement_id: string;
+  statement_date: string;
+  period_from: string | null;
+  period_to: string | null;
+  state: string;
+}
+
+export interface AutomaticActions {
+  allowed: boolean;
+  blocked_by: BlockedBy;
+}
+
+export interface StatementPreview {
+  save_as: 'open' | 'draft' | 'unchanged' | null;
+  statement_id: string | null;
+  current_revision: number | null;
+  state: 'open' | 'draft';
+  problems: Problem[];
+  warnings: Warning[];
+  checks: Check[];
+  overlaps: Overlap[];
+  automatic_actions: AutomaticActions;
+  entries: number;
+  validation_token: string | null;
+}
+
+export interface DeletionPlan {
+  would_delete: { statement_id: string; statement_date: string; versions: number; entries: number };
+  warnings: string[];
+  confirm_token: string;
+  current_revision: number;
+}
+
+export interface DeletedStatement {
+  deleted: string;
+  versions: number;
+  entries: number;
+  warnings: string[];
+}
+
+export interface SavedStatement {
+  statement_id: string;
+  version_id: string;
+  version: number;
+  revision: number;
+  state: string;
+  reused: boolean;
+  problems: Array<Problem['code']>;
+  overlaps: string[];
+}
+
+interface Named {
+  id: string;
+  name: string;
+}
+
+export interface StatementRecord {
+  statement_id: string;
+  account: Named;
+  statement_date: string;
+  bank_reference: string | null;
+  period_from: string | null;
+  period_to: string | null;
+  period_basis: string | null;
+  currency: string;
+  cards: Named[];
+  covers_account: boolean;
+  state: string;
+  revision: number;
+  version_id: string;
+  version: number;
+  entries: number;
+  problems: Array<Problem['code']>;
+  overlaps: Overlap[];
+  automatic_actions: AutomaticActions;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StatementEntryRecord {
+  entry_id: string;
+  section: number;
+  card_id: string | null;
+  page: number;
+  transaction_date: string | null;
+  transaction_time: string | null;
+  posting_date: string | null;
+  description: string;
+  direction: 'debit' | 'credit';
+  billed_amount: string;
+  original_amount: string | null;
+  original_currency: string | null;
+}
+
+export interface StatementVersionPage {
+  statement: StatementRecord;
+  version: Record<string, unknown>;
+  versions: Array<{ version_id: string; version: number; state: string; created_at: number }>;
+  entries: StatementEntryRecord[];
+}
+
+/** A statement with what its current version says about days and content. */
+interface StatementRow {
+  seq: number;
+  id: string;
+  account: string;
+  statement_date: string;
+  /** JSON of the sorted card ids, `""` for the account itself. */
+  cards: string;
+  state: string;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+  version_id: string;
+  version: number;
+  period_from: string | null;
+  period_to: string | null;
+  content_hash: string;
+  problems: string;
+}
+
+const DELETION_WARNINGS = [
+  'Copies and backups of the ledger may still hold this statement.',
+  'The server will no longer know that it was saved: a later import of it is compared from the start and is not recognised as a repeat.',
+];
+
+const deletionToken = (owner: string, { id, revision }: StatementRow): string =>
+  createHash('sha256').update(canonicalJson(['delete', owner, id, revision])).digest('hex');
+
+interface VersionRow {
+  id: string;
+  version: number;
+  statement_date: string;
+  bank_reference: string | null;
+  currency: string;
+  period_from: string | null;
+  period_to: string | null;
+  period_basis: Statement['period_basis'];
+  page_count: number;
+  pages: string;
+  opening_balance: number | null;
+  closing_balance: number | null;
+  state: string;
+  problems: string;
+  warnings: string;
+  created_at: number;
+}
+
+interface SectionRow {
+  id: number;
+  position: number;
+  card: string | null;
+  opening_balance: number | null;
+  closing_balance: number | null;
+}
+
+interface EntryRow extends StatementEntry {
+  seq: number;
+  id: string;
+  section: number;
+}
+
+const STATEMENT_ROWS = `
+  SELECT s.seq, s.id, s.account, s.statement_date, s.cards, s.state, s.revision, s.created_at, s.updated_at,
+         v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
+  FROM ledger_statements s
+  JOIN ledger_statement_versions v ON v.statement = s.id AND v.version = s.current_version`;
+
+const ENTRY_ROWS = `
+  SELECT seq, id, section, page, transaction_date, transaction_time, posting_date, description, direction,
+         billed_amount, original_amount, original_currency
+  FROM ledger_statement_entries WHERE owner = ? AND version = ?`;
+
+/** A statement as a save would treat it. */
+interface Plan {
+  account: AccountRow;
+  matched: StatementRow | undefined;
+  hash: string;
+  checked: ReturnType<typeof checkStatement>;
+  state: 'open' | 'draft';
+  overlaps: StatementRow[];
+  saveAs: StatementPreview['save_as'];
+  token: string | null;
+}
+
+const coverageOf = (row: StatementRow): Coverage => ({
+  account: row.account, cards: JSON.parse(row.cards) as string[], statement_date: row.statement_date,
+  period_from: row.period_from, period_to: row.period_to,
+});
+
+const overlapOf = ({ id, statement_date, period_from, period_to, state }: StatementRow): Overlap => ({
+  statement_id: id, statement_date, period_from, period_to, state,
+});
+
+/** The statements of `rows` that overlap `own`, which is never one of them. */
+function overlapping(rows: readonly StatementRow[], own: Coverage, ownId: string | undefined): StatementRow[] {
+  return rows.filter((row) => row.id !== ownId && overlaps(own, coverageOf(row)));
+}
+
+function blockers(state: string, overlapCount: number): BlockedBy {
+  const blocked: BlockedBy = state === 'draft' ? ['draft'] : [];
+  return overlapCount > 0 ? [...blocked, 'overlap'] : blocked;
+}
+
+const automatic = (blocked: BlockedBy): AutomaticActions => ({ allowed: blocked.length === 0, blocked_by: blocked });
+
+const problemCodes = (problems: readonly Problem[]): Array<Problem['code']> => [...new Set(problems.map(({ code }) => code))];
+
+function saveAsOf(matched: StatementRow | undefined, hash: string, state: 'open' | 'draft'): StatementPreview['save_as'] {
+  if (matched?.content_hash === hash) return 'unchanged';
+  return matched === undefined || matched.state === 'draft' ? state : null;
+}
+
+function tokenOf(owner: string, hash: string, matched: StatementRow | undefined, found: readonly StatementRow[]): string {
+  const about = [
+    'statement', owner, hash, matched ? [matched.id, matched.revision] : null,
+    found.map(({ id, revision }) => [id, revision]).sort(),
+  ];
+  return createHash('sha256').update(canonicalJson(about)).digest('hex');
+}
+
+const statementExists = (details: Record<string, unknown>): LedgerError =>
+  new LedgerError('conflict', 'A saved statement with this date, cards and reference exists already.', {
+    action: 'Show the owner that statement with get. A draft is corrected with its statement_id and expected_revision.',
+    details: { reason: 'statement_exists', ...details },
+  });
+
+const stale = (current: number): LedgerError =>
+  new LedgerError('conflict', 'The statement has changed since it was read.', {
+    action: 'Read it again and show the owner what differs.',
+    details: { current_revision: current },
+  });
+
+/** The checks of a save that changes something, in the order the refusals are answered. */
+function requireSavable(plan: Plan, target: SaveTarget): void {
+  const { matched } = plan;
+  if (target.expectedRevision !== undefined && matched && target.expectedRevision !== matched.revision) {
+    throw stale(matched.revision);
+  }
+  if (plan.saveAs === null) {
+    throw new LedgerError('conflict', 'The saved statement is open and this one says something else.', {
+      action: 'This release cannot replace it. The owner can delete it and save this one.',
+      details: { reason: 'statement_open', statement_id: matched!.id },
+    });
+  }
+  if (matched && (target.statementId === undefined || target.expectedRevision === undefined)) {
+    throw statementExists({ statement_id: matched.id, current_revision: matched.revision });
+  }
+  if (target.validationToken !== plan.token) {
+    throw new LedgerError('conflict', 'The validation_token is not that of this statement as the ledger is now.', {
+      action: 'Preview again and show the owner what differs.',
+      details: { reason: 'stale_token' },
+    });
+  }
+}
+
+const amountText = (amount: number | null, currency: string): string | null =>
+  (amount === null ? null : formatAmount(amount, minorDigits(currency)));
+
+function entryRecord(
+  { seq: _seq, id, section: _section, billed_amount, original_amount, ...sent }: EntryRow, section: SectionRow, currency: string,
+): StatementEntryRecord {
+  return {
+    entry_id: id, section: section.position, card_id: section.card, ...sent,
+    billed_amount: formatAmount(billed_amount, minorDigits(currency)),
+    original_amount: sent.original_currency === null ? null : amountText(original_amount, sent.original_currency),
+  };
+}
+
+const sentEntry = ({ seq: _seq, id: _id, section: _section, ...entry }: EntryRow): StatementEntry => entry;
+
+export class StatementStore {
+  constructor(private readonly host: StatementHost) {}
+
+  preview(owner: string, statement: Statement, statementId?: string): StatementPreview {
+    const plan = this.plan(owner, statement, statementId);
+    return {
+      save_as: plan.saveAs,
+      statement_id: plan.matched?.id ?? null,
+      current_revision: plan.matched?.revision ?? null,
+      state: plan.state,
+      ...plan.checked,
+      overlaps: plan.overlaps.map(overlapOf),
+      automatic_actions: automatic(blockers(plan.state, plan.overlaps.length)),
+      entries: statement.sections.reduce((sum, section) => sum + section.entries.length, 0),
+      validation_token: plan.token,
+    };
+  }
+
+  save(owner: string, statement: Statement, target: SaveTarget, keys: WriteKeys): SavedStatement {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites();
+      const plan = this.plan(owner, statement, target.statementId);
+      const ids = plan.overlaps.map(({ id }) => id);
+      if (plan.saveAs === 'unchanged') return { ...this.saved(plan.matched!), reused: true, overlaps: ids };
+      requireSavable(plan, target);
+      return { ...this.store(owner, statement, plan), reused: false, overlaps: ids };
+    });
+  }
+
+  page(owner: string, accountId: string | undefined, limit: number, after = 0): { statements: StatementRecord[]; last: number | null } {
+    this.host.settings(owner);
+    if (accountId !== undefined) this.host.account(owner, 'account', accountId, 'account_id');
+    const all = this.rows(owner);
+    const rows = all.filter((row) => row.seq > after && (accountId === undefined || row.account === accountId));
+    const shown = rows.slice(0, limit);
+    return {
+      statements: shown.map((row) => this.record(owner, row, all)),
+      last: rows.length > limit ? shown[shown.length - 1].seq : null,
+    };
+  }
+
+  /** The id of the version that a read is for; `not_found` for an unknown statement or a version of another one. */
+  versionId(owner: string, statementId: string, versionId?: string): string {
+    this.host.settings(owner);
+    const current = this.require(this.rows(owner), statementId);
+    if (versionId === undefined) return current.version_id;
+    const found = this.host.prepared('SELECT 1 FROM ledger_statement_versions WHERE owner = ? AND statement = ? AND id = ?')
+      .get(owner, statementId, versionId);
+    if (!found) throw new LedgerError('not_found', 'No such version of the statement.', { details: { field: 'version_id' } });
+    return versionId;
+  }
+
+  version(
+    owner: string, statementId: string, versionId: string, limit: number, after = 0,
+  ): StatementVersionPage & { last: number | null } {
+    const all = this.rows(owner);
+    const current = this.require(all, statementId);
+    const row = this.host.prepared('SELECT * FROM ledger_statement_versions WHERE owner = ? AND id = ?')
+      .get(owner, versionId) as VersionRow;
+    const sections = this.sections(owner, versionId);
+    const entries = this.host.prepared(`${ENTRY_ROWS} ORDER BY seq`).all(owner, versionId) as EntryRow[];
+    const rest = entries.filter((entry) => entry.seq > after);
+    const shown = rest.slice(0, limit);
+    return {
+      statement: this.record(owner, current, all),
+      version: this.describe(current.account, row, sections, entries),
+      versions: this.host.prepared(`
+        SELECT id AS version_id, version, state, created_at FROM ledger_statement_versions
+        WHERE owner = ? AND statement = ? ORDER BY version
+      `).all(owner, statementId) as StatementVersionPage['versions'],
+      entries: shown.map((entry) => entryRecord(entry, sections.find(({ id }) => id === entry.section)!, row.currency)),
+      last: rest.length > limit ? shown[shown.length - 1].seq : null,
+    };
+  }
+
+  /** Why nothing may act on this statement by itself; empty when it may. */
+  blockedBy(owner: string, statementId: string): BlockedBy {
+    const all = this.rows(owner);
+    const row = this.require(all, statementId);
+    return blockers(row.state, overlapping(all, coverageOf(row), row.id).length);
+  }
+
+  /** What a deletion would remove, and the token that confirms it. It writes nothing. */
+  planDeletion(owner: string, statementId: string): DeletionPlan {
+    this.host.requireWrites();
+    this.host.settings(owner);
+    const row = this.require(this.rows(owner), statementId);
+    return {
+      would_delete: { statement_id: row.id, statement_date: row.statement_date, ...this.sizeOf(owner, row.id) },
+      warnings: [...DELETION_WARNINGS],
+      confirm_token: deletionToken(owner, row),
+      current_revision: row.revision,
+    };
+  }
+
+  /** Removes a statement with all its versions, sections and entries. */
+  delete(owner: string, statementId: string, confirm: { token: string; expectedRevision: number }, keys: WriteKeys): DeletedStatement {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites();
+      this.host.settings(owner);
+      const row = this.require(this.rows(owner), statementId);
+      if (confirm.expectedRevision !== row.revision) throw stale(row.revision);
+      if (confirm.token !== deletionToken(owner, row)) {
+        throw new LedgerError('conflict', 'The confirm_token is not that of this statement as it is now.', {
+          action: 'Ask delete with the statement_id only and show the owner what would be deleted.',
+          details: { reason: 'stale_token' },
+        });
+      }
+      const size = this.sizeOf(owner, row.id);
+      this.remove(owner, row.id);
+      return { deleted: row.id, ...size, warnings: [...DELETION_WARNINGS] };
+    });
+  }
+
+  private sizeOf(owner: string, statementId: string): { versions: number; entries: number } {
+    return this.host.prepared(`
+      SELECT COUNT(DISTINCT v.id) AS versions, COUNT(e.seq) AS entries
+      FROM ledger_statement_versions v LEFT JOIN ledger_statement_entries e ON e.version = v.id
+      WHERE v.owner = ? AND v.statement = ?
+    `).get(owner, statementId) as { versions: number; entries: number };
+  }
+
+  /** The rows that point to others first. */
+  private remove(owner: string, statementId: string): void {
+    const ofVersions = 'owner = ? AND version IN (SELECT id FROM ledger_statement_versions WHERE statement = ?)';
+    for (const sql of [
+      `DELETE FROM ledger_statement_entries WHERE ${ofVersions}`,
+      `DELETE FROM ledger_statement_sections WHERE ${ofVersions}`,
+      'DELETE FROM ledger_statement_versions WHERE owner = ? AND statement = ?',
+      'DELETE FROM ledger_statements WHERE owner = ? AND id = ?',
+    ]) {
+      this.host.prepared(sql).run(owner, statementId);
+    }
+  }
+
+  /** Every statement of an owner in the order of saving. */
+  private rows(owner: string): StatementRow[] {
+    return this.host.prepared(`${STATEMENT_ROWS} WHERE s.owner = ? ORDER BY s.seq`).all(owner) as StatementRow[];
+  }
+
+  private require(rows: readonly StatementRow[], statementId: string): StatementRow {
+    const row = rows.find(({ id }) => id === statementId);
+    if (!row) throw new LedgerError('not_found', 'No such statement.', { details: { field: 'statement_id' } });
+    return row;
+  }
+
+  /** The account and cards of the statement, its days and its currency, checked against the ledger. */
+  private requireOwn(owner: string, statement: Statement): AccountRow {
+    const settings = this.host.settings(owner);
+    const account = this.host.account(owner, 'account', statement.account_id, 'statement.account_id');
+    statement.sections.forEach(({ card_id }, index) => this.requireCard(owner, account, card_id, index));
+    requireDaysUpTo(statement, this.host.lastDay(account.source));
+    if (statement.currency !== settings.base_currency) {
+      throw new LedgerError('conflict', 'The statement is not in the base currency.', {
+        action: 'Tell the owner that only statements in the base currency can be saved.',
+        details: { reason: 'billing_currency', billing_currency: statement.currency, base_currency: settings.base_currency },
+      });
+    }
+    return account;
+  }
+
+  private requireCard(owner: string, account: AccountRow, cardId: string | null, index: number): void {
+    if (cardId === null) return;
+    const field = `statement.sections[${index}].card_id`;
+    if (this.host.account(owner, 'card', cardId, field).parent !== account.id) {
+      throw invalidArgument(field, `${field} names a card of another account`);
+    }
+  }
+
+  /** The saved statement a submission is about: the named one, else the one with its identity. */
+  private match(rows: readonly StatementRow[], owner: string, statement: Statement, statementId?: string): StatementRow | undefined {
+    const same = this.host.prepared(`
+      SELECT id FROM ledger_statements
+      WHERE owner = ? AND account = ? AND statement_date = ? AND cards = ? AND COALESCE(bank_reference, '') = ?
+    `).pluck().get(
+      owner, statement.account_id, statement.statement_date, JSON.stringify(cardsOf(statement)), statement.bank_reference ?? '',
+    ) as string | undefined;
+    if (statementId === undefined) return rows.find(({ id }) => id === same);
+    const named = this.require(rows, statementId);
+    if (named.account !== statement.account_id) {
+      throw invalidArgument('statement.account_id', 'statement.account_id is not the account of the named statement');
+    }
+    if (same !== undefined && same !== named.id) throw statementExists({ statement_id: same });
+    return named;
+  }
+
+  private plan(owner: string, statement: Statement, statementId?: string): Plan {
+    const account = this.requireOwn(owner, statement);
+    const rows = this.rows(owner);
+    const matched = this.match(rows, owner, statement, statementId);
+    const checked = checkStatement(statement);
+    const hash = contentHash(statement);
+    const state = stateOf(checked.problems);
+    const found = overlapping(rows, {
+      account: statement.account_id, cards: cardsOf(statement), statement_date: statement.statement_date,
+      period_from: statement.period_from, period_to: statement.period_to,
+    }, matched?.id);
+    const saveAs = saveAsOf(matched, hash, state);
+    return {
+      account, matched, hash, checked, state, overlaps: found, saveAs,
+      token: saveAs === null ? null : tokenOf(owner, hash, matched, found),
+    };
+  }
+
+  private saved(row: StatementRow): Omit<SavedStatement, 'reused' | 'overlaps'> {
+    return {
+      statement_id: row.id, version_id: row.version_id, version: row.version, revision: row.revision, state: row.state,
+      problems: problemCodes(JSON.parse(row.problems) as Problem[]),
+    };
+  }
+
+  /** Writes the next version of the matched draft, or a new statement. */
+  private store(owner: string, statement: Statement, plan: Plan): Omit<SavedStatement, 'reused' | 'overlaps'> {
+    const { matched, state } = plan;
+    const statementId = matched?.id ?? randomUUID();
+    const version = (matched?.version ?? 0) + 1;
+    const revision = (matched?.revision ?? 0) + 1;
+    this.writeStatement(owner, statement, { id: statementId, version, revision, state, exists: matched !== undefined });
+    const versionId = this.writeVersion(owner, statement, statementId, version, plan);
+    return {
+      statement_id: statementId, version_id: versionId, version, revision, state,
+      problems: problemCodes(plan.checked.problems),
+    };
+  }
+
+  private writeStatement(
+    owner: string, statement: Statement,
+    next: { id: string; version: number; revision: number; state: string; exists: boolean },
+  ): void {
+    const { exists, ...values } = next;
+    const row = {
+      ...values, owner, account: statement.account_id, statement_date: statement.statement_date,
+      cards: JSON.stringify(cardsOf(statement)), bank_reference: statement.bank_reference, now: this.host.now(),
+    };
+    this.host.prepared(exists ? `
+      UPDATE ledger_statements SET statement_date = @statement_date, cards = @cards, bank_reference = @bank_reference,
+        current_version = @version, state = @state, revision = @revision, updated_at = @now
+      WHERE owner = @owner AND id = @id AND account = @account
+    ` : `
+      INSERT INTO ledger_statements
+        (id, owner, account, statement_date, cards, bank_reference, current_version, state, revision, created_at, updated_at)
+      VALUES (@id, @owner, @account, @statement_date, @cards, @bank_reference, @version, @state, @revision, @now, @now)
+    `).run(row);
+  }
+
+  private writeVersion(owner: string, statement: Statement, statementId: string, version: number, plan: Plan): string {
+    const id = randomUUID();
+    const { sections, pages } = statement;
+    this.host.prepared(`
+      INSERT INTO ledger_statement_versions
+        (id, owner, statement, version, statement_date, bank_reference, currency, period_from, period_to, period_basis,
+         page_count, pages, opening_balance, closing_balance, state, problems, warnings, content_hash, created_at)
+      VALUES (@id, @owner, @statementId, @version, @statement_date, @bank_reference, @currency, @period_from, @period_to,
+         @period_basis, @page_count, @pages, @opening_balance, @closing_balance, @state, @problems, @warnings, @hash, @now)
+    `).run({
+      ...statement, id, owner, statementId, version, pages: JSON.stringify(pages), state: plan.state,
+      problems: JSON.stringify(plan.checked.problems), warnings: JSON.stringify(plan.checked.warnings),
+      hash: plan.hash, now: this.host.now(),
+    });
+    sections.forEach((section, position) => this.writeSection(owner, id, position, section));
+    return id;
+  }
+
+  private writeSection(owner: string, version: string, position: number, section: StatementSection): void {
+    const sectionId = this.host.prepared(`
+      INSERT INTO ledger_statement_sections (owner, version, position, card, opening_balance, closing_balance)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(owner, version, position, section.card_id, section.opening_balance, section.closing_balance).lastInsertRowid;
+    const insert = this.host.prepared(`
+      INSERT INTO ledger_statement_entries
+        (id, owner, version, section, position, page, transaction_date, transaction_time, posting_date, description,
+         direction, billed_amount, original_amount, original_currency)
+      VALUES (@id, @owner, @version, @section, @position, @page, @transaction_date, @transaction_time, @posting_date,
+         @description, @direction, @billed_amount, @original_amount, @original_currency)
+    `);
+    section.entries.forEach((entry, index) => {
+      insert.run({ ...entry, id: randomUUID(), owner, version, section: sectionId, position: index });
+    });
+  }
+
+  private sections(owner: string, version: string): SectionRow[] {
+    return this.host.prepared(`
+      SELECT id, position, card, opening_balance, closing_balance FROM ledger_statement_sections
+      WHERE owner = ? AND version = ? ORDER BY position
+    `).all(owner, version) as SectionRow[];
+  }
+
+  /** A version as it was sent, with what was found in it then and the arithmetic of its rows. */
+  private describe(
+    accountId: string, row: VersionRow, sections: readonly SectionRow[], entries: readonly EntryRow[],
+  ): Record<string, unknown> {
+    const pages = JSON.parse(row.pages) as number[];
+    const statement: Statement = {
+      ...row, account_id: accountId, pages,
+      sections: sections.map((section) => ({
+        card_id: section.card, opening_balance: section.opening_balance, closing_balance: section.closing_balance,
+        entries: entries.filter((entry) => entry.section === section.id).map(sentEntry),
+      })),
+    };
+    return {
+      version_id: row.id, version: row.version, state: row.state, created_at: row.created_at,
+      statement_date: row.statement_date, bank_reference: row.bank_reference, period_from: row.period_from,
+      period_to: row.period_to, period_basis: row.period_basis, currency: row.currency, page_count: row.page_count, pages,
+      problems: JSON.parse(row.problems) as Problem[], warnings: JSON.parse(row.warnings) as Warning[],
+      checks: checkStatement(statement).checks,
+    };
+  }
+
+  private named(owner: string, kind: AccountKind, id: string): Named {
+    return { id, name: this.host.account(owner, kind, id, `${kind}_id`).name };
+  }
+
+  private record(owner: string, row: StatementRow, all: readonly StatementRow[]): StatementRecord {
+    const version = this.host.prepared(`
+      SELECT bank_reference, period_basis, currency FROM ledger_statement_versions WHERE owner = ? AND id = ?
+    `).get(owner, row.version_id) as Pick<VersionRow, 'bank_reference' | 'period_basis' | 'currency'>;
+    const cards = this.sections(owner, row.version_id).map(({ card }) => card);
+    const found = overlapping(all, coverageOf(row), row.id);
+    return {
+      statement_id: row.id,
+      account: this.named(owner, 'account', row.account),
+      statement_date: row.statement_date,
+      ...version,
+      period_from: row.period_from,
+      period_to: row.period_to,
+      cards: cards.filter((card): card is string => card !== null).map((card) => this.named(owner, 'card', card)),
+      covers_account: cards.includes(null),
+      state: row.state,
+      revision: row.revision,
+      version_id: row.version_id,
+      version: row.version,
+      entries: this.host.prepared('SELECT COUNT(*) FROM ledger_statement_entries WHERE owner = ? AND version = ?')
+        .pluck().get(owner, row.version_id) as number,
+      problems: problemCodes(JSON.parse(row.problems) as Problem[]),
+      overlaps: found.map(overlapOf),
+      automatic_actions: automatic(blockers(row.state, found.length)),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+}

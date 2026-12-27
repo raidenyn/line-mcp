@@ -69,7 +69,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     fs.rmSync(authStoreDir, { recursive: true, force: true });
   });
 
-  it('lists exactly sixteen tools, with no duplicates', async () => {
+  it('lists exactly seventeen tools, with no duplicates', async () => {
     const result = await client.listTools();
     const names = result.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length); // no duplicate registrations
@@ -79,6 +79,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'manage_templates', 'sample_messages',
         'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
         'manage_merchants', 'analyze_transactions', 'classify_transactions', 'add_transactions', 'adjust_transactions',
+        'reconcile_transactions',
       ].sort(),
     );
   });
@@ -105,7 +106,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect(JSON.stringify(inputs)).toContain('active is ignored here');
   });
 
-  it('lists one composed overview, sixteen tool guides and the skills with their index, with no duplicates', async () => {
+  it('lists one composed overview, seventeen tool guides and the skills with their index, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
@@ -113,11 +114,12 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect([...skills].sort()).toEqual([
       'line://skills', 'line://skills/daily-report', 'line://skills/expense-ledger', 'line://skills/identify-merchant',
       'line://skills/on-board-owner', 'line://skills/period-report', 'line://skills/record-payment',
+      'line://skills/save-statement',
     ]);
-    // The index names the five skills, and not the one that only leads to it.
+    // The index names the six skills, and not the one that only leads to it.
     const [index] = (await client.readResource({ uri: 'line://skills' })).contents;
     const rows = [...('text' in index ? index.text : '').matchAll(/^\| `([\w-]+)` \|/gm)].map(([, name]) => name);
-    expect(rows.sort()).toEqual(['daily-report', 'identify-merchant', 'on-board-owner', 'period-report', 'record-payment']);
+    expect(rows.sort()).toEqual(['daily-report', 'identify-merchant', 'on-board-owner', 'period-report', 'record-payment', 'save-statement']);
     expect(uris.filter((uri) => !skills.includes(uri)).sort()).toEqual(
       [
         'line://guide',
@@ -137,11 +139,12 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'line://guide/tools/classify_transactions',
         'line://guide/tools/add_transactions',
         'line://guide/tools/adjust_transactions',
+        'line://guide/tools/reconcile_transactions',
       ].sort(),
     );
   });
 
-  it('reads the composed (sixteen-tool) overview at line://guide — not either package-relative one', async () => {
+  it('reads the composed (seventeen-tool) overview at line://guide — not either package-relative one', async () => {
     const result = await client.readResource({ uri: 'line://guide' });
     const item = result.contents[0];
     expect(item.mimeType).toBe('text/markdown');
@@ -162,6 +165,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     ['line://skills', '`line://skills/daily-report`'], ['line://skills/daily-report', '# daily-report'],
     ['line://skills/period-report', '# period-report'], ['line://skills/identify-merchant', '# identify-merchant'],
     ['line://skills', '`line://skills/record-payment`'], ['line://skills/record-payment', '# record-payment'],
+    ['line://skills', '`line://skills/save-statement`'], ['line://skills/save-statement', '# save-statement'],
   ])('reads %s with %s', async (uri, part) => {
     const [item] = (await client.readResource({ uri })).contents;
     expect(item).toMatchObject({ uri, mimeType: 'text/markdown' });

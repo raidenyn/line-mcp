@@ -383,4 +383,38 @@ describe('composed server — ledger owner isolation', () => {
     expect((await call(aliceClient, 'list_transactions', { transaction_ids: [alices.id] })).transactions)
       .toMatchObject([{ id: alices.id, amount: '350.00', hidden: false }]);
   });
+
+  it('keeps the statements of one owner from the other', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, name: string, args: Record<string, unknown>): Promise<any> =>
+      (await client.callTool({ name, arguments: args })).structuredContent;
+    const statementOf = async (client: Client, currency: string): Promise<Record<string, unknown>> => {
+      const { account } = await call(client, 'manage_accounts', { action: 'add_account', provider: 'standalone', name: 'Card' });
+      return {
+        account_id: account.id, statement_date: '2026-05-31', currency, page_count: 1, pages: [1],
+        sections: [{ entries: [{ page: 1, posting_date: '2026-05-20', description: 'Shop', direction: 'debit', billed_amount: '1.00' }] }],
+      };
+    };
+    const save = async (client: Client, statement: Record<string, unknown>): Promise<string> => {
+      const { validation_token } = await call(client, 'reconcile_transactions', { action: 'preview', statement });
+      const saved = await call(client, 'reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'statement' });
+      return saved.statement_id as string;
+    };
+
+    const id = await save(aliceClient, await statementOf(aliceClient, 'THB'));
+    const own = await statementOf(bobClient, 'USD');
+    expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toEqual([]);
+    for (const args of [
+      { action: 'get' }, { action: 'delete' },
+      { action: 'save', statement: own, expected_revision: 1, validation_token: 't', idempotency_key: 'foreign' },
+    ]) {
+      const theirs = await call(bobClient, 'reconcile_transactions', { ...args, statement_id: id });
+      const nobodys = await call(bobClient, 'reconcile_transactions', { ...args, statement_id: '00000000-0000-4000-8000-000000000009' });
+      expect(theirs.error.code).toBe('not_found');
+      expect(theirs).toEqual(nobodys);
+    }
+    await save(bobClient, own);
+    expect((await call(bobClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ overlaps: [] }]);
+    expect((await call(aliceClient, 'reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: id, overlaps: [] }]);
+  });
 });

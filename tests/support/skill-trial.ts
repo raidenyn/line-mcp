@@ -296,7 +296,7 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   'on-board-export': { prepare: exportScenario, search: true, upload: true, tools: [...ON_BOARDING_TOOLS, 'initiate_import', 'complete_import'] },
   'end-to-end': {
-    prepare: wholeWayScenario, steps: WHOLE_WAY_STEPS, search: true, offer: true, tools: [...ON_BOARDING_TOOLS, 'analyze_transactions', 'add_transactions', 'adjust_transactions'],
+    prepare: wholeWayScenario, steps: WHOLE_WAY_STEPS, search: true, offer: true, tools: [...ON_BOARDING_TOOLS, 'analyze_transactions', 'add_transactions', 'adjust_transactions', 'reconcile_transactions'],
   },
   offer: { prepare: reportScenario, tools: REPORT_TOOLS, offer: true },
 };

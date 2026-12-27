@@ -205,6 +205,7 @@ describe('LINE MCP server e2e (real account)', () => {
       'line://guide/tools/classify_transactions',
       'line://guide/tools/add_transactions',
       'line://guide/tools/adjust_transactions',
+      'line://guide/tools/reconcile_transactions',
     ];
     for (const uri of expected) {
       expect(uris).toContain(uri);

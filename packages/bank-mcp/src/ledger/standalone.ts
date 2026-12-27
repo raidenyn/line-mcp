@@ -1,3 +1,5 @@
+import { invalidArgument } from './errors';
+
 /** What may stand between the groups of a card number: spaces, any hyphen or dash, the minus sign, invisible characters. */
 const SEPARATORS = /[\s\p{Pd}\p{Cf}\u2212]+/gu;
 /** Digits with separators between them, such as a card number is written. */
@@ -45,4 +47,23 @@ export function holdsCardNumber(text: string): boolean {
     const groups = run.split(' ');
     return groups.some((_group, start) => cardStartingAt(groups, start));
   });
+}
+
+/** Signs of a file or a credential. A credential without such a sign cannot be recognised. */
+const PRIVATE_SIGNS = [
+  /%PDF-/,
+  /JVBERi0/,
+  /-----BEGIN /,
+  /\bBearer\s+\S{16,}/i,
+  /(?<![A-Za-z0-9])(?:password|passcode|PIN|CVV|CVC|OTP|secret|token|api[\s_-]?key)\s*[:=]\s*\S/i,
+];
+
+/** Refuses a free text that holds a card number, a file or a credential, without repeating it. */
+export function requirePrivateText(text: string, field: string): void {
+  if (holdsCardNumber(text)) {
+    throw invalidArgument(field, `${field} must not hold a full card number; its last digits are enough`);
+  }
+  if (PRIVATE_SIGNS.some((sign) => sign.test(text))) {
+    throw invalidArgument(field, `${field} must not hold a file or a credential`);
+  }
 }

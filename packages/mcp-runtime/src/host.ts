@@ -83,6 +83,8 @@ export interface McpHostOptions<P extends Principal> {
    * `X-Forwarded-*`; the OAuth issuer never does.
    */
   readonly trustProxy?: boolean | number | string;
+  /** The largest JSON body, such as `1mb`; the default of Express (100 KB) when absent. */
+  readonly jsonLimit?: string;
   /**
    * Test seam — defaults to the real `McpServer` constructor. NOT for injecting
    * auth secrets/credentials; those belong entirely to the `AuthProvider`.
@@ -120,7 +122,7 @@ export function createMcpHost<P extends Principal>(options: McpHostOptions<P>): 
 
   const app = express();
   if (trustProxy !== undefined) app.set('trust proxy', trustProxy);
-  app.use(express.json());
+  app.use(express.json({ limit: options.jsonLimit }));
   app.use(express.urlencoded({ extended: false }));
 
   // The auth provider owns its own routes (discovery/authorize/token/…),

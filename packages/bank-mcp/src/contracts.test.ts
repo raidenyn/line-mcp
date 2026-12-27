@@ -15,6 +15,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
 import { LineNotAuthenticatedError, type LineReadResult, type Message } from '@raidenyn/line-client';
 import { confirmWrite } from '../../../tests/support/confirm-write';
+import { parseStatement } from './ledger/statements';
 import { LedgerStore } from './ledger/ledger-store';
 import { LedgerRefresher } from './ledger/refresh';
 import type { SourcePort } from './ledger/source-port';
@@ -213,6 +214,7 @@ describe('contract: Tool envelope', () => {
     manage_categories: { action: 'list_categories' },
     manage_merchants: { action: 'list_merchants' },
     manage_templates: { chatMid: BANK, action: 'list' },
+    reconcile_transactions: { action: 'list' },
     sample_messages: { chatMid: BANK },
   };
 
@@ -258,7 +260,7 @@ describe('contract: Tool envelope', () => {
     expect(await error('ledger_status')).toMatchObject({ code: 'internal_error' });
   });
 
-  /** Every action of the four tools that have them, by what the contract asks of it. */
+  /** Every action of the five tools that have them, by what the contract asks of it. */
   const ACTIONS = {
     manage_accounts: {
       reads: ['get_source', 'get_settings', 'request_range'],
@@ -280,6 +282,11 @@ describe('contract: Tool envelope', () => {
       lists: ['list', 'list_aliases', 'list_presets'],
       writes: ['upsert', 'deactivate', 'reactivate', 'delete', 'upsert_alias', 'delete_alias', 'apply_preset'],
     },
+    reconcile_transactions: {
+      reads: ['preview', 'get'],
+      lists: ['list'],
+      writes: ['save', 'delete'],
+    },
   };
 
   it('sorts every action into reads, lists and writes', async () => {
@@ -290,6 +297,22 @@ describe('contract: Tool envelope', () => {
       expect(named.sort(), name).toEqual([...reads, ...lists, ...writes].sort());
     }
   });
+
+  /** Two statements of one account with two entries each; the id of the first. */
+  async function saveTwoStatements(): Promise<string> {
+    const [{ id: accountId }] = (await accounts({ action: 'list_accounts' })).accounts as Body[];
+    const entry = { page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' };
+    const ids: string[] = [];
+    for (const date of ['2026-05-02', '2026-05-03']) {
+      const statement = {
+        account_id: accountId as string, statement_date: date, currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [entry, entry] }],
+      };
+      const { validation_token } = await ok('reconcile_transactions', { action: 'preview', statement });
+      const saved = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: date });
+      ids.push(saved.statement_id as string);
+    }
+    return ids[0];
+  }
 
   it('gives every list a cursor that continues after the last row', async () => {
     await setUp();
@@ -305,6 +328,7 @@ describe('contract: Tool envelope', () => {
     }
     for (const name of ['Trip', 'AI']) await ok('manage_categories', { action: 'add_tag', name });
     const effect = { chatMid: BANK, action: 'upsert', template: { ...PAY, amount_sign: 'credit', pattern: PAY.pattern.replace('PAY ', 'PAY -') } };
+    const statementId = await saveTwoStatements();
 
     const lists: Array<[string, Args, (body: Body) => Body, string]> = [
       ['ledger_status', {}, (body) => body, 'sources'],
@@ -321,6 +345,8 @@ describe('contract: Tool envelope', () => {
       ['manage_templates', { action: 'list_presets' }, (body) => body, 'presets'],
       ['manage_templates', effect, (body) => body.effect.changed_transactions, 'items'],
       ['sample_messages', { chatMid: BANK, since: '2026-01-01' }, (body) => body, 'messages'],
+      ['reconcile_transactions', { action: 'list' }, (body) => body, 'statements'],
+      ['reconcile_transactions', { action: 'get', statement_id: statementId }, (body) => body, 'entries'],
     ];
     expect(lists.filter(([name]) => name === 'manage_accounts').map(([, { action }]) => action)).toEqual(ACTIONS.manage_accounts.lists);
     for (const [name, args, pick, rows] of lists) {
@@ -842,6 +868,18 @@ describe('contract: Ledger data model', () => {
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
       'origin', 'direct_account', 'revision', 'hidden',
     ],
+    ledger_statements: [
+      'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
+    ],
+    ledger_statement_versions: [
+      'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
+      'page_count', 'pages', 'opening_balance', 'closing_balance', 'state', 'problems', 'warnings', 'content_hash', 'created_at',
+    ],
+    ledger_statement_sections: ['version', 'position', 'card', 'opening_balance', 'closing_balance'],
+    ledger_statement_entries: [
+      'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
+      'direction', 'billed_amount', 'original_amount', 'original_currency',
+    ],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
     ledger_owners: ['base_currency', 'timezone', 'revision', 'classification_revision'],
     ledger_classification_trace: [
@@ -927,6 +965,11 @@ describe('contract: standalone source', () => {
       () => off.updateAccount(OWNER, added.account.id, { name: 'Wallet' }, {}),
       () => off.addCard(OWNER, { provider: 'standalone', account_id: added.account.id, name: 'Gift', identifier: null }, {}),
       () => off.updateCard(OWNER, (card as Body).id, { name: 'Other' }, {}),
+      () => off.bankStatements.save(OWNER, parseStatement({
+        account_id: added.account.id as string, statement_date: '2026-06-01', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }],
+      }), { validationToken: 't' }, {}),
+      () => off.bankStatements.planDeletion(OWNER, 's'),
+      () => off.bankStatements.delete(OWNER, 's', { token: 't', expectedRevision: 1 }, {}),
     ];
     for (const write of writes) {
       expect(write).toThrow(expect.objectContaining({ code: 'conflict', details: { reason: 'writes_disabled' } }));
@@ -976,5 +1019,57 @@ describe('contract: added transaction', () => {
       expect(Object.keys(step).sort()).toEqual(['actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'reason', 'revision']);
       expect(step.actor).toBe('owner');
     }
+  });
+});
+
+// Contract "saved version" (statement reconciliation RFC, M1): later tasks read these ids and keys.
+describe('contract: saved version', () => {
+  const keys = (value: Body): string[] => Object.keys(value).sort();
+  const tool = (args: Args): Promise<Body> => ok('reconcile_transactions', args);
+
+  it('keeps the ids of a version and refuses a save that names too little', async () => {
+    await setUp();
+    const [{ id }] = (await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank' }).then((body) => [body.account])) as Body[];
+    const entry = { page: 1, posting_date: '2026-05-01', description: 'Shop', direction: 'debit', billed_amount: '1.00' };
+    const statement = {
+      account_id: id as string, statement_date: '2026-05-02', currency: 'THB', page_count: 2, pages: [1], sections: [{ entries: [entry] }],
+    };
+    const preview = await tool({ action: 'preview', statement });
+    expect(keys(preview)).toEqual([
+      'automatic_actions', 'checks', 'current_revision', 'entries', 'overlaps', 'problems', 'save_as', 'state', 'statement_id',
+      'validation_token', 'warnings',
+    ]);
+    const args = { action: 'save', statement, validation_token: preview.validation_token as string };
+    expect(await call('reconcile_transactions', args)).toMatchObject({ isError: true });
+    expect(await call('reconcile_transactions', { action: 'save', statement, idempotency_key: 'k' })).toMatchObject({ isError: true });
+    const saved = await tool({ ...args, idempotency_key: 'k' });
+    expect(keys(saved)).toEqual(['overlaps', 'problems', 'reused', 'revision', 'state', 'statement_id', 'version', 'version_id']);
+
+    const read = await tool({ action: 'get', statement_id: saved.statement_id as string });
+    expect(keys(read.statement as Body)).toEqual([
+      'account', 'automatic_actions', 'bank_reference', 'cards', 'covers_account', 'created_at', 'currency', 'entries', 'overlaps',
+      'period_basis', 'period_from', 'period_to', 'problems', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
+      'version', 'version_id',
+    ]);
+    expect(keys(read.version as Body)).toEqual([
+      'bank_reference', 'checks', 'created_at', 'currency', 'page_count', 'pages', 'period_basis', 'period_from', 'period_to',
+      'problems', 'state', 'statement_date', 'version', 'version_id', 'warnings',
+    ]);
+    expect(keys((read.entries as Body[])[0])).toEqual([
+      'billed_amount', 'card_id', 'description', 'direction', 'entry_id', 'original_amount', 'original_currency', 'page', 'posting_date',
+      'section', 'transaction_date', 'transaction_time',
+    ]);
+
+    const whole = { ...statement, pages: [1, 2] };
+    const correction = { action: 'preview', statement: whole, statement_id: saved.statement_id as string };
+    const { validation_token } = await tool(correction);
+    const named = { action: 'save', statement: whole, statement_id: saved.statement_id as string, validation_token: validation_token as string };
+    expect(await call('reconcile_transactions', { ...named, idempotency_key: 'k2' })).toMatchObject({ isError: true });
+    await tool({ ...named, expected_revision: 1, idempotency_key: 'k3' });
+    const older = await tool({ action: 'get', statement_id: saved.statement_id as string, version_id: saved.version_id as string });
+    expect(older.entries).toEqual(read.entries);
+
+    const other = { ...whole, statement_date: '2026-05-02', bank_reference: 'second' };
+    expect((await tool({ action: 'preview', statement: other })).automatic_actions).toEqual({ allowed: false, blocked_by: ['draft', 'overlap'] });
   });
 });
