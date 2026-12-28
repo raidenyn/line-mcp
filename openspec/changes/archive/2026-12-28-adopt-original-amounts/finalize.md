@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/282-adopt-a-bill-s-foreign-amount-for-a-baht`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/285`
+- **Archive**: `openspec/changes/archive/2026-12-28-adopt-original-amounts/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-282-adopt-a-bill-s-977c4856bf0add95`
