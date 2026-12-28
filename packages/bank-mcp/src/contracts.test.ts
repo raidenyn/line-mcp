@@ -1675,12 +1675,12 @@ describe('contract: settlements', () => {
   const error = async (args: Args): Promise<Body> => ((await call('adjust_transactions', args)).structuredContent as Body).error as Body;
   const rowOf = async (id: string): Promise<Body> => ((await ok('list_transactions', { transaction_ids: [id] })).transactions as Body[])[0];
 
-  /** A purchase of 100.00 USD in a wallet, valued at 2, linked to an entry billed at 250.00 THB. */
-  async function linkedPurchase(): Promise<{ id: string; linkId: string }> {
+  /** A purchase of 100.00 USD in a wallet, valued at 2, or of another amount, linked to an entry billed at 250.00 THB. */
+  async function linkedPurchase(amount = '100.00', currency = 'USD'): Promise<{ id: string; linkId: string }> {
     await setUp();
     const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
     const [{ id }] = (await ok('add_transactions', {
-      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '100.00', currency: 'USD' }],
+      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount, currency }],
       idempotency_key: 'lunch',
     })).transactions as Body[];
     const entry = {
@@ -1725,6 +1725,74 @@ describe('contract: settlements', () => {
     expect(await rowOf(id)).toMatchObject({
       amount: '100.00', currency: 'USD', base_amount: '250.00', rate: null, converted: false, settlement,
     });
+  });
+
+  const ADOPT = { adopt_original: true, owner_confirmed: true };
+  const OWN = { amount: '240.00', currency: 'THB' };
+  /** A purchase of 240.00 THB of the owner's hand, linked to the entry of 100.00 USD. */
+  const bahtPurchase = (): Promise<{ id: string; linkId: string }> => linkedPurchase('240.00', 'THB');
+  const adoptionOf = (made: { id: string; linkId: string }): Promise<Args> =>
+    settlementOf(made.id, 'set_settlement', { link_id: made.linkId, ...ADOPT });
+
+  it('keeps the shapes of an adoption', async () => {
+    const made = await bahtPurchase();
+    const settlement = { billed_amount: '250.00', valuation: { base_amount: '240.00', rate: null }, original: OWN };
+    const [adjusted] = (await ok('adjust_transactions', await adoptionOf(made))).adjusted as Body[];
+    expect(adjusted).toEqual({
+      transaction_id: made.id, revision: expect.any(Number), hidden: false, amount: '100.00', currency: 'USD',
+      base_amount: '250.00', rate: null, converted: false, settlement,
+    });
+    expect(await rowOf(made.id)).toMatchObject({
+      amount: '100.00', currency: 'USD', base_amount: '250.00', rate: null, converted: false, settlement,
+    });
+  });
+
+  it('says why an original cannot be adopted', async () => {
+    const made = await linkedPurchase();
+    expect(await error(await adoptionOf(made))).toMatchObject({
+      code: 'conflict', details: { not_adoptable: [{ field: 'adjustments[0]', transaction_id: made.id, because: 'payment_foreign' }] },
+    });
+  });
+
+  it('names the other side of a pair that stands in the way of an adoption', async () => {
+    const made = await bahtPurchase();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Wallet' });
+    const [{ id: credit }] = (await ok('add_transactions', {
+      transactions: [{ account_id: account.id, date: '2026-06-02', description: 'Back', direction: 'in', ...OWN }],
+      idempotency_key: 'back',
+    })).transactions as Body[];
+    await ok('adjust_transactions', await settlementOf(made.id, 'pair_refund', {
+      refund_id: credit, refund_revision: (await rowOf(credit as string)).revision,
+    }));
+    expect(await error(await adoptionOf(made))).toMatchObject({
+      code: 'conflict', details: { paired: [{ field: 'adjustments[0]', transaction_id: made.id, refund_pair: credit }] },
+    });
+  });
+
+  it('adopts nothing while the writes are off, but answers a stored key', async () => {
+    const made = await bahtPurchase();
+    const args = await adoptionOf(made);
+    const answer = await ok('adjust_transactions', args);
+    const read = async (): Promise<unknown> => [await rowOf(made.id), await ok('analyze_transactions', {})];
+    const before = await read();
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    expect(await ok('adjust_transactions', args)).toEqual(answer);
+    const off = await error({ ...args, idempotency_key: 'other' });
+    expect(off).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    expect(await read()).toEqual(before);
+  });
+
+  it('adopts nothing for another owner who knows the link and the revision', async () => {
+    const made = await bahtPurchase();
+    const { revision } = await rowOf(made.id);
+    expect(() => store.adjustTransactions('u-bob', [{
+      transaction_id: made.id, expected_revision: revision as number, operation: 'set_settlement', target: null, refund: null,
+      link_id: made.linkId, owner_confirmed: true, adopt_original: true, reason: 'r', evidence: 'e',
+    }], {})).toThrow(expect.objectContaining({ code: expect.any(String) as string }));
+    expect(await rowOf(made.id)).toMatchObject(OWN);
   });
 
   it('names what only the owner can settle, and why a pair does not fit', async () => {

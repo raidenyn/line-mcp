@@ -177,6 +177,16 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
+  /** Takes step 21 out of a new ledger, which gives the file that the release before adoptions left. */
+  const removeStep21 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(`
+      ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
+      ALTER TABLE ledger_transactions DROP COLUMN adopted_amount;
+      DELETE FROM ledger_schema_steps WHERE step = 21;
+    `);
+    db.close();
+  };
   const oldRows = (file: string): unknown => read(file, (db) => ({
     steps: db.prepare('SELECT MAX(step) FROM ledger_schema_steps').pluck().get(),
     rows: db.prepare('SELECT id, amount FROM ledger_transactions ORDER BY seq').all(),
@@ -462,13 +472,13 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     client = server = undefined;
   }
 
-  /** A purchase of 100.00 USD, linked to an entry that was billed at 3495.00 THB; their ids. */
-  async function linkedForeignPurchase(call: Call): Promise<{ id: string; linkId: string }> {
+  /** A purchase of 100.00 USD, or of another amount, linked to an entry of 100.00 USD billed at 3495.00 THB; their ids. */
+  async function linkedForeignPurchase(call: Call, amount = '100.00', currency = 'USD'): Promise<{ id: string; linkId: string }> {
     const { account } = await call('manage_accounts', {
       action: 'add_account', provider: 'standalone', name: 'Card', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
     });
     const [{ id }] = (await call('add_transactions', {
-      transactions: [{ account_id: account.id, date: '2026-03-20', description: 'Cab', direction: 'out', amount: '100.00', currency: 'USD' }],
+      transactions: [{ account_id: account.id, date: '2026-03-20', description: 'Cab', direction: 'out', amount, currency }],
       idempotency_key: 'cab',
     })).transactions;
     const entry = {
@@ -546,6 +556,53 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { call } = await restart(false);
     expect(await shown(call, id)).toEqual(before);
     for (const [operation, more] of [['set_settlement', { link_id: linkId }], ['unset_settlement', {}]] as const) {
+      expect((await adjust(call, id, operation, `${operation}-off`, more)).error)
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await shown(call, id)).toEqual(before);
+  });
+
+  it('upgrades a ledger of step 20 and keeps its settlement', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, linkId } = await linkedForeignPurchase(first.call);
+    await adjust(first.call, id, 'set_settlement', 'settle', { link_id: linkId });
+    const before = await shown(first.call, id);
+    await stopServer();
+    removeStep21(first.bankDbPath);
+
+    const { call } = await restart();
+    expect(fs.existsSync(`${first.bankDbPath}.before-step-21`)).toBe(true);
+    expect(await shown(call, id)).toEqual(before);
+    expect((await adjust(call, id, 'unset_settlement', 'unsettle')).adjusted)
+      .toMatchObject([{ base_amount: '3485.00', settlement: null }]);
+  });
+
+  it('keeps an adoption while v0.2.0 uses the root, and changes none with the writes off', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, linkId } = await linkedForeignPurchase(first.call, '3485.00', 'THB');
+    const adopt = { link_id: linkId, adopt_original: true, owner_confirmed: true };
+    await adjust(first.call, id, 'set_settlement', 'adopt', adopt);
+    const before = await shown(first.call, id);
+    expect(before.row).toMatchObject({ amount: '100.00', currency: 'USD', base_amount: '3495.00' });
+    await stopServer();
+    // What the file holds: the amount of the message, and the adoption beside it.
+    const stored = (): unknown => read(first.bankDbPath, (db) => db.prepare(
+      'SELECT amount, currency, base_amount, settled_amount, settled_entry, adopted_amount, adopted_currency FROM ledger_transactions WHERE id = ?',
+    ).get(id));
+    const columns = stored();
+    expect(columns).toMatchObject({ amount: 348500, currency: 'THB', adopted_amount: 10000, adopted_currency: 'USD' });
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    const old = new Database(first.bankDbPath);
+    old.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('Rent', 'Landlord');
+    old.close();
+    expect(stored()).toEqual(columns);
+    expect(await shown((await restart()).call, id)).toEqual(before);
+
+    const { call } = await restart(false);
+    for (const [operation, more] of [['set_settlement', adopt], ['unset_settlement', {}]] as const) {
       expect((await adjust(call, id, operation, `${operation}-off`, more)).error)
         .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
     }
