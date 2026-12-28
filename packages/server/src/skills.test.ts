@@ -22,6 +22,8 @@ const CATEGORY = 'Food';
 const TAG = 'Japan';
 const MERCHANT = 'Shop A';
 const PATTERN = 'shop a';
+/** The template of the alerts of a LINE chat that has a card. */
+const PAID = '<(?<account>\\S+)> PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+)';
 
 /** Calls a tool of the filled ledger that must succeed, and returns its answer. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,6 +143,8 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'account id': cash.account.id,
     'added transaction id': added.id,
     revision: added.revision,
+    'alert id': added.id,
+    'alert revision': added.revision,
     day: '2026-06-04',
     amount: '350.00',
     currency: 'THB',
@@ -775,13 +779,13 @@ describe('skills', () => {
   });
 
   /** A ledger of a LINE chat with one bank message of 2026-06-03 on the card x1111. */
-  async function chatLedger(owner: string, chat: string): Promise<{ ask: Ask; account: string; card: string }> {
-    fixture.templates.upsert(chat, {
-      name: 'paid', amount_sign: 'debit', pattern: '<(?<account>\\S+)> PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+)',
-    });
+  async function chatLedger(
+    owner: string, chat: string, { text = '<x1111> PAID 120.00 THB at Shop A', pattern = PAID } = {},
+  ): Promise<{ ask: Ask; account: string; card: string }> {
+    fixture.templates.upsert(chat, { name: 'paid', amount_sign: 'debit', pattern });
     fixture.cache.upsertMessages(owner, chat, [{
       id: 'm-1', from: 'bank', to: chat, toType: 2, createdTime: String(Date.UTC(2026, 5, 3, 5)),
-      contentType: 0, hasContent: false, text: '<x1111> PAID 120.00 THB at Shop A',
+      contentType: 0, hasContent: false, text,
     }]);
     const { ask } = await reviewer(owner);
     await ask('manage_accounts', {
@@ -890,6 +894,71 @@ describe('skills', () => {
     for (const tool of ['unlink', 'hide', 'delete']) expect(undo).toMatch(new RegExp(`^\\|.*\\| .*\\b${tool}\\b.*\\|`, 'm'));
     expect(undo).toMatch(/[Nn]either .* removes a payment/);
     expect(undo).toMatch(/added from the bill .*hide it too.*both count/);
+  });
+
+  it('runs the calls that hide an alert and bring it back', async () => {
+    const { ask, account, card } = await chatLedger('u-skill-hide', 'c-skill-hide');
+    const statement_id = await saveBill(ask, bill(account, card, [
+      { transaction_date: '2026-06-05', description: 'BOOKSHOP', direction: 'debit', billed_amount: '50.00' },
+    ]));
+    const unmatched = async (): Promise<Array<{ transactions: Array<{ id: string; revision: number }> }>> => (
+      await ask('reconcile_transactions', { action: 'compare', statement_id })
+    ).items.filter((item: { result: string }) => item.result === 'ledger_only');
+    const [{ transactions: [found] }] = await unmatched();
+    const values: Record<string, unknown> = {
+      'alert id': found.id, 'alert revision': found.revision, reason: 'A check of the card', evidence: 'The owner said so',
+    };
+    const calls = callsUnder(await read('line://skills/save-statement'), 'Hide an alert that is no payment');
+    expect(calls.map(({ tool }) => tool)).toEqual(['adjust_transactions', 'adjust_transactions']);
+    const [hidden] = await runCalls(ask, calls.slice(0, 1), values, 'hide');
+    expect(await unmatched()).toEqual([]);
+    values['alert revision'] = hidden.adjusted[0].revision;
+    await runCalls(ask, calls.slice(1), values, 'restore');
+    expect(await unmatched()).toHaveLength(1);
+  });
+
+  it('runs the call that accepts a changed message', async () => {
+    const first = '<(?<account>\\S+)> PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+?) on (?<date>\\S+) now \\S+';
+    const chat = 'c-skill-moved';
+    const { ask, account, card } = await chatLedger('u-skill-moved', chat, {
+      text: '<x1111> PAID 120.00 THB at Shop A on 2026-06-03 now 2026-06-20', pattern: first,
+    });
+    const statement_id = await saveBill(ask, bill(account, card, [
+      { transaction_date: '2026-06-03', description: 'Shop A', direction: 'debit', billed_amount: '120.00' },
+    ]));
+    const compared = await ask('reconcile_transactions', { action: 'compare', statement_id });
+    await ask('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'moved-link',
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: compared.items[0].transactions[0].id }],
+    });
+    fixture.templates.upsert(chat, {
+      name: 'paid', amount_sign: 'debit', pattern: first.replace('on (?<date>\\S+) now \\S+', 'on \\S+ now (?<date>\\S+)'),
+    });
+    const id = compared.items[0].transactions[0].id as string;
+    const current = async (): Promise<Awaited<ReturnType<Ask>>> => (await ask('list_transactions', { transaction_ids: [id] })).transactions[0];
+    const changed = await current();
+    expect(changed.evidence_changed).toBe(true);
+
+    const calls = callsUnder(await read('line://skills/save-statement'), 'When a message changed');
+    expect(calls.map(({ tool }) => tool)).toEqual(['adjust_transactions']);
+    await runCalls(ask, calls, {
+      'transaction id': id, 'transaction revision': changed.revision, reason: 'The same purchase', evidence: 'The owner said so',
+    }, 'accept');
+    expect(await current()).toMatchObject({ evidence_changed: false, statement_links: [expect.objectContaining({ statement_id })] });
+  });
+
+  it('tells the agent when to hide an alert and when to accept a changed message', async () => {
+    const save = await read('line://skills/save-statement');
+    const hide = partOf(save, 'Hide an alert that is no payment');
+    for (const words of [/next bill/, /no reason/, /[Aa]sk/, /`raw_text`/, /no payment/, /`restore`/]) expect(hide).toMatch(words);
+    const changed = partOf(save, 'When a message changed');
+    for (const words of [/`wrong_account`/, /`direction_differs`/, /`amount_differs`/, /`unlink`/, /`correction`/]) expect(changed).toMatch(words);
+    expect(partOf(save, 'Report what is left')).toMatch(/hidden in this review/);
+    const daily = await read('line://skills/daily-report');
+    for (const words of [/`accept_evidence`/, /`restore`/, /`hidden: true`/, /in no total/, /`correction` first/]) expect(daily).toMatch(words);
+    const record = await read('line://skills/record-payment');
+    expect(record).not.toContain('A payment that a bank message reports cannot be hidden');
+    expect(record).toContain('Hide a row of a bank message only when the owner says that it is no payment, see `line://skills/save-statement`.');
   });
 
   it('leads an owner\'s bill to save-statement', async () => {

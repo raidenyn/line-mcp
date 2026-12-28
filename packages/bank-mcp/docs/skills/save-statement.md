@@ -134,7 +134,7 @@ Tell the owner in plain words, with the day, description and amount of each:
 
 - **What fits:** `matched` and `settlement_difference`; for the latter also what differs.
 - **What is missing:** `statement_only`. Spending does not have it. An addition that is blocked is said with its reason.
-- **What the ledger has besides:** `ledger_only`. It may belong to the next bill.
+- **What the ledger has besides:** `ledger_only`. It may belong to the next bill. For an alert that was no payment, see [Hide an alert that is no payment](#hide-an-alert-that-is-no-payment).
 - **What is not clear, and why:** `ambiguous`, `description_difference` and `amount_difference`, with the candidates and the `reasons`. Show equal purchases with all their candidates, and do not say which belongs to which. For an `amount_difference` show the bank message (`raw_text`) beside the description, day and amount of the entry.
 - **What was decided before:** `prior_decision`.
 - **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
@@ -142,6 +142,26 @@ Tell the owner in plain words, with the day, description and amount of each:
 The comparison changed nothing. Only an entry whose `automatic_action` is an allowed `add` is added from the bill, see [Add what is missing](#add-what-is-missing), and what is not clear is never settled by guessing.
 
 An informational line is `prior_decision` with the reason `informational`. It is never added. When it names the payment it is about, you may `link` it to it with `owner_confirmed: true`, only after the owner's yes: that changes nothing of the payment.
+
+### Hide an alert that is no payment
+
+Show each `ledger_only` alert with its day, amount and `raw_text`, and say that it may be on the next bill, most of all near the end of the period: a missing entry alone is no reason to hide it. Ask only what it was. Hide it only when the owner says that it is no payment, such as a check of the card, a code or a declined charge, and only after a yes to this alert. A payment that the owner made stays, also when no bill has it; an alert that they say nothing about stays and is reported as open.
+
+```json adjust_transactions
+{
+  "adjustments": [{ "transaction_id": "<alert id>", "expected_revision": "<alert revision>", "operation": "hide", "reason": "<reason>", "evidence": "<evidence>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+Then compare again, and say that the alert is in no total and that it can be brought back with `restore`, with its current `revision`:
+
+```json adjust_transactions
+{
+  "adjustments": [{ "transaction_id": "<alert id>", "expected_revision": "<alert revision>", "operation": "restore", "reason": "<reason>", "evidence": "<evidence>" }],
+  "idempotency_key": "<new key>"
+}
+```
 
 ### Two bills that overlap
 
@@ -192,6 +212,19 @@ Unlink only when the owner says that a match is wrong, with the token of a compa
 ```
 
 Say that the pair is not linked by itself again, and compare to show what the entry has now.
+
+### When a message changed
+
+A row with `evidence_changed: true` has a bank message that no longer says what was decided about it. A `correction` on the row is decided first, see `line://skills/daily-report`. Then show the owner what the message says now beside the entry, and ask whether the link still holds. Only after a yes, accept it:
+
+```json adjust_transactions
+{
+  "adjustments": [{ "transaction_id": "<transaction id>", "expected_revision": "<transaction revision>", "operation": "accept_evidence", "reason": "<reason>", "evidence": "<evidence>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+The link stays. When the call is refused with `wrong_account`, `direction_differs` or `amount_differs`, the message now says another account, direction or amount than the entry: say so, and offer to `unlink` the pair. On a no, offer to `unlink` it too.
 
 ## Settle foreign purchases
 
@@ -341,7 +374,7 @@ End every review with this report, from all pages of the last comparison:
 - **The statement:** its date and cards, its `version` and `revision`, and whether it is open or a draft.
 - **The numbers:** `counts` in plain words, and how many of the `entries` of `arithmetic` are linked (`linked_entries`).
 - **The differences:** `difference` of `linked` in `arithmetic`, for each card and for the whole. It is what the linked payments do not explain. Name it as it is, never explain it away, and never set two differences off against each other. Payments without a value are left out of it: `unvalued` counts them.
-- **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
+- **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name each alert that was hidden in this review. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
 - **Other values:** every `settlement` that is left and whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`, with why it is not settled. The ledger keeps its own value. Name also every `settle` that is left for `original_unconfirmed`, with its original and what the owner said.
 
 One thing is left for later, because the server cannot do it yet: opening an investigation of an amount. Say so, and offer no way round it, such as hiding a payment and adding it again with another amount.
@@ -530,6 +563,7 @@ When the owner does not want the corrected bill, discard it and say that the sav
 | What the owner means | What to do | What happens |
 |---|---|---|
 | "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone, and with it the settlement of the link, an adopted original included. The payment stays, still counts, and has its own day, account, amount and value again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. When the payment was added from the bill and the entry is another payment of the ledger, ask whether to hide it too, since both count otherwise. |
+| "This alert was no payment", about an alert of a bank message | `hide` of `adjust_transactions`, see [Hide an alert that is no payment](#hide-an-alert-that-is-no-payment) | The alert is in no list and no total, and `restore` brings it back. A linked entry stays `linked`. |
 | "This payment was never made", about one added from the bill | `hide` of `adjust_transactions` | The payment is in no list and no total, and can be restored. The bill stays, its entry still shows as `linked`, and the difference does not change: name it in the report. |
 | "Do not keep this statement." | `delete`, see [Delete](#delete) | The statement, its entries and its links are gone. Every payment stays with its total, its settlement and its adopted original, also the added ones, and a later import of the bill is not recognised as a repeat. |
 
