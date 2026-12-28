@@ -258,7 +258,9 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 
 ### What could be done with an entry
 
-`automatic_action` has `action` (`link`, `add` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
+`automatic_action` has `action` (`link`, `add`, `settle` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
+
+`settle` is the action of a posted entry with a link whose payment does not show the billed amount, a payment without a value included: the billed amount can then lie over its value, by `set_settlement` of [`adjust_transactions`](adjust_transactions.md). It is offered when the direction is the same and the amounts fit: the printed original in another currency than the base one is the amount of the message, and else a payment in the base currency has the printed original, or without one the billed amount. A hidden or marked payment gets none, and after a settlement nothing is offered. A `settle` that is not allowed changes nothing.
 
 | Code | Blocks | What to do |
 |---|---|---|
@@ -266,16 +268,20 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `overlap` | all | Show the overlapping statements; when they are two bills, `confirm_overlap`. |
 | `refresh_failed` | all | The fetch failed; see `ledger_status` and compare again. |
 | `not_caught_up` | all | The last fetch is older than the statement's days; compare again. |
-| `unread_messages` | link, add | The refresh did not reach all messages; compare again. |
-| `failed_read` | link, add | A message could not be read; show it and check the templates. |
-| `deferred_read` | link, add | A message waits to be read again; compare again. |
-| `near_cutoff` | link | The alert may be of a posting on the next or the last bill; ask the owner. |
-| `evidence_changed` | link | The message changed since an earlier link of this payment; show it and link with `owner_confirmed` when the owner says so. |
+| `unread_messages` | link, add, settle | The refresh did not reach all messages; compare again. |
+| `failed_read` | link, add, settle | A message could not be read; show it and check the templates. |
+| `deferred_read` | link, add, settle | A message waits to be read again; compare again. |
+| `near_cutoff` | link, settle | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` the day is that of the message, not the printed one that the link laid over it. |
+| `evidence_changed` | link, settle | The message changed since the link of this payment; show it, and link or settle with `owner_confirmed` when the owner says so. |
 | `unparsed_message` | add | No template reads a message with the amount or the merchant; show it. |
 | `card_unidentified` | add | Give the card or account its identifier with `manage_accounts`. |
 | `outside_period` | add | The entry is posted outside the period, or the period is not known. |
+| `correction_pending` | settle | The payment has a proposed correction; the owner accepts or rejects it first. |
+| `original_in_base` | settle | The bill prints the original amount in the base currency; show both amounts and ask whether the billed one is the value. |
+| `original_missing` | settle | The bill prints no original amount; ask whether the billed amount is that of this payment. |
+| `settlement_reversed` | settle | The owner took a settlement of this link back; ask before you settle it again. |
 
-`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply.
+`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last four codes, each about one pair, are never in it.
 
 ### Arithmetic
 

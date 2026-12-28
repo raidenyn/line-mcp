@@ -18,7 +18,7 @@ export interface EntryFacts {
 }
 
 export interface RowFacts {
-  id: string; seq: number; date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
+  id: string; seq: number; date: string; own_date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
   base_amount: number | null; merchant_code: string | null; merchant: number | null;
   account: string | null; card: string | null; // account null: unassigned
   origin: 'line' | 'manual' | 'statement'; revision: number; hidden: boolean; duplicate_of: string | null;
