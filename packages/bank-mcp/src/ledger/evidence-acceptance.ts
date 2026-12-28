@@ -4,7 +4,7 @@
  * changes, and no source is asked.
  */
 import type { Adjustment, AdjustResult } from './adjustments';
-import { readDecided, renewMessages, writeOverride, type DecidedRow, type Evidence } from './overrides';
+import { renewMessages, writeOverride, type DecidedRow, type Evidence } from './overrides';
 import { entryFactsOf } from './statement-comparison';
 import { amountDiffers, directionDiffers, wrongAccount, type Facing } from './statement-links';
 import type { CurrentStatement, StatementHost } from './statement-store';
@@ -72,10 +72,9 @@ export class EvidenceAcceptance {
   apply(owner: string, adjustment: Adjustment, row: DecidedRow): AdjustResult['adjusted'][number] {
     const { transaction_id: id, operation, reason, evidence } = adjustment;
     const prepared = (sql: string) => this.host.prepared(sql);
-    // Read anew, so that a settlement of the same call is not written back as it was.
-    const current = readDecided(prepared, owner, id)!;
-    const { evidence: decided } = current.override;
-    if (decided) writeOverride(prepared, owner, id, { ...current.override, evidence: acceptedEvidence(current, decided) });
+    // A call names a transaction once, so the row that was judged is still the stored one.
+    const { evidence: decided } = row.override;
+    if (decided) writeOverride(prepared, owner, id, { ...row.override, evidence: acceptedEvidence(row, decided) });
     renewMessages(prepared, owner, id);
     const revision = this.host.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence, old_values: { evidence_changed: true }, new_values: { evidence_changed: false },

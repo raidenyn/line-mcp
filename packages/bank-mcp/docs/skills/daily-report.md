@@ -55,10 +55,12 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 
 A hidden or marked row with `evidence_changed: true` has a message that now says something else than when the owner decided. When it has a pending `correction`, ask about the `correction` first, and say that after its acceptance the row still needs one of `accept_evidence`, `restore` or taking the mark off.
 
-- A row with `hidden: true`: say that it is hidden and in no total, what its message says now, and ask whether it stays hidden, which is `accept_evidence`, or comes back, which is `restore`.
+`accept_evidence` accepts every decision of the row at once: the hiding, the mark and a link or assignment (`statement_links`, `overrides.assigned`). So name every decision of the row in the question, and send it only after a yes to all of them.
+
+- A row with `hidden: true`: say that it is hidden and in no total, what its message says now, and ask whether it stays hidden, which is `accept_evidence`, or comes back, which is `restore`. When it is linked or assigned too, ask whether that tie is still right before you accept.
 - A row with a `duplicate_of`: show both rows with what the message says now, and ask whether they are still one payment and, when the row is linked or assigned too, whether that tie is still right. Send `accept_evidence` only after a yes to all of it, else undo what no longer holds.
 
-Send these after the one write of the report and before the final list.
+Send these after the one write of the report and before the final list, with the current `revision` of the row: read it again when the write changed it, such as by an accepted `correction`.
 
 ## Pair a refund
 

@@ -956,6 +956,8 @@ describe('skills', () => {
     expect(partOf(save, 'Report what is left')).toMatch(/hidden in this review/);
     const daily = await read('line://skills/daily-report');
     for (const words of [/`accept_evidence`/, /`restore`/, /`hidden: true`/, /in no total/, /`correction` first/]) expect(daily).toMatch(words);
+    const decision = partOf(daily, 'A decision that no longer fits');
+    for (const words of [/every decision of the row/, /yes to all of them/, /current `revision`/]) expect(decision).toMatch(words);
     const record = await read('line://skills/record-payment');
     expect(record).not.toContain('A payment that a bank message reports cannot be hidden');
     expect(record).toContain('Hide a row of a bank message only when the owner says that it is no payment, see `line://skills/save-statement`.');
