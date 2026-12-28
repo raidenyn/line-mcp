@@ -348,3 +348,22 @@ describe('an alert that is hidden and marked', () => {
     expect(await row(id)).toMatchObject({ amount: '3485.00', evidence_changed: false });
   });
 });
+
+describe('keys and logs of a hiding', () => {
+  it('answers a repeated key again and refuses it with other arguments', async () => {
+    const id = await one();
+    const entry = entryOf(id, 'hide', (await row(id)).revision as number);
+    const call = adjustArgs(entry);
+    const answer = await ok(ADJUST, call);
+    expect(await ok(ADJUST, call)).toEqual(answer);
+    expect((await row(id)).adjustment_history).toHaveLength(1);
+    expect((await refused(ADJUST, { ...call, adjustments: [{ ...entry, reason: 'other' }] })).code).toBe('conflict');
+  });
+
+  it('writes no reason, evidence, amount or merchant to the log', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const id = await one('4321.00', { merchant: 'Secretshop' });
+    await adjust(id, 'hide', { reason: 'Hidden motive.', evidence: 'Private slip.' });
+    expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toMatch(/motive|Private|4321|432100|Secretshop/);
+  });
+});

@@ -458,3 +458,28 @@ describe('an accepted message in later decisions', () => {
     expect((await row(made.id)).evidence_changed).toBe(true);
   });
 });
+
+describe('keys and logs of an acceptance', () => {
+  it('answers a repeated key again and refuses it with other arguments', async () => {
+    const id = await one();
+    await adjust(id, 'hide');
+    await row(id);
+    change(id, 'amount = 1');
+    const entry = entryOf(id, ACCEPT, (await row(id)).revision as number);
+    const call = adjustArgs(entry);
+    const answer = await ok(ADJUST, call);
+    expect(await ok(ADJUST, call)).toEqual(answer);
+    expect((await row(id)).adjustment_history).toHaveLength(2);
+    expect((await refused(ADJUST, { ...call, adjustments: [{ ...entry, reason: 'other' }] })).code).toBe('conflict');
+  });
+
+  it('writes no reason, evidence, amount or merchant to the log', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const id = await one('4321.00', { merchant: 'Secretshop' });
+    await adjust(id, 'hide');
+    await row(id);
+    change(id, 'amount = 1');
+    await adjust(id, ACCEPT, { reason: 'Hidden motive.', evidence: 'Private slip.' });
+    expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toMatch(/motive|Private|4321|432100|Secretshop/);
+  });
+});

@@ -477,7 +477,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
   };
 
   /** Starts the server over the data root, after a stop of the one that runs. */
-  async function restart(bankReconciliationWrites = true): Promise<{ call: Call; bankDbPath: string }> {
+  async function restart(bankReconciliationWrites = true): Promise<{ call: Call; bankDbPath: string; lineDbPath: string }> {
     await client?.close();
     await server?.stop();
     server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }], bankReconciliationWrites });
@@ -487,7 +487,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       requestInit: { headers: { Authorization: 'Bearer t' } },
     }));
     const call: Call = async (name, args = {}) => (await opened.callTool({ name, arguments: args })).structuredContent as Answer;
-    return { call, bankDbPath: active.bankDbPath };
+    return { call, bankDbPath: active.bankDbPath, lineDbPath: active.lineDbPath };
   }
 
   async function stopServer(): Promise<void> {
@@ -730,4 +730,156 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(await call('reconcile_transactions', args)).toEqual(answer);
   });
 
+
+  /** Takes step 23 out of a ledger, which gives the file that the release before hidden alerts left. */
+  const removeStep23 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(WITHOUT_STEP_23);
+    db.close();
+  };
+
+  /** Reads the last `SPENT` or `now` amount of a message, so that only a message with `now` reads another one. */
+  const LAST_AMOUNT = { ...TEMPLATE, pattern: '.*(?:SPENT|now) (?<original_amount>[\\d.]+) (?<original_currency>\\S+) at (?<merchant>\\w+)' };
+
+  const writeTemplate = (call: Call, template: Answer): Promise<unknown> => confirmWrite(
+    async (args) => ({ structuredContent: await call('manage_templates', args) }), { chatMid: CHAT, action: 'upsert', template },
+  );
+
+  /** The ids of the LINE rows, in the order of their messages. */
+  const lineIds = (file: string): string[] => read(file, (db) => db.prepare(
+    'SELECT id FROM ledger_transactions ORDER BY seq').pluck().all() as string[]);
+
+  /**
+   * A LINE chat with two alerts of one payment, of which the second is marked, one linked to the entry of a bill,
+   * and one more alert, each as the given messages say.
+   */
+  async function lineLedger(): Promise<{ call: Call; bankDbPath: string; ids: string[]; linkId: string }> {
+    const first = await restart();
+    const { call, bankDbPath } = first;
+    const texts = [
+      'SPENT 100.00 THB at Cafe', 'SPENT 100.00 THB at Cafe now 101.00 THB at Cafe', 'SPENT 50.00 THB at Shop', 'SPENT 9.00 THB at Kiosk',
+    ];
+    const cache = new SqliteMessageCache({ dbPath: first.lineDbPath });
+    cache.importMessages(OWNER, CHAT, parseExportFile(
+      ['Chat history with Bank', '', 'Mon, 6/1/2026', ...texts.map((text, index) => `09:3${index}\tBank\t${text}`)].join('\n'),
+      CHAT, 'Asia/Bangkok',
+    ));
+    cache.close();
+    await writeTemplate(call, TEMPLATE);
+    await call('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: CHAT, base_currency: 'THB', owner_timezone: 'Asia/Bangkok', review_from: '2026-01-01',
+    });
+    const { account } = await call('manage_accounts', { action: 'add_account', provider: 'line', source_id: CHAT, name: 'Bank' });
+    await call('list_transactions');
+    const ids = lineIds(bankDbPath);
+    await call('classify_transactions', { duplicates: [{ transaction_id: ids[1], duplicate_of: ids[0] }] });
+    const entry = { page: 1, transaction_date: '2026-06-01', posting_date: '2026-06-02', description: 'Shop', direction: 'debit', billed_amount: '50.00' };
+    const statement = {
+      account_id: account.id, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-30',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '50.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '50.00', entries: [entry] }],
+    };
+    const { validation_token } = await call('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await call('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'bill' });
+    const compared = await call('reconcile_transactions', { action: 'compare', statement_id });
+    const { linked } = await call('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'link',
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: ids[2], owner_confirmed: true, reason: 'the same' }],
+    });
+    return { call, bankDbPath, ids, linkId: linked[0].link_id as string };
+  }
+
+  /** Every row with its history, the lists and the totals. */
+  const everyRow = async (call: Call, ids: string[]): Promise<unknown[]> => [
+    (await call('list_transactions', { transaction_ids: ids, include_adjustment_history: true })).transactions,
+    (await call('list_transactions', { filter: { marked_duplicate: true } })).transactions,
+    (await call('list_transactions', { include_summary: true })).summary,
+    (await call('analyze_transactions')).total,
+  ];
+
+  const changedOf = async (call: Call, ids: string[]): Promise<boolean[]> => (
+    (await call('list_transactions', { transaction_ids: ids })).transactions as Answer[]
+  ).map((one) => one.evidence_changed as boolean);
+
+  const sqlOn = (file: string, text: string, ...values: unknown[]): void => {
+    const db = new Database(file);
+    db.prepare(text).run(...values);
+    db.close();
+  };
+
+  it('upgrades a ledger of before hidden alerts, and reports the mark when its message changes', async () => {
+    const { call, bankDbPath, ids } = await lineLedger();
+    const before = await everyRow(call, ids);
+    await stopServer();
+    removeStep23(bankDbPath);
+
+    const after = await restart();
+    expect(fs.existsSync(`${bankDbPath}.before-step-23`)).toBe(true);
+    expect(await everyRow(after.call, ids)).toEqual(before);
+    expect(await changedOf(after.call, ids)).toEqual([false, false, false, false]);
+    await writeTemplate(after.call, LAST_AMOUNT);
+    expect(await changedOf(after.call, ids)).toEqual([false, true, false, false]);
+  });
+
+  /** The same ledger with the second alert marked, the third linked with an accepted day, and the fourth hidden. */
+  async function decidedLedger(): Promise<Awaited<ReturnType<typeof lineLedger>>> {
+    const made = await lineLedger();
+    const [, , linked, hidden] = made.ids;
+    await adjust(made.call, hidden, 'hide', 'hide');
+    // As if the message had said another day at the link, so that a re-read of it keeps the change.
+    sqlOn(made.bankDbPath, "UPDATE ledger_decided_evidence SET date = '2026-05-20', day_from = '2026-05-19', day_to = '2026-05-21' WHERE transaction_id = ?", linked);
+    expect((await adjust(made.call, linked, 'accept_evidence', 'accept')).adjusted).toMatchObject([{ evidence_changed: false }]);
+    return made;
+  }
+
+  const bothEvidences = (file: string): unknown[] => read(file, (db) => [
+    db.prepare('SELECT * FROM ledger_decided_evidence ORDER BY transaction_id').all(),
+    db.prepare('SELECT * FROM ledger_message_evidence ORDER BY transaction_id').all(),
+  ]);
+
+  it('keeps hidden alerts and accepted messages while v0.2.0 uses the root', async () => {
+    const { call, bankDbPath, ids } = await decidedLedger();
+    const [, marked, linked] = ids;
+    const before = await everyRow(call, ids);
+    await stopServer();
+    const evidences = bothEvidences(bankDbPath);
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    sqlOn(bankDbPath, 'INSERT INTO categories (name, pattern) VALUES (?, ?)', 'Rent', 'Landlord');
+    expect(bothEvidences(bankDbPath)).toEqual(evidences);
+    const again = await restart();
+    expect(await everyRow(again.call, ids)).toEqual(before);
+    await stopServer();
+
+    // An older writer rewrites the evidence without the three columns, and clears a mark.
+    const columns = 'transaction_id, owner, account, amount, currency, direction, date, day_from, day_to';
+    const db = new Database(bankDbPath);
+    const row = db.prepare(`SELECT ${columns} FROM ledger_decided_evidence WHERE transaction_id = ?`).get(linked) as Record<string, unknown>;
+    db.prepare('DELETE FROM ledger_decided_evidence WHERE transaction_id = ?').run(linked);
+    db.prepare(`INSERT INTO ledger_decided_evidence (${columns}) VALUES (@${columns.split(', ').join(', @')})`).run(row);
+    expect(db.prepare('SELECT accepted FROM ledger_decided_evidence WHERE transaction_id = ?').pluck().get(linked)).toBe(0);
+    db.prepare('UPDATE ledger_transactions SET duplicate_of = NULL, amount = 100 WHERE id = ?').run(marked);
+    db.close();
+    expect(await changedOf((await restart()).call, [marked])).toEqual([false]);
+  });
+
+  it('refuses a hide, a restore and an acceptance with the writes off, and reads as before', async () => {
+    const { call, bankDbPath, ids } = await decidedLedger();
+    const [first, , , hidden] = ids;
+    sqlOn(bankDbPath, "UPDATE ledger_message_evidence SET date = '2026-05-21' WHERE transaction_id = ?", hidden);
+    const repeat = {
+      adjustments: [{ transaction_id: hidden, expected_revision: 1, operation: 'hide', reason: 'r', evidence: 'e' }], idempotency_key: 'hide',
+    };
+    const stored = await call('adjust_transactions', repeat);
+    const before = await everyRow(call, ids);
+    expect(await changedOf(call, [hidden])).toEqual([true]);
+
+    const off = await restart(false);
+    for (const [id, operation] of [[first, 'hide'], [hidden, 'restore'], [hidden, 'accept_evidence']] as const) {
+      expect((await adjust(off.call, id, operation, `${operation}-off`)).error)
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await off.call('adjust_transactions', repeat)).toEqual(stored);
+    expect(await everyRow(off.call, ids)).toEqual(before);
+  });
 });
