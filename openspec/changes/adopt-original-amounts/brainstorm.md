@@ -87,10 +87,8 @@ Source: criteria
 - An older server version cannot take the settlement of an adopted payment back: the database refuses it and nothing changes. Keep `BANK_RECONCILIATION_WRITES=off` while an older version runs.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for apply reviews, head review (the conductor's instruction names 5, which is also the default).
-- Apply review: round 1 of 5 at `b0ea441` had no critical or high finding, so the loop ended there.
-- Left open (low): the skill and the guide say to unpair a refund before adopting, but not that the purchase then cannot be paired again with a baht refund until that refund has the same original.
-- Left open (low): no test accepts a correction or checks the account balance under an adoption, and three assertions are weak (other owner, restore of a hidden row, the actors of one call that adopts and settles).
-- A lint-only edit of `adopted-purchases.test.ts`, made after a failed `./verify`, was accepted for the verify gate by a reviewer that edited nothing.
+- Apply review: round 1 of 5 at `b0ea441` had no critical or high finding and two low ones; both are fixed, and round 2 at `83fbc6a` found them addressed.
+- Two edits of test files were accepted for the verify gate by a reviewer that edited nothing: a lint-only edit of `adopted-purchases.test.ts`, and three corrected assertions of new tests in `contracts.test.ts` and `adopted-value.test.ts` (the shape of a correction, the revision argument, a ledger for the second owner).
 
 ## Open Questions
 
