@@ -224,12 +224,12 @@ A refused call changes nothing and answers `conflict` with the first of these in
 | `reason` | Meaning | What to do |
 |---|---|---|
 | `writes_disabled` | The operator turned these writes off. Only the confirming call answers it. | Tell the owner; do not retry. |
-| `not_automatic` | Only with `automatic`: `details.blocked_by` has a reason against it. Nothing changed. | Review again, show the owner the reasons and go on with their decisions. |
 | (none) | `current_revision` says that `expected_revision` is old. | Review again. |
 | `nothing_staged` | There is no staged version. | Stage the bill. |
 | `blocked` | The staged version is a draft. | Stage the bill again with all its pages. |
 | `statement_exists` | Another saved statement has this account, date, cards and reference. | Show the owner that statement. |
 | `stale_token` | Something changed since the review. | Review again and show what differs. |
+| `not_automatic` | Only with `automatic`: `details.blocked_by` has a reason against it. Nothing changed. | Review again, show the owner the reasons and go on with their decisions. |
 | `not_in_review` | A decision names a kept link. | Leave it out. |
 | `undecided` | `link_ids` have no decision. | Ask the owner about each. |
 | `overlap_unreviewed` | `statement_ids` overlap and are not confirmed. | Ask whether they are other bills, then send `overlap_ids`. |

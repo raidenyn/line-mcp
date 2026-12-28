@@ -99,6 +99,7 @@ Source: criteria
 - When a newer bill changes no payment, how its order was known is kept only in the stored answer of that call, not in a history.
 - Reviewer: claude-opus-5-6 (medium effort) for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Apply, whole-branch review: round 1 ended with 0 critical, 0 high and 4 low findings; all four are fixed (one could have let an agent ask about every link of a bill that only had to wait), and round 2 ended clean.
+- Head review: its round 1 found three low errors in documents (the architecture note on the mark of a discarded version stated the rule backwards, the order of the refusals in the guide, the purpose of the ledger specification); all are fixed.
 
 ## Open Questions
 
