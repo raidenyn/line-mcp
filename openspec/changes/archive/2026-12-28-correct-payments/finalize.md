@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/288-correct-the-amount-or-day-of-a-payment-a`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/292`
+- **Archive**: `openspec/changes/archive/2026-12-28-correct-payments/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-288-correct-the-am-9a3bcc7c62b8ac79`
