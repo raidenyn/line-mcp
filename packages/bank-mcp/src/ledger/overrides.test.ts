@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 
 import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
-import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
+import { type LedgerSource, LedgerStore, RATE_RETRY_MS, type TransactionQuery } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
 import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues, rememberMessage, forgetMessage, writeCorrection, renewMessages, type Correction, type Evidence, type MessageDecision } from './overrides';
 
@@ -716,5 +716,43 @@ describe('lists of a corrected payment', () => {
       settlement: { billed_amount: 18000, valuation: { base_amount: 17500, fx_rate: 35 } },
       corrected: { original: { amount: 12000, base_amount: 12000 } },
     });
+  });
+});
+
+describe('the rate of a corrected amount', () => {
+  const eur: Money = { ...unvalued, currency: 'EUR' };
+  const due = (): unknown[] => store.ratesToAsk(ALICE, [source], []);
+
+  it('asks for its value day and currency, once beside a message that needs the same', () => {
+    correct(paid, { money: unvalued, day: null });
+    expect(due()).toEqual([{ date: '2026-12-09', currency: 'USD' }]);
+    correct(added, { money: unvalued, day: null });
+    expect(due()).toEqual([{ date: '2026-12-09', currency: 'USD' }]);
+    correct(added, { money: eur, day: null });
+    expect(due()).toHaveLength(2);
+  });
+
+  it('asks none for the base currency or a value that is there', () => {
+    correct(paid, { money: { ...dollars, currency: 'THB', base_amount: 500, fx_rate: null }, day: null });
+    correct(added, { money: dollars, day: null });
+    expect(due()).toEqual([]);
+  });
+
+  it('does not ask again soon, nor for another owner', () => {
+    correct(paid, { money: unvalued, day: null });
+    store.publishRefresh(ALICE, [], [], [], [{ date: '2026-12-09', currency: 'USD', rate: null }], [source]);
+    expect(due()).toEqual([]);
+    expect(RATE_RETRY_MS).toBeGreaterThan(0);
+  });
+
+  it('stores the value once the rate is there, and logs one entry', () => {
+    correct(paid, { money: unvalued, day: null });
+    const before = row(paid).revision;
+    store.publishRefresh(ALICE, [], [], [], [{ date: '2026-12-09', currency: 'USD', rate: 35 }], [source]);
+    expect(row(paid)).toMatchObject({ base_amount: 17500, fx_rate: 35, revision: before + 1, corrected: { original: { base_amount: 12000 } } });
+    const entry = row(paid).changes.at(-1)!;
+    expect(entry).toMatchObject({ kind: 'valued', new_values: { amount: 500, currency: 'USD', base_amount: 17500 } });
+    store.publishRefresh(ALICE, [], [], [], [], [source]);
+    expect(row(paid).revision).toBe(before + 1);
   });
 });

@@ -2642,12 +2642,18 @@ export class LedgerStore {
    */
   ratesToAsk(owner: string, sources: readonly SourceRef[], read: readonly RateKey[]): RateKey[] {
     const base = this.requireSettings(owner).base_currency;
-    const unvalued = this.prepared(
-      'SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL',
-    );
+    // Two searches, so that each reads its index: the messages without a value, and the corrected amounts without one.
+    const unvalued = [
+      this.prepared('SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL'),
+      this.prepared(`SELECT corrected_value_date AS date, corrected_currency AS currency FROM ledger_transactions
+        WHERE owner = ? AND source = ? AND corrected_amount IS NOT NULL AND corrected_base IS NULL`),
+    ];
     const keys = [
       ...read,
-      ...sources.flatMap((source) => unvalued.all(owner, this.sourceNumber(owner, source)) as RateKey[]),
+      ...sources.flatMap((source) => {
+        const number = this.sourceNumber(owner, source);
+        return unvalued.flatMap((search) => search.all(owner, number) as RateKey[]);
+      }),
     ];
     const find = this.prepared(
       'SELECT rate, asked_at FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
@@ -2704,7 +2710,11 @@ export class LedgerStore {
       this.setUnread(owner, unread);
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
-      for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
+      for (const source of sources) {
+        const number = this.sourceNumber(owner, source);
+        this.valueLate(owner, number, base, now);
+        this.valueCorrectedLate(owner, number, base, now);
+      }
       const rules = this.merchantRules(owner);
       for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, rules, now);
       return found ? this.markFound(owner, found) : 0;
@@ -2768,6 +2778,28 @@ export class LedgerStore {
       this
         .prepared('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
         .run({ ...value, id });
+      this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
+    }
+  }
+
+  /**
+   * Values the corrected amounts of a source that have a rate by now. The log entry has the corrected amount and
+   * currency and the shown day, so that it says which value arrived.
+   */
+  private valueCorrectedLate(owner: string, sourceNumber: number, base: string, now: number): void {
+    const rows = this.prepared(`
+      SELECT id, corrected_amount AS amount, corrected_currency AS currency, direction, ${SHOWN_DATE} AS date,
+             ${SHOWN_AT} AS occurred_at, account_identifier, merchant_code, state, reversal, corrected_base AS base_amount,
+             corrected_rate AS fx_rate, corrected_value_date AS value_date
+      FROM ledger_transactions t
+      WHERE owner = ? AND source = ? AND corrected_amount IS NOT NULL AND corrected_base IS NULL ORDER BY seq
+    `).all(owner, sourceNumber) as Array<ValuesRow & { id: string; value_date: string }>;
+    for (const row of rows) {
+      const { id, value_date: day, ...before } = fromValuesRow(row);
+      const value = valueOf(before, null, base, this.storedRate(owner, day, before.currency, base));
+      if (value.base_amount === null) continue;
+      this.prepared(`UPDATE ledger_transactions SET corrected_base = @base_amount, corrected_rate = @fx_rate,
+        revision = revision + 1 WHERE id = @id`).run({ ...value, id });
       this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
     }
   }

@@ -1,6 +1,7 @@
 /** Correcting the amount or day of a payment and taking it back, through the tools. */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- tool answers, read as in the tests */
 import { randomUUID } from 'crypto';
+import { RATE_RETRY_MS } from '../ledger/ledger-store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -466,5 +467,44 @@ describe('reverting and accepting', () => {
     const id = await purchase();
     await correct(id, { amount: '101.00' });
     expect(await row(id)).toMatchObject({ amount: '101.00', currency: 'USD' });
+  });
+});
+
+/** Lets the next read ask for the rates again. */
+const later = async (): Promise<void> => {
+  state.now += RATE_RETRY_MS;
+  await rows();
+};
+
+describe('late rate of a corrected amount', () => {
+  it('counts at the rate once a refresh gets it, with one entry in the change log', async () => {
+    const id = await one();
+    state.rates = vi.fn<() => Promise<number | null>>().mockResolvedValueOnce(null).mockResolvedValue(35);
+    await correct(id, { amount: '10.00', currency: 'USD' });
+    expect(await total()).toMatchObject({ outcome: '0.00' });
+    const unvalued = (await ok('analyze_transactions')).unvalued as Body;
+    expect(unvalued.totals).toEqual([{ currency: 'USD', count: 1, in: '0.00', out: '10.00' }]);
+    await later();
+    expect(await row(id)).toMatchObject({ base_amount: '350.00', rate: '35' });
+    const kinds = sql((db) => db.prepare('SELECT kind FROM ledger_changes WHERE transaction_id = ?').pluck().all(id)) as string[];
+    expect(kinds.filter((kind) => kind === 'valued')).toHaveLength(1);
+  });
+
+  it('gives an unvalued message back', async () => {
+    const id = await one('5.00', { currency: 'EUR' });
+    await correct(id, { amount: '10.00', currency: 'USD' });
+    storeRate('2026-12-10', 35);
+    await later();
+    await adjust(id, 'revert');
+    expect(await row(id)).toMatchObject({ amount: '5.00', currency: 'EUR', base_amount: null, corrected: null });
+  });
+
+  it('asks for the day that was corrected', async () => {
+    const id = await one();
+    await correct(id, { amount: '10.00', currency: 'USD' });
+    await correct(id, { date: '2026-12-09' });
+    storeRate('2026-12-09', 36);
+    await later();
+    expect(await row(id)).toMatchObject({ base_amount: '360.00', rate: '36' });
   });
 });
