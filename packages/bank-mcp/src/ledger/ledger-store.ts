@@ -31,7 +31,8 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_DATE,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE,
+  SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import { minorDigits } from './money';
@@ -308,7 +309,21 @@ export interface StatementLinkRecord {
 }
 
 /** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
+/** The columns of a listed row that say what lies over its value. */
+interface SettledColumns {
+  settled_amount: number | null;
+  own_base: number | null;
+  own_rate: number | null;
+}
+
+/** The settlement that lies over a row, with the value that its message, addition or rate gives. */
+function settlementOf({ settled_amount: billed, own_base: base, own_rate: rate }: SettledColumns): LedgerTransaction['settlement'] {
+  return billed === null ? null : { billed_amount: billed, valuation: { base_amount: base, fx_rate: rate } };
+}
+
 export interface LedgerTransaction extends TransactionFacts {
+  /** The billed amount that lies over the value, which is then `base_amount`; `null` without one. */
+  settlement: { billed_amount: number; valuation: Valuation } | null;
   statement_links: StatementLinkRecord[];
   /** Its message no longer fits a link or an assignment. */
   evidence_changed: boolean;
@@ -2196,7 +2211,8 @@ export class LedgerStore {
       SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction,
              ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.date AS own_date, t.occurred_at AS own_at,
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
-             ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded, t.base_amount, t.fx_rate,
+             ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded,
+             ${SHOWN_BASE} AS base_amount, ${SHOWN_RATE} AS fx_rate, t.base_amount AS own_base, t.fx_rate AS own_rate, t.settled_amount,
              t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals, ${REFUND_PAIR} AS refund_pair,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
@@ -2220,8 +2236,8 @@ export class LedgerStore {
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
-      | 'refund_pair'
-    > & LaidOver & { refund_pair: string | null;
+      | 'refund_pair' | 'settlement'
+    > & LaidOver & SettledColumns & { refund_pair: string | null;
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
@@ -2232,15 +2248,19 @@ export class LedgerStore {
     const rules = page.some(({ state }) => state === 'suggested') ? this.merchantRules(owner) : undefined;
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     // A correction is between what the messages say, so the shown day does not take part.
-    const corrections = this.pendingCorrections(owner, page.map((row) => ({ ...row, date: row.own_date, occurred_at: row.own_at })));
+    const corrections = this.pendingCorrections(owner, page.map((row) => ({
+      ...row, date: row.own_date, occurred_at: row.own_at, base_amount: row.own_base, fx_rate: row.own_rate,
+    })));
     const linked = this.statementLinksOf(page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({
         seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName,
-        own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned, ...row
+        own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned,
+        own_base: ownBase, own_rate: ownRate, settled_amount: settled, ...row
       }) => ({
         ...row,
+        settlement: settlementOf({ settled_amount: settled, own_base: ownBase, own_rate: ownRate }),
         statement_links: linked.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,
         overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
@@ -2278,7 +2298,7 @@ export class LedgerStore {
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
-      WHERE ${[...conditions, 't.base_amount IS NULL'].join(' AND ')}
+      WHERE ${[...conditions, `${SHOWN_BASE} IS NULL`].join(' AND ')}
       GROUP BY t.currency
       ORDER BY t.currency
     `).all(params) as Array<{ currency: string; count: number; incoming: string; outgoing: string }>;
@@ -2307,7 +2327,7 @@ export class LedgerStore {
              CAST(SUM(CASE found.direction WHEN 'out' THEN found.base_amount ELSE 0 END) AS TEXT) AS outcome
       FROM (
         SELECT ${LEFT_OUT_REASON} AS left_out, ${breakdownValues(outer, resolved)} AS outer_values,
-               ${breakdownValues(inner, resolved)} AS inner_values, t.direction, COALESCE(t.base_amount, 0) AS base_amount
+               ${breakdownValues(inner, resolved)} AS inner_values, t.direction, COALESCE(${SHOWN_BASE}, 0) AS base_amount
         FROM ledger_transactions t
         JOIN ledger_sources s ON s.id = t.source
         ${ACCOUNT_JOIN}

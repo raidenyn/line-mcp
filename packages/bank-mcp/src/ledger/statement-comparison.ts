@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
@@ -148,7 +148,7 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, t.base_amount, t.merchant_code, t.origin,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,

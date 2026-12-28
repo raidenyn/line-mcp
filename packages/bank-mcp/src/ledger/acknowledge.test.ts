@@ -5,7 +5,7 @@ import type { LedgerTransaction } from './ledger-store';
 const row = {
   id: 't1', state: 'auto', amount: 100, currency: 'THB', direction: 'out', date: '2026-06-05', occurred_at: null, account_identifier: 'x1',
   merchant_code: 'cafe', base_amount: null, fx_rate: null, merchant: 'Cafe', category: 'Food', reversal: false, refunded: false, duplicate_of: null,
-  tags: [], text: null, needs_review: true,
+  tags: [], text: null, needs_review: true, settlement: null,
 } as unknown as LedgerTransaction;
 
 describe('fingerprint', () => {
@@ -23,5 +23,21 @@ describe('fingerprint', () => {
     const other = { ...row, id: 't2', state: 'suggested' } as LedgerTransaction;
     expect(fingerprint([{ ...row, tags: ['Trip'], text: 'PAY', needs_review: false }, other])).toBe(fingerprint([row]));
     expect(fingerprint([other])).toBe(fingerprint([]));
+  });
+});
+
+const under = (base_amount: number | null): LedgerTransaction =>
+  ({ ...row, base_amount: 101, settlement: { billed_amount: 101, valuation: { base_amount, fx_rate: null } } });
+
+describe('fingerprint of a settled row', () => {
+  it('leaves the token of a page without a settlement as it was before settlements', () => {
+    expect(fingerprint([row])).toBe('b30056ea45dcd6ec');
+  });
+
+  it('changes with a settlement, its undoing and a new value under it', () => {
+    const plain = { ...row, base_amount: 101 };
+    const all = [plain, under(null), under(100), under(102)].map((one) => fingerprint([one]));
+    expect(new Set(all).size).toBe(4);
+    expect(fingerprint([{ ...under(100), base_amount: 101, settlement: null }])).toBe(all[0]);
   });
 });

@@ -25,6 +25,8 @@ import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
 import { TemplateStore } from './template-store';
 import { registerBankTools } from './tools';
+import { toRow } from './tools/transaction-row';
+import type { LedgerTransaction } from './ledger/ledger-store';
 
 type Args = Record<string, unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -944,6 +946,20 @@ describe('contract: Ledger data model', () => {
       // Manual ledger entries
       'origin', 'revision', 'statement_links', 'hidden', 'adjustment_history',
     ]));
+    const fields = Object.keys(row as Body);
+    expect(fields[fields.indexOf('converted') + 1]).toBe('settlement');
+    expect((row as Body).settlement).toBeNull();
+  });
+
+  it('gives the billed amount of a settled row with the valuation under it', () => {
+    const stored = {
+      amount: 1000, currency: 'USD', base_amount: 33990, fx_rate: null, changes: [], correction: null,
+      settlement: { billed_amount: 33990, valuation: { base_amount: 33835, fx_rate: 33.835 } },
+    } as unknown as LedgerTransaction;
+    expect(toRow(stored, 'THB')).toMatchObject({
+      base_amount: '339.90', rate: null, converted: false,
+      settlement: { billed_amount: '339.90', valuation: { base_amount: '338.35', rate: '33.835' }, original: null },
+    });
   });
 
   /** The tables Appendix D assigns to M1 and those M2 adds, under their names in `bank/bank.db`, with the columns that hold what it lists. */

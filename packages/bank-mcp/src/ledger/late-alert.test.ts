@@ -238,6 +238,26 @@ describe('names a late alert', () => {
   });
 });
 
+describe('names a late alert of a settled purchase', () => {
+  beforeEach(merchants);
+
+  const settled = (): string => {
+    const { row: added } = imported(line(30000));
+    db.prepare('UPDATE ledger_transactions SET settled_amount = 35100, settled_entry = ? WHERE id = ?').run('e', added);
+    return added;
+  };
+
+  it('by the billed amount', () => {
+    const added = settled();
+    named2(added, pay(35200));
+  });
+
+  it('and not by the first billed amount any more', () => {
+    const added = settled();
+    apart(added, pay(31000));
+  });
+});
+
 describe('keeps proven payments apart', () => {
   /** Two equal entries with a posting day only, an alert a day after the searched days, linked to the first. */
   const posted = () => line(12000, { transaction_date: null, posting_date: '2026-12-10' });
