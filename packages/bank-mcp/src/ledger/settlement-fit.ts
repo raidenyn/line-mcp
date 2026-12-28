@@ -22,3 +22,31 @@ export function settlementFit(entry: EntryFacts, row: Pick<RowFacts, 'amount' | 
   if (row.currency === base && row.amount !== entry.amount) return misses('amount_differs');
   return { fits: true, asks: entry.original_printed ? 'original_in_base' : 'original_missing' };
 }
+
+export type AdoptionFit =
+  | { fits: true }
+  | { fits: false; because: 'direction_differs' | 'added_from_statement' | 'payment_foreign' | 'original_not_foreign' };
+
+type NoAdoption = Extract<AdoptionFit, { fits: false }>['because'];
+
+/**
+ * Whether a payment that says only the base currency can take the original of an entry. The amounts are not compared:
+ * the owner says that the two are one payment, and has said so for the link before.
+ */
+export function adoptionFit(
+  entry: EntryFacts, row: { direction: 'in' | 'out'; origin: RowFacts['origin']; own_currency: string }, base: string,
+): AdoptionFit {
+  const reasons: Array<[NoAdoption, boolean]> = [
+    ['direction_differs', row.direction !== entry.direction],
+    ['added_from_statement', row.origin === 'statement'],
+    ['payment_foreign', row.own_currency !== base],
+    ['original_not_foreign', !entry.original_printed || entry.currency === base],
+  ];
+  const because = reasons.find(([, holds]) => holds)?.[0];
+  return because === undefined ? { fits: true } : { fits: false, because };
+}
+
+/** The row shows the original of the entry already. */
+export function showsOriginal(entry: EntryFacts, row: { amount: number; currency: string }): boolean {
+  return entry.original_printed && row.amount === entry.amount && row.currency === entry.currency;
+}

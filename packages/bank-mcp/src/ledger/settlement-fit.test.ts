@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { settlementFit, type SettlementFit } from './settlement-fit';
+import { adoptionFit, type AdoptionFit, settlementFit, type SettlementFit, showsOriginal } from './settlement-fit';
 import type { EntryFacts } from './statement-match';
 
 type Money = [number, string];
@@ -32,5 +32,33 @@ describe('settlementFit', () => {
   it('says first that the direction differs', () => {
     expect(settlementFit(entry([10000, 'USD'], 349500), { amount: 10100, currency: 'EUR', direction: 'in' }, 'THB'))
       .toEqual(misses('direction_differs'));
+  });
+});
+
+describe('adoptionFit', () => {
+  const no = (because: Extract<AdoptionFit, { fits: false }>['because']): AdoptionFit => ({ fits: false, because });
+  const dollars = entry([10000, 'USD'], 349500);
+  it.each<[string, EntryFacts, string, 'line' | 'manual' | 'statement', 'in' | 'out', AdoptionFit]>([
+    ['a baht alert', dollars, 'THB', 'line', 'out', { fits: true }],
+    ['a baht payment as entered', dollars, 'THB', 'manual', 'out', { fits: true }],
+    ['a credit', entry([10000, 'USD'], 349500, 'in'), 'THB', 'line', 'in', { fits: true }],
+    ['the other direction, also of an added row', dollars, 'THB', 'statement', 'in', no('direction_differs')],
+    ['an added row, also in another currency', dollars, 'EUR', 'statement', 'out', no('added_from_statement')],
+    ['a foreign payment, also without an original', entry(null, 349500), 'EUR', 'line', 'out', no('payment_foreign')],
+    ['no printed original', entry(null, 349500), 'THB', 'line', 'out', no('original_not_foreign')],
+    ['an original in baht', entry([100000, 'THB'], 101000), 'THB', 'line', 'out', no('original_not_foreign')],
+  ])('of %s', (_, printed, own_currency, origin, direction, result) => {
+    expect(adoptionFit(printed, { direction, origin, own_currency }, 'THB')).toEqual(result);
+  });
+});
+
+describe('showsOriginal', () => {
+  it.each<[string, EntryFacts, Money, boolean]>([
+    ['the same amount and currency', entry([10000, 'USD'], 349500), [10000, 'USD'], true],
+    ['another amount', entry([10000, 'USD'], 349500), [10100, 'USD'], false],
+    ['another currency', entry([10000, 'USD'], 349500), [10000, 'EUR'], false],
+    ['no printed original, also at the billed amount', entry(null, 349500), [349500, 'THB'], false],
+  ])('of %s', (_, printed, [amount, currency], result) => {
+    expect(showsOriginal(printed, { amount, currency })).toBe(result);
   });
 });

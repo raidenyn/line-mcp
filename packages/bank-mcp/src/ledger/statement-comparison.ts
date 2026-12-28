@@ -11,7 +11,7 @@ import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
-import { settlementFit } from './settlement-fit';
+import { adoptionFit, settlementFit, showsOriginal } from './settlement-fit';
 import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
@@ -24,12 +24,14 @@ import { isDay } from './validation';
 const CODES = [
   'draft', 'overlap', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read', 'near_cutoff',
   'evidence_changed', 'unparsed_message', 'card_unidentified', 'outside_period', 'correction_pending', 'original_in_base',
-  'original_missing', 'settlement_reversed',
+  'original_missing', 'original_unconfirmed', 'settlement_reversed',
 ] as const;
 export type BlockCode = typeof CODES[number];
 type Action = 'link' | 'add' | 'settle';
 /** The codes about one pair and its settlement, which no gap lists. */
-const OF_ONE_PAIR: readonly BlockCode[] = ['correction_pending', 'original_in_base', 'original_missing', 'settlement_reversed'];
+const OF_ONE_PAIR: readonly BlockCode[] = [
+  'correction_pending', 'original_in_base', 'original_missing', 'original_unconfirmed', 'settlement_reversed',
+];
 
 export interface ComparisonRow {
   id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
@@ -258,19 +260,36 @@ interface Offer {
   day: string | null;
 }
 
-/** The settlement of the linked entry, when its transaction does not show the billed amount and one fits. */
-function settlementOffer(read: Read, { facts, printed }: Entry, outcome: EntryResult): Offer | null {
-  if (facts.informational || !outcome.reasons.includes('linked')) return null;
-  const row = read.rows.get(outcome.rows[0])!;
-  if (row.base_amount === printed.billed_amount || row.hidden || row.duplicate_of !== null) return null;
-  const fit = settlementFit(facts, row, read.base);
-  if (!fit.fits) return null;
+/** A settlement of the linked entry, which its own codes and those of every settlement block. */
+function settleOffer(read: Read, { facts }: Entry, row: RowFacts, own: BlockCode | null): Offer {
   const asks = {
     correction_pending: row.correction !== null,
     settlement_reversed: read.reversed.has(facts.entry_id),
-    ...(fit.asks === null ? {} : { [fit.asks]: true }),
+    ...(own === null ? {} : { [own]: true }),
   };
   return { action: 'settle', row, asks, day: row.own_date };
+}
+
+/** The original of the entry, which only the owner can say is that of the payment. */
+function adoptionOffer(read: Read, entry: Entry, row: RowFacts): Offer | null {
+  if (!adoptionFit(entry.facts, row, read.base).fits || showsOriginal(entry.facts, row)) return null;
+  return settleOffer(read, entry, row, 'original_unconfirmed');
+}
+
+/**
+ * The settlement of the linked entry: the adoption of its original, or else the billed amount when its transaction
+ * does not show it and one fits.
+ */
+function settlementOffer(read: Read, entry: Entry, outcome: EntryResult): Offer | null {
+  const { facts, printed } = entry;
+  if (facts.informational || !outcome.reasons.includes('linked')) return null;
+  const row = read.rows.get(outcome.rows[0])!;
+  if (row.hidden || row.duplicate_of !== null) return null;
+  const adoption = adoptionOffer(read, entry, row);
+  if (adoption) return adoption;
+  if (row.base_amount === printed.billed_amount) return null;
+  const fit = settlementFit(facts, row, read.base);
+  return fit.fits ? settleOffer(read, entry, row, fit.asks) : null;
 }
 
 function offerOf(read: Read, entry: Entry, outcome: EntryResult): Offer {

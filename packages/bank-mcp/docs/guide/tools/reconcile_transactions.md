@@ -260,7 +260,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 
 `automatic_action` has `action` (`link`, `add`, `settle` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
 
-`settle` is the action of a posted entry with a link whose payment does not show the billed amount, a payment without a value included: the billed amount can then lie over its value, by `set_settlement` of [`adjust_transactions`](adjust_transactions.md) with the `link_id` of the item. It is offered when the direction is the same and the amounts fit: the printed original in another currency than the base one is the amount of the message, and else a payment in the base currency has the printed original, or without one the billed amount. A hidden or marked payment gets none, and after a settlement nothing is offered. A `settle` that is not allowed changes nothing.
+`settle` is the action of a posted entry with a link whose payment does not show the billed amount, a payment without a value included: the billed amount can then lie over its value, by `set_settlement` of [`adjust_transactions`](adjust_transactions.md) with the `link_id` of the item. It is offered when the direction is the same and the amounts fit: the printed original in another currency than the base one is the amount of the message, and else a payment in the base currency has the printed original, or without one the billed amount. A third offer adopts the original of the bill: the message or the payment as entered has only the base currency, the entry prints another one, and the payment does not show it yet. The amounts need not agree, and the value may be the billed amount already, so `settlement.difference` may be `"0.00"`. It is never allowed by itself (`original_unconfirmed`), and the owner's yes goes with `adopt_original` of `set_settlement`. A payment added from a statement gets none. A hidden or marked payment gets no `settle`, and after a settlement nothing is offered, but for an adopted payment whose next entry has another billed amount. A `settle` that is not allowed changes nothing.
 
 | Code | Blocks | What to do |
 |---|---|---|
@@ -279,9 +279,10 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `correction_pending` | settle | The payment has a proposed correction; the owner accepts or rejects it first. |
 | `original_in_base` | settle | The bill prints the original amount in the base currency; show both amounts and ask whether the billed one is the value. |
 | `original_missing` | settle | The bill prints no original amount; ask whether the billed amount is that of this payment. |
+| `original_unconfirmed` | settle | The message or the payment as entered has only the base currency and the bill prints another one; show both and ask whether the payment is to count with the original of the bill. |
 | `settlement_reversed` | settle | The owner took a settlement of this link back; ask before you settle it again. |
 
-`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last four codes, each about one pair, are never in it.
+`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last five codes, each about one pair, are never in it.
 
 ### Arithmetic
 

@@ -453,6 +453,59 @@ describe('blocks a settlement', () => {
   });
 });
 
+/** A purchase of 3,485.00 THB, or of another amount of baht, with a link to the entry of 100.00 USD. */
+const bahtPaid = (amount = 348500, entry: StatementEntry = abroad()) => linked(entry, pay('m1', amount));
+const adopted = (transaction: string): void =>
+  setTransaction(transaction, "settled_amount = 349500, settled_entry = 'e', adopted_amount = 10000, adopted_currency = 'USD'");
+
+describe('offers to adopt the original of the bill', () => {
+  it.each([348500, 349500])('for a baht alert of %i, never by itself', (amount) => {
+    const { id } = bahtPaid(amount);
+    expect(action(id)).toEqual(heldBy('original_unconfirmed'));
+    expect(gaps(id)).toEqual([]);
+  });
+
+  it.each<[string, string]>([
+    ['is hidden', 'hidden = 1'],
+    ['is marked as a duplicate', 'duplicate_of = id'],
+    ['was added from a statement', "origin = 'statement'"],
+  ])('not when the transaction %s', (_, change) => {
+    const { id, transaction } = bahtPaid();
+    setTransaction(transaction, change);
+    expect(action(id)).toEqual({ action: null, allowed: false, blocked_by: [] });
+  });
+
+  it('not once it is adopted', () => {
+    const { id, transaction } = bahtPaid();
+    adopted(transaction);
+    expect(action(id)).toEqual({ action: null, allowed: false, blocked_by: [] });
+  });
+
+  it('and then settles another billed amount of the same original by itself', () => {
+    const { id, transaction } = bahtPaid(348500, abroad({ billed_amount: 350000 }));
+    adopted(transaction);
+    expect(action(id)).toEqual(SETTLE);
+  });
+
+  it('with every other code of a settlement in its order', () => {
+    const { id, transaction } = bahtPaid();
+    setSource(ERROR);
+    db.prepare('UPDATE ledger_messages SET reread_failed_at = 1').run();
+    correction(transaction);
+    reversed();
+    expect(action(id)).toEqual(
+      heldBy('refresh_failed', 'failed_read', 'correction_pending', 'original_unconfirmed', 'settlement_reversed'),
+    );
+    expect((gaps(id) as Array<{ code: string }>).map(({ code }) => code)).toEqual(['refresh_failed', 'failed_read']);
+  });
+
+  it('with the boundary that the day of its message gives', () => {
+    const made = linked(abroad({ transaction_date: '2026-12-24', posting_date: '2026-12-25' }), pay('m1', 348500, { date: '2026-12-25' }),
+      { period_to: '2026-12-25' });
+    expect(action(made.id)).toEqual(heldBy('near_cutoff', 'original_unconfirmed'));
+  });
+});
+
 describe('the comparison token', () => {
   const token = (id: string): string => compare(id).token;
 
