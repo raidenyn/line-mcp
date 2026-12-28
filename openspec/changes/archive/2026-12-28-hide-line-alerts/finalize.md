@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/287-hide-line-alerts-that-are-no-payments-an`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/291`
+- **Archive**: `openspec/changes/archive/2026-12-28-hide-line-alerts/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-287-hide-line-aler-e4213c3af424d27c`
