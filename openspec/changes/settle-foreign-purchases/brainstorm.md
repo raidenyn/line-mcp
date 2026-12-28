@@ -83,6 +83,7 @@ Source: criteria
 
 - Review mode: `per-artifact`, because of the schema step.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (conductor instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for the planning reviews (the conductor's instruction names 5, which is also the default).
 - Proposal review: round 2 of 5 ended clean; its three low findings (gaps of the evidence, evidence after a deletion, the filter `has_override`) are fixed.
 - Design review: round 2 of 5 ended clean; its two low findings (money fields in the answer of a move, where the comparison keeps the flag) are fixed.
