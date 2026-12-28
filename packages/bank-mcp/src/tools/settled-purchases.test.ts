@@ -500,3 +500,178 @@ describe('invalid and private settlements', () => {
     expect(ofAlice()).toEqual(before);
   });
 });
+
+/** The 3495.00 purchase, linked and settled. */
+async function settledPurchase(entry: Body = abroad()): Promise<Linked> {
+  const made = await linked(entry);
+  await settle(made, { owner_confirmed: true });
+  return made;
+}
+
+/** Stages a corrected bill of card A over a statement and reviews it. */
+async function corrected(statementId: string, ...entries: Body[]): Promise<Body> {
+  const total = entries.reduce((sum, entry) => sum + Number(entry.billed_amount), 0).toFixed(2);
+  const statement = {
+    account_id: state.bank, statement_date: '2027-01-05', currency: 'THB', period_from: '2026-12-06', period_to: '2027-01-05',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: total,
+    sections: [{ card_id: state.cardA, opening_balance: '0.00', closing_balance: total, entries }],
+  };
+  const preview = await ok(TOOL, { action: 'preview', statement, statement_id: statementId }) as Body;
+  await ok(TOOL, {
+    action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
+    validation_token: preview.replacement.validation_token, idempotency_key: randomUUID(),
+  });
+  return ok(TOOL, { action: 'activate', statement_id: statementId }) as Promise<Body>;
+}
+
+const linkItem = (found: Body): Body => (found.items as Body[]).find((item) => item.link_id !== undefined)!;
+
+/** Puts the version of a review in force, moving the link to the first candidate, or dropping it. */
+async function activate(found: Body, drop = false): Promise<Body> {
+  const item = linkItem(found);
+  const decision = drop ? { link_id: item.link_id, drop: true } : { link_id: item.link_id, entry_id: item.candidates[0].entry_id };
+  return ok(TOOL, {
+    action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+    reason: 'The bank sent a corrected bill.', decisions: [decision], idempotency_key: randomUUID(),
+  }) as Promise<Body>;
+}
+
+const billed = (amount: string): Body => line(amount, 'Starbucks', original('100.00'));
+const lastEntry = async (id: string): Promise<Body> => ((await row(id)).adjustment_history as Body[]).at(-1)!;
+
+async function unlinkAfter(statementId: string, id: string): Promise<void> {
+  const [found] = (await row(id)).statement_links as Body[];
+  await ok(TOOL, {
+    action: 'unlink', statement_id: statementId, comparison_token: (await entriesOf(statementId)).token, link_id: found.link_id,
+    expected_revision: found.revision, reason: 'no', idempotency_key: randomUUID(),
+  });
+}
+
+describe('a settlement and a corrected bill', () => {
+  it('follows the move to the new billed amount, and an unlink gives back the first value', async () => {
+    const made = await settledPurchase();
+    const answer = await activate(await corrected(made.statementId, billed('3500.00')));
+    expect(answer.moved).toMatchObject([{ base_amount: '3500.00', converted: false, settlement: { billed_amount: '3500.00' } }]);
+    expect(await lastEntry(made.id)).toMatchObject({
+      operation: 'relink', old_values: { base_amount: '3495.00' }, new_values: { base_amount: '3500.00' },
+    });
+    await unlinkAfter(made.statementId, made.id);
+    expect(await row(made.id)).toMatchObject({ base_amount: '3485.00', settlement: null });
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'unlink', old_values: { base_amount: '3500.00' } });
+  });
+
+  it('follows a move of an original in the base currency', async () => {
+    alert('1000.00');
+    const [id] = await fetchedIds();
+    const entry = (amount: string): Body => line(amount, 'Starbucks', original('1000.00', 'THB'));
+    const made = await linked(entry('1010.00'), id);
+    await settle(made, { owner_confirmed: true });
+    await activate(await corrected(made.statementId, entry('1012.00')));
+    expect((await row(id)).base_amount).toBe('1012.00');
+  });
+
+  it('goes when the new entry prints no original', async () => {
+    const made = await settledPurchase();
+    const answer = await activate(await corrected(made.statementId, line('3500.00', 'Starbucks')));
+    expect(answer.moved).toMatchObject([{ base_amount: '3485.00', settlement: null }]);
+    expect(await action(made.statementId)).toMatchObject({ action: 'settle', blocked_by: ['original_missing'] });
+  });
+
+  it('stays with a kept link', async () => {
+    const made = await settledPurchase();
+    const before = await row(made.id);
+    const found = await corrected(made.statementId, abroad(), line('10.00', 'Kiosk'));
+    await ok(TOOL, {
+      action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token,
+      expected_revision: found.current_revision, reason: 'r', idempotency_key: randomUUID(),
+    });
+    const after = await row(made.id);
+    expect([after.revision, after.base_amount, after.adjustment_history]).toEqual([
+      before.revision, '3495.00', before.adjustment_history,
+    ]);
+    expect((await action(made.statementId)).action).toBeNull();
+  });
+
+  it('is still remembered as taken back after a move', async () => {
+    const made = await settledPurchase();
+    await unsettle(made.id);
+    await activate(await corrected(made.statementId, billed('3500.00')));
+    expect(await action(made.statementId)).toMatchObject({ allowed: false, blocked_by: ['settlement_reversed'] });
+    const [{ link_id: linkId }] = (await row(made.id)).statement_links as Body[];
+    expect((await refusedSettle({ ...made, linkId: linkId as string })).details.needs_owner[0].blocked_by)
+      .toEqual(['settlement_reversed']);
+  });
+
+  it('gives the value of before for a dropped link', async () => {
+    const made = await settledPurchase();
+    const answer = await activate(await corrected(made.statementId, billed('3500.00')), true);
+    expect(answer.dropped).toMatchObject([{ base_amount: '3485.00', rate: '34.85', settlement: null }]);
+    expect(await lastEntry(made.id)).toMatchObject({
+      operation: 'unlink', old_values: { base_amount: '3495.00' }, new_values: { base_amount: '3485.00', settled_entry: null },
+    });
+  });
+});
+
+/** Deletes a statement; the answer of the first call. */
+async function removeStatement(statementId: string): Promise<Body> {
+  const plan = await ok(TOOL, { action: 'delete', statement_id: statementId }) as Body;
+  await ok(TOOL, {
+    action: 'delete', statement_id: statementId, confirm_token: plan.confirm_token, expected_revision: plan.current_revision,
+    idempotency_key: randomUUID(),
+  });
+  return plan;
+}
+
+const revert = async (...ids: string[]): Promise<Body[]> => (await ok(ADJUST, adjustArgs(...await Promise.all(ids.map(async (id) =>
+  entryOf(id, 'revert', (await row(id)).revision as number)))))).adjusted as Body[];
+
+describe('a settlement after a deletion', () => {
+  it('stays, is told by the warning, and goes with a revert', async () => {
+    const made = await settledPurchase();
+    const plan = await removeStatement(made.statementId);
+    expect(plan.warnings.at(-1)).toContain('settlement');
+    expect(await row(made.id)).toMatchObject({ base_amount: '3495.00', settlement: { billed_amount: '3495.00' } });
+    expect(await outcome()).toBe('3495.00');
+    const [answer] = await revert(made.id);
+    expect(answer).toMatchObject({ base_amount: '3485.00', rate: '34.85', converted: true, settlement: null });
+    expect(await row(made.id)).toMatchObject({ evidence_changed: false, settlement: null });
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'revert', old_values: { base_amount: '3495.00' } });
+  });
+
+  it('gives the four fields only to the reverted row that was settled', async () => {
+    const [settledOne, dated] = await twoLinked();
+    await settle(settledOne);
+    await removeStatement(settledOne.statementId);
+    const [first, second] = await revert(settledOne.id, dated.id);
+    expect(first).toHaveProperty('settlement', null);
+    for (const field of ['base_amount', 'rate', 'converted', 'settlement']) expect(second).not.toHaveProperty(field);
+  });
+
+  it('keeps the evidence of a link that set nothing', async () => {
+    const made = await settledPurchase({ ...abroad(), transaction_date: undefined, posting_date: '2026-12-10' });
+    await removeStatement(made.statementId);
+    change(made.id, 'amount = 10100');
+    expect(await row(made.id)).toMatchObject({ evidence_changed: true, needs_review: true });
+    await revert(made.id);
+    expect((await row(made.id)).evidence_changed).toBe(false);
+  });
+
+  it('offers nothing for the same bill saved again, and an unlink keeps it', async () => {
+    const made = await settledPurchase();
+    await removeStatement(made.statementId);
+    const again = await ofA(abroad());
+    await link(again, made.id);
+    expect((await action(again)).action).toBeNull();
+    await unlinkAfter(again, made.id);
+    expect((await row(made.id)).base_amount).toBe('3495.00');
+  });
+
+  it('adds no money value to the history of a pair that was never settled', async () => {
+    const made = await linked();
+    await unlinkAfter(made.statementId, made.id);
+    for (const entry of (await row(made.id)).adjustment_history as Body[]) {
+      expect(Object.keys({ ...entry.old_values, ...entry.new_values }).sort())
+        .toEqual(['account_id', 'card_id', 'date', 'linked', 'occurred_at']);
+    }
+  });
+});

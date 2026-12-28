@@ -283,7 +283,7 @@ const DELETION_WARNINGS = [
 ];
 
 const LINK_WARNING =
-  'The linked transactions keep the purchase date and account of this statement; revert of adjust_transactions takes them away.';
+  'The linked transactions keep the purchase date, account and settlement of this statement; revert of adjust_transactions takes them away.';
 const WRITES = 'Saving and deleting statements';
 
 const deletionWarnings = (links: readonly ActiveLink[]): string[] =>

@@ -7,7 +7,10 @@ import { createHash, randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
-import { parseOverride, readDecided, shownValues, writeOverride, type DecidedRow, type Settlement } from './overrides';
+import {
+  eitherSettled, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
+  type SettledValues,
+} from './overrides';
 import { canonicalJson } from './request-hash';
 import { entryFactsOf } from './statement-comparison';
 import { FACT_CHECKS, laidOver, withoutLink, writeMatch, type Facing, type StatementLinks } from './statement-links';
@@ -59,14 +62,14 @@ export interface Confirmation {
   overlapIds: readonly string[];
 }
 
-export interface MovedMatch {
+export type MovedMatch = {
   kind: 'link' | 'reference'; old_link_id: string; entry_id: string; transaction_id: string; link_id: string; link_revision: number;
   revision: number; date: string; occurred_at: number | null; account_id: string | null; card_id: string | null;
-}
+} & Partial<SettledValues>;
 
-export interface DroppedMatch {
+export type DroppedMatch = {
   kind: 'link' | 'reference'; link_id: string; transaction_id: string; revision: number; still_counted: boolean;
-}
+} & Partial<SettledValues>;
 
 export interface ActivatedStatement {
   statement_id: string;
@@ -406,8 +409,13 @@ class Switch {
     }, before, after);
     return {
       kind: match.kind, old_link_id: match.link_id, entry_id: entry, transaction_id: id, link_id: made.link_id,
-      link_revision: made.revision, revision, ...shownValues(after),
+      link_revision: made.revision, revision, ...shownValues(after), ...this.settled(before, after),
     };
+  }
+
+  /** The four fields of a row that a switch took or gave a settlement. */
+  private settled(before: DecidedRow, after: DecidedRow): Partial<SettledValues> {
+    return eitherSettled(before, after) ? settledValues(after, this.host.settings(this.owner).base_currency) : {};
   }
 
   private drop(match: ReviewedMatch, before: DecidedRow): DroppedMatch {
@@ -418,7 +426,7 @@ class Switch {
     }, before, after);
     return {
       kind: match.kind, link_id: match.link_id, transaction_id: id, revision,
-      still_counted: after.origin === 'statement' && !after.hidden && after.duplicate_of === null,
+      still_counted: after.origin === 'statement' && !after.hidden && after.duplicate_of === null, ...this.settled(before, after),
     };
   }
 

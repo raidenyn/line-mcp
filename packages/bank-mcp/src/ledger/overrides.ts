@@ -224,6 +224,11 @@ export function settledValues({ value, override }: Pick<DecidedRow, 'value' | 'o
   };
 }
 
+/** Whether a change concerns a settlement: only then do its history entry and its answer carry money values. */
+export function eitherSettled(before: Pick<DecidedRow, 'override'>, after: Pick<DecidedRow, 'override'>): boolean {
+  return before.override.settlement !== null || after.override.settlement !== null;
+}
+
 export function moneyOf(row: Pick<DecidedRow, 'value' | 'override'>, base: string): MoneyValues {
   const { base_amount, rate } = settledValues(row, base);
   return { base_amount, rate, settled_entry: row.override.settlement?.entry ?? null };

@@ -187,9 +187,9 @@ Only when the owner agrees. Every link to review needs one decision, `entry_id` 
   "overlap_ids": ["41aa…"] }
 ```
 
-It fetches new messages first, so a message that changes a linked payment refuses the token. The switch happens as a whole or not at all, and adds, hides or deletes no payment. A kept or moved link gets a new `link_id`; an `unlink` with an old one answers `stale_link`, and an old `entry_id` is `not_found`. A moved link lays the printed day of the new entry over the payment and is in its history as `relink`; a dropped one gives the payment back what it had, as `unlink` does. `overlap_ids` confirms overlaps of the staged version that are two bills.
+It fetches new messages first, so a message that changes a linked payment refuses the token. The switch happens as a whole or not at all, and adds, hides or deletes no payment. A kept or moved link gets a new `link_id`; an `unlink` with an old one answers `stale_link`, and an old `entry_id` is `not_found`. A moved link lays the printed day of the new entry over the payment and is in its history as `relink`; a dropped one gives the payment back what it had, as `unlink` does. A settled payment (`settlement`) that is moved takes the billed amount of the new entry when that entry prints the original amount and currency of the payment, and else loses the settlement; a kept link keeps it. `overlap_ids` confirms overlaps of the staged version that are two bills.
 
-It answers `statement_id`, `version_id`, `version`, `previous_version_id`, `revision`, `kept`, `moved` (with `old_link_id`, `entry_id`, `transaction_id`, `link_id`, `link_revision`, `revision`, `date`, `occurred_at`, `account_id`, `card_id`), `dropped` (with `link_id`, `transaction_id`, `revision`, `still_counted`) and `overlaps_confirmed`.
+It answers `statement_id`, `version_id`, `version`, `previous_version_id`, `revision`, `kept`, `moved` (with `old_link_id`, `entry_id`, `transaction_id`, `link_id`, `link_revision`, `revision`, `date`, `occurred_at`, `account_id`, `card_id`), `dropped` (with `link_id`, `transaction_id`, `revision`, `still_counted`) and `overlaps_confirmed`. An item of `moved` or `dropped` whose payment was or is settled also has `base_amount`, `rate`, `converted` and `settlement`: tell the owner which totals changed.
 
 `still_counted: true` marks a payment that was added from the bill and is still in the totals although no entry has it. Ask the owner. When it was never paid, or its card, direction or amount was wrong, hide it with `adjust_transactions` (the `revision` of `dropped`), compare again and add the right entry. The amount here is `original_amount` of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move the link instead; a hidden payment can keep the right entry from being added, so `restore` it and link it with `owner_confirmed`.
 
@@ -338,11 +338,13 @@ Only when the owner says so.
 
 `expected_revision` is the `revision` of the link, from `statement_links` or the item. The payment gets back what it had before, as its message says it now. The pairing is kept as rejected, so only the owner can have it linked again, under the same `link_id`. It answers `statement_id` and the same fields as one pair of `link`. An old revision answers `conflict` with `stale_link`, `current_revision` and `active`.
 
+An `unlink` also takes a settlement of the link away: the payment gets back what it had before the link, its value included, and the next link of the pair begins without the memory of a settlement that was taken back.
+
 ## Deleting
 
 Only when the owner says so. `{ "action": "delete", "statement_id": "…" }` changes nothing and answers `would_delete` (the date and the numbers of versions, entries and links), `warnings`, `confirm_token` and `current_revision`. Show these to the owner. Then send the same `statement_id` with `confirm_token`, `expected_revision` (the `current_revision`) and an `idempotency_key`; the three come together. All versions and entries are removed and `bank.db` is overwritten there.
 
-The two warnings: copies and backups of the ledger may still hold the statement, and the server no longer knows that it was saved, so a later import is not recognised as a repeat. A statement with links has a third: the linked payments keep the purchase date and account of this statement, and `revert` of `adjust_transactions` takes them away. No payment is removed.
+The two warnings: copies and backups of the ledger may still hold the statement, and the server no longer knows that it was saved, so a later import is not recognised as a repeat. A statement with links has a third: the linked payments keep the purchase date, account and settlement of this statement, and `revert` of `adjust_transactions` takes them away. No payment is removed. The deletion forgets that a settlement was once taken back.
 
 ## What is never sent
 

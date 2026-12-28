@@ -38,7 +38,7 @@ import {
 import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
-  assigned, readDecided, refuseAssign, refuseRevert, reverted, shownValues, writeOverride, type DecidedRow, type Override,
+  assigned, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
   type Refusal,
 } from './overrides';
 import type { SourceMessage } from './source-port';
@@ -1984,11 +1984,15 @@ export class LedgerStore {
   private layOver(owner: string, adjustment: Adjustment, row: DecidedRow, override: Override): AdjustResult['adjusted'][number] {
     const { transaction_id: id, operation, reason, evidence } = adjustment;
     writeOverride((sql) => this.prepared(sql), owner, id, override);
-    const values = shownValues(this.decidedRow(owner, id));
+    const after = this.decidedRow(owner, id);
+    const values = shownValues(after);
+    const base = eitherSettled(row, after) ? this.requireSettings(owner).base_currency : undefined;
     const revision = this.adjusted(owner, id, {
-      operation, actor: 'owner', reason, evidence, old_values: shownValues(row), new_values: values,
+      operation, actor: 'owner', reason, evidence,
+      old_values: { ...shownValues(row), ...(base && moneyOf(row, base)) },
+      new_values: { ...values, ...(base && moneyOf(after, base)) },
     });
-    return { transaction_id: id, revision, hidden: row.hidden, ...values };
+    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base)) };
   }
 
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */

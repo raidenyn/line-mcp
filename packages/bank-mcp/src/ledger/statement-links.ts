@@ -7,8 +7,8 @@ import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
 import {
-  evidenceOf, parseOverride, purchaseOf, readDecided, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
-  type Override,
+  eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
+  type MoneyValues, type Override,
   type Prepared as SqlOf,
 } from './overrides';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
@@ -312,12 +312,19 @@ export class StatementLinks {
   ): number {
     // A move ends one link and makes another: the transaction was linked and stays so.
     const [was, is] = { link: [false, true], relink: [true, true], unlink: [true, false], statement_deleted: [true, false] }[operation];
+    const money = this.moneyValues(owner, before, after);
     return this.host.adjusted(owner, id, {
       operation, actor, reason,
       evidence: entry_id === undefined ? `Link ${link_id}` : `Statement entry ${entry_id}`,
-      old_values: { linked: was, ...shownValues(before) },
-      new_values: { linked: is, ...shownValues(after) },
+      old_values: { linked: was, ...shownValues(before), ...money(before) },
+      new_values: { linked: is, ...shownValues(after), ...money(after) },
     });
+  }
+
+  private moneyValues(owner: string, before: DecidedRow, after: DecidedRow): (row: DecidedRow) => Partial<MoneyValues> {
+    if (!eitherSettled(before, after)) return () => ({});
+    const base = this.host.settings(owner).base_currency;
+    return (row) => moneyOf(row, base);
   }
 
   /** The match of a link id whose entry belongs to the statement. */
