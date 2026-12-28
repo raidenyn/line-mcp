@@ -48,7 +48,14 @@ describe('adoptionFit', () => {
     ['no printed original', entry(null, 349500), 'THB', 'line', 'out', no('original_not_foreign')],
     ['an original in baht', entry([100000, 'THB'], 101000), 'THB', 'line', 'out', no('original_not_foreign')],
   ])('of %s', (_, printed, own_currency, origin, direction, result) => {
-    expect(adoptionFit(printed, { direction, origin, own_currency }, 'THB')).toEqual(result);
+    expect(adoptionFit(printed, { direction, origin, own_currency, corrected_amount: false }, 'THB')).toEqual(result);
+  });
+
+  it.each<[string, 'line' | 'statement', AdoptionFit]>([
+    ['a corrected baht payment', 'line', no('corrected_amount')],
+    ['an added one that is corrected too', 'statement', no('added_from_statement')],
+  ])('of %s', (_, origin, result) => {
+    expect(adoptionFit(dollars, { direction: 'out', origin, own_currency: 'THB', corrected_amount: true }, 'THB')).toEqual(result);
   });
 });
 

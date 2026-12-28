@@ -304,6 +304,11 @@ export function renewMessages(prepared: Prepared, owner: string, id: string): vo
   }
 }
 
+/** Takes the present message for a correction, when the row has one. */
+export function renewCorrection(prepared: Prepared, owner: string, row: Pick<DecidedRow, 'id' | 'corrected'>): void {
+  if (row.corrected) rememberMessage(prepared, owner, row.id, 'corrected');
+}
+
 export function forgetMessage(prepared: Prepared, owner: string, id: string, decision: MessageDecision): void {
   prepared('DELETE FROM ledger_message_evidence WHERE owner = ? AND transaction_id = ? AND decision = ?').run(owner, id, decision);
 }

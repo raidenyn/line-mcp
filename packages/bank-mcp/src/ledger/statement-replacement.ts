@@ -9,7 +9,7 @@ import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
 import {
   eitherAdopted, eitherSettled, moneyOf, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
-  type SettledValues, stillAccepted } from './overrides';
+  renewCorrection, type SettledValues, stillAccepted } from './overrides';
 import { canonicalJson } from './request-hash';
 import { automaticOf, type Automatic } from './statement-automatic';
 import { entryFactsOf, type StatementComparison } from './statement-comparison';
@@ -485,6 +485,7 @@ class Switch {
         ...laidOver({ entry: facts, row: this.row(id), account: this.account }, stillAccepted(before)),
         settlement: movedSettlement(before, facts),
       });
+      renewCorrection(this.sql, this.owner, before);
     }
     const made = writeMatch(this.host, this.owner, entry, id, replaced, state, old.settlement_reversed === 1);
     const after = this.row(id);
