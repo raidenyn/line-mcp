@@ -592,6 +592,19 @@ describe('takes an adopted original along', () => {
     expect(columns(transaction)).toEqual(before);
   });
 
+  it('remembers a rejected pairing of the adopted row when the billed amount is corrected', () => {
+    const transaction = pay('m1', 348500);
+    const id = ofA(foreign(349500));
+    link(id, 0, transaction);
+    unlinked(id, transaction);
+    adopt(transaction, 349500, entriesNow(id)[0]);
+    stageA(id, foreign(350000));
+    activate(id);
+    expect(inState('rejected').filter((match) => match.link_id === null).map((match) => match.entry))
+      .toContain(entriesNow(id)[0]);
+    expect(items(id)[0].reasons).toContain('pairing_rejected');
+  });
+
   it('with a kept link', () => {
     const { transaction, id } = adopted();
     const before = columns(transaction);

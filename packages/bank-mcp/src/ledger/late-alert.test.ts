@@ -258,6 +258,32 @@ describe('names a late alert of a settled purchase', () => {
   });
 });
 
+const adoptBy = (alert: string, billed: number, original: number): void => {
+  db.prepare(`UPDATE ledger_transactions SET settled_amount = ?, settled_entry = 'e', adopted_amount = ?, adopted_currency = 'USD'
+    WHERE id = ?`).run(billed, original, alert);
+};
+
+describe('names a late alert whose original was adopted', () => {
+  beforeEach(merchants);
+
+  it('by what its message says, as before the adoption', () => {
+    const { id, row: added } = imported(line(348500));
+    unlink(id, added);
+    const alert = pay(348500);
+    named2(added, alert);
+    adoptBy(alert, 500000, 10000);
+    named2(added, alert);
+  });
+
+  it('by its own value within a tenth, when neither amount is the same', () => {
+    const { id, row: added } = imported(dollars());
+    unlink(id, added);
+    const alert = pay(348000);
+    adoptBy(alert, 500000, 9000);
+    named2(added, alert);
+  });
+});
+
 describe('keeps proven payments apart', () => {
   /** Two equal entries with a posting day only, an alert a day after the searched days, linked to the first. */
   const posted = () => line(12000, { transaction_date: null, posting_date: '2026-12-10' });

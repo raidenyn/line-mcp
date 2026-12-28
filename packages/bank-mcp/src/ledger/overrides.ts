@@ -225,7 +225,8 @@ export interface MoneyValues {
 export interface ShownSettlement {
   billed_amount: string;
   valuation: { base_amount: string | null; rate: string | null };
-  original: null;
+  /** The own amount and currency under an adopted original, `null` without one. */
+  original: { amount: string; currency: string } | null;
 }
 
 /** The four fields of an answer, as the row has them. */
@@ -239,20 +240,22 @@ export interface SettledValues {
 const baseText = (amount: number | null, base: string): string | null => amount === null ? null : formatAmount(amount, minorDigits(base));
 const rateOf = (rate: number | null): string | null => rate === null ? null : rateText(rate);
 
-export function shownSettlement(billed: number | null, { base_amount: under, fx_rate: rate }: Valuation, base: string): ShownSettlement | null {
+export function shownSettlement(
+  billed: number | null, { base_amount: under, fx_rate: rate }: Valuation, base: string, own: Original | null,
+): ShownSettlement | null {
   return billed === null ? null : {
     billed_amount: formatAmount(billed, minorDigits(base)),
     valuation: { base_amount: baseText(under, base), rate: rateOf(rate) },
-    original: null,
+    original: own && { amount: formatAmount(own.amount, minorDigits(own.currency)), currency: own.currency },
   };
 }
 
-export function settledValues({ value, override }: Pick<DecidedRow, 'value' | 'override'>, base: string): SettledValues {
+export function settledValues({ own, value, override }: Pick<DecidedRow, 'own' | 'value' | 'override'>, base: string): SettledValues {
   const billed = override.settlement?.amount ?? null;
   const rate = billed === null ? rateOf(value.fx_rate) : null;
   return {
     base_amount: baseText(billed ?? value.base_amount, base), rate, converted: rate !== null,
-    settlement: shownSettlement(billed, value, base),
+    settlement: shownSettlement(billed, value, base, override.settlement?.adopted ? { amount: own.amount, currency: own.currency } : null),
   };
 }
 
@@ -261,7 +264,7 @@ export function eitherSettled(before: Pick<DecidedRow, 'override'>, after: Pick<
   return before.override.settlement !== null || after.override.settlement !== null;
 }
 
-export function moneyOf(row: Pick<DecidedRow, 'value' | 'override'>, base: string): MoneyValues {
+export function moneyOf(row: Pick<DecidedRow, 'own' | 'value' | 'override'>, base: string): MoneyValues {
   const { base_amount, rate } = settledValues(row, base);
   return { base_amount, rate, settled_entry: row.override.settlement?.entry ?? null };
 }

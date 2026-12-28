@@ -40,4 +40,14 @@ describe('fingerprint of a settled row', () => {
     expect(new Set(all).size).toBe(4);
     expect(fingerprint([{ ...under(100), base_amount: 101, settlement: null }])).toBe(all[0]);
   });
+
+  it('changes with an adoption, its undoing and a new own amount under it', () => {
+    const adopted = (amount: number): LedgerTransaction => ({
+      ...under(100), amount: 10000, currency: 'USD',
+      settlement: { billed_amount: 101, valuation: { base_amount: 100, fx_rate: null }, original: { amount, currency: 'THB' } },
+    });
+    const all = [under(100), adopted(348500), adopted(348000)].map((one) => fingerprint([one]));
+    expect(new Set(all).size).toBe(3);
+    expect(fingerprint([under(100)])).toBe(all[0]);
+  });
 });

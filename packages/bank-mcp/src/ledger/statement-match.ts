@@ -19,6 +19,8 @@ export interface EntryFacts {
 
 export interface RowFacts {
   id: string; seq: number; date: string; own_date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
+  /** Those of the message or addition, which an adopted original lies over. */
+  own_amount: number; own_currency: string;
   base_amount: number | null; merchant_code: string | null; merchant: number | null;
   account: string | null; card: string | null; // account null: unassigned
   origin: 'line' | 'manual' | 'statement'; revision: number; hidden: boolean; duplicate_of: string | null;
@@ -98,7 +100,7 @@ export function relationOf(row: Pick<RowFacts, 'account' | 'card'>, cardId: stri
  */
 export function couldPair(entry: EntryFacts, row: DecidedRow, account: string): boolean {
   return !entry.informational && relationOf(row, entry.card_id, account) !== null && row.own.direction === entry.direction
-    && row.own.currency === entry.currency && row.own.amount === entry.amount && within(row.shown.date, pairDays(entry));
+    && row.shown.currency === entry.currency && row.shown.amount === entry.amount && within(row.shown.date, pairDays(entry));
 }
 
 /** The facts of a transaction that a proposed correction can change. */
@@ -448,11 +450,13 @@ function candidate(state: State, entry: EntryFacts, row: RowFacts): Candidate | 
 
 const rejectedCandidate = (row: RowFacts): Candidate => ({ row, reasons: ['pairing_rejected'], decided: true });
 
-/** Whether the row repeats the money of a settled one. */
+const sameShownMoney = (a: RowFacts, b: RowFacts): boolean => a.currency === b.currency && a.amount === b.amount;
+const sameOwnMoney = (a: RowFacts, b: RowFacts): boolean => a.own_currency === b.own_currency && a.own_amount === b.own_amount;
+
+/** Whether the row repeats the money of a settled one, by what both show or by what both of their messages say. */
 function repeatsSettled(state: State, row: RowFacts): boolean {
-  const original = state.settled.has(row.duplicate_of!) ? state.rows.get(row.duplicate_of!)! : null;
-  return original !== null && original.direction === row.direction && original.currency === row.currency
-    && original.amount === row.amount;
+  const settled = state.settled.has(row.duplicate_of!) ? state.rows.get(row.duplicate_of!)! : null;
+  return settled !== null && settled.direction === row.direction && (sameShownMoney(settled, row) || sameOwnMoney(settled, row));
 }
 
 /** A transaction marked as a duplicate adds nothing beside the one it duplicates, or once that one is settled. */

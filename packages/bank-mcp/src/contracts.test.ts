@@ -974,7 +974,7 @@ describe('contract: Ledger data model', () => {
   it('gives the billed amount of a settled row with the valuation under it', () => {
     const stored = {
       amount: 1000, currency: 'USD', base_amount: 33990, fx_rate: null, changes: [], correction: null,
-      settlement: { billed_amount: 33990, valuation: { base_amount: 33835, fx_rate: 33.835 } },
+      settlement: { billed_amount: 33990, valuation: { base_amount: 33835, fx_rate: 33.835 }, original: null },
     } as unknown as LedgerTransaction;
     expect(toRow(stored, 'THB')).toMatchObject({
       base_amount: '339.90', rate: null, converted: false,

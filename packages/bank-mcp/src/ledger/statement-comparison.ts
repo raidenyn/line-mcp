@@ -5,7 +5,7 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
@@ -154,12 +154,14 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, ${shownAmount('t')} AS amount, ${shownCurrency('t')} AS currency,
+    t.amount AS own_amount, t.currency AS own_currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
-    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date, c.amount AS next_amount, c.currency AS next_currency,
+    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date,
+    COALESCE(t.adopted_amount, c.amount) AS next_amount, COALESCE(t.adopted_currency, c.currency) AS next_currency,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
     ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late
   FROM ledger_transactions t
@@ -183,7 +185,7 @@ function correctionOf(row: DbRow, merchantOf: ReadContext['merchantOf']): RowFac
 
 const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts => ({
   id: row.id, seq: row.seq, date: row.date, own_date: row.own_date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
-  direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
+  own_amount: row.own_amount, own_currency: row.own_currency, direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
   linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1, late: JSON.parse(row.late) as string[],
