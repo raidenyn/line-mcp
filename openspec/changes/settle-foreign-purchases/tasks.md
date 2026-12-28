@@ -17,8 +17,8 @@
 
 - [x] 2.1 Teach `save-statement` (`packages/bank-mcp/docs/skills/save-statement.md`) to settle after linking, to ask about the owner's cases, to name the total before and after, and to undo it; take the finished part out of what is left for later. Tests: `packages/server/src/skills.test.ts` runs its new calls in their order (design § The skill; spec `agent-skills`, all requirements of the delta).
   Verify: `./verify` (evidence: vitest skills.test and ./verify at 1bc1fcb)
-- [ ] 2.2 Settle on the compiled servers: `tests/smoke/statement-reconciliation.test.ts` settles the foreign purchases of the smoke bill, reads the changed totals in a report and takes one back, and shows the same after a restart (`./verify` runs no smoke test).
-  Verify: `./verify && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts`
+- [x] 2.2 Settle on the compiled servers: `tests/smoke/statement-reconciliation.test.ts` settles the foreign purchases of the smoke bill, reads the changed totals in a report and takes one back, and shows the same after a restart (`./verify` runs no smoke test).
+  Verify: `./verify && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` (evidence: vitest statement-reconciliation smoke, 18 passed, and ./verify at 5549006)
 - [ ] 2.3 Bring the documents in line: both overviews (`packages/bank-mcp/docs/guide/overview.md`, `packages/server/docs/guide/overview.md`), `README.md`, the guide descriptions in `packages/bank-mcp/src/resources.ts` and `docs/ARCHITECTURE.md` (step 20, the new modules, the shown value, the asynchronous `adjust_transactions`).
   Verify: `./verify && grep -q "statement-settlements" docs/ARCHITECTURE.md && grep -q "before-step-20\|step 20" docs/ARCHITECTURE.md && grep -qi "settle" README.md`
 
