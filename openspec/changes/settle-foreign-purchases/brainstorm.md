@@ -95,6 +95,14 @@ Source: criteria
 - Your yes to a settlement also accepts the amount and day that the bank message says now, so that the same change is not reported again. A message that names another card stays reported.
 - An older server version that takes a link back leaves the settlement on the payment. `unset_settlement` or `revert` takes it away after the next upgrade. Keep `BANK_RECONCILIATION_WRITES=off` while an older version runs.
 - Deleting a statement also forgets that you took a settlement of it back. After importing the same bill again, the settlement is offered as a new one.
+- Apply whole-branch review: round 2 of 5 ended clean. Round 1 found one high finding, texts of `revert` and `has_override` that left out
+  settlements; it is fixed. Its three low findings are deferred, and one of round 2 (the guide of `adjust_transactions` and the money fields
+  of a `revert`).
+- An override without a settlement is stored without the key, so that the stored form of before does not change.
+- The test of the shown value lives in `bank-mcp/src/tools`, since a test of `ledger/` may not import the tools.
+- A deferred case that you may want fixed: after two deletions of a bill, with a link and `unset_settlement` in between, a row can report
+  changed evidence that `revert` refuses to clear. No total is wrong.
+- An unlink after a re-import can bring back a settlement that you took back, as "before the link" then had it. `unset_settlement` removes it.
 
 ## Open Questions
 
