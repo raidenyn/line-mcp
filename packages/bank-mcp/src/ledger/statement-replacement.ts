@@ -8,7 +8,7 @@ import { LedgerError } from './errors';
 import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
 import {
-  eitherAdopted, eitherSettled, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
+  eitherAdopted, eitherSettled, moneyOf, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
   type SettledValues,
 } from './overrides';
 import { canonicalJson } from './request-hash';
@@ -83,6 +83,21 @@ export interface ActivatedStatement {
   moved: MovedMatch[];
   dropped: DroppedMatch[];
   overlaps_confirmed: string[];
+}
+
+/** Who says which of two bills is the newer one: the bill itself, or the owner. */
+export type OrderBasis = 'printed' | 'owner';
+
+/** A payment that an automatic switch settled at the billed amount of the newer bill. */
+export type SettledMatch = {
+  old_link_id: string; link_id: string; link_revision: number; entry_id: string; transaction_id: string; revision: number;
+  /** The value that the payment counted with before. */
+  old_base_amount: string | null;
+} & SettledValues;
+
+export interface AutomaticallyActivated extends ActivatedStatement {
+  order_basis: OrderBasis;
+  settled: SettledMatch[];
 }
 
 const CANDIDATES_SHOWN = 10;
@@ -238,6 +253,23 @@ function requireEntries({ after }: Compared, decisions: readonly Decision[]): vo
   if (index !== -1) throw unknown(`decisions[${index}].entry_id`);
 }
 
+/** Every match with its partner: without a difference beyond billed amounts there is one for every entry. */
+function keptAll(found: Compared): Compared {
+  const { correspondence } = found.newer;
+  return {
+    ...found, correspondence,
+    matches: found.matches.map((match) => ({ ...match, partner: correspondence.partner.get(match.entry_id)!, reasons: [], candidates: [] })),
+  };
+}
+
+function requireAutomatic({ allowed, blocked_by }: Automatic): void {
+  if (allowed) return;
+  throw new LedgerError('conflict', 'The newer bill cannot be put in force without the owner.', {
+    action: 'Show the owner the review and go on with their decisions.',
+    details: { reason: 'not_automatic', blocked_by },
+  });
+}
+
 /** A match of the version in force as it was before the switch. */
 interface OldMatch {
   entry: string; transaction_id: string; state: 'active' | 'reference'; created_at: number; updated_at: number;
@@ -295,7 +327,10 @@ class Switch {
     this.facts = new Map(facts.map((entry) => [entry.entry_id, entry]));
   }
 
-  run(putInForce: () => number, confirmOverlaps: () => void, { overlapIds }: Confirmation): ActivatedStatement {
+  run(
+    putInForce: () => number, confirmOverlaps: () => void, overlapIds: readonly string[],
+    afterKeep: (links: ReadonlyMap<string, string>) => void = () => {},
+  ): ActivatedStatement {
     const { staged, matches } = this.found;
     const dropped = this.decided.filter(({ entryId }) => entryId === null);
     const bare = this.bareRows(dropped);
@@ -304,7 +339,7 @@ class Switch {
     this.restore(before);
     this.requireFitting();
     const kept = matches.filter(({ reasons }) => reasons.length === 0);
-    this.keep(kept);
+    afterKeep(this.keep(kept));
     const { moved, gone } = this.settle(before);
     this.carryRejected(dropped, bare);
     const revision = putInForce();
@@ -395,15 +430,48 @@ class Switch {
   }
 
   /** A new match of the partner with a new link id; what it replaced and its times stay. */
-  private keep(kept: readonly ReviewedMatch[]): void {
+  private keep(kept: readonly ReviewedMatch[]): Map<string, string> {
     const insert = this.sql(`
       INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
       VALUES (@owner, @entry, @transaction_id, @state, @created_at, @updated_at, @link_id, @replaced, @settlement_reversed)
     `);
-    for (const match of kept) {
+    return new Map(kept.map((match) => {
       const old = this.old.get(match.link_id)!;
-      insert.run({ ...old, owner: this.owner, entry: match.partner, link_id: randomUUID() });
-    }
+      const linkId = randomUUID();
+      insert.run({ ...old, owner: this.owner, entry: match.partner, link_id: linkId });
+      return [match.link_id, linkId];
+    }));
+  }
+
+  /**
+   * Settles the payment of every link whose entry is billed anew, at the new amount, also when its row shows that
+   * amount already: the payment then rests on the bill. In the order of the entries of the version that was in force.
+   */
+  settleChanged(links: ReadonlyMap<string, string>, newer: Newer, orderBasis: OrderBasis): SettledMatch[] {
+    return this.found.matches
+      .filter(({ kind, entry_id }) => kind === 'link' && newer.changed.has(entry_id))
+      .map((match) => this.settleNewer(match, links.get(match.link_id)!, orderBasis));
+  }
+
+  private settleNewer(match: ReviewedMatch, linkId: string, orderBasis: OrderBasis): SettledMatch {
+    const id = match.transaction_id;
+    const entry = this.facts.get(match.partner!)!;
+    const before = this.row(id);
+    writeOverride(this.sql, this.owner, id, {
+      ...before.override,
+      settlement: { amount: entry.billed, entry: entry.entry_id, adopted: before.override.settlement?.adopted ?? null },
+    });
+    const after = this.row(id);
+    const base = this.host.settings(this.owner).base_currency;
+    const adopted = eitherAdopted(before, after);
+    const revision = this.host.adjusted(this.owner, id, {
+      operation: 'set_settlement', actor: 'agent', reason: this.reason, evidence: `Statement entry ${entry.entry_id}`,
+      order_basis: orderBasis, old_values: { ...moneyOf(before, base, adopted) }, new_values: { ...moneyOf(after, base, adopted) },
+    });
+    return {
+      old_link_id: match.link_id, link_id: linkId, link_revision: 1, entry_id: entry.entry_id, transaction_id: id, revision,
+      old_base_amount: settledValues(before, base, false).base_amount, ...settledValues(after, base, adopted),
+    };
   }
 
   private move({ match, entryId }: Decided, before: DecidedRow): MovedMatch {
@@ -501,8 +569,32 @@ export class StatementReplacement {
       return new Switch(this.host, this.links, owner, found, decided, confirmation.reason).run(
         () => this.statements.putInForce(owner, statementId),
         () => this.overlaps.store(owner, { id: statementId, coverage: found.staged.coverage }, named, confirmation.reason),
-        confirmation,
+        confirmation.overlapIds,
       );
+    });
+  }
+
+  /**
+   * Puts in force a staged version that differs only in the billed amounts of foreign purchases, keeps every link and
+   * settles the payments of the changed ones, or changes nothing.
+   */
+  activateAutomatically(
+    owner: string, statementId: string,
+    confirmation: { token: string; expectedRevision: number; reason: string; orderBasis: OrderBasis },
+    keys: WriteKeys,
+  ): AutomaticallyActivated {
+    return this.host.write(owner, keys, () => {
+      this.host.requireWrites(REPLACING);
+      this.statements.requireActivatable(owner, statementId, confirmation.expectedRevision);
+      const { found } = this.current(owner, statementId, confirmation.token);
+      requireAutomatic(found.automatic);
+      const change = new Switch(this.host, this.links, owner, keptAll(found), [], confirmation.reason);
+      let settled: SettledMatch[] = [];
+      const activated = change.run(
+        () => this.statements.putInForce(owner, statementId), () => {}, [],
+        (links) => { settled = change.settleChanged(links, found.newer, confirmation.orderBasis); },
+      );
+      return { ...activated, order_basis: confirmation.orderBasis, settled };
     });
   }
 

@@ -224,6 +224,7 @@ A refused call changes nothing and answers `conflict` with the first of these in
 | `reason` | Meaning | What to do |
 |---|---|---|
 | `writes_disabled` | The operator turned these writes off. Only the confirming call answers it. | Tell the owner; do not retry. |
+| `not_automatic` | Only with `automatic`: `details.blocked_by` has a reason against it. Nothing changed. | Review again, show the owner the reasons and go on with their decisions. |
 | (none) | `current_revision` says that `expected_revision` is old. | Review again. |
 | `nothing_staged` | There is no staged version. | Stage the bill. |
 | `blocked` | The staged version is a draft. | Stage the bill again with all its pages. |
@@ -233,6 +234,29 @@ A refused call changes nothing and answers `conflict` with the first of these in
 | `undecided` | `link_ids` have no decision. | Ask the owner about each. |
 | `overlap_unreviewed` | `statement_ids` overlap and are not confirmed. | Ask whether they are other bills, then send `overlap_ids`. |
 | `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`. | Drop the link, or settle the payment first. |
+
+### Accepting a newer bill
+
+When `automatic.allowed` is `true`, the owner has to decide nothing. Put the staged version in force with `automatic: true` and `order_basis`, without `decisions` or `overlap_ids`:
+
+```json
+{ "action": "activate", "statement_id": "9d2b…", "confirm_token": "77e1…", "expected_revision": 2,
+  "reason": "The bank billed the purchases abroad again at the rate of the day.", "automatic": true, "order_basis": "printed",
+  "idempotency_key": "accept-1" }
+```
+
+`order_basis` says who knows that the staged bill is the newer one: `printed` when the bill shows it, such as "revised", a version number or a print date apart from the statement date, and `owner` when the owner said so. The server cannot check it. It is kept in the history of each payment that the switch settles.
+
+It fetches new messages and judges again inside the switch. It puts the version in force, keeps every link and reference, and settles the payment of each link whose entry is billed anew at the new amount. State, category, tags, comment, day and account of a payment stay, and an adopted original stays. No payment is added, removed or hidden. A link whose entry is billed as before changes neither history nor revision.
+
+It answers as `activate` does, with `moved`, `dropped` and `overlaps_confirmed` empty, `kept` counting all links and references, and:
+
+| Field | Meaning |
+|---|---|
+| `order_basis` | What the call said. |
+| `settled` | One element per settled payment, in the order of the entries of the version before: `old_link_id`, `link_id`, `link_revision`, `entry_id`, `transaction_id`, `revision`, `old_base_amount` (what the payment counted with before, `null` without a value), `base_amount`, `rate`, `converted` and `settlement`, and `amount` and `currency` with an adoption. |
+
+Tell the owner the old and new amounts and which totals changed. `unset_settlement` of `adjust_transactions` takes one settlement back, and `unlink` gives a payment what it had before its first link.
 
 ## Reading
 
@@ -384,5 +408,5 @@ No file or part of a file, no full card number (the last digits are enough), no 
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field. `details.field` is its path, such as `statement.sections[0].entries[3].billed_amount`. The value is not repeated. |
 | `not_found` | An account, card, statement, version, entry, payment or link that the owner does not have. |
-| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
+| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_automatic` (see [Activating](#activating)), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
 | `internal_error` | An unexpected failure. |

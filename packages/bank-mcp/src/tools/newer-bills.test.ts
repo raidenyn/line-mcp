@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'crypto';
 import { RegexExecutionError } from '../regex-executor';
 import {
-  BANK, TEMPLATE, TOOL, accounts, alert, fetched, line, ok, saved, say, sql, start, stop, startRegex, stopRegex, state,
+  BANK, TEMPLATE, TOOL, accounts, alert, compare, fetched, line, ok, refused, saved, say, sql, start, stop, startRegex, stopRegex, state,
 } from './statement-test-support';
 import {
-  ADJUST, adjustArgs, change, entryOf, everything, link, original, pendingCorrection, purchase, row,
+  ADJUST, adjustArgs, change, entriesOf, entryOf, everything, link, original, pendingCorrection, purchase, row,
 } from './settlement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -438,5 +438,294 @@ describe('the judgement in the review', () => {
     }) as Body;
     expect(second.automatic).toEqual(first.automatic);
     expect(everything()).toEqual(before);
+  });
+});
+
+const acceptArgs = (found: Body, more: Body = {}): Body => ({
+  action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token ?? 'none',
+  expected_revision: found.current_revision, reason: 'The bank billed it again at another rate.', automatic: true,
+  order_basis: 'printed', idempotency_key: randomUUID(), ...more,
+});
+
+const accept = (found: Body, more: Body = {}): Promise<Body> => ok(TOOL, acceptArgs(found, more)) as Promise<Body>;
+const refusedAccept = (found: Body, more: Body = {}): Promise<Body> => refused(TOOL, acceptArgs(found, more)) as Promise<Body>;
+
+const outcome = async (): Promise<string> => ((await ok('analyze_transactions', {})) as Body).total.outcome as string;
+const historyOf = async (id: string): Promise<Body[]> => (await row(id)).adjustment_history as Body[];
+
+/** What a payment says that a switch must not touch. */
+const untouched = (shown: Body): Body =>
+  ({ ...shown, base_amount: 0, settlement: null, revision: 0, adjustment_history: [], statement_links: [] });
+
+describe('an automatic activation', () => {
+  it.each(REASONS)('refuses %s, and leaves the owner the way it was', async (_name, make, codes) => {
+    const { statementId } = await make();
+    const found = await review(statementId);
+    const before = everything();
+    const error = await refusedAccept(found);
+    const draft = codes.includes('draft');
+    expect(error).toMatchObject({
+      code: 'conflict', details: draft ? { reason: 'blocked' } : { reason: 'not_automatic', blocked_by: codes },
+    });
+    expect(everything()).toEqual(before);
+    if (draft) return;
+    await activateByOwner(await review(statementId));
+    expect((await review(statementId).catch((failure: unknown) => String(failure)))).toContain('nothing_staged');
+  });
+
+  it('accepts a newer bill, settles the purchase and keeps everything else', async () => {
+    const made = await base();
+    await ok('manage_categories', { action: 'add_category', name: 'Food' });
+    await ok('manage_categories', { action: 'add_tag', name: 'Trip' });
+    await ok('classify_transactions', {
+      answers: [{ transaction_id: made.bought, category: 'Food' }], tags: [{ add: ['Trip'], transaction_ids: [made.bought] }],
+      comments: [{ transaction_id: made.bought, text: 'lunch' }],
+    });
+    const [before, total] = [await row(made.bought), await outcome()];
+    const found = await billedAnew(made);
+    state.asked.length = 0;
+    await review(made.statementId);
+    const oneFetch = [...state.asked];
+    state.asked.length = 0;
+    const answer = await accept(found);
+    expect(state.asked).toEqual(oneFetch);
+    expect(answer).toMatchObject({
+      statement_id: made.statementId, previous_version_id: found.active.version_id, version_id: found.staged.version_id,
+      kept: 2, moved: [], dropped: [], overlaps_confirmed: [], order_basis: 'printed',
+    });
+    const [settled, ...others] = answer.settled as Body[];
+    expect(others).toEqual([]);
+    expect(settled).toMatchObject({
+      transaction_id: made.bought, old_link_id: made.links[0], link_revision: 1, old_base_amount: '3485.00',
+      base_amount: '3495.00', rate: null, converted: false,
+    });
+    expect(settled.link_id).not.toBe(made.links[0]);
+    const after = await row(made.bought);
+    expect(after).toMatchObject({ base_amount: '3495.00', state: 'checked', category: 'Food', tags: ['Trip'], comment: 'lunch' });
+    expect(untouched(after)).toEqual(untouched(before));
+    expect(after.revision).toBe(before.revision + 1);
+    expect(Number(await outcome()) - Number(total)).toBe(10);
+  });
+
+  it('keeps the values of the history, with the basis of the order on this entry only', async () => {
+    const made = await base();
+    await accept(await billedAnew(made), { order_basis: 'owner' });
+    const history = await historyOf(made.bought);
+    const last = history.at(-1)!;
+    expect(last).toMatchObject({
+      operation: 'set_settlement', actor: 'agent', order_basis: 'owner', reason: 'The bank billed it again at another rate.',
+      old_values: { base_amount: '3485.00' }, new_values: { base_amount: '3495.00' },
+    });
+    expect(last.evidence).toBe(`Statement entry ${last.new_values.settled_entry as string}`);
+    expect(last.old_values.settled_entry).not.toBe(last.new_values.settled_entry);
+    for (const entry of history.slice(0, -1)) expect(entry).not.toHaveProperty('order_basis');
+  });
+
+  it('leaves a later change of the message visible', async () => {
+    const made = await base();
+    await accept(await billedAnew(made));
+    change(made.bought, "account_identifier = 'x9999'");
+    const items = (await compare(made.statementId)).items as Body[];
+    const found = items.flatMap((item) => item.transactions as Body[]).find((one) => one.id === made.bought)!;
+    expect(found.evidence_changed).toBe(true);
+  });
+
+  it('gives back the value without a settlement, or the one from before the link', async () => {
+    const made = await base();
+    await accept(await billedAnew(made));
+    await ok(ADJUST, adjustArgs(entryOf(made.bought, 'unset_settlement', (await row(made.bought)).revision as number)));
+    expect(await row(made.bought)).toMatchObject({ base_amount: null, settlement: null });
+  });
+
+  it('settles a payment that was not settled, one added from the bill and an adopted one', async () => {
+    const first = await purchase();
+    const second = await purchase('3485.00', { currency: 'THB', merchant: 'Baht' });
+    const bill = statementOf([[state.cardA, [
+      usd('3485.00'), usd('3485.00', { description: 'Baht' }), usd('3485.00', { description: 'Added' }),
+    ]]]);
+    const statementId = await send(bill);
+    await link(statementId, first, 0);
+    const linkId = await link(statementId, second, 1);
+    await settleRow(second, linkId, { adopt_original: true, owner_confirmed: true });
+    const { token, items } = await entriesOf(statementId);
+    const added = await ok('add_transactions', {
+      statement_id: statementId, comparison_token: token, entries: [{ entry_id: items[2].entry.entry_id }], idempotency_key: randomUUID(),
+    }) as Body;
+    const third = added.transactions[0].id as string;
+    const answer = await accept(await reissue(statementId, (statement) => {
+      for (const place of [0, 1, 2]) priced(statement, '3495.00', place);
+    }));
+    expect((answer.settled as Body[]).map((one) => one.transaction_id)).toEqual([first, second, third]);
+    expect(answer.settled[1]).toMatchObject({
+      amount: '100.00', currency: 'USD', old_base_amount: '3485.00', base_amount: '3495.00', rate: null, converted: false,
+      settlement: { original: { amount: '3485.00', currency: 'THB' } },
+    });
+    for (const id of [first, second, third]) expect((await row(id)).base_amount).toBe('3495.00');
+  });
+
+  it('settles both entries alike at one new amount', async () => {
+    const [first, second] = [await purchase(), await purchase()];
+    const statementId = await send(statementOf([[state.cardA, [usd('340.00'), usd('340.00')]]]));
+    await link(statementId, first, 0);
+    await link(statementId, second, 1);
+    const answer = await accept(await reissue(statementId, (statement) => {
+      priced(statement, '341.00', 0);
+      priced(statement, '341.00', 1);
+    }));
+    expect((answer.settled as Body[]).map((one) => one.base_amount)).toEqual(['341.00', '341.00']);
+  });
+
+  it('settles the linked ones of entries alike, also the one that was at the new amount', async () => {
+    const [first, second] = [await purchase(), await purchase()];
+    const statementId = await send(statementOf([[state.cardA, [usd('340.00'), usd('340.00'), usd('341.00')]]]));
+    const links = [await link(statementId, first, 0), await link(statementId, second, 2)];
+    await settleRow(first, links[0]);
+    await settleRow(second, links[1]);
+    const answer = await accept(await reissue(statementId, (statement) => {
+      for (const place of [0, 1, 2]) priced(statement, '341.00', place);
+    }));
+    expect((answer.settled as Body[]).map((one) => one.transaction_id)).toEqual([first]);
+    for (const id of [first, second]) expect((await row(id)).base_amount).toBe('341.00');
+  });
+
+  it('accepts one newer bill after another', async () => {
+    const made = await base();
+    await accept(await billedAnew(made));
+    await accept(await reissue(made.statementId, (statement) => { priced(statement, '3500.00'); }));
+    const operations = (await historyOf(made.bought)).map((entry) => [entry.operation, entry.new_values.base_amount]);
+    expect(operations.slice(-2)).toEqual([['set_settlement', '3495.00'], ['set_settlement', '3500.00']]);
+    const [linkNow] = (await row(made.bought)).statement_links as Body[];
+    const { token } = await entriesOf(made.statementId);
+    await ok(TOOL, {
+      action: 'unlink', statement_id: made.statementId, comparison_token: token, link_id: linkNow.link_id,
+      expected_revision: linkNow.revision, reason: 'no', idempotency_key: randomUUID(),
+    });
+    expect(await row(made.bought)).toMatchObject({ base_amount: null, settlement: null });
+  });
+
+  it('keeps a refund pair', async () => {
+    const made = await base();
+    const refund = await purchase('100.00', { merchant: 'Refund', date: '2026-12-20' });
+    change(refund, "direction = 'in'");
+    await ok(ADJUST, {
+      adjustments: [{
+        transaction_id: made.bought, expected_revision: (await row(made.bought)).revision, operation: 'pair_refund', refund_id: refund,
+        refund_revision: (await row(refund)).revision, reason: 'r', evidence: 'e',
+      }],
+      idempotency_key: randomUUID(),
+    });
+    await accept(await billedAnew(made));
+    expect((await row(made.bought)).refund_pair).toMatchObject({ transaction_id: refund });
+    const first = (await ok('analyze_transactions', { filter: { date_from: '2026-12-01', date_to: '2026-12-15' } })) as Body;
+    expect(first.total.outcome).toBe('3615.00');
+  });
+
+  it('settles a payment that shows the new amount already', async () => {
+    const made = await base({ settled: false });
+    change(made.bought, 'base_amount = 349500');
+    const answer = await accept(await billedAnew(made));
+    expect(answer.settled).toMatchObject([{ old_base_amount: '3495.00', base_amount: '3495.00' }]);
+    expect((await historyOf(made.bought)).at(-1)).toMatchObject({
+      operation: 'set_settlement', old_values: { base_amount: '3495.00' }, new_values: { base_amount: '3495.00' },
+    });
+  });
+
+  it('refuses the key of another call', async () => {
+    const made = await base();
+    await activateByOwner(await billedAnew(made));
+    const staged = await reissue(made.statementId, (statement) => { priced(statement, '3500.00'); });
+    const owner = {
+      action: 'activate', statement_id: made.statementId, confirm_token: staged.confirm_token,
+      expected_revision: staged.current_revision, reason: 'r', idempotency_key: 'same',
+    };
+    await ok(TOOL, owner);
+    const next = await reissue(made.statementId, (statement) => { priced(statement, '3510.00'); });
+    const before = everything();
+    expect(await refusedAccept(next, { idempotency_key: 'same' })).toMatchObject({ details: { reason: 'idempotency_key_reused' } });
+    expect(everything()).toEqual(before);
+  });
+
+  it('answers a repeated call with the stored answer and asks no source', async () => {
+    const made = await base();
+    const args = acceptArgs(await billedAnew(made));
+    const answer = await ok(TOOL, args);
+    await accept(await reissue(made.statementId, (statement) => { priced(statement, '3500.00'); }));
+    const [before, total] = [everything(), state.asked.length];
+    expect(await ok(TOOL, args)).toEqual(answer);
+    expect(state.asked).toHaveLength(total);
+    expect(everything()).toEqual(before);
+  });
+
+  it('judges again when a fetch of the confirming call fails', async () => {
+    const made = await base();
+    const found = await billedAnew(made);
+    state.lineDown = true;
+    expect(await refusedAccept(found)).toMatchObject({ details: { reason: 'not_automatic', blocked_by: ['refresh_failed'] } });
+    state.lineDown = false;
+    expect((await row(made.bought)).base_amount).toBe('3485.00');
+    await accept(await review(made.statementId));
+  });
+
+  it('refuses a token or a revision that no longer holds', async () => {
+    const made = await base();
+    const found = await billedAnew(made);
+    expect(await refusedAccept(found, { expected_revision: found.current_revision - 1 }))
+      .toMatchObject({ details: { current_revision: found.current_revision } });
+    change(made.bought, 'revision = revision + 1');
+    const before = everything();
+    expect(await refusedAccept(found)).toMatchObject({ details: { reason: 'stale_token' } });
+    expect(everything()).toEqual(before);
+  });
+
+  it('settles nothing for the same entries on other pages', async () => {
+    const made = await base();
+    const answer = await accept(await reissue(made.statementId, (statement) => {
+      statement.sections.reverse();
+      statement.page_count = 2;
+      statement.pages = [1, 2];
+    }));
+    expect(answer.settled).toEqual([]);
+    expect((await row(made.bought)).base_amount).toBe('3485.00');
+  });
+
+  it('changes no payment for a foreign entry without a link', async () => {
+    const id = await purchase();
+    const statementId = await send(statementOf([[state.cardA, [usd('3485.00')]]]));
+    const before = await row(id);
+    const answer = await accept(await reissue(statementId, (statement) => { priced(statement, '3495.00'); }));
+    expect(answer).toMatchObject({ settled: [], kept: 0 });
+    expect(await row(id)).toEqual(before);
+  });
+
+  it.each<[string, (made: Base) => Promise<void> | void]>([
+    ['is hidden', (made) => change(made.boughtTea, 'hidden = 1')],
+    ['is marked as a duplicate', (made) => change(made.boughtTea, `duplicate_of = '${made.bought}'`)],
+    ['has a pending correction', (made) => pendingCorrection(made.boughtTea)],
+  ])('keeps an unchanged link whose payment %s', async (_name, spoil) => {
+    const made = await base();
+    await spoil(made);
+    const before = await row(made.boughtTea);
+    const answer = await accept(await billedAnew(made));
+    expect(answer.settled).toHaveLength(1);
+    const after = await row(made.boughtTea);
+    expect({ ...after, statement_links: [] }).toEqual({ ...before, statement_links: [] });
+    expect(after.statement_links[0].link_id).not.toBe(made.links[1]);
+  });
+
+  it.each<[string, (made: Base) => Promise<unknown>]>([
+    ['was discarded', async (made) => {
+      const staged = await billedAnew(made, (statement) => { priced(statement, '3600.00'); });
+      await ok(TOOL, {
+        action: 'discard', statement_id: made.statementId, version_id: staged.staged.version_id,
+        expected_revision: staged.current_revision, idempotency_key: randomUUID(),
+      });
+    }],
+    ['was replaced while it was staged', (made) => billedAnew(made, (statement) => { priced(statement, '3600.00'); })],
+  ])('accepts a bill that %s', async (_name, first) => {
+    const made = await base();
+    await first(made);
+    await accept(await billedAnew(made));
+    await accept(await reissue(made.statementId, (statement) => { priced(statement, '3600.00'); }));
+    expect((await row(made.bought)).base_amount).toBe('3600.00');
   });
 });

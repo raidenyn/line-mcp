@@ -1089,3 +1089,183 @@ describe('the gaps that a fetch takes away', () => {
     expect(blocked(id)).toEqual([]);
   });
 });
+
+function activateAutomatically(id: string, more: More & { orderBasis?: 'printed' | 'owner' } = {}) {
+  const found = review(id);
+  return replacement().activateAutomatically(ALICE, id, {
+    token: more.token ?? found.token, expectedRevision: more.revision ?? (found.head.current_revision as number),
+    reason: more.reason ?? 'billed again', orderBasis: more.orderBasis ?? 'printed',
+  }, more.key === undefined ? {} : { idempotencyKey: more.key, requestHash: more.key });
+}
+
+const abroadEntry = (billed: number, description: string, more: Partial<StatementEntry> = {}): StatementEntry =>
+  line(billed, { description, original_amount: 10000, original_currency: 'USD', ...more });
+
+describe('an automatic switch', () => {
+  /** Two changed links, a kept one, a reference and a rejected pairing; the ids of the statement and the payments. */
+  const everything = () => {
+    const [first, second] = [pay('m1', 10000, { currency: 'USD' }), pay('m2', 10000, { currency: 'USD' })];
+    const [kept, referred, rejected] = [pay('m3', 200), pay('m4', 400), pay('m5', 500)];
+    const restated = line(400, { description: 'Pie', informational: true });
+    const entries = (billed: number): StatementEntry[] => [
+      abroadEntry(billed, 'Coffee'), abroadEntry(billed, 'Cake'), tea(), restated, line(500, { description: 'Plate' }),
+    ];
+    const id = ofA(...entries(349500));
+    link(id, 0, first);
+    link(id, 1, second);
+    link(id, 2, kept);
+    link(id, 3, referred);
+    unlink(id, link(id, 4, rejected).link_id);
+    stageA(id, ...entries(350000));
+    return { id, first, second, kept, rejected };
+  };
+
+  it.each([
+    'UPDATE ON ledger_statement_matches', 'INSERT ON ledger_statement_matches', 'UPDATE ON ledger_transactions',
+    'DELETE ON ledger_decided_evidence', 'INSERT ON ledger_decided_evidence', 'INSERT ON ledger_adjustments',
+    'UPDATE ON ledger_statements', 'INSERT ON ledger_idempotency',
+  ])('is all or nothing: after a failure at %s', (event) => {
+    const { id, first } = everything();
+    const found = review(id);
+    const same = { token: found.token, revision: found.head.current_revision as number, key: 'k-1' };
+    db.exec(`CREATE TRIGGER fail BEFORE ${event} BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    const before = dump();
+    expect(() => activateAutomatically(id, same)).toThrow('injected');
+    expect(dump()).toEqual(before);
+    db.exec('DROP TRIGGER fail');
+    expect(activateAutomatically(id, same)).toMatchObject({ kept: 4, settled: [{ transaction_id: first }, {}] });
+  });
+
+  it('keeps every link and reference, with what they replaced, and answers who was settled', () => {
+    const { id, first, second, kept } = everything();
+    db.exec('UPDATE ledger_statement_matches SET settlement_reversed = 0');
+    const old = inState('active');
+    const history = row(kept).adjustments;
+    const answer = activateAutomatically(id);
+    expect(answer).toMatchObject({ kept: 4, moved: [], dropped: [], overlaps_confirmed: [], order_basis: 'printed' });
+    expect(answer.settled.map((one) => [one.transaction_id, one.base_amount])).toEqual([[first, '3500.00'], [second, '3500.00']]);
+    const now = inState('active');
+    expect(now.map(({ replaced, updated_at }) => [replaced, updated_at])).toEqual(old.map(({ replaced, updated_at }) => [replaced, updated_at]));
+    expect(now.map(({ link_id }) => link_id)).not.toEqual(old.map(({ link_id }) => link_id));
+    expect(row(kept).adjustments).toEqual(history);
+    expect(row(kept).statement_links[0].link_id).not.toBe(old[2].link_id);
+  });
+
+  it('refuses in the order of the reasons', () => {
+    const { id } = everything();
+    const found = review(id);
+    const revision = found.head.current_revision as number;
+    const of = (more: More) => refusal(() => activateAutomatically(id, { token: found.token, revision, ...more })).reason;
+    const off = new LedgerStore(path, { steps: FINISHED_SCHEMA, now: () => NOW, reconciliationWrites: false });
+    expect(() => off.bankStatements.replacement.activateAutomatically(ALICE, 'no', {
+      token: 't', expectedRevision: 1, reason: 'r', orderBasis: 'owner',
+    }, {})).toThrow(expect.objectContaining({ details: { reason: 'writes_disabled' } }));
+    off.close();
+    expect(refusal(() => activateAutomatically('no', { token: 't', revision })).reason).toBe('not_found');
+    expect(of({ revision: revision - 1, token: 'x' })).toBe('conflict');
+    expect(of({ token: 'x' })).toBe('stale_token');
+    db.prepare('UPDATE ledger_sources SET last_error = ?').run(JSON.stringify({ code: 'unavailable', message: 'down' }));
+    expect(of({})).toBe('not_automatic');
+    expect(refusal(() => activateAutomatically(id)).details).toEqual({ reason: 'not_automatic', blocked_by: ['refresh_failed'] });
+  });
+
+  it('refuses a draft and a statement without a staged version first', () => {
+    const id = ofA(tea());
+    expect(refusal(() => replacement().activateAutomatically(ALICE, id, {
+      token: 't', expectedRevision: 1, reason: 'r', orderBasis: 'owner',
+    }, {})).reason).toBe('nothing_staged');
+    stage(id, bill([section(cardA, tea())], { page_count: 2 }));
+    expect(refusal(() => replacement().activateAutomatically(ALICE, id, {
+      token: 't', expectedRevision: 2, reason: 'r', orderBasis: 'owner',
+    }, {})).reason).toBe('blocked');
+  });
+
+  it('carries a rejected pairing to the entry in its place only', () => {
+    const payment = pay('m1', 10000, { currency: 'USD' });
+    const entries = (billed: number): StatementEntry[] => [abroadEntry(billed, 'Coffee'), abroadEntry(billed, 'Cake')];
+    const id = ofA(...entries(349500));
+    unlink(id, link(id, 0, payment).link_id);
+    stageA(id, ...entries(350000));
+    activateAutomatically(id);
+    const [coffeeNow] = entriesNow(id);
+    expect(inState('rejected').filter((match) => match.link_id === null).map((match) => match.entry)).toEqual([coffeeNow]);
+  });
+
+  const usd = (billed: number, day: string, posted: string): StatementEntry =>
+    abroadEntry(billed, `Coffee ${day}`, { transaction_date: day, posting_date: posted });
+  const bought = () => {
+    const first = pay('m1', 10000, { currency: 'USD' });
+    const second = pay('m2', 10000, { currency: 'USD', date: '2026-12-25' });
+    const id = ofA(usd(349500, '2026-12-10', '2026-12-11'), usd(349500, '2026-12-25', '2026-12-26'));
+    link(id, 0, first);
+    link(id, 1, second);
+    db.exec("UPDATE ledger_transactions SET settled_amount = 349500, settled_entry = 'e-old'");
+    return { id, first, second };
+  };
+  const GAPS: Array<[string, () => void]> = [
+    ['not_caught_up', () => caughtUp(noon('2026-12-12'))],
+    ['unread_messages', () => db.prepare('UPDATE ledger_sources SET unread_since = ?').run(noon('2026-12-23'))],
+    ['failed_read', () => db.prepare("UPDATE ledger_messages SET reread_failed_at = 1 WHERE message_id = 'm2'").run()],
+    ['deferred_read', () => db.prepare("UPDATE ledger_messages SET reread_due = 1 WHERE message_id = 'm2'").run()],
+  ];
+
+  it.each(GAPS)('refuses for %s, and the owner can still activate', (code, change) => {
+    const { id, second } = bought();
+    stageA(id, usd(349500, '2026-12-10', '2026-12-11'), usd(350000, '2026-12-25', '2026-12-26'));
+    change();
+    expect(refusal(() => activateAutomatically(id)).details).toEqual({ reason: 'not_automatic', blocked_by: [code] });
+    expect(activate(id, { decisions: [drop(id, second)] })).toMatchObject({ dropped: [{ transaction_id: second }] });
+  });
+
+  it.each(GAPS.slice(1))('keeps the payment of an unchanged link with %s as it was', (_code, change) => {
+    const { id, second } = bought();
+    stageA(id, usd(350000, '2026-12-10', '2026-12-11'), usd(349500, '2026-12-25', '2026-12-26'));
+    change();
+    const before = row(second);
+    activateAutomatically(id);
+    expect(row(second)).toMatchObject({ base_amount: before.base_amount, revision: before.revision, adjustments: before.adjustments });
+    expect(row(second).statement_links[0].link_id).not.toBe(before.statement_links[0].link_id);
+  });
+});
+
+describe('an automatic switch of the longest bill', () => {
+  let own: { dir: string; store: LedgerStore; db: Database.Database };
+  let id: string;
+  let found: Review;
+
+  // Preparing takes longer than the switch, so it stands outside the test, on a ledger of its own.
+  beforeAll(() => {
+    setUp();
+    own = { dir, store, db };
+    const insert = db.prepare(`
+      INSERT INTO ledger_transactions (id, owner, source, seq, first_seen_at, amount, currency, direction, date, account_identifier,
+        merchant_code, state, base_amount)
+      VALUES (?, ?, 1, ?, 1, ?, 'USD', 'out', '2026-12-10', 'x1111', 'Shop', 'unidentified', NULL)
+    `);
+    db.transaction(() => {
+      for (let index = 0; index < 500; index += 1) insert.run(`t${index}`, ALICE, index + 1, 1000 + index);
+    })();
+    const entries = (billed: (index: number) => number) => Array.from({ length: 500 }, (_, index) => line(billed(index), {
+      description: 'Shop', original_amount: 1000 + index, original_currency: 'USD',
+    }));
+    id = ofA(...entries((index) => 34000 + index));
+    links().link(ALICE, target(id), entriesNow(id).map((entry_id, index) => ({
+      entry_id, transaction_id: `t${index}`, owner_confirmed: true, reason: 'mine',
+    })), {});
+    stageA(id, ...entries((index) => 34000 + index + (index < 250 ? 100 : 0)));
+    found = review(id);
+  });
+
+  afterAll(() => {
+    ({ dir, store, db } = own);
+    tearDown();
+  });
+
+  it('500 entries, half of them billed anew', () => {
+    const answer = own.store.bankStatements.replacement.activateAutomatically(ALICE, id, {
+      token: found.token, expectedRevision: found.head.current_revision as number, reason: 'billed again', orderBasis: 'printed',
+    }, {});
+    expect(answer.kept).toBe(500);
+    expect(answer.settled).toHaveLength(250);
+  });
+});

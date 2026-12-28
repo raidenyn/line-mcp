@@ -35,6 +35,7 @@ export interface StatementHost {
   requireWrites(what: string): void;
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
   adjusted(owner: string, id: string, record: {
+    order_basis?: string;
     operation: string; actor: 'owner' | 'agent'; reason: string; evidence: string;
     old_values: AdjustmentValues; new_values: AdjustmentValues;
   }): number;

@@ -9,7 +9,7 @@ import { requestHash } from '../ledger/request-hash';
 import type { Comparison, ComparisonItem } from '../ledger/statement-comparison';
 import { LINK_WRITES, type LinkPair, type Target } from '../ledger/statement-links';
 import { STATEMENT_SCHEMA, parseStatement } from '../ledger/statements';
-import type { Decision, ReviewItem } from '../ledger/statement-replacement';
+import type { Decision, OrderBasis, ReviewItem } from '../ledger/statement-replacement';
 import { REPLACING } from '../ledger/statement-store';
 import { optionalBoolean, optionalIdempotencyKey, optionalRevision, parseLimit, requireString } from '../ledger/validation';
 import { field, parseAction, refuseUnusedFields } from './actions';
@@ -31,7 +31,8 @@ const DESCRIPTION =
   '"save" does not change an open statement. "stage" keeps a changed bill of an open statement beside the version in force, with the replacement.validation_token of "preview"; ' +
   '"discard" takes it away again. The version in force stays in force for comparisons, links and additions. ' +
   '"activate" with statement_id only fetches new messages and reviews the staged version: which links and references need the owner, which lines disappear and which are new. It changes nothing. ' +
-  'Show the owner the review. When they agree, "activate" with its confirm_token, expected_revision (current_revision), their reason, an idempotency_key and a decision for every link to review puts the staged version in force and settles all links together; no payment is added, removed or hidden. ' +
+  'When automatic.allowed is true, the staged version differs only in the billed amounts of purchases from abroad: "activate" with confirm_token, expected_revision, reason, idempotency_key, automatic: true and order_basis then puts it in force, keeps every link and settles those payments, with no decision of the owner. ' +
+  'Otherwise show the owner the review. When they agree, "activate" with its confirm_token, expected_revision (current_revision), their reason, an idempotency_key and a decision for every link to review puts the staged version in force and settles all links together; no payment is added, removed or hidden. ' +
   '"confirm_overlap" records, when the owner says so, that overlapping statements are two bills, so that they no longer block each other. ' +
   '"compare" fetches new messages and says of every entry of a saved statement whether the ledger has it: ' +
   'matched, different, doubtful, missing or decided before, with the transactions that no entry names and whether an entry could be linked or added. ' +
@@ -41,7 +42,7 @@ const DESCRIPTION =
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink, delete, stage, discard, confirm_overlap and the confirming activate answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, delete, stage, discard, confirm_overlap and the confirming call of activate answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
@@ -94,8 +95,10 @@ const INPUT = {
     description: 'For confirm_overlap, and the confirming activate for the staged version: the ids of the overlapping statements that the owner says are other bills, 1 to 100, none twice.',
   }),
   decisions: z.unknown().optional().meta({ ...DECISIONS_SCHEMA, description: 'For the confirming activate: one decision for every link and reference to review, 1 to 500, no link_id and no entry_id twice.' }),
+  automatic: field('For the confirming activate, only true: put a newer bill in force that the review says is automatic.allowed, without a decision; not with decisions or overlap_ids.', 'boolean'),
+  order_basis: field('With automatic: true. printed when the bill shows that it is the newer one, owner when the owner said so.', 'string'),
   link_id: field('For unlink: the link_id of the link.', 'string'),
-  reason: field('For unlink, confirm_overlap and the confirming activate: why, in the words of the owner, 1 to 500 characters and no full card number.', 'string'),
+  reason: field('For unlink, confirm_overlap and the confirming activate: why, in the words of the owner; for an automatic activate, why you accept the bill. 1 to 500 characters and no full card number.', 'string'),
   idempotency_key: field('For save, link, unlink, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
@@ -126,7 +129,7 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
     required: ['statement', 'statement_id', 'expected_revision', 'validation_token', 'idempotency_key'],
   },
   activate: {
-    allowed: ['statement_id', 'confirm_token', 'expected_revision', 'reason', 'idempotency_key', 'decisions', 'overlap_ids', 'limit', 'cursor'],
+    allowed: ['statement_id', 'confirm_token', 'expected_revision', 'reason', 'idempotency_key', 'decisions', 'overlap_ids', 'automatic', 'order_basis', 'limit', 'cursor'],
     required: ['statement_id'],
   },
   discard: {
@@ -401,8 +404,23 @@ async function reviewPage<P extends Principal>({ owner, input, deps }: Call<P>, 
   };
 }
 
+/** The basis of the order of an automatic activation; `undefined` when the owner decides. */
+function parseAutomatic(input: Record<string, unknown>): OrderBasis | undefined {
+  const { automatic, order_basis: basis } = input;
+  if (automatic === undefined) {
+    if (basis !== undefined) throw invalidArgument('order_basis', 'order_basis belongs to an automatic activate');
+    return undefined;
+  }
+  if (automatic !== true) throw invalidArgument('automatic', 'automatic can only be true');
+  const decided = ['decisions', 'overlap_ids'].find((name) => input[name] !== undefined);
+  if (decided !== undefined) throw invalidArgument(decided, `an automatic activate takes no ${decided}`);
+  if (basis !== 'printed' && basis !== 'owner') throw invalidArgument('order_basis', 'order_basis must be printed or owner');
+  return basis;
+}
+
 /** Fetches before it switches, so that what came since the review refuses its token. */
 async function switchStatement<P extends Principal>({ owner, input, deps }: Call<P>, statementId: string): Promise<Record<string, unknown>> {
+  const orderBasis = parseAutomatic(input);
   const confirmation = {
     token: requireString(input.confirm_token, 'confirm_token'),
     expectedRevision: optionalRevision(input.expected_revision)!,
@@ -416,7 +434,10 @@ async function switchStatement<P extends Principal>({ owner, input, deps }: Call
   deps.ledger.requireReconciliationWrites(REPLACING);
   const statements = deps.ledger.bankStatements;
   await deps.refresher.refresh(owner, [statements.comparison.source(owner, statementId)]);
-  return { ...statements.replacement.activate(owner, statementId, confirmation, keys) };
+  const { replacement } = statements;
+  return orderBasis === undefined
+    ? { ...replacement.activate(owner, statementId, confirmation, keys) }
+    : { ...replacement.activateAutomatically(owner, statementId, { ...confirmation, orderBasis }, keys) };
 }
 
 /** Without any argument of the confirmation the review; with all of them the switch. */
@@ -424,7 +445,7 @@ async function activate<P extends Principal>(call: Call<P>): Promise<Record<stri
   const { input } = call;
   const statementId = requireString(input.statement_id, 'statement_id');
   const given = ACTIVATION.some((name) => input[name] !== undefined);
-  const misplaced = (given ? ['limit', 'cursor'] : ['decisions', 'overlap_ids']).find((name) => input[name] !== undefined);
+  const misplaced = (given ? ['limit', 'cursor'] : ['decisions', 'overlap_ids', 'automatic', 'order_basis']).find((name) => input[name] !== undefined);
   if (misplaced !== undefined) {
     throw invalidArgument(misplaced, `${misplaced} belongs to the ${given ? 'review' : 'confirming'} call of activate`);
   }
