@@ -312,3 +312,39 @@ describe('the message of a hidden alert', () => {
   });
 });
 
+
+describe('an alert that is hidden and marked', () => {
+  /** A row that both decisions remember, with another amount by now. */
+  async function both(): Promise<string> {
+    const [id, other] = [await one('120.00'), await one('121.00')];
+    await ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: other }] });
+    await adjust(id, 'hide');
+    change(id, 'amount = 15000');
+    return id;
+  }
+
+  it('keeps the evidence of the other decision when the mark is taken off', async () => {
+    const id = await both();
+    await ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: null }] });
+    expect(await row(id)).toMatchObject({ hidden: true, evidence_changed: true });
+  });
+
+  it('keeps the evidence of the other decision when it is restored', async () => {
+    const id = await both();
+    await adjust(id, 'restore');
+    expect(await row(id)).toMatchObject({ hidden: false, evidence_changed: true });
+  });
+
+  it('asks the message and not the adopted amount', async () => {
+    const id = await one('3485.00');
+    const made = await linked(line('3495.00', 'Starbucks', { original_amount: '100.00', original_currency: 'USD' }), id);
+    await adjust(id, 'set_settlement', { link_id: made.linkId, adopt_original: true, owner_confirmed: true });
+    const other = await one('10.00', { date: '2026-12-20' });
+    await adjust(id, 'hide');
+    await ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: other }] });
+    expect(await row(id)).toMatchObject({ amount: '100.00', evidence_changed: false });
+
+    await adjust(id, 'unset_settlement');
+    expect(await row(id)).toMatchObject({ amount: '3485.00', evidence_changed: false });
+  });
+});

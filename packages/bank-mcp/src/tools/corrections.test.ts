@@ -272,11 +272,14 @@ describe('a proposed correction in list_transactions', () => {
     for (const filter of [{}, { state: 'checked' }, { needs_review: false }]) expect(await shops(filter)).toEqual(['shop']);
     expect(await shops({ ...REVIEW, marked_duplicate: false })).toEqual([]);
 
+    // An accepted correction changes what the message of the marked row says, so it is still asked about.
+    const changed = decision === 'accept';
     await decide({ [copy.correction!.id]: decision });
-    expect(await shops(REVIEW)).toEqual([]);
-    expect(await counts()).toEqual({ open: 0, needs_review: 0, proposed_corrections: 0 });
+    expect(await shops(REVIEW)).toEqual(changed ? ['copy'] : []);
+    expect(await counts()).toEqual({ open: 0, needs_review: changed ? 1 : 0, proposed_corrections: 0 });
     expect((await list({ transaction_ids: [copy.id] })).transactions).toEqual([{
-      ...copy, needs_review: false, correction: null, ...(decision === 'accept' ? { amount: '3.00', base_amount: '3.00', revision: 2 } : {}),
+      ...copy, needs_review: changed, evidence_changed: changed, correction: null,
+      ...(changed ? { amount: '3.00', base_amount: '3.00', revision: 2 } : {}),
     }]);
     expect(await row('shop')).toEqual(shop);
   });

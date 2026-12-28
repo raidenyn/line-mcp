@@ -1602,7 +1602,8 @@ describe('refresh: proposed corrections', () => {
     expect(needing()).toBe(before + 1);
     expect(transactions()[0]).toMatchObject({ amount: 100, state: 'checked', duplicate_of: second });
     decide('accept');
-    expect(needing()).toBe(before);
+    // What the message of the marked row says has changed with the accepted correction.
+    expect(needing()).toBe(before + 1);
     expect(transactions()[0]).toMatchObject({ amount: 200, state: 'checked', duplicate_of: second });
   });
 

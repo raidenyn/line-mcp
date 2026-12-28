@@ -1498,6 +1498,8 @@ export class LedgerStore {
       const accepted = this.applyClassified(plan, now);
       const tagged = plan.tags && this.applyTags(owner, plan.tags);
       for (const decision of plan.decisions ?? []) this.applyDecision(owner, decision, now);
+      // After the decisions, so that a mark rests on what the message says once they are applied.
+      this.rememberMarks(owner, plan.marks ?? []);
       this.applyComments(plan.comments ?? []);
       const written = [plan.changes, accepted, plan.marks, plan.decisions, plan.comments].some((entries) => entries && entries.length > 0);
       if (written || tagged?.some(({ changed }) => changed > 0)) {
@@ -1544,6 +1546,14 @@ export class LedgerStore {
     const classified = new Set([...changes.map(({ id }) => id), ...accepted, ...marks.map(({ transaction_id: id }) => id)]);
     for (const id of classified) this.traceClassification(id, 'owner', now);
     return accepted;
+  }
+
+  /** Keeps what the message of each newly marked row says, and forgets it once the mark is taken off. */
+  private rememberMarks(owner: string, marks: readonly DuplicateMark[]): void {
+    for (const { transaction_id: id, duplicate_of: of } of marks) {
+      const message = of === null ? forgetMessage : rememberMessage;
+      message((sql) => this.prepared(sql), owner, id, 'duplicate');
+    }
   }
 
   private classifyResult(

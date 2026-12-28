@@ -127,7 +127,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 
 **A late alert** of a purchase added from a statement (`origin: "statement"` on one side): when they are one payment, mark the alert, since the added row has the value of the bill. When they are two, mark nothing. When the alert takes the entry instead (unlink the added row, then link the alert), hide the added row with `adjust_transactions`, else both count.
 
-- A marked row is hidden from lists and their summary, has `counts_in_totals: false` and needs no review. The row that stays does not change; whether it counts depends on its own category and marks.
+- A marked row is hidden from lists and their summary, has `counts_in_totals: false` and needs no review, unless its message then says something else: it has `evidence_changed: true` and is on the `needs_review` list. Ask the owner whether the two are still one payment; taking the mark off ends it.
+- The row that stays does not change; whether it counts depends on its own category and marks.
 - Any two transactions of the owner fit, flagged or not. After an export was imported with a wrong timezone, the same payments are there twice, some hours apart and without a flag: mark each copy with the wrong time.
 - Each row keeps its own `comment`, and that of a marked row is hidden with it. When the copy has one and the row that stays has none, send it for the row that stays in the same call ([Comments](#comments)).
 - The mark changes neither state nor category, so it is no answer: unmarked, the row is as it was, and an open one needs review again.
