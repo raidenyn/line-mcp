@@ -15,7 +15,7 @@
 
 ## 2. Skills, smoke and documents
 
-- [ ] 2.1 Teach the skills in `packages/bank-mcp/docs/skills/`: `save-statement` shows an alert without an entry with its text, names the next bill first and hides it only as no payment after a yes, with the calls for `hide`, `restore` and `accept_evidence`; `daily-report` accepts a changed message that the owner calls right; `record-payment` loses the sentence that a bank payment cannot be hidden. Tests: `packages/server/src/skills.test.ts` runs the new calls in their order (design 8; spec `agent-skills`, all requirements of the delta).
+- [x] 2.1 Teach the skills in `packages/bank-mcp/docs/skills/`: `save-statement` shows an alert without an entry with its text, names the next bill first and hides it only as no payment after a yes, with the calls for `hide`, `restore` and `accept_evidence`; `daily-report` accepts a changed message that the owner calls right; `record-payment` loses the sentence that a bank payment cannot be hidden. Tests: `packages/server/src/skills.test.ts` runs the new calls in their order (design 8; spec `agent-skills`, all requirements of the delta). (evidence: ./verify at 568c3ce)
   Verify: `./verify && grep -q "accept_evidence" packages/bank-mcp/docs/skills/daily-report.md && ! grep -q "that a bank message reports cannot be hidden" packages/bank-mcp/docs/skills/record-payment.md`
 - [ ] 2.2 Hide on the compiled server: `tests/smoke/statement-reconciliation.test.ts` hides a LINE alert without an entry, reads the total, the list and the comparison, and restores it (`./verify` runs no smoke test).
   Verify: `./verify && grep -q "hides an alert" tests/smoke/statement-reconciliation.test.ts && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts`
