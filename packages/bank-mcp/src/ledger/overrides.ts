@@ -4,6 +4,7 @@
  */
 import type Database from 'better-sqlite3';
 import { ACCOUNT_JOIN } from './filter-sql';
+import { formatAmount, minorDigits, rateText } from './money';
 import type { Days, EntryFacts } from './statement-match';
 
 export type Prepared = (sql: string) => Database.Statement;
@@ -179,6 +180,53 @@ export function storedOverride({ settlement, ...override }: Override): string {
 /** For the history and the answers. */
 export function shownValues(row: DecidedRow): { date: string; occurred_at: number | null; account_id: string | null; card_id: string | null } {
   return { ...row.shown, account_id: row.account, card_id: row.card };
+}
+
+/** The value that a row shows and the entry of its settlement, as a history entry keeps them. */
+export interface MoneyValues {
+  base_amount: string | null;
+  rate: string | null;
+  settled_entry: string | null;
+}
+
+/** A settlement as the row of a list shows it, with what lies under it. */
+export interface ShownSettlement {
+  billed_amount: string;
+  valuation: { base_amount: string | null; rate: string | null };
+  original: null;
+}
+
+/** The four fields of an answer, as the row has them. */
+export interface SettledValues {
+  base_amount: string | null;
+  rate: string | null;
+  converted: boolean;
+  settlement: ShownSettlement | null;
+}
+
+const baseText = (amount: number | null, base: string): string | null => amount === null ? null : formatAmount(amount, minorDigits(base));
+const rateOf = (rate: number | null): string | null => rate === null ? null : rateText(rate);
+
+export function shownSettlement(billed: number | null, { base_amount: under, fx_rate: rate }: Valuation, base: string): ShownSettlement | null {
+  return billed === null ? null : {
+    billed_amount: formatAmount(billed, minorDigits(base)),
+    valuation: { base_amount: baseText(under, base), rate: rateOf(rate) },
+    original: null,
+  };
+}
+
+export function settledValues({ value, override }: Pick<DecidedRow, 'value' | 'override'>, base: string): SettledValues {
+  const billed = override.settlement?.amount ?? null;
+  const rate = billed === null ? rateOf(value.fx_rate) : null;
+  return {
+    base_amount: baseText(billed ?? value.base_amount, base), rate, converted: rate !== null,
+    settlement: shownSettlement(billed, value, base),
+  };
+}
+
+export function moneyOf(row: Pick<DecidedRow, 'value' | 'override'>, base: string): MoneyValues {
+  const { base_amount, rate } = settledValues(row, base);
+  return { base_amount, rate, settled_entry: row.override.settlement?.entry ?? null };
 }
 
 export type Printed = Pick<EntryFacts, 'transaction_date' | 'transaction_time' | 'occurred_at'>;

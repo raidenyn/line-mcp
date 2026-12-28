@@ -35,6 +35,7 @@ import {
   SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
+import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
   assigned, readDecided, refuseAssign, refuseRevert, reverted, shownValues, writeOverride, type DecidedRow, type Override,
@@ -253,9 +254,25 @@ function refundPairOf(json: string | null): LedgerTransaction['refund_pair'] {
 }
 
 const isPairing = ({ operation }: Adjustment): boolean => operation === 'pair_refund' || operation === 'unpair_refund';
+const isSettling = ({ operation }: Adjustment): boolean => operation === 'set_settlement' || operation === 'unset_settlement';
+
+function refusedAdjustment(refused: AdjustmentRefusals): LedgerError | undefined {
+  const details = Object.fromEntries(Object.entries(refused).filter(([, entries]) => entries.length > 0));
+  if (Object.keys(details).length === 0) return undefined;
+  const ask = refused.needs_owner.length > 0
+    ? ' Ask the owner about each entry of needs_owner, and send it again with owner_confirmed only after their yes.'
+    : '';
+  return new LedgerError('conflict', 'An adjustment does not fit the ledger, so nothing was changed.', {
+    action: 'Read the transactions again with list_transactions and transaction_ids, show the owner what differs, '
+      + `and send the call again with a new key only when it still holds.${ask}`,
+    details,
+  });
+}
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
-type AdjustmentRefusals = Record<'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0], Array<Record<string, unknown>>>;
+type AdjustmentRefusals = Record<
+  'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0], Array<Record<string, unknown>>
+>;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 
 /** The prepared statements a store keeps. */
@@ -1855,9 +1872,18 @@ export class LedgerStore {
       const targets = adjustments.map((adjustment, index) => this.targetOf(owner, adjustment, `adjustments[${index}]`));
       const rows = adjustments.map((adjustment) => this.decidedRow(owner, adjustment.transaction_id));
       const refunds = adjustments.map((adjustment, index) => this.refundOf(owner, adjustment, `adjustments[${index}]`));
-      this.requireAdjustable(owner, adjustments, rows, targets, refunds);
-      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index])) };
+      const offers = this.bankStatements.settlements.read(owner, adjustments, rows);
+      this.requireAdjustable(owner, adjustments, rows, targets, refunds, offers);
+      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], offers)) };
     });
+  }
+
+  /** The sources of the rows that a call settles, to be fetched before it. */
+  settlementSources(owner: string, adjustments: readonly Adjustment[]): LedgerSource[] {
+    this.requireSettings(owner);
+    const numbers = new Set(adjustments.filter(({ operation }) => operation === 'set_settlement')
+      .map(({ transaction_id: id }) => this.decidedRow(owner, id).source));
+    return [...numbers].map((number) => this.sourceByNumber(number));
   }
 
   private targetOf(owner: string, { target }: Adjustment, place: string): AccountRow | null {
@@ -1886,28 +1912,24 @@ export class LedgerStore {
   /** Every entry is checked on the state before the call, so the call is refused whole. */
   private requireAdjustable(
     owner: string, adjustments: readonly Adjustment[], rows: readonly DecidedRow[], targets: ReadonlyArray<AccountRow | null>,
-    refunds: ReadonlyArray<DecidedRow | null>,
+    refunds: ReadonlyArray<DecidedRow | null>, offers: Offers,
   ): void {
     const refused: AdjustmentRefusals = {
       not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
-      paired: [], left_out: [], not_refund: [], not_paired: [],
+      paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [],
+      blocked: [], needs_owner: [],
     };
     const undone = new Set<string>();
     adjustments.forEach((adjustment, index) => {
       const found = isPairing(adjustment)
         ? this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone)
-        : this.refusalOf(owner, adjustment, rows[index], targets[index]);
+        : this.refusalOf(owner, adjustment, rows[index], targets[index], offers);
       if (!found) return;
       const [list, more] = found;
       refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
     });
-    const details = Object.fromEntries(Object.entries(refused).filter(([, entries]) => entries.length > 0));
-    if (Object.keys(details).length === 0) return;
-    throw new LedgerError('conflict', 'An adjustment does not fit the ledger, so nothing was changed.', {
-      action: 'Read the transactions again with list_transactions and transaction_ids, show the owner what differs, '
-        + 'and send the call again with a new key only when it still holds.',
-      details,
-    });
+    const error = refusedAdjustment(refused);
+    if (error) throw error;
   }
 
   /** The refusal of a pair names the side it is about. */
@@ -1921,8 +1943,10 @@ export class LedgerStore {
   }
 
   private refusalOf(
-    owner: string, { expected_revision: expected, operation }: Adjustment, row: DecidedRow, target: AccountRow | null,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
   ): AdjustmentRefusal | undefined {
+    const { expected_revision: expected, operation } = adjustment;
+    if (isSettling(adjustment)) return this.bankStatements.settlements.refusalOf(offers, adjustment, row);
     if (operation === 'assign') return refuseAssign(row, expected, target!);
     if (operation === 'revert') return refuseRevert(row, expected);
     return this.hidingRefusal(owner, operation === 'hide', expected, row);
@@ -1939,8 +1963,9 @@ export class LedgerStore {
   }
 
   private adjust(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
   ): AdjustResult['adjusted'][number] {
+    if (isSettling(adjustment)) return this.bankStatements.settlements.apply(owner, offers, adjustment, row);
     if (isPairing(adjustment)) return this.refundPairs.apply(owner, adjustment);
     if (adjustment.operation === 'assign') return this.layOver(owner, adjustment, row, assigned(row, target!.id));
     if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row));

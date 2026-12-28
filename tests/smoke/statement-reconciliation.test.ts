@@ -547,14 +547,14 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect((await rows()).map(({ id }) => id)).not.toContain(dinner.id);
   });
 
-  it('scenario 3: offers no settlement and no closure', async () => {
+  it('scenario 3: offers no correction, investigation or closure', async () => {
     const { tools } = await world.owner!.client.listTools();
     const offered = JSON.stringify(tools.filter(({ name }) => ['add_transactions', 'adjust_transactions', TOOL].includes(name)));
-    expect(offered).not.toMatch(/set_settlement|investigat|"?resolve"?|\bclose\b|reconciled/i);
+    expect(offered).not.toMatch(/investigat|"?resolve"?|\bclose\b|reconciled/i);
     for (const action of ['settle', 'investigate', 'resolve', 'close', 'reopen']) {
       expect((await send(TOOL, { action, statement_id: world.statement })).error.code).toBe('invalid_argument');
     }
-    for (const operation of ['set_settlement', 'correct']) {
+    for (const operation of ['correct']) {
       const adjustments = [adjustment(await row(world.cash.id), operation)];
       expect((await send('adjust_transactions', { adjustments, idempotency_key: operation })).error.code).toBe('invalid_argument');
     }

@@ -1,5 +1,6 @@
 import type { LedgerTransaction, UnvaluedTotal } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
+import { shownSettlement } from '../ledger/overrides';
 import { toFactValues, toLoggedValues } from './logged-values';
 import { truncateRawText } from './raw-text';
 
@@ -25,17 +26,6 @@ function parts(row: LedgerTransaction, base: string, { text, changes, adjustment
   };
 }
 
-const baseText = (amount: number | null, base: string): string | null => amount === null ? null : formatAmount(amount, minorDigits(base));
-const rateOf = (rate: number | null): string | null => rate === null ? null : rateText(rate);
-
-function toSettlement(settlement: LedgerTransaction['settlement'], base: string): unknown {
-  return settlement && {
-    billed_amount: baseText(settlement.billed_amount, base),
-    valuation: { base_amount: baseText(settlement.valuation.base_amount, base), rate: rateOf(settlement.valuation.fx_rate) },
-    original: null,
-  };
-}
-
 /** A stored transaction as the tools show it: amounts as exact decimals. */
 export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {}): Record<string, unknown> {
   const { amount, currency, correction, base_amount: baseAmount, fx_rate: rate } = row;
@@ -49,10 +39,10 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     amount: formatAmount(amount, minorDigits(currency)),
     currency,
     direction: row.direction,
-    base_amount: baseText(baseAmount, base),
-    rate: rateOf(rate),
+    base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
+    rate: rate === null ? null : rateText(rate),
     converted: rate !== null,
-    settlement: toSettlement(row.settlement, base),
+    settlement: row.settlement && shownSettlement(row.settlement.billed_amount, row.settlement.valuation, base),
     balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,

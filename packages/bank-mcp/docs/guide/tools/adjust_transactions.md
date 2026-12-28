@@ -1,6 +1,6 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, or take that back.
 
 | Operation | Rows | What it does |
 |---|---|---|
@@ -10,10 +10,12 @@
 | `revert` | any row with `overrides.purchase` or `overrides.assigned: true` | Takes the purchase date and, on a row of a bank message, the assigned account or card away. |
 | `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
+| `set_settlement` | a linked purchase that does not show the billed amount | Counts it at the amount billed by the entry of its link. |
+| `unset_settlement` | any row with a `settlement` | Takes the billed amount off; the row shows the value under it again. |
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
-**Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `pair_refund`, the `id` and `revision` of both rows. For `assign`, the `account_id` or `card_id` from `manage_accounts`.
+**Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `pair_refund`, the `id` and `revision` of both rows. For `assign`, the `account_id` or `card_id` from `manage_accounts`. For `set_settlement`, the `link_id` of `statement_links` of the row, and a `compare` of its statement that offers `settle`.
 
 **Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong payment has no editor: hide it and add it again.
 
@@ -30,11 +32,13 @@ An entry of `adjustments`, the first five fields required:
 |---|---|
 | `transaction_id` | The `id` of the row. |
 | `expected_revision` | The `revision` of the row that the owner saw. |
-| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund` or `unpair_refund`, see above. |
+| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund`, `unpair_refund`, `set_settlement` or `unset_settlement`, see above. |
 | `reason` | Why, 1 to 500 characters. No full card number. |
 | `evidence` | What it rests on, such as what the owner said, 1 to 500 characters. No full card number. |
 | `account_id`, `card_id` | For `assign` exactly one of the two: the account, or the card, to put the row under. Other operations refuse both. |
 | `refund_id`, `refund_revision` | For `pair_refund` both are required: the `id` and `revision` of the refund, with the purchase as `transaction_id`. Other operations refuse both. A transaction is named at most once in a call, as `transaction_id` or as `refund_id`. |
+| `link_id` | For `set_settlement`, required: the `link_id` of the link of the row. Other operations refuse it. |
+| `owner_confirmed` | For `set_settlement` only: `true` when the owner said yes, after you showed them what blocks it. Other operations refuse it. There is no amount field: the server takes the amount from the entry. |
 
 To hide a payment:
 
@@ -90,6 +94,28 @@ To take a pair off, with either side:
 ] }
 ```
 
+## Settling a linked purchase
+
+`compare` of [`reconcile_transactions`](reconcile_transactions.md) offers `settle` for a linked entry whose payment does not show the billed amount. An allowed one needs no question; send it without `owner_confirmed`, several in one call if you like:
+
+```json
+{ "idempotency_key": "settle-2026-12", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 2, "operation": "set_settlement", "link_id": "d1e2f3a4-5555-4c43-9a55-0f1f7d2f9a10", "reason": "the bill of December", "evidence": "the statement entry of 100.00 USD billed at 3495.00 THB" }
+] }
+```
+
+The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The amount, currency, category, tags, comment and day stay. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`.
+
+To take a settlement back:
+
+```json
+{ "idempotency_key": "unsettle-2026-12-taxi", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 3, "operation": "unset_settlement", "reason": "the bill line was a fee", "evidence": "the owner's message of 2026-12-10" }
+] }
+```
+
+The link and the purchase day stay, and the row shows the value of its message, addition or rate. It works on a hidden or marked row too, linked or not. The link remembers it: a `settle` of it is then blocked by `settlement_reversed` until the owner confirms one or the link ends.
+
 While a row has a link (`statement_links`), `assign` and `revert` are refused: take the link back with `unlink` of `reconcile_transactions`, which restores what was there before.
 
 ## Result
@@ -98,7 +124,7 @@ While a row has a link (`statement_links`), `assign` and `revert` are refused: t
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals.
+The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement` also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now.
 
 ## Refused adjustments
 
@@ -119,12 +145,14 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | `not_refund` | `pair_refund` of rows that are no full refund (`because`: `direction`, `currency` or `amount`; `refund_id`). | Do not pair them. The purchase is `transaction_id` and the credit `refund_id`. |
 | `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
 
+A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`); `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
+
 ## Errors
 
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. |
-| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice (as `transaction_id` or `refund_id`). `details.field` names it. |
+| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice (as `transaction_id` or `refund_id`). `details.field` names it. A `set_settlement` without `link_id`, or `link_id` or `owner_confirmed` with another operation. |
 | `not_found` | A transaction, account or card that this account does not have; another account's looks the same. `details.transaction_id` names the transaction, `details.field` the place of an account, a card or a `refund_id`. |
 | `conflict` | The lists above, a key used with other arguments, or `writes_disabled`: the operator turned these writes off; tell the owner and do not retry. |
 | `internal_error` | An unexpected failure. |

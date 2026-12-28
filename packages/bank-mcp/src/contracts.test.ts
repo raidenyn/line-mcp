@@ -266,6 +266,15 @@ describe('contract: Tool envelope', () => {
     }
   });
 
+  it('gives adjust_transactions the operations and fields of a settlement', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
+    const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
+    const { properties } = adjustments.items;
+    expect(properties.operation.enum).toEqual(expect.arrayContaining(['set_settlement', 'unset_settlement']));
+    expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' } });
+    expect(Object.keys(properties)).not.toContain('billed_amount');
+  });
+
   it('uses each of the six codes', async () => {
     const error = async (name: string, args: Args = {}): Promise<Body> => ((await call(name, args)).structuredContent as Body).error;
     expect(await error('ledger_status')).toMatchObject({ code: 'setup_required', action: expect.stringContaining('add_source') as string });
