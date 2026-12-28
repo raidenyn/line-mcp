@@ -36,7 +36,8 @@ const CHECKS: readonly Check[] = [
   ({ row, facts, base }) => shownAmount(row) === facts.billed
     && ['no_change', { billed_amount: formatAmount(facts.billed, minorDigits(base)) }],
   ({ row, facts, base }) => {
-    const fit = settlementFit(facts, row.own, base);
+    const { amount, currency } = row.shown;
+    const fit = settlementFit(facts, { amount, currency, direction: row.own.direction }, base);
     return !fit.fits && ['not_settleable', { because: fit.because }];
   },
   ({ blocked }) => {
@@ -112,7 +113,7 @@ export class StatementSettlements {
     const account = row.override.evidence?.account ?? (row.card ?? row.account)!;
     writeOverride(this.sql, owner, row.id, {
       ...row.override,
-      settlement: { amount: facts.billed, entry: facts.entry_id },
+      settlement: { amount: facts.billed, entry: facts.entry_id, adopted: row.override.settlement?.adopted ?? null },
       evidence: confirmed ? evidenceOf(account, row.own, pairDays(facts)) : row.override.evidence,
     });
     this.remember(owner, row, false);

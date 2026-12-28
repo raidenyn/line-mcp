@@ -8,7 +8,7 @@ import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
-import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, withoutTrace, writeOverride } from './overrides';
+import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride } from './overrides';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -68,16 +68,16 @@ describe('what lies over a transaction', () => {
   it('reads and writes it', () => {
     const before = read(paid);
     expect(before).toMatchObject({ override: bare, link: null, card: cardA, account, hidden: false, correction: false });
-    expect(before.shown).toEqual({ date: before.own.date, occurred_at: before.own.occurred_at });
+    expect(before.shown).toEqual({ date: before.own.date, occurred_at: before.own.occurred_at, amount: before.own.amount, currency: 'THB' });
     const override: Override = {
       purchase_date: '2026-12-10', purchase_at: at('2026-12-10', '23:55:00'), direct_account: cardA,
       evidence: evidenceOf(cardA, before.own, { from: '2026-12-09', to: '2026-12-11' }),
-      settlement: { amount: 12500, entry: 'e-1' },
+      settlement: { amount: 12500, entry: 'e-1', adopted: null },
     };
     writeOverride(prepared, ALICE, paid, override);
     const after = read(paid);
     expect(after).toMatchObject({ override, account, card: cardA, revision: before.revision, own: before.own });
-    expect(after.shown).toEqual({ date: '2026-12-10', occurred_at: at('2026-12-10', '23:55:00') });
+    expect(after.shown).toMatchObject({ date: '2026-12-10', occurred_at: at('2026-12-10', '23:55:00') });
     expect(shownValues(after)).toEqual({ date: '2026-12-10', occurred_at: at('2026-12-10', '23:55:00'), account_id: account, card_id: cardA });
     writeOverride(prepared, ALICE, paid, bare);
     expect(db.prepare('SELECT * FROM ledger_decided_evidence').all()).toEqual([]);
@@ -98,6 +98,36 @@ describe('what lies over a transaction', () => {
   });
 });
 
+describe('an adopted original', () => {
+  const adopted = { amount: 10000, currency: 'USD' };
+  const plain = { amount: 349500, entry: 'e-1', adopted: null };
+  const adoption = { ...plain, adopted };
+  const adopt = (id: string): void => writeOverride(prepared, ALICE, id, { ...read(id).override, settlement: adoption });
+
+  it('is what the row shows, over what it says itself', () => {
+    const before = read(paid);
+    adopt(paid);
+    expect(read(paid)).toMatchObject({ override: { settlement: adoption }, own: before.own, shown: adopted });
+    writeOverride(prepared, ALICE, paid, bare);
+    expect(read(paid).shown).toMatchObject({ amount: before.own.amount, currency: before.own.currency });
+  });
+
+  it('leaves the history values of a row as they were, and revert takes it where assign keeps it', () => {
+    adopt(paid);
+    const row_ = read(paid);
+    expect(Object.keys(shownValues(row_))).toEqual(['date', 'occurred_at', 'account_id', 'card_id']);
+    expect(reverted(row_).settlement).toBeNull();
+    expect(assigned(row_, cardA).settlement).toEqual(adoption);
+  });
+
+  it('keeps the stored form of a plain settlement, and reads it back without one', () => {
+    const stored = storedOverride({ ...bare, settlement: plain });
+    expect(stored).toBe('{"purchase_date":null,"purchase_at":null,"direct_account":null,"evidence":null,"settlement":{"amount":349500,"entry":"e-1"}}');
+    expect(parseOverride(stored).settlement).toEqual(plain);
+    expect(parseOverride(storedOverride({ ...bare, settlement: adoption })).settlement).toEqual(adoption);
+  });
+});
+
 describe('an override stored without a settlement', () => {
   it('reads as one without', () => {
     const stored = JSON.stringify({ purchase_date: null, purchase_at: null, direct_account: null, evidence: null });
@@ -107,7 +137,7 @@ describe('an override stored without a settlement', () => {
 
 describe('the evidence once nothing lies over a transaction', () => {
   const evidence = evidenceOf('a', { amount: 1, currency: 'THB', direction: 'out', date: '2026-12-11', occurred_at: null }, null);
-  const settlement = { amount: 1, entry: 'e-1' };
+  const settlement = { amount: 1, entry: 'e-1', adopted: null };
 
   it.each<[DecidedRow['origin'], string | null, string | null, Override['settlement'], boolean]>([
     ['line', null, null, null, false],
@@ -129,7 +159,8 @@ describe('the printed day over the date', () => {
     transaction_date, transaction_time,
     occurred_at: transaction_date && transaction_time ? at(transaction_date, transaction_time.padEnd(8, ':00')) : null,
   });
-  const same = (date: string, time: string | null): DecidedRow['shown'] => ({ date, occurred_at: time === null ? null : at(date, time) });
+  const same = (date: string, time: string | null): DecidedRow['shown'] =>
+    ({ date, occurred_at: time === null ? null : at(date, time), amount: own.amount, currency: own.currency });
 
   it.each([
     ['no day', printed(null, null), same('2026-12-11', '00:20:00'), null],
@@ -199,7 +230,7 @@ describe('what counts as an override', () => {
 
   it.each(['paid', 'added'])('is a settlement alone, for a %s row, which revert takes away and assign keeps', (kind) => {
     const id = kind === 'paid' ? paid : added;
-    const settlement = { amount: 500, entry: 'e-1' };
+    const settlement = { amount: 500, entry: 'e-1', adopted: null };
     writeOverride(prepared, ALICE, id, { ...read(id).override, settlement });
     expect(has(id)).toBe(1);
     const row_ = read(id);

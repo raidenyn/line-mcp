@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
 import {
-  eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
+  eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
   type MoneyValues, type Override,
   type Prepared as SqlOf,
 } from './overrides';
@@ -66,7 +66,8 @@ type FactCheck = (pair: Facing) => ReturnType<Check>;
 
 /** Whether a settlement lies over the row that the link did not find there. */
 const settledSince = ({ settlement }: Override, replaced: Override): boolean =>
-  settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry);
+  settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry
+    || !sameOriginal(settlement.adopted, replaced.settlement.adopted));
 
 /** Whether the facts of the two fit; a link and a move of one share these, in this order. */
 export const FACT_CHECKS: readonly FactCheck[] = [
@@ -75,7 +76,7 @@ export const FACT_CHECKS: readonly FactCheck[] = [
   ({ row }) => row.duplicate_of !== null && ['marked_duplicate', { duplicate_of: row.duplicate_of }],
   ({ row }) => row.correction && ['correction_pending'],
   ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'],
-  ({ row, entry }) => row.own.currency === entry.currency && row.own.amount !== entry.amount && ['amount_differs'],
+  ({ row, entry }) => row.shown.currency === entry.currency && row.shown.amount !== entry.amount && ['amount_differs'],
 ];
 
 /** In the order in which a pair is refused: the first that holds is its reason. */

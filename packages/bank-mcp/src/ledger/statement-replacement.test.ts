@@ -544,6 +544,110 @@ describe('remembers what the owner undid', () => {
   });
 });
 
+describe('takes an adopted original along', () => {
+  const columns = (id: string) => db.prepare(
+    'SELECT settled_amount, settled_entry, adopted_amount, adopted_currency FROM ledger_transactions WHERE id = ?',
+  ).get(id) as { settled_amount: number | null; settled_entry: string | null; adopted_amount: number | null; adopted_currency: string | null };
+  const none = { settled_amount: null, settled_entry: null, adopted_amount: null, adopted_currency: null };
+  const foreign = (billed: number, more: Partial<StatementEntry> = {}): StatementEntry =>
+    line(billed, { description: 'Coffee', original_amount: 10000, original_currency: 'USD', ...more });
+  const adopt = (id: string, billed: number, entry = 'e-old'): void => {
+    db.prepare(`UPDATE ledger_transactions SET settled_amount = ?, settled_entry = ?, adopted_amount = 10000, adopted_currency = 'USD'
+      WHERE id = ?`).run(billed, entry, id);
+  };
+
+  /** A payment of 3,485.00 THB linked to an entry of 100.00 USD, and its original adopted under the link. */
+  const adopted = () => {
+    const transaction = pay('m1', 348500);
+    const id = ofA(foreign(349500));
+    link(id, 0, transaction);
+    adopt(transaction, 349500);
+    return { transaction, id };
+  };
+  const movedTo = (id: string, transaction: string, entry: StatementEntry): void => {
+    stageA(id, entry);
+    activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+  };
+  const unlinked = (id: string, transaction: string): void => {
+    unlink(id, row(transaction).statement_links[0].link_id);
+  };
+
+  it('to a corrected billed amount, and an unlink gives back what was there before the link', () => {
+    const { transaction, id } = adopted();
+    movedTo(id, transaction, foreign(350000));
+    expect(columns(transaction)).toEqual({ settled_amount: 350000, settled_entry: entriesNow(id)[0], adopted_amount: 10000, adopted_currency: 'USD' });
+    unlinked(id, transaction);
+    expect(columns(transaction)).toEqual(none);
+  });
+
+  it.each<[string, Partial<StatementEntry>]>([
+    ['101.00 USD', { original_amount: 10100 }],
+    ['100.00 EUR', { original_currency: 'EUR' }],
+    ['no original', { billed_amount: 349500, original_amount: null, original_currency: null }],
+  ])('and refuses a move to an entry of %s', (_name, change) => {
+    const { transaction, id } = adopted();
+    const before = columns(transaction);
+    stageA(id, foreign(350000, change));
+    expect(refusal(() => activate(id, { decisions: [move(id, transaction, 'Coffee')] })).reason).toBe('amount_differs');
+    expect(columns(transaction)).toEqual(before);
+  });
+
+  it('with a kept link', () => {
+    const { transaction, id } = adopted();
+    const before = columns(transaction);
+    stageA(id, foreign(349500), tea());
+    activate(id);
+    expect(columns(transaction)).toEqual(before);
+  });
+
+  it('not with a dropped link', () => {
+    const { transaction, id } = adopted();
+    stageA(id, tea());
+    activate(id, { decisions: [drop(id, transaction)] });
+    expect(columns(transaction)).toEqual(none);
+  });
+
+  it('that was adopted before the link, which an unlink after a move gives back', () => {
+    const transaction = pay('m1', 348500);
+    adopt(transaction, 349500);
+    const before = columns(transaction);
+    const id = ofA(foreign(349500));
+    link(id, 0, transaction);
+    movedTo(id, transaction, foreign(350000));
+    expect(columns(transaction)).toMatchObject({ settled_amount: 350000, adopted_amount: 10000 });
+    unlinked(id, transaction);
+    expect(columns(transaction)).toEqual(before);
+  });
+
+  it('there and back', () => {
+    const { transaction, id } = adopted();
+    for (const billed of [350000, 349500]) movedTo(id, transaction, foreign(billed));
+    expect(columns(transaction)).toMatchObject({ settled_amount: 349500, adopted_amount: 10000 });
+    unlinked(id, transaction);
+    expect(columns(transaction)).toEqual(none);
+  });
+
+  it('with a reference, which a move to an entry without an original does not refuse', () => {
+    const transaction = pay('m1', 100);
+    const id = save(bill([{ card_id: cardA, opening_balance: 0, closing_balance: 0, entries: [coffee({ informational: true })] }]));
+    link(id, 0, transaction);
+    adopt(transaction, 100);
+    stageA(id, coffee({ informational: true, posting_date: '2026-12-12' }));
+    expect(activate(id, { decisions: [move(id, transaction, 'Coffee')] }).moved).toMatchObject([{ kind: 'reference' }]);
+  });
+
+  it('into an ordinary settlement of the new billed amount', () => {
+    const { transaction, id } = adopted();
+    adopt(transaction, 340000, entriesNow(id)[0]);
+    const { link_id } = row(transaction).statement_links[0];
+    store.adjustTransactions(ALICE, [{
+      transaction_id: transaction, expected_revision: row(transaction).revision, operation: 'set_settlement', target: null,
+      refund: null, link_id, owner_confirmed: true, reason: 'r', evidence: 'e',
+    }], {});
+    expect(columns(transaction)).toMatchObject({ settled_amount: 349500, adopted_amount: 10000, adopted_currency: 'USD' });
+  });
+});
+
 describe('treats references like links', () => {
   const restating = () => {
     const [first, second] = [pay('m1', 100), pay('m2', 200)];

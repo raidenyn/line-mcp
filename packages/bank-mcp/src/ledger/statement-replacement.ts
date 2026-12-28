@@ -247,13 +247,19 @@ const OLD_MATCHES = `
 
 /**
  * A settled transaction moved to another entry counts at its billed amount when the entry prints the amount and
- * currency of the transaction, and loses the settlement otherwise.
+ * currency that the transaction shows, and loses the settlement otherwise. An adoption stays with it.
  */
 function movedSettlement(before: DecidedRow, entry: EntryFacts): Settlement | null {
-  const { own, override } = before;
-  if (override.settlement === null || !entry.original_printed) return null;
-  const agrees = entry.amount === own.amount && entry.currency === own.currency && entry.direction === own.direction;
-  return agrees ? { amount: entry.billed, entry: entry.entry_id } : null;
+  const { own, shown, override: { settlement } } = before;
+  if (settlement === null || !entry.original_printed) return null;
+  const agrees = entry.amount === shown.amount && entry.currency === shown.currency && entry.direction === own.direction;
+  return agrees ? { amount: entry.billed, entry: entry.entry_id, adopted: settlement.adopted } : null;
+}
+
+/** An adopted original moves only to an entry that prints it, also when the entry prints no original at all. */
+function otherOriginal({ row, entry }: Facing): boolean {
+  if (!row.override.settlement?.adopted) return false;
+  return !entry.original_printed || entry.amount !== row.shown.amount || entry.currency !== row.shown.currency;
 }
 
 /** One switch: the writes of an activation in their order, inside its write. */
@@ -290,7 +296,7 @@ class Switch {
     const bare = this.bareRows(dropped);
     const before = new Map(this.decided.map(({ match }) => [match.link_id, this.row(match.transaction_id)]));
     this.supersede(dropped);
-    this.restore();
+    this.restore(before);
     this.requireFitting();
     const kept = matches.filter(({ reasons }) => reasons.length === 0);
     this.keep(kept);
@@ -342,11 +348,17 @@ class Switch {
     }
   }
 
-  /** The transaction of every moved or dropped link as it was before its first link. */
-  private restore(): void {
-    for (const { match } of this.decided) {
+  /**
+   * The transaction of every moved or dropped link as it was before its first link. A moved one keeps its settlement
+   * until it is laid again, so that the amounts that the owner saw are judged.
+   */
+  private restore(before: ReadonlyMap<string, DecidedRow>): void {
+    for (const { match, entryId } of this.decided) {
       const { state, replaced } = this.old.get(match.link_id)!;
-      if (state === 'active') writeOverride(this.sql, this.owner, match.transaction_id, parseOverride(replaced!));
+      if (state !== 'active') continue;
+      const stored = parseOverride(replaced!);
+      writeOverride(this.sql, this.owner, match.transaction_id,
+        entryId === null ? stored : { ...stored, settlement: before.get(match.link_id)!.override.settlement });
     }
   }
 
@@ -374,7 +386,7 @@ class Switch {
       const found = check(pair);
       if (found) return { reason: found[0], ...found[1] };
     }
-    return undefined;
+    return match.kind === 'link' && otherOriginal(pair) ? { reason: 'amount_differs' } : undefined;
   }
 
   /** A new match of the partner with a new link id; what it replaced and its times stay. */

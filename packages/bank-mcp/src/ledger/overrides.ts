@@ -21,11 +21,21 @@ export interface Evidence {
   day_to: string | null;
 }
 
-/** The billed amount of a statement entry that the transaction counts with, and that entry. */
+/** The amount and currency in which a bill says a payment was made. */
+export interface Original {
+  amount: number;
+  currency: string;
+}
+
+/** The billed amount of a statement entry that the transaction counts with, that entry, and its original once adopted. */
 export interface Settlement {
   amount: number;
   entry: string;
+  adopted: Original | null;
 }
+
+export const sameOriginal = (one: Original | null, other: Original | null): boolean =>
+  one?.amount === other?.amount && one?.currency === other?.currency;
 
 /** The base amount and rate that the message, the addition or a rate gives, under a settlement. */
 export interface Valuation {
@@ -61,7 +71,8 @@ export interface DecidedRow {
   /** It has a pending correction. */
   correction: boolean;
   own: OwnFacts;
-  shown: { date: string; occurred_at: number | null };
+  /** The amount and currency are the adopted ones, when there are any, else the own ones. */
+  shown: { date: string; occurred_at: number | null; amount: number; currency: string };
   account: string | null;
   card: string | null;
   override: Override;
@@ -78,7 +89,8 @@ interface Row extends OwnFacts {
   e_account: string | null; e_amount: number | null; e_currency: string | null; e_direction: 'in' | 'out' | null;
   e_date: string | null; e_day_from: string | null; e_day_to: string | null;
   link_id: string | null; link_revision: number; entry_id: string; statement_id: string; settlement_reversed: number;
-  settled_amount: number | null; settled_entry: string | null; base_amount: number | null; fx_rate: number | null;
+  settled_amount: number | null; settled_entry: string | null; adopted_amount: number | null; adopted_currency: string | null;
+  base_amount: number | null; fx_rate: number | null;
 }
 
 const DECIDED = `
@@ -89,7 +101,7 @@ const DECIDED = `
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     e.account AS e_account, e.amount AS e_amount, e.currency AS e_currency, e.direction AS e_direction,
     e.date AS e_date, e.day_from AS e_day_from, e.day_to AS e_day_to,
-    t.settled_amount, t.settled_entry, t.base_amount, t.fx_rate,
+    t.settled_amount, t.settled_entry, t.adopted_amount, t.adopted_currency, t.base_amount, t.fx_rate,
     m.link_id, m.revision AS link_revision, m.entry AS entry_id, m.settlement_reversed, v.statement AS statement_id
   FROM ledger_transactions t
   ${ACCOUNT_JOIN}
@@ -107,11 +119,17 @@ function evidenceFrom(row: Row): Evidence | null {
   };
 }
 
-const shownDay = (row: Row): DecidedRow['shown'] =>
+const shownDay = (row: Row): { date: string; occurred_at: number | null } =>
   row.purchase_date === null ? { date: row.date, occurred_at: row.occurred_at } : { date: row.purchase_date, occurred_at: row.purchase_at };
 
-const settlementFrom = ({ settled_amount: amount, settled_entry: entry }: Row): Settlement | null =>
-  (amount === null ? null : { amount, entry: entry! });
+const originalFrom = ({ adopted_amount: amount, adopted_currency: currency }: Row): Original | null =>
+  (amount === null ? null : { amount, currency: currency! });
+
+const settlementFrom = (row: Row): Settlement | null =>
+  (row.settled_amount === null ? null : { amount: row.settled_amount, entry: row.settled_entry!, adopted: originalFrom(row) });
+
+const shownFacts = (row: Row): DecidedRow['shown'] =>
+  ({ ...shownDay(row), ...(originalFrom(row) ?? { amount: row.amount, currency: row.currency }) });
 
 const linkFrom = (row: Row): DecidedRow['link'] => (row.link_id === null ? null : {
   link_id: row.link_id, revision: row.link_revision, entry_id: row.entry_id, statement_id: row.statement_id,
@@ -131,7 +149,7 @@ export function readDecided(prepared: Prepared, owner: string, id: string): Deci
     duplicate_of: row.duplicate_of,
     correction: row.correction === 1,
     own: { amount, currency, direction, date, occurred_at },
-    shown: shownDay(row),
+    shown: shownFacts(row),
     account: row.account,
     card: row.card,
     override: { purchase_date, purchase_at, direct_account, evidence: evidenceFrom(row), settlement: settlementFrom(row) },
@@ -140,13 +158,21 @@ export function readDecided(prepared: Prepared, owner: string, id: string): Deci
   };
 }
 
+const settlementColumns = (settlement: Settlement | null) => ({
+  settled_amount: settlement?.amount ?? null,
+  settled_entry: settlement?.entry ?? null,
+  adopted_amount: settlement?.adopted?.amount ?? null,
+  adopted_currency: settlement?.adopted?.currency ?? null,
+});
+
 /** Sets all of what lies over a transaction; its revision is left to the caller. */
 export function writeOverride(prepared: Prepared, owner: string, id: string, { evidence, settlement, ...columns }: Override): void {
   prepared(`
     UPDATE ledger_transactions SET purchase_date = @purchase_date, purchase_at = @purchase_at, direct_account = @direct_account,
-      settled_amount = @settled_amount, settled_entry = @settled_entry
+      settled_amount = @settled_amount, settled_entry = @settled_entry,
+      adopted_amount = @adopted_amount, adopted_currency = @adopted_currency
     WHERE owner = @owner AND id = @id
-  `).run({ ...columns, settled_amount: settlement?.amount ?? null, settled_entry: settlement?.entry ?? null, owner, id });
+  `).run({ ...columns, ...settlementColumns(settlement), owner, id });
   prepared('DELETE FROM ledger_decided_evidence WHERE owner = ? AND transaction_id = ?').run(owner, id);
   if (evidence === null) return;
   prepared(`
@@ -156,11 +182,14 @@ export function writeOverride(prepared: Prepared, owner: string, id: string, { e
   `).run({ ...evidence, owner, id });
 }
 
+/** A settlement as stored before adoptions, and one without, has no `adopted`. */
+const readSettlement = (stored: Settlement): Settlement => ({ ...stored, adopted: stored.adopted ?? null });
+
 /** The JSON of what a link replaced; one stored before settlements has none. */
 export function parseOverride(stored: string): Override {
   const found = JSON.parse(stored) as Override;
   // Added at the end, so that the stored JSON of an override stays as it was.
-  return { ...found, settlement: found.settlement ?? null };
+  return { ...found, settlement: found.settlement ? readSettlement(found.settlement) : null };
 }
 
 /** Over an added transaction only a date or a settlement can lie: its account is the one it was added with. */
@@ -172,14 +201,17 @@ export function withoutTrace(origin: DecidedRow['origin'], override: Override): 
   return liesOver(origin, override) ? override : { ...override, evidence: null };
 }
 
-/** The JSON to keep of an override: without a settlement it reads as one stored before settlements. */
+const storedSettlement = ({ adopted, ...settlement }: Settlement): object => (adopted === null ? settlement : { ...settlement, adopted });
+
+/** The JSON to keep of an override: without a settlement, or an adoption, it reads as one stored before them. */
 export function storedOverride({ settlement, ...override }: Override): string {
-  return JSON.stringify(settlement === null ? override : { ...override, settlement });
+  return JSON.stringify(settlement === null ? override : { ...override, settlement: storedSettlement(settlement) });
 }
 
 /** For the history and the answers. */
 export function shownValues(row: DecidedRow): { date: string; occurred_at: number | null; account_id: string | null; card_id: string | null } {
-  return { ...row.shown, account_id: row.account, card_id: row.card };
+  const { date, occurred_at } = row.shown;
+  return { date, occurred_at, account_id: row.account, card_id: row.card };
 }
 
 /** The value that a row shows and the entry of its settlement, as a history entry keeps them. */
