@@ -86,6 +86,7 @@ Source: criteria
 - When you accept a correction of a marked or hidden alert, the row stays in review until you accept the evidence, restore it or take the mark off.
 - A hidden row is no longer named as a possible duplicate of another row.
 - A linked row that was in review for a changed message stays there when you hide it, until you accept the message.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
