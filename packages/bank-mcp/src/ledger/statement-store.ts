@@ -44,6 +44,8 @@ export interface StatementHost {
   lastDay(source: number): string;
   /** A source by the ledger's own number of it. */
   source(number: number): LedgerSource;
+  /** The other side of the refund pair of a transaction. */
+  otherSideOf(id: string): string | undefined;
   /** Which of the owner's merchants a text is, as their patterns are now. */
   merchantOf(owner: string): (text: string | null) => number | null;
   /** One database transaction, nested in a running one. */

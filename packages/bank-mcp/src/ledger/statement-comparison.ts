@@ -5,13 +5,13 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
-import { settlementFit } from './settlement-fit';
+import { adoptionFit, settlementFit, showsOriginal } from './settlement-fit';
 import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
@@ -24,12 +24,14 @@ import { isDay } from './validation';
 const CODES = [
   'draft', 'overlap', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read', 'near_cutoff',
   'evidence_changed', 'unparsed_message', 'card_unidentified', 'outside_period', 'correction_pending', 'original_in_base',
-  'original_missing', 'settlement_reversed',
+  'original_missing', 'original_unconfirmed', 'settlement_reversed',
 ] as const;
 export type BlockCode = typeof CODES[number];
 type Action = 'link' | 'add' | 'settle';
 /** The codes about one pair and its settlement, which no gap lists. */
-const OF_ONE_PAIR: readonly BlockCode[] = ['correction_pending', 'original_in_base', 'original_missing', 'settlement_reversed'];
+const OF_ONE_PAIR: readonly BlockCode[] = [
+  'correction_pending', 'original_in_base', 'original_missing', 'original_unconfirmed', 'settlement_reversed',
+];
 
 export interface ComparisonRow {
   id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
@@ -154,12 +156,14 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, ${shownAmount('t')} AS amount, ${shownCurrency('t')} AS currency,
+    t.amount AS own_amount, t.currency AS own_currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
-    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date, c.amount AS next_amount, c.currency AS next_currency,
+    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date,
+    COALESCE(t.adopted_amount, c.amount) AS next_amount, COALESCE(t.adopted_currency, c.currency) AS next_currency,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
     ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late
   FROM ledger_transactions t
@@ -183,7 +187,7 @@ function correctionOf(row: DbRow, merchantOf: ReadContext['merchantOf']): RowFac
 
 const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts => ({
   id: row.id, seq: row.seq, date: row.date, own_date: row.own_date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
-  direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
+  own_amount: row.own_amount, own_currency: row.own_currency, direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
   linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1, late: JSON.parse(row.late) as string[],
@@ -256,19 +260,36 @@ interface Offer {
   day: string | null;
 }
 
-/** The settlement of the linked entry, when its transaction does not show the billed amount and one fits. */
-function settlementOffer(read: Read, { facts, printed }: Entry, outcome: EntryResult): Offer | null {
-  if (facts.informational || !outcome.reasons.includes('linked')) return null;
-  const row = read.rows.get(outcome.rows[0])!;
-  if (row.base_amount === printed.billed_amount || row.hidden || row.duplicate_of !== null) return null;
-  const fit = settlementFit(facts, row, read.base);
-  if (!fit.fits) return null;
+/** A settlement of the linked entry, which its own codes and those of every settlement block. */
+function settleOffer(read: Read, { facts }: Entry, row: RowFacts, own: BlockCode | null): Offer {
   const asks = {
     correction_pending: row.correction !== null,
     settlement_reversed: read.reversed.has(facts.entry_id),
-    ...(fit.asks === null ? {} : { [fit.asks]: true }),
+    ...(own === null ? {} : { [own]: true }),
   };
   return { action: 'settle', row, asks, day: row.own_date };
+}
+
+/** The original of the entry, which only the owner can say is that of the payment. */
+function adoptionOffer(read: Read, entry: Entry, row: RowFacts): Offer | null {
+  if (!adoptionFit(entry.facts, row, read.base).fits || showsOriginal(entry.facts, row)) return null;
+  return settleOffer(read, entry, row, 'original_unconfirmed');
+}
+
+/**
+ * The settlement of the linked entry: the adoption of its original, or else the billed amount when its transaction
+ * does not show it and one fits.
+ */
+function settlementOffer(read: Read, entry: Entry, outcome: EntryResult): Offer | null {
+  const { facts, printed } = entry;
+  if (facts.informational || !outcome.reasons.includes('linked')) return null;
+  const row = read.rows.get(outcome.rows[0])!;
+  if (row.hidden || row.duplicate_of !== null) return null;
+  const adoption = adoptionOffer(read, entry, row);
+  if (adoption) return adoption;
+  if (row.base_amount === printed.billed_amount) return null;
+  const fit = settlementFit(facts, row, read.base);
+  return fit.fits ? settleOffer(read, entry, row, fit.asks) : null;
 }
 
 function offerOf(read: Read, entry: Entry, outcome: EntryResult): Offer {

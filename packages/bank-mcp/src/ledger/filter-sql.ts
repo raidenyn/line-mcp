@@ -31,6 +31,9 @@ export const SHOWN_AT = shownAt('t');
 /** The base amount of a transaction: the billed one of a settlement that lies over it, or else its own; a rate only with its own. */
 export const shownBase = (alias: string): string => `COALESCE(${alias}.settled_amount, ${alias}.base_amount)`;
 export const SHOWN_BASE = shownBase('t');
+/** The amount and currency of a transaction: the adopted original that lies over them, or else its own. */
+export const shownAmount = (alias: string): string => `COALESCE(${alias}.adopted_amount, ${alias}.amount)`;
+export const shownCurrency = (alias: string): string => `COALESCE(${alias}.adopted_currency, ${alias}.currency)`;
 export const SHOWN_RATE = 'CASE WHEN t.settled_amount IS NULL THEN t.fx_rate END';
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
@@ -77,14 +80,22 @@ const provenTwo = (a: string, l: string): string => `COALESCE((${linkedNow(a)} A
   OR (${lastOfLinking(a)} IS 'statement_deleted' AND ${lastOfLinking(l)} IS 'statement_deleted'
     AND NOT ${linkedSince(a, l)} AND NOT ${linkedSince(l, a)} AND ${a}.first_seen_at <= ${lastDeletion(l, 'at')}), 0)`;
 
-/** An alert `l` that could be the message of the row `a`, which was added from a statement; but for the day. */
+/** An alert `l` with these facts has the money of the added row `a`, or nearly its value at the same merchant. */
+const agrees = (a: string, l: string, currency: string, amount: string, value: string): string => `(
+  ${currency} = ${a}.currency AND ${amount} = ${a}.amount
+  OR (${l}.merchant_id IS NULL OR ${a}.merchant_id IS NULL OR ${l}.merchant_id = ${a}.merchant_id)
+    AND (${value} IS NULL OR ABS(${value} - ${shownBase(a)}) * 10 <= ${shownBase(a)}))`;
+
+/**
+ * An alert `l` that could be the message of the row `a`, which was added from a statement; but for the day.
+ * An added row never has an adoption; an adopted alert agrees by what it shows or by what its message says.
+ */
 const isLateAlert = (a: string, l: string): string => `(
   ${a}.origin = 'statement' AND ${l}.origin = 'line' AND ${l}.direction = ${a}.direction
   AND ${a}.hidden = 0 AND ${l}.hidden = 0 AND ${a}.duplicate_of IS NULL AND ${l}.duplicate_of IS NULL
   AND ${sameRecord(a, l)}
-  AND (${l}.currency = ${a}.currency AND ${l}.amount = ${a}.amount
-    OR (${l}.merchant_id IS NULL OR ${a}.merchant_id IS NULL OR ${l}.merchant_id = ${a}.merchant_id)
-      AND (${shownBase(l)} IS NULL OR ABS(${shownBase(l)} - ${shownBase(a)}) * 10 <= ${shownBase(a)}))
+  AND (${agrees(a, l, shownCurrency(l), shownAmount(l), shownBase(l))}
+    OR ${l}.adopted_amount IS NOT NULL AND ${agrees(a, l, `${l}.currency`, `${l}.amount`, `${l}.base_amount`)})
   AND NOT ${provenTwo(a, l)})`;
 
 /**
@@ -118,7 +129,8 @@ const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND E
 export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
   OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT}))`;
 /** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
-const STILL_FITS = '(o.currency = t.currency AND o.amount = t.amount AND o.direction <> t.direction)';
+const STILL_FITS = `(${shownCurrency('o')} = ${shownCurrency('t')} AND ${shownAmount('o')} = ${shownAmount('t')}
+  AND o.direction <> t.direction)`;
 /** A shown day, or instant, inside the days `@<prefix>_from` to `@<prefix>_to`; a `NULL` end is open. */
 const inDays = (alias: string, prefix: string): string => `(
   (@${prefix}_from IS NULL OR CASE WHEN (${shownAt(alias)}) IS NULL
@@ -223,7 +235,7 @@ export const BREAKDOWN_VALUES: Record<Exclude<Breakdown, 'tag' | TimeBucket>, st
   account: oneValue('COALESCE(p.id, a.id)', 'COALESCE(p.name, a.name)'),
   card: oneValue('CASE WHEN a.parent IS NOT NULL THEN a.id END', 'a.name'),
   merchant: oneValue('h.name', 'h.name'),
-  currency: oneValue('t.currency', 't.currency'),
+  currency: oneValue(shownCurrency('t'), shownCurrency('t')),
 };
 
 /** The name under which the store registers `dayFinder` of `dates.ts` for SQL. */
@@ -352,7 +364,7 @@ export function filterConditions(
     params.changed_since_ms = startOfDay(timezone, dayMs(filter.changed_since));
   }
   if (filter.currency !== undefined) {
-    where.push('t.currency = @currency');
+    where.push(`${shownCurrency('t')} = @currency`);
     params.currency = filter.currency;
   }
   if (filter.direction !== undefined) {
@@ -365,7 +377,7 @@ export function filterConditions(
       params[`${bound}${digits}`] = amountBound(decimal, digits, bound);
       return `WHEN ${digits} THEN @${bound}${digits}`;
     });
-    where.push(`t.amount ${operator} CASE ${MINOR_DIGITS_FUNCTION}(t.currency) ${cases.join(' ')} END`);
+    where.push(`${shownAmount('t')} ${operator} CASE ${MINOR_DIGITS_FUNCTION}(${shownCurrency('t')}) ${cases.join(' ')} END`);
   }
   return { where: where.length > 0 ? where.join(' AND ') : 'true', params };
 }

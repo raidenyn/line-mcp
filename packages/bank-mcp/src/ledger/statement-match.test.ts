@@ -16,7 +16,7 @@ const entry = (change: Partial<EntryFacts> = {}): EntryFacts => ({
 
 const row = (change: Partial<RowFacts> = {}): RowFacts => ({
   id: 't1', seq: Number((change.id ?? 't1').slice(1)), date: '2026-12-10', occurred_at: null, amount: 12000, currency: 'THB',
-  direction: 'out', base_amount: change.amount ?? 12000, merchant_code: 'Starbucks', merchant: null, account: 'bank',
+  own_amount: change.amount ?? 12000, own_currency: change.currency ?? 'THB', direction: 'out', base_amount: change.amount ?? 12000, merchant_code: 'Starbucks', merchant: null, account: 'bank',
   card: 'card-a', origin: 'line', revision: 1, hidden: false, duplicate_of: null, hold: false, correction: null,
   linked_entry: null, evidence_changed: false, late: [], ...change,
 });
@@ -323,6 +323,22 @@ describe('takes what is settled', () => {
     it('keeps the copy whose pairing with the entry was rejected', () => {
       expect(run(coffees, [row(), copy], { rejected: [['e2', 't2']] }).entries.e2)
         .toEqual(['prior_decision', ['pairing_rejected'], ['t2']]);
+    });
+  });
+
+  describe('with a copy of an alert whose original was adopted', () => {
+    const dollar = { amount: 10000, currency: 'USD', billed: 349500, original_printed: true };
+    const purchases = [e('e1', dollar), e('e2', { ...dollar, transaction_date: '2026-12-12', posting_date: '2026-12-12' })];
+    const baht = { amount: 348500, currency: 'THB', base_amount: 348500 };
+    const adopted = row({ ...baht, amount: 10000, currency: 'USD', own_amount: 348500, own_currency: 'THB', base_amount: 349500, linked_entry: 'e1' });
+
+    it('adds nothing beside the adopted one, which its message repeats', () => {
+      expect(run(purchases, [adopted, t('t2', { ...baht, duplicate_of: 't1' })]).entries.e2).toEqual(['statement_only', [], []]);
+    });
+
+    it('keeps a copy that agrees by neither pair of amounts', () => {
+      const other = t('t2', { ...baht, date: '2026-12-12', amount: 348000, base_amount: 348000, duplicate_of: 't1' });
+      expect(run(purchases, [adopted, other]).entries.e2[2]).toEqual(['t2']);
     });
   });
 

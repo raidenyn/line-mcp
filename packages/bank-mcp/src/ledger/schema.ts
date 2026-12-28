@@ -575,6 +575,16 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       ALTER TABLE ledger_statement_matches ADD COLUMN settlement_reversed INTEGER NOT NULL DEFAULT 0 CHECK (settlement_reversed IN (0, 1));
     `,
   },
+  {
+    // The original of a bill that the owner adopted, a part of a settlement: only there with a settled amount.
+    step: 21,
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN adopted_amount INTEGER NULL
+        CHECK (adopted_amount IS NULL OR (adopted_amount > 0 AND settled_amount IS NOT NULL));
+      ALTER TABLE ledger_transactions ADD COLUMN adopted_currency TEXT NULL
+        CHECK ((adopted_currency IS NULL) = (adopted_amount IS NULL));
+    `,
+  },
 ];
 
 /**

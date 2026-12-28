@@ -61,7 +61,7 @@ function linkedBill(): Adjustment[] {
   }));
   return links.link(ALICE, { statementId: id, token }, pairs, {}).linked.slice(0, 100).map((made) => ({
     transaction_id: made.transaction_id, expected_revision: made.revision, operation: 'set_settlement', target: null,
-    refund: null, link_id: made.link_id, owner_confirmed: false, reason: 'r', evidence: 'e',
+    refund: null, link_id: made.link_id, owner_confirmed: false, adopt_original: false, reason: 'r', evidence: 'e',
   }));
 }
 

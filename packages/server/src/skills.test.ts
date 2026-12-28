@@ -526,11 +526,14 @@ describe('skills', () => {
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: values['overlap id'] }]);
   });
 
-  /** A purchase of 100.00 USD on a standalone account, linked to the entry of a bill that billed it at 3,495.00 THB. */
-  async function linkedAbroad(ask: Ask): Promise<Record<string, unknown>> {
+  /**
+   * A purchase of 100.00 USD on a standalone account, or one said in another amount, linked to the entry of a bill
+   * that billed 100.00 USD at 3,495.00 THB.
+   */
+  async function linkedAbroad(ask: Ask, amount = '100.00', currency = 'USD'): Promise<Record<string, unknown>> {
     const { account, card } = await accountAndCard(ask);
     const [{ id }] = (await ask('add_transactions', {
-      transactions: [{ account_id: account, card_id: card, date: '2026-06-03', description: 'Hotel', direction: 'out', amount: '100.00', currency: 'USD' }],
+      transactions: [{ account_id: account, card_id: card, date: '2026-06-03', description: 'Hotel', direction: 'out', amount, currency }],
       idempotency_key: 'skill-abroad',
     })).transactions;
     const statement_id = await saveBill(ask, bill(account, card, [{
@@ -554,17 +557,42 @@ describe('skills', () => {
     const calls = callsUnder(await read('line://skills/save-statement'), 'Settle foreign purchases');
     expect(calls.map(({ tool }) => tool))
       .toEqual(['analyze_transactions', 'adjust_transactions', 'analyze_transactions', 'reconcile_transactions', 'adjust_transactions']);
-    const answers: Array<Awaited<ReturnType<Ask>>> = [];
-    for (const [index, { tool, body }] of calls.entries()) {
-      const { args, missing } = fillIn(body, { ...values, 'new key': `abroad-${index}` });
-      expect(missing).toEqual([]);
-      answers.push(await ask(tool, args));
-      values['settled revision'] = answers.at(-1).adjusted?.[0].revision ?? values['settled revision'];
-    }
+    const answers = await runCalls(ask, calls, values, 'abroad');
     expect(answers[2].total.outcome).toBe('3495.00');
     expect(answers[4].adjusted).toMatchObject([{ base_amount: null, settlement: null }]);
     expect((await ask('list_transactions', { transaction_ids: [values['transaction id']] })).transactions)
       .toMatchObject([{ base_amount: null, statement_links: [{ link_id: values['link id'] }] }]);
+  });
+
+  /** Sends the calls of a section in their order; their answers. */
+  async function runCalls(ask: Ask, calls: Array<{ tool: string; body: string }>, values: Record<string, unknown>, key: string) {
+    const answers: Array<Awaited<ReturnType<Ask>>> = [];
+    for (const [index, { tool, body }] of calls.entries()) {
+      const { args, missing } = fillIn(body, { ...values, 'new key': `${key}-${index}` });
+      expect(missing).toEqual([]);
+      answers.push(await ask(tool, args));
+      values['settled revision'] = answers.at(-1).adjusted?.[0].revision ?? values['settled revision'];
+    }
+    return answers;
+  }
+
+  it('runs the calls that adopt an original and take it back', async () => {
+    const { ask } = await reviewer('u-skill-adopt');
+    const values = await linkedAbroad(ask, '3485.00', 'THB');
+    const text = await read('line://skills/save-statement');
+    const calls = callsUnder(text, 'Adopt the original amount');
+    expect(calls.map(({ tool }) => tool))
+      .toEqual(['analyze_transactions', 'adjust_transactions', 'analyze_transactions', 'list_transactions']);
+    const [before, , after, list] = await runCalls(ask, calls, values, 'adopt');
+    expect(before.groups).toMatchObject([{ currency: 'THB', outcome: '3485.00' }]);
+    expect(after.groups).toMatchObject([{ currency: 'USD', outcome: '3495.00' }]);
+    expect(list.transactions).toMatchObject([{ amount: '100.00', currency: 'USD' }]);
+    const [undo] = callsUnder(text, 'Settle foreign purchases').filter(({ body }) => body.includes('unset_settlement'));
+    const [undone] = await runCalls(ask, [undo], values, 'adopt-undo');
+    expect(undone.adjusted).toMatchObject([{ amount: '3485.00', currency: 'THB', settlement: null }]);
+    const part = partOf(text, 'Adopt the original amount');
+    for (const words of [/message|payment as entered/, /entry/, /ask/, /`original_unconfirmed`/, /without (a|their) yes|only after a yes/,
+      /`refund_pair`/, /`unset_settlement` takes all three/]) expect(part).toMatch(words);
   });
 
   /** A client of a ledger of its own, with the calls that must succeed and the raw ones. */
@@ -774,6 +802,7 @@ describe('skills', () => {
     for (const word of ['`counts`', '`revision`', '`arithmetic`', '`settlement`', '`unvalued`', '`hidden: true`']) expect(report).toContain(word);
     expect(report).toMatch(/never say .*(closed|reconciled)/i);
     expect(report).toMatch(/left for later/);
+    expect(report).not.toMatch(/bank message shows only the base currency/);
     expect(report).toMatch(/`difference` is not zero/);
     expect(report).toMatch(/added payment without a category/);
     expect(report).toMatch(/credit .*has not answered/);

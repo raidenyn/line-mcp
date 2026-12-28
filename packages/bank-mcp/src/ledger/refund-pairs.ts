@@ -104,7 +104,7 @@ export class RefundPairs {
       .get(id, id) as Pair | undefined;
   }
 
-  private otherSide(id: string): string | undefined {
+  otherSide(id: string): string | undefined {
     const pair = this.pairOf(id);
     if (!pair) return undefined;
     return pair.purchase === id ? pair.credit : pair.purchase;
@@ -112,11 +112,11 @@ export class RefundPairs {
 }
 
 /** A full refund comes in, for the same amount in the same currency, to a purchase that went out. */
-function noFullRefund({ id, own }: DecidedRow, refund: DecidedRow): PairRefusal | undefined {
+function noFullRefund({ id, own, shown }: DecidedRow, refund: DecidedRow): PairRefusal | undefined {
   const differs: Array<[string, boolean]> = [
     ['direction', own.direction !== 'out' || refund.own.direction !== 'in'],
-    ['currency', own.currency !== refund.own.currency],
-    ['amount', own.amount !== refund.own.amount],
+    ['currency', shown.currency !== refund.shown.currency],
+    ['amount', shown.amount !== refund.shown.amount],
   ];
   const because = differs.find(([, holds]) => holds)?.[0];
   return because === undefined ? undefined : ['not_refund', id, { refund_id: refund.id, because }];

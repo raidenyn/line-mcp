@@ -42,7 +42,7 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
     rate: rate === null ? null : rateText(rate),
     converted: rate !== null,
-    settlement: row.settlement && shownSettlement(row.settlement.billed_amount, row.settlement.valuation, base),
+    settlement: row.settlement && shownSettlement(row.settlement.billed_amount, row.settlement.valuation, base, row.settlement.original),
     balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,

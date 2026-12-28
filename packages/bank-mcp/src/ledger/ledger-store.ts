@@ -31,15 +31,15 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE,
+  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency,
   SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
 import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
-  assigned, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
-  type Refusal,
+  assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
+  type Original, type Refusal,
 } from './overrides';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
@@ -330,17 +330,27 @@ interface SettledColumns {
   settled_amount: number | null;
   own_base: number | null;
   own_rate: number | null;
+  own_amount: number;
+  own_currency: string;
+  adopted_amount: number | null;
 }
 
-/** The settlement that lies over a row, with the value that its message, addition or rate gives. */
-function settlementOf({ settled_amount: billed, own_base: base, own_rate: rate }: SettledColumns): LedgerTransaction['settlement'] {
-  return billed === null ? null : { billed_amount: billed, valuation: { base_amount: base, fx_rate: rate } };
+/** The settlement that lies over a row, with the value and, under an adoption, the money that its message or addition gives. */
+function settlementOf(row: SettledColumns): LedgerTransaction['settlement'] {
+  if (row.settled_amount === null) return null;
+  return {
+    billed_amount: row.settled_amount, valuation: { base_amount: row.own_base, fx_rate: row.own_rate },
+    original: row.adopted_amount === null ? null : { amount: row.own_amount, currency: row.own_currency },
+  };
 }
 
 /** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 export interface LedgerTransaction extends TransactionFacts {
-  /** The billed amount that lies over the value, which is then `base_amount`; `null` without one. */
-  settlement: { billed_amount: number; valuation: Valuation } | null;
+  /**
+   * The billed amount that lies over the value, which is then `base_amount`; `null` without one. `original` holds
+   * the own amount and currency while `amount` and `currency` are the adopted ones.
+   */
+  settlement: { billed_amount: number; valuation: Valuation; original: Original | null } | null;
   statement_links: StatementLinkRecord[];
   /** Its message no longer fits a link or an assignment. */
   evidence_changed: boolean;
@@ -618,6 +628,7 @@ export class LedgerStore {
   /** What the statement store may use of the ledger. */
   private statementHost(): StatementHost {
     return {
+      otherSideOf: (id) => this.refundPairs.otherSide(id),
       prepared: (sql) => this.prepared(sql),
       now: () => this.now(),
       write: (owner, keys, work) => this.write(owner, keys, work),
@@ -1918,7 +1929,7 @@ export class LedgerStore {
   ): void {
     const refused: AdjustmentRefusals = {
       not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
-      paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [],
+      paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
       blocked: [], needs_owner: [],
     };
     const undone = new Set<string>();
@@ -1989,12 +2000,13 @@ export class LedgerStore {
     const after = this.decidedRow(owner, id);
     const values = shownValues(after);
     const base = eitherSettled(row, after) ? this.requireSettings(owner).base_currency : undefined;
+    const adopted = eitherAdopted(row, after);
     const revision = this.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence,
-      old_values: { ...shownValues(row), ...(base && moneyOf(row, base)) },
-      new_values: { ...values, ...(base && moneyOf(after, base)) },
+      old_values: { ...shownValues(row), ...(base && moneyOf(row, base, adopted)) },
+      new_values: { ...values, ...(base && moneyOf(after, base, adopted)) },
     });
-    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base)) };
+    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base, adopted)) };
   }
 
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
@@ -2239,7 +2251,8 @@ export class LedgerStore {
     if (after) conditions.push(`(${position}) > (${after.map((_value, index) => `@after${index}`).join(', ')})`);
     if (until !== undefined) conditions.push('t.seq <= @until');
     const found = this.prepared(`
-      SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, t.amount, t.currency, t.direction,
+      SELECT t.id, s.provider, s.source_id, t.seq, t.first_seen_at, ${shownAmount('t')} AS amount, ${shownCurrency('t')} AS currency,
+             t.amount AS own_amount, t.currency AS own_currency, t.adopted_amount, t.direction,
              ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.date AS own_date, t.occurred_at AS own_at,
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
              ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded,
@@ -2280,7 +2293,8 @@ export class LedgerStore {
     const log = changes ? this.changesOf(page.map((row) => row.id)) : undefined;
     // A correction is between what the messages say, so the shown day does not take part.
     const corrections = this.pendingCorrections(owner, page.map((row) => ({
-      ...row, date: row.own_date, occurred_at: row.own_at, base_amount: row.own_base, fx_rate: row.own_rate,
+      ...row, amount: row.own_amount, currency: row.own_currency,
+      date: row.own_date, occurred_at: row.own_at, base_amount: row.own_base, fx_rate: row.own_rate,
     })));
     const linked = this.statementLinksOf(page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
@@ -2288,10 +2302,14 @@ export class LedgerStore {
       rows: page.map(({
         seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName,
         own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned,
-        own_base: ownBase, own_rate: ownRate, settled_amount: settled, ...row
+        own_base: ownBase, own_rate: ownRate, settled_amount: settled,
+        own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted, ...row
       }) => ({
         ...row,
-        settlement: settlementOf({ settled_amount: settled, own_base: ownBase, own_rate: ownRate }),
+        settlement: settlementOf({
+          settled_amount: settled, own_base: ownBase, own_rate: ownRate,
+          own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted,
+        }),
         statement_links: linked.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,
         overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
@@ -2323,15 +2341,15 @@ export class LedgerStore {
   unvalued(owner: string, { resolved, ids }: Pick<TransactionQuery, 'resolved' | 'ids'>): UnvaluedTotal[] {
     const { conditions, params } = this.matching(owner, resolved, ids);
     const rows = this.prepared(`
-      SELECT t.currency, COUNT(*) AS count,
-             CAST(SUM(CASE t.direction WHEN 'in' THEN t.amount ELSE 0 END) AS TEXT) AS incoming,
-             CAST(SUM(CASE t.direction WHEN 'out' THEN t.amount ELSE 0 END) AS TEXT) AS outgoing
+      SELECT ${shownCurrency('t')} AS currency, COUNT(*) AS count,
+             CAST(SUM(CASE t.direction WHEN 'in' THEN ${shownAmount('t')} ELSE 0 END) AS TEXT) AS incoming,
+             CAST(SUM(CASE t.direction WHEN 'out' THEN ${shownAmount('t')} ELSE 0 END) AS TEXT) AS outgoing
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       ${ACCOUNT_JOIN}
       WHERE ${[...conditions, `${SHOWN_BASE} IS NULL`].join(' AND ')}
-      GROUP BY t.currency
-      ORDER BY t.currency
+      GROUP BY ${shownCurrency('t')}
+      ORDER BY ${shownCurrency('t')}
     `).all(params) as Array<{ currency: string; count: number; incoming: string; outgoing: string }>;
     return rows.map(({ currency, count, incoming, outgoing }) => (
       { currency, count, in: BigInt(incoming), out: BigInt(outgoing) }

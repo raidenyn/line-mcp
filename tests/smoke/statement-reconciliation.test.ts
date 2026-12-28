@@ -610,6 +610,58 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     fs.rmSync(rehearsal, { recursive: true, force: true });
   });
 
+  /** The next bill of the card Visa: one purchase abroad that was billed at 1,250.00, linked to its baht alert. */
+  async function linkMuseum(): Promise<{ statement_id: string; id: string }> {
+    await world.mock.deliver(MOCK_LEDGER_MID, [
+      { id: 'm1-museum', createdAtMs: now(), text: '<x1111> PAY 1200.00 THB at Museum on 2026-08-15' },
+    ]);
+    const statement = {
+      account_id: world.bank, statement_date: '2026-09-05', currency: 'THB', period_from: '2026-08-06', period_to: '2026-09-05',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '1250.00',
+      sections: [{
+        card_id: world.visa, opening_balance: '0.00', closing_balance: '1250.00',
+        entries: [entry('2026-08-15', 'MUSEUM', '1250.00', { original_amount: '35.00', original_currency: 'USD' })],
+      }],
+    };
+    const { validation_token } = await reconcile('preview', { statement });
+    const { statement_id } = await reconcile('save', { statement, validation_token, idempotency_key: 'save-museum' });
+    const compared = await compare({ statement_id });
+    const [{ id }] = (await rows()).filter(({ merchant_code }) => merchant_code === 'Museum');
+    await reconcile('link', {
+      statement_id, comparison_token: compared.comparison_token, idempotency_key: 'link-museum',
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: id, owner_confirmed: true, reason: OWNER_SAID }],
+    });
+    return { statement_id, id };
+  }
+
+  it('scenario 3: adopts the original amount of a baht alert and takes it back', async () => {
+    const { statement_id, id } = await linkMuseum();
+    const [item] = (await compare({ statement_id })).items;
+    expect(item.automatic_action).toEqual({ action: 'settle', allowed: false, blocked_by: ['original_unconfirmed'] });
+    const before = await total(AUGUST);
+
+    const adopt = adjustment(await row(id), 'set_settlement', { link_id: item.link.link_id, adopt_original: true, owner_confirmed: true });
+    await ok('adjust_transactions', { adjustments: [adopt], idempotency_key: 'adopt-museum' });
+    const adopted = await row(id);
+    expect(adopted).toMatchObject({
+      amount: '35.00', currency: 'USD', base_amount: '1250.00', settlement: { original: { amount: '1200.00', currency: 'THB' } },
+    });
+    const after = await total(AUGUST);
+    expect(Number(after.outcome) - Number(before.outcome)).toBeCloseTo(50, 2);
+    const byCurrency = await ok('analyze_transactions', { filter: AUGUST, group_by: ['currency'] });
+    expect(byCurrency.groups).toContainEqual(expect.objectContaining({ currency: 'USD', outcome: '1250.00' }));
+
+    await stop();
+    await start();
+    expect([await row(id), await total(AUGUST)]).toEqual([adopted, after]);
+
+    await ok('adjust_transactions', { adjustments: [adjustment(await row(id), 'unset_settlement')], idempotency_key: 'undo-museum' });
+    expect(await total(AUGUST)).toEqual(before);
+    expect(await row(id)).toMatchObject({
+      amount: '1200.00', currency: 'THB', settlement: null, statement_links: adopted.statement_links,
+    });
+  });
+
   it('scenario 2: writes no secret and nothing of a purchase to its output', async () => {
     const statement = bill() as { sections: Array<{ entries: Args[] }> };
     statement.sections[0].entries[0].description = `GROCER ${FULL_CARD}`;
@@ -623,7 +675,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
       'mock-mcp-signing-secret', seededAuth.accessToken, seededAuth.refreshToken, seededAuth.certificate!,
       tokenFixtures.rotatedAccessToken, tokenFixtures.rotatedRefreshToken,
     ];
-    for (const text of [...secrets, FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Gym', 'Lunch', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']) {
+    for (const text of [...secrets, FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']) {
       expect(world.output.toLowerCase().includes(text.toLowerCase()), text.slice(0, 12)).toBe(false);
     }
     const report = await world.mock.report();

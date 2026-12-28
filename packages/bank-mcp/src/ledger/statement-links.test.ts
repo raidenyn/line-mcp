@@ -608,9 +608,9 @@ describe('keeps a settlement over a link', () => {
     settle(transaction, 12500);
     const id = ofA(line(12000));
     const [{ link_id: linkId }] = link(id, pair(id, 0, transaction));
-    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old' });
+    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old', adopted: null });
     unlink(id, linkId);
-    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old' });
+    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old', adopted: null });
   });
 
   it('and takes the settlement of this link away with it', () => {
@@ -653,6 +653,52 @@ describe('keeps a settlement over a link', () => {
     db.exec("UPDATE ledger_statement_matches SET replaced = json_remove(replaced, '$.settlement')");
     unlink(id, linkId);
     expect(read(transaction).override.settlement).toBeNull();
+  });
+});
+
+describe('keeps an adopted original over a link', () => {
+  const adopt = (id: string, billed = 12500, entry = 'e-old'): void => {
+    settle(id, billed, entry);
+    db.prepare("UPDATE ledger_transactions SET adopted_amount = 10000, adopted_currency = 'USD' WHERE id = ?").run(id);
+  };
+  const adoption = { amount: 12500, entry: 'e-old', adopted: { amount: 10000, currency: 'USD' } };
+  const dollars = (original_amount: number) => line(12500, { original_amount, original_currency: 'USD' });
+
+  it('and gives back the adoption that lay there before', () => {
+    const transaction = pay('m1', 12000);
+    adopt(transaction);
+    const id = ofA(dollars(10000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction, true));
+    unlink(id, linkId);
+    expect(read(transaction).override.settlement).toEqual(adoption);
+  });
+
+  it('and takes the adoption of this link away with it', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(dollars(10000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction, true));
+    adopt(transaction);
+    unlink(id, linkId);
+    expect(read(transaction).override.settlement).toBeNull();
+  });
+
+  it.each([[10000, true], [10100, false]])('and links an adopted row by its original: an entry of %i fits: %s', (amount, fits) => {
+    const transaction = pay('m1', 12000);
+    adopt(transaction);
+    const id = ofA(dollars(amount));
+    const call = () => link(id, pair(id, 0, transaction, true));
+    if (fits) expect(call()).toHaveLength(1);
+    else expect(reasonsOf(call)).toEqual(['amount_differs']);
+  });
+
+  it('and counts an adoption laid after the link as a settlement of since', () => {
+    const transaction = pay('m1', 12000);
+    settle(transaction, 12500);
+    const id = ofA(line(12000, { transaction_date: null, posting_date: '2026-12-11' }));
+    link(id, pair(id, 0, transaction, true));
+    adopt(transaction);
+    remove(id);
+    expect(read(transaction).override).toMatchObject({ settlement: adoption, evidence: { amount: 12000, account: cardA } });
   });
 });
 
