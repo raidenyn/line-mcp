@@ -93,6 +93,9 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     // The ledger of the check has no such entry.
     'missing entry id': '00000000-0000-4000-8000-000000000003',
     'card id': card.id,
+    // The ledger of the check has no settlement: the tool reads the whole call, then refuses.
+    'transaction revision': 1,
+    'settled revision': 2,
     'statement id': saved.statement_id,
     'statement revision': saved.revision,
     'validation token': validation_token,
@@ -514,13 +517,54 @@ describe('skills', () => {
       remember(values, answer);
     }
     expect(actions).toEqual([
-      'preview', 'save', 'compare', 'confirm_overlap', 'link', 'unlink', 'compare', 'add', 'compare', 'list', 'get',
+      'preview', 'save', 'compare', 'confirm_overlap', 'link', 'unlink', 'compare', 'compare', 'add', 'compare', 'list', 'get',
       'preview', 'stage', 'activate', 'activate', 'preview', 'stage', 'discard', 'delete', 'delete',
     ]);
     // The added purchase outlives the statement.
     expect((await ask('list_transactions', { filter: { has_statement_link: false } })).transactions)
       .toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'statement' })]));
     expect((await ask('reconcile_transactions', { action: 'list' })).statements).toMatchObject([{ statement_id: values['overlap id'] }]);
+  });
+
+  /** A purchase of 100.00 USD on a standalone account, linked to the entry of a bill that billed it at 3,495.00 THB. */
+  async function linkedAbroad(ask: Ask): Promise<Record<string, unknown>> {
+    const { account, card } = await accountAndCard(ask);
+    const [{ id }] = (await ask('add_transactions', {
+      transactions: [{ account_id: account, card_id: card, date: '2026-06-03', description: 'Hotel', direction: 'out', amount: '100.00', currency: 'USD' }],
+      idempotency_key: 'skill-abroad',
+    })).transactions;
+    const statement_id = await saveBill(ask, bill(account, card, [{
+      transaction_date: '2026-06-03', description: 'Hotel', direction: 'debit', billed_amount: '3495.00', original_amount: '100.00',
+      original_currency: 'USD',
+    }]));
+    const compared = await ask('reconcile_transactions', { action: 'compare', statement_id });
+    const { linked } = await ask('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'skill-abroad',
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: id, owner_confirmed: true, reason: 'The same purchase' }],
+    });
+    return {
+      'statement id': statement_id, 'transaction id': id, 'transaction revision': linked[0].revision, 'link id': linked[0].link_id,
+      'first day': '2026-06-01', 'last day': '2026-06-30', reason: 'The bill', evidence: 'The entry of the bill',
+    };
+  }
+
+  it('runs the calls that settle a purchase and take it back', async () => {
+    const { ask } = await reviewer('u-skill-abroad');
+    const values = await linkedAbroad(ask);
+    const calls = callsUnder(await read('line://skills/save-statement'), 'Settle foreign purchases');
+    expect(calls.map(({ tool }) => tool))
+      .toEqual(['analyze_transactions', 'adjust_transactions', 'analyze_transactions', 'reconcile_transactions', 'adjust_transactions']);
+    const answers: Array<Awaited<ReturnType<Ask>>> = [];
+    for (const [index, { tool, body }] of calls.entries()) {
+      const { args, missing } = fillIn(body, { ...values, 'new key': `abroad-${index}` });
+      expect(missing).toEqual([]);
+      answers.push(await ask(tool, args));
+      values['settled revision'] = answers.at(-1).adjusted?.[0].revision ?? values['settled revision'];
+    }
+    expect(answers[2].total.outcome).toBe('3495.00');
+    expect(answers[4].adjusted).toMatchObject([{ base_amount: null, settlement: null }]);
+    expect((await ask('list_transactions', { transaction_ids: [values['transaction id']] })).transactions)
+      .toMatchObject([{ base_amount: null, statement_links: [{ link_id: values['link id'] }] }]);
   });
 
   /** A client of a ledger of its own, with the calls that must succeed and the raw ones. */
