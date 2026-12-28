@@ -8,22 +8,24 @@
 
 ## State
 
-- Current task: `1.1 Store a settlement and carry it` (not started; the planning files are complete and reviewed)
-- Head commit: the commit that adds this folder, on `feat/281-settle-matched-foreign-purchases-at-the`
-- Tasks: `0` of `11` complete
+- Current task: `3.2 Gate`, then the whole-branch review of the apply phase
+- Head commit: the commit that holds this file, on `feat/281-settle-matched-foreign-purchases-at-the`
+- Tasks: `11` of `11` complete with this commit
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — 14 passed, 0 failed
-- No code was changed, so nothing was tested beyond the fast level of `./verify`.
+- `./verify` — turn-end passed after each task
+- `pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` — 18 passed
+- `pnpm exec vitest run packages/server/src/skills.test.ts` — 44 passed
+- `./verify task-end` — run on the commit after this one, on a clean checkout; its result is in the pull request
 
 ## Remaining
 
-- All tasks of `tasks.md`, in their order, by `plan.md`.
+- The whole-branch review, `apply.md`, `verify.md`, then the finalize step of the schema.
 
 ## Risks
 
-- Those of `design.md` § Risks / Trade-offs. The run of a real older build (task 3.1) is still to be done.
+- Those of `design.md` § Risks / Trade-offs; the older build below confirms the two about an older version.
 
 ### Older build
 
