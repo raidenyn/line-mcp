@@ -91,3 +91,6 @@ Source: criteria
 ## Open Questions
 
 None.
+- Apply ruling: the verify gate flagged an edit of `ledger/overrides.test.ts` after a timed-out run; a separate child that edits nothing accepted it: `storedOverride` leaves the accepted message out when there is none, as plan 1.1 asks.
+- Apply ruling: an entry that only loosely fits a hidden alert is `prior_decision`, so it is not added over it.
+- Apply review: round 1 ended with no critical or high finding; its five low findings are fixed and round 2 found all addressed.
