@@ -609,17 +609,37 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect((await rows()).map(({ id }) => id)).not.toContain(dinner.id);
   });
 
-  it('scenario 3: offers no correction, investigation or closure', async () => {
+  it('scenario 3: offers no investigation or closure', async () => {
     const { tools } = await world.owner!.client.listTools();
     const offered = JSON.stringify(tools.filter(({ name }) => ['add_transactions', 'adjust_transactions', TOOL].includes(name)));
     expect(offered).not.toMatch(/investigat|"?resolve"?|\bclose\b|reconciled/i);
     for (const action of ['settle', 'investigate', 'resolve', 'close', 'reopen']) {
       expect((await send(TOOL, { action, statement_id: world.statement })).error.code).toBe('invalid_argument');
     }
-    for (const operation of ['correct']) {
+    for (const operation of ['investigate']) {
       const adjustments = [adjustment(await row(world.cash.id), operation)];
       expect((await send('adjust_transactions', { adjustments, idempotency_key: operation })).error.code).toBe('invalid_argument');
     }
+  });
+
+  it('scenario 3: corrects a payment and takes it back', async () => {
+    const before = await total(JULY);
+    const cash = await row(world.cash.id);
+    const amount = (Number(cash.amount) + 5).toFixed(2);
+    await ok('adjust_transactions', {
+      adjustments: [adjustment(cash, 'correct', { correction: { amount } })], idempotency_key: 'correct',
+    });
+    const corrected = await total(JULY);
+    expect(Number(corrected.outcome) - Number(before.outcome)).toBeCloseTo(5, 2);
+    const shown = await row(world.cash.id);
+    expect(shown).toMatchObject({ amount, base_amount: amount, corrected: { original: { amount: cash.amount } } });
+    await stop();
+    await start();
+    expect([await row(world.cash.id), await total(JULY)]).toEqual([shown, corrected]);
+
+    await ok('adjust_transactions', { adjustments: [adjustment(shown, 'revert')], idempotency_key: 'correct-revert' });
+    expect(await total(JULY)).toEqual(before);
+    expect(await row(world.cash.id)).toMatchObject({ amount: cash.amount, corrected: null });
   });
 
   it('scenario 3: settles the foreign purchases at the billed amounts and takes one back', async () => {
