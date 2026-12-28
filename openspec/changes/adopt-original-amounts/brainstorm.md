@@ -85,6 +85,12 @@ Source: criteria
 - A payment whose bank message says exactly the billed baht can still take the original of the bill. Its value does not change then.
 - `adopt_original` without your yes is refused as a wrong argument, before LINE is asked for anything.
 - An older server version cannot take the settlement of an adopted payment back: the database refuses it and nothing changes. Keep `BANK_RECONCILIATION_WRITES=off` while an older version runs.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (the conductor's instruction names 5, which is also the default).
+- Apply review: round 1 of 5 at `b0ea441` had no critical or high finding, so the loop ended there.
+- Left open (low): the skill and the guide say to unpair a refund before adopting, but not that the purchase then cannot be paired again with a baht refund until that refund has the same original.
+- Left open (low): no test accepts a correction or checks the account balance under an adoption, and three assertions are weak (other owner, restore of a hidden row, the actors of one call that adopts and settles).
+- A lint-only edit of `adopted-purchases.test.ts`, made after a failed `./verify`, was accepted for the verify gate by a reviewer that edited nothing.
 
 ## Open Questions
 
