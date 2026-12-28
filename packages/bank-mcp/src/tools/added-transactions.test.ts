@@ -901,20 +901,23 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     await mark_(pointer.id, pointed.id);
     const before = await list({ include_adjustment_history: true, filter: { hidden: false } });
     const error = await adjustRefused([
-      adjustment('hide', valid), adjustment('hide', stale), adjustment('hide', line), adjustment('hide', await one(hidden.id)),
+      adjustment('hide', valid), adjustment('hide', stale), adjustment('hide', line, { expected_revision: 9 }),
+      adjustment('hide', await one(hidden.id)),
       adjustment('hide', pointed),
     ]);
     expect(error.code).toBe('conflict');
     expect(error.action).toContain('list_transactions');
     expect(error.details).toEqual({
-      stale: [{ field: 'adjustments[1]', transaction_id: stale.id, current_revision: 3 }],
-      not_added: [{ field: 'adjustments[2]', transaction_id: line.id }],
+      stale: [
+        { field: 'adjustments[1]', transaction_id: stale.id, current_revision: 3 },
+        { field: 'adjustments[2]', transaction_id: line.id, current_revision: 1 },
+      ],
       no_change: [{ field: 'adjustments[3]', transaction_id: hidden.id, hidden: true }],
       pointed_to: [{ field: 'adjustments[4]', transaction_id: pointed.id, duplicates: [pointer.id] }],
     });
     expect(await list({ include_adjustment_history: true, filter: { hidden: false } })).toEqual(before);
     expect((await adjustRefused([adjustment('hide', line, { expected_revision: 9 })])).details)
-      .toEqual({ not_added: [{ field: 'adjustments[0]', transaction_id: line.id }] });
+      .toEqual({ stale: [{ field: 'adjustments[0]', transaction_id: line.id, current_revision: 1 }] });
     expect((await adjustRefused([adjustment('hide', hidden)])).details)
       .toEqual({ stale: [{ field: 'adjustments[0]', transaction_id: hidden.id, current_revision: 2 }] });
   });

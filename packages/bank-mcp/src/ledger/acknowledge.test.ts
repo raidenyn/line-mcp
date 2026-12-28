@@ -34,6 +34,11 @@ describe('fingerprint of a settled row', () => {
     expect(fingerprint([row])).toBe('b30056ea45dcd6ec');
   });
 
+  it('gives a hidden row another token', () => {
+    expect(fingerprint([{ ...row, hidden: true }])).not.toBe(fingerprint([row]));
+    expect(fingerprint([{ ...row, hidden: false }])).toBe('b30056ea45dcd6ec');
+  });
+
   it('changes with a settlement, its undoing and a new value under it', () => {
     const plain = { ...row, base_amount: 101 };
     const all = [plain, under(null), under(100), under(102)].map((one) => fingerprint([one]));

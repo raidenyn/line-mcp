@@ -140,9 +140,12 @@ export const LATE_ALERTS = `(
 const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND EXISTS (
   SELECT 1 FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
 
-/** A proposed correction and changed evidence need review whatever the date, also on a marked duplicate; a hidden row never does. */
-export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
-  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT}))`;
+/**
+ * A proposed correction and changed evidence need review whatever the date, also on a marked duplicate and a hidden
+ * row; a hidden row has no other reason, since the two other parts leave it out themselves.
+ */
+export const NEEDS_REVIEW = `((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
+  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT})`;
 /** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
 const STILL_FITS = `(${shownCurrency('o')} = ${shownCurrency('t')} AND ${shownAmount('o')} = ${shownAmount('t')}
   AND o.direction <> t.direction)`;
@@ -196,7 +199,8 @@ const MESSAGE_COPIES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
   FROM ledger_messages own
   JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
-  WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
+  JOIN ledger_transactions c ON c.id = other.transaction_id AND c.hidden = 0
+  WHERE own.transaction_id = t.id)`;
 
 /** The transactions that may be the same payment: the copies of the message, then the late alerts. */
 export const POSSIBLE_DUPLICATES = `(
@@ -286,14 +290,14 @@ export interface SqlConditions {
 /**
  * Which hidden rows and marked duplicates a query leaves out. A query that names
  * its transactions by id (`named`) finds both. A hidden row is otherwise found
- * only with `hidden: true`, which finds marked ones too. A marked duplicate with
- * a proposed correction is on the review list.
+ * with `hidden: true`, which finds marked ones too, and on the review list. A
+ * marked duplicate with a proposed correction or changed evidence is on that list.
  */
 export function visibilityConditions(filter: TransactionFilter, named: boolean): string[] {
   const where: string[] = [];
   const { hidden, marked_duplicate: marked } = filter;
   if (hidden !== undefined) where.push(hidden ? HIDDEN : `NOT (${HIDDEN})`);
-  else if (!named) where.push(`NOT (${HIDDEN})`);
+  else if (!named && filter.needs_review !== true) where.push(`NOT (${HIDDEN})`);
   if (marked !== undefined) where.push(marked ? MARKED_DUPLICATE : `NOT ${MARKED_DUPLICATE}`);
   else if (!named && filter.needs_review !== true && hidden !== true) where.push(`NOT ${MARKED_DUPLICATE}`);
   return where;

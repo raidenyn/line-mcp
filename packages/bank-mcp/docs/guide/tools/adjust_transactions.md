@@ -1,11 +1,11 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, with or without the original amount that the bill prints, or take that back.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md), to hide a bank alert that is no payment, or to bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, with or without the original amount that the bill prints, or take that back.
 
 | Operation | Rows | What it does |
 |---|---|---|
-| `hide` | `origin: "manual"` or `"statement"` | Takes an added row out of lists, review and totals. |
-| `restore` | `origin: "manual"` or `"statement"` | Shows a hidden row again. |
+| `hide` | any row | Takes a row out of lists, review and totals. |
+| `restore` | any hidden row | Shows it again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
 | `revert` | any row with `overrides.purchase`, `overrides.assigned: true` or a `settlement` | Takes the purchase date, the settlement with an adopted original, and, on a row of a bank message, the assigned account or card away. |
 | `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
@@ -17,7 +17,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `pair_refund`, the `id` and `revision` of both rows. For `assign`, the `account_id` or `card_id` from `manage_accounts`. For `set_settlement`, the `link_id` of `statement_links` of the row, and a `compare` of its statement that offers `settle`.
 
-**Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong payment has no editor: hide it and add it again.
+**Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong added payment has no editor: hide it and add it again.
 
 ## Arguments
 
@@ -48,6 +48,8 @@ To hide a payment:
   { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 1, "operation": "hide", "reason": "entered twice", "evidence": "the owner said so on 2026-06-05" }
 ] }
 ```
+
+Hide a row of a bank message only when the owner says that its alert is no payment at all. A payment that only misses on a bill may be on the next one. A double of another row is marked with `duplicates` of `classify_transactions` instead. A hidden alert whose message later says another amount, currency, direction, day or account has `evidence_changed: true` and is on the `needs_review` list again; it stays out of totals.
 
 To restore it later, with the revision that the list shows then:
 
@@ -145,7 +147,6 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 
 | List | Why | What to do |
 |---|---|---|
-| `not_added` | `hide` or `restore` of a row of a bank message. | Do not hide it. For a double of it, mark it with `duplicates` of `classify_transactions`. |
 | `not_line` | `assign` of an added row, which names its account itself. | To move it, hide it and add it again. |
 | `stale` | `expected_revision` is not the current one, given as `current_revision`. | Read the row again, show the owner what changed, and repeat with a new key only when it still holds. |
 | `linked` | `assign` or `revert` of a row with a link (`link_id`, `statement_id`). | Use `unlink` of `reconcile_transactions`, after asking the owner. |

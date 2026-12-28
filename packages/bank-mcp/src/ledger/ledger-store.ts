@@ -31,7 +31,7 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency,
+  OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency,
   SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
@@ -39,7 +39,7 @@ import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
   assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
-  type Original, type Refusal,
+  type Original, type Refusal, forgetMessage, rememberMessage,
 } from './overrides';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
@@ -271,7 +271,7 @@ function refusedAdjustment(refused: AdjustmentRefusals): LedgerError | undefined
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<
-  'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0], Array<Record<string, unknown>>
+  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0], Array<Record<string, unknown>>
 >;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 
@@ -352,7 +352,7 @@ export interface LedgerTransaction extends TransactionFacts {
    */
   settlement: { billed_amount: number; valuation: Valuation; original: Original | null } | null;
   statement_links: StatementLinkRecord[];
-  /** Its message no longer fits a link or an assignment. */
+  /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
   /** The other side of the pair of a purchase and its full refund, `null` without one. */
   refund_pair: { transaction_id: string; date: string; fits: boolean } | null;
@@ -1928,7 +1928,7 @@ export class LedgerStore {
     refunds: ReadonlyArray<DecidedRow | null>, offers: Offers,
   ): void {
     const refused: AdjustmentRefusals = {
-      not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
+      not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
       paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
       blocked: [], needs_owner: [],
     };
@@ -1966,7 +1966,6 @@ export class LedgerStore {
   }
 
   private hidingRefusal(owner: string, hide: boolean, expected: number, row: DecidedRow): AdjustmentRefusal | undefined {
-    if (row.origin === 'line') return ['not_added', {}];
     if (row.revision !== expected) return ['stale', { current_revision: row.revision }];
     if (row.hidden === hide) return ['no_change', { hidden: hide }];
     if (!hide) return undefined;
@@ -1988,6 +1987,8 @@ export class LedgerStore {
   private setHidden(owner: string, adjustment: Adjustment, hidden: boolean): AdjustResult['adjusted'][number] {
     const { transaction_id: id, operation, reason, evidence } = adjustment;
     this.prepared('UPDATE ledger_transactions SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, id);
+    const message = hidden ? rememberMessage : forgetMessage;
+    message((sql) => this.prepared(sql), owner, id, 'hidden');
     const revision = this.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence, old_values: { hidden: !hidden }, new_values: { hidden },
     });
@@ -2159,7 +2160,7 @@ export class LedgerStore {
     return this.prepared(`
       SELECT COUNT(*) FILTER (WHERE ${OPEN_SHOWN}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
-             COUNT(*) FILTER (WHERE NOT ${HIDDEN} AND ${HAS_CORRECTION}) AS proposed_corrections
+             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?

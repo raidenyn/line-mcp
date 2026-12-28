@@ -403,12 +403,12 @@ describe('changed evidence in lists', () => {
     return id;
   }
 
-  it('is on the review list unless hidden, also as a marked duplicate', () => {
+  it('is on the review list, also as a marked duplicate or hidden', () => {
     db.prepare("UPDATE ledger_sources SET review_from = '2027-01-01'").run();
     const [open, hidden, marked] = ['m-2', 'm-3', 'm-4'].map(changed);
     set(hidden, 'hidden = 1');
     set(marked, `duplicate_of = '${open}'`);
-    expect(found({ needs_review: true }).sort()).toEqual([open, marked].sort());
+    expect(found({ needs_review: true }).sort()).toEqual([open, hidden, marked].sort());
     expect(found()).not.toContain(marked);
     expect(row(open)).toMatchObject({ evidence_changed: true, needs_review: true });
     expect(found({ evidence_changed: true })).toEqual([open]);

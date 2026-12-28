@@ -6,6 +6,7 @@ import {
   state, stop,
   startRegex, stopRegex,
 } from './statement-test-support';
+import { SECOND, changing, retemplate } from './settlement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Body = Record<string, any>;
@@ -70,25 +71,6 @@ async function classified(id: string): Promise<void> {
     answers: [{ transaction_id: id, category: 'Food' }], tags: [{ add: ['Trip'], transaction_ids: [id] }],
     comments: [{ transaction_id: id, text: 'lunch' }],
   });
-}
-
-/** Saves a template over the one of the chat, so that open messages are read again. */
-async function retemplate(pattern: string): Promise<void> {
-  const change = { chatMid: BANK, action: 'upsert', template: { name: 'pay', amount_sign: 'debit', pattern } };
-  const { confirm_token } = await ok('manage_templates', change);
-  await ok('manage_templates', { ...change, confirm_token });
-}
-
-/** Reads the second half of `changing` in place of the first. */
-const SECOND = '<\\S+> PAY \\S+ (?<original_currency>\\S+) at .+? on \\S+ shop (?<merchant>\\S+) acct (?<account>\\S+) '
-  + 'day (?<date>[0-9-]+) now (?<original_amount>\\S+)';
-
-interface Later { first?: string; shop?: string; account?: string; day?: string; amount?: string }
-
-/** An alert of x1111, or of `first`, 120.00 THB at Starbucks on 10 December, with what a later template reads out of it. */
-function changing(later: Later = {}, sentAt?: number): void {
-  const { first, shop = 'Starbucks', account = 'x1111', day = '2026-12-10', amount = '120.00' } = later;
-  alert('120.00', { account: first, after: ` shop ${shop} acct ${account} day ${day} now ${amount}`, sentAt });
 }
 
 const adjustArgs = (id: string, revision: number, operation: string, more: Args = {}): Args => ({
