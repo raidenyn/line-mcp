@@ -13,7 +13,7 @@
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
 | `set_settlement` | a linked purchase that does not show the billed amount, or has only the base currency where the bill prints another original | Counts it at the amount billed by the entry of its link; with `adopt_original`, in the original of the entry too. |
 | `unset_settlement` | any row with a `settlement` | Takes the billed amount, and an adopted original, off; the row shows what lies under them again. |
-| `accept_evidence` | any row with `evidence_changed: true` | Keeps what was decided about it, a link, an assignment, a hiding or a duplicate mark, and takes what its message says now as what that rests on. |
+| `accept_evidence` | any row with `evidence_changed: true` | Keeps what was decided about it, a link, an assignment, a correction, a hiding or a duplicate mark, and takes what its message says now as what that rests on. |
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -110,7 +110,7 @@ Only when a payment has a wrong amount, currency, day or time, and the owner say
 ] }
 ```
 
-Send only the fields that are wrong. `amount` without `currency` is in the currency that the row shows. A `date` is the day to show, in the timezone of the source; with `time` the row has that instant, without it no time. A later `correct` replaces the fields that it names, `date` and `time` as one, and a field given its own value again has no correction. An amount in the base currency is its own base amount; another one is converted at the stored rate of the day that the row shows, else the row is `unvalued`. An amount that the message states is not used. A day or time alone changes no value that is there. Category, tags, comment, marks, direction, merchant text and account stay. The call asks LINE and no rate source for nothing.
+Send only the fields that are wrong. `amount` without `currency` is in the currency that the row shows. A `date` is the day to show, in the timezone of the source; with `time` the row has that instant, without it no time. A later `correct` replaces the fields that it names, `date` and `time` as one, and a field given its own value again has no correction. An amount in the base currency is its own base amount; another one is converted at the stored rate of the day that the row shows, else the row is `unvalued`. An amount that the message states is not used. A day or time alone changes no value that is there. Category, tags, comment, marks, direction, merchant text and account stay. The call asks neither LINE nor a rate source.
 
 The row then shows the corrected values in every list, figure and comparison, and `corrected.original` says what the message or addition says. `revert` takes the correction away, together with the assigned account and a date left by a deleted statement. A linked row is refused: unlink it first. A corrected bank message that later says something else has `evidence_changed: true`, and `accept_evidence` accepts it with the correction kept.
 

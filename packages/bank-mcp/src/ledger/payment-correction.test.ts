@@ -76,6 +76,12 @@ describe('the money of a correction', () => {
       .toEqual(money(1000, 'USD', { value_date: '2026-12-09', base_amount: 34000, fx_rate: 34 }));
   });
 
+  it('takes the rate of a named day that only a purchase day showed already', () => {
+    const given = { corrected: { money: unvalued, day: null }, purchase: '2026-12-09' };
+    expect(planned(given, { date: '2026-12-09' }).corrected!.money)
+      .toEqual(money(1000, 'USD', { value_date: '2026-12-09', base_amount: 34000, fx_rate: 34 }));
+  });
+
   it('goes away with the own amount and currency', () => {
     const corrected = { money: money(12500, 'THB', { base_amount: 12500, fx_rate: null }), day: null };
     expect(planned({ corrected }, { amount: '120.00' }).corrected).toBeNull();

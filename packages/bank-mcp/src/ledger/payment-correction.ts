@@ -91,8 +91,8 @@ function plannedMoney(
   if (named && named.amount === row.own.amount && named.currency === row.own.currency) return null;
   const same = !named || (stored !== null && named.amount === stored.amount && named.currency === stored.currency);
   if (!same) return valued(named.amount, named.currency, day, context);
-  // Without a value, a changed day asks the rate of the new one.
-  const anew = stored !== null && stored.base_amount === null && day !== row.shown.date;
+  // Without a value, a named day asks its rate, also when a purchase day showed it already.
+  const anew = stored !== null && stored.base_amount === null && input.date !== null && day !== stored.value_date;
   return anew ? valued(stored.amount, stored.currency, day, context) : stored;
 }
 

@@ -3,7 +3,7 @@
 import { randomUUID } from 'crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { accounts, alert, ok, refused, sql, start, startRegex, state, stop, stopRegex, line, ofA, type Args } from './statement-test-support';
+import { BANK, accounts, alert, ok, refused, sql, start, startRegex, state, stop, stopRegex, line, ofA, type Args } from './statement-test-support';
 import {
   type Body, ADJUST, SECOND, adjust, adjustArgs, change, changing, correct, entryOf, fetchedIds, retemplate, row,
 } from './settlement-test-support';
@@ -154,11 +154,18 @@ describe('the own values under a correction', () => {
     });
   });
 
-  it('keep the balance flag and the template preview as without the correction', async () => {
-    const [first, second] = [await one('120.00', { after: ' bal 1000.00 THB' }), await one('50.00', { date: '2026-12-11' })];
-    const before = (await row(second)).balance_mismatch;
-    await correct(first, { amount: '125.00' });
-    expect((await row(second)).balance_mismatch).toBe(before);
+  it('keep the template preview as without the correction', async () => {
+    changing({ amount: '122.00' });
+    const [id] = await fetchedIds();
+    const preview = async (): Promise<unknown> => {
+      const template = { name: 'pay', amount_sign: 'debit', pattern: SECOND };
+      const report = await ok('manage_templates', { chatMid: BANK, action: 'upsert', template });
+      return { ...report, confirm_token: undefined };
+    };
+    const before = await preview();
+    expect(JSON.stringify(before)).toContain('122.00');
+    await correct(id, { amount: '125.00' });
+    expect(await preview()).toEqual(before);
   });
 
   it('group a second message of one payment by what the messages say', async () => {
