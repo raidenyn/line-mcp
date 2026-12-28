@@ -25,8 +25,9 @@
 
 ## 3. Hand-off
 
-- [ ] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there, make a synthetic ledger whose newer bill an automatic activation put in force, and with the writes on list it, stage a version and discard it, and send `unset_settlement` with that build, each on a copy of its own, open each copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old stage:`, `- Old unset:` and `- Reopened:` with what was shown.
+- [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there, make a synthetic ledger whose newer bill an automatic activation put in force, and with the writes on list it, stage a version and discard it, and send `unset_settlement` with that build, each on a copy of its own, open each copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old stage:`, `- Old unset:` and `- Reopened:` with what was shown.
   Verify: `test "$(grep -cE "^- (Old list|Old stage|Old unset|Reopened): .{20,}" openspec/changes/accept-newer-statements/handoff.md)" = 4 && ./verify`
+  Evidence: that command passed, on the tree committed next after abe8076.
 - [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
   Verify: `grep -q "task-end" openspec/changes/accept-newer-statements/handoff.md && ./verify task-end`
 
