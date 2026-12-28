@@ -97,6 +97,8 @@ Source: criteria
 - With the writes turned off, looking at a staged bill works again; only putting it in force is refused. The specification and three tests said that both are refused; the task asks for the opposite, so they change.
 - A reissued bill with another date or reference number is not accepted automatically, also when only exchange rates changed. You are asked as before.
 - When a newer bill changes no payment, how its order was known is kept only in the stored answer of that call, not in a history.
+- Reviewer: claude-opus-5-6 (medium effort) for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, whole-branch review: round 1 ended with 0 critical, 0 high and 4 low findings; all four are fixed (one could have let an agent ask about every link of a bill that only had to wait), and round 2 ended clean.
 
 ## Open Questions
 
