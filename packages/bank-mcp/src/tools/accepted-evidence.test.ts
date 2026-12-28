@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  accounts, alert, ofA, ok, refused, start, startRegex, state, stop, stopRegex, sql, line, TOOL, type Args,
+  accounts, alert, ofA, ok, refused, saved, start, startRegex, state, stop, stopRegex, sql, line, TOOL, type Args,
 } from './statement-test-support';
 import {
   type Body, type Linked, ADJUST, SECOND, abroad, activate, adjust, adjustArgs, change, changing, corrected, entryOf, everything,
@@ -167,6 +167,16 @@ describe('a change after an acceptance', () => {
   it('asks nothing once the message names the card of the link again', async () => {
     const id = await one('120.00', { account: 'x9999' });
     await linked(line('120.00'), id);
+    await row(id);
+    change(id, "account_identifier = 'x2222'");
+    await accept(id);
+    change(id, "account_identifier = 'x1111'");
+    expect(await changed(id)).toBe(false);
+  });
+
+  it('asks nothing once the message names its own card of the link again', async () => {
+    const id = await one();
+    await link(await saved([[null, [line('120.00')]]]), id);
     await row(id);
     change(id, "account_identifier = 'x2222'");
     await accept(id);

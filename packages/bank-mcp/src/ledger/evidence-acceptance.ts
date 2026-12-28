@@ -30,12 +30,15 @@ function refusedOfLink(entries: LinkedEntries, row: DecidedRow): AcceptanceRefus
   return undefined;
 }
 
-/** What a decision rests on once the message of now is accepted; the days of a pair of the entry stay. */
-function acceptedEvidence({ account, card, message, own }: DecidedRow, old: Evidence): Evidence {
+/**
+ * What a decision rests on once the message of now is accepted; the days of a pair of the entry stay. So does the
+ * card of the decision, unless the row is tied to another one: a message that names it again is not reported.
+ */
+function acceptedEvidence({ message, own, override }: DecidedRow, old: Evidence): Evidence {
   const { amount, currency, direction, date } = own;
   return {
     ...old,
-    account: card ?? account ?? old.account,
+    account: override.direct_account ?? old.account,
     ...(old.amount === null ? {} : { amount, currency, direction, date }),
     accepted: message,
   };

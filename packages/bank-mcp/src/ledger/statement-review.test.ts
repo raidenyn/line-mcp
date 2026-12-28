@@ -348,7 +348,7 @@ describe('the token of a review', () => {
     ['an unlink', ({ id, linkId }) => unlink(id, linkId)],
     ['a new read of a linked transaction', ({ transaction }) => readAgain(transaction, { amount: 999 })],
     ['a hide of a linked transaction', ({ transaction }) => {
-      // Only an added payment can be hidden.
+      // An added payment can be hidden.
       setTransaction(transaction, "origin = 'statement'");
       store.adjustTransactions(ALICE, [{
         operation: 'hide', transaction_id: transaction, target: null,

@@ -10,7 +10,7 @@ const DAY_MS = 86_400_000;
 export const OPEN = `t.state <> 'checked'`;
 /** The owner marked it as a duplicate of another transaction. */
 const MARKED_DUPLICATE = 't.duplicate_of IS NOT NULL';
-/** The owner hid an added transaction: it is as if it did not exist, unless a query asks for it. */
+/** The owner hid the transaction: it is as if it did not exist, unless a query asks for it. */
 export const HIDDEN = 't.hidden = 1';
 /** What counts as open for the owner: a list of open transactions shows no marked duplicate and no hidden row. */
 export const OPEN_SHOWN = `(${OPEN} AND NOT ${MARKED_DUPLICATE} AND NOT ${HIDDEN})`;

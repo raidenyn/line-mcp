@@ -87,10 +87,12 @@ Source: criteria
 - A hidden row is no longer named as a possible duplicate of another row.
 - A linked row that was in review for a changed message stays there when you hide it, until you accept the message.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply ruling: the verify gate flagged an edit of `ledger/overrides.test.ts` after a timed-out run; a separate child that edits nothing accepted it: `storedOverride` leaves the accepted message out when there is none, as plan 1.1 asks.
+- Apply ruling: an entry that only loosely fits a hidden alert is `prior_decision`, so it is not added over it.
+- Apply review: round 1 ended with no critical or high finding; its five low findings are fixed and round 2 found all addressed.
+- Head review: an acceptance keeps the card of the decision unless the row is tied to another one, as the spec "Change after an acceptance" says; design section 5 is corrected.
+- Head review: a mark that an older version takes off and sets again keeps the facts of the first marking, so the row can be reported once more; `accept_evidence` ends it. Left as is.
 
 ## Open Questions
 
 None.
-- Apply ruling: the verify gate flagged an edit of `ledger/overrides.test.ts` after a timed-out run; a separate child that edits nothing accepted it: `storedOverride` leaves the accepted message out when there is none, as plan 1.1 asks.
-- Apply ruling: an entry that only loosely fits a hidden alert is `prior_decision`, so it is not added over it.
-- Apply review: round 1 ended with no critical or high finding; its five low findings are fixed and round 2 found all addressed.

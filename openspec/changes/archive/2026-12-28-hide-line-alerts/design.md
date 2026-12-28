@@ -89,7 +89,7 @@ The three reasons of a link are taken out of `FACT_CHECKS` of `statement-links.t
 
 The write:
 
-- `ledger_decided_evidence`, when the row has one: `accepted` becomes the identifier and record of now. When it holds facts, they become those of now, and the days of the pair stay. `account` becomes the card or account that the row has now, or stays when it has none.
+- `ledger_decided_evidence`, when the row has one: `accepted` becomes the identifier and record of now. When it holds facts, they become those of now, and the days of the pair stay. `account` becomes the card or account that the row is tied to, or stays when it is tied to none, so that a message naming the card of the decision again is not reported (head review).
 - `ledger_message_evidence`: each row that is there is written anew by `rememberMessage`.
 - Revision and history as for every adjustment: actor `owner`, `old_values: { "evidence_changed": true }`, `new_values: { "evidence_changed": false }`.
 - The answer has `transaction_id`, `revision`, `hidden` and `evidence_changed: false`.
