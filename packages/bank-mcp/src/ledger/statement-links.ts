@@ -64,8 +64,9 @@ function certain({ item, row }: Prepared): boolean {
 
 type FactCheck = (pair: Facing) => ReturnType<Check>;
 
-const sameSettlement = (one: Override, other: Override): boolean =>
-  one.settlement?.amount === other.settlement?.amount && one.settlement?.entry === other.settlement?.entry;
+/** Whether a settlement lies over the row that the link did not find there. */
+const settledSince = ({ settlement }: Override, replaced: Override): boolean =>
+  settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry);
 
 /** Whether the facts of the two fit; a link and a move of one share these, in this order. */
 export const FACT_CHECKS: readonly FactCheck[] = [
@@ -237,7 +238,7 @@ export class StatementLinks {
       const { link_id, transaction_id: id, replaced, transaction_date: printed } = link;
       const before = this.row(owner, id)!;
       const dated = printed !== null && isDay(printed);
-      if (!dated && before.override.direct_account === replaced.direct_account && sameSettlement(before.override, replaced)) {
+      if (!dated && before.override.direct_account === replaced.direct_account && !settledSince(before.override, replaced)) {
         writeOverride(this.sql, owner, id, withoutTrace(before.origin, { ...before.override, evidence: replaced.evidence }));
       }
       this.history(owner, 'statement_deleted', { id, link_id, reason: DELETED }, before, before);

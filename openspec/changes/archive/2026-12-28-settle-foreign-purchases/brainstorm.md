@@ -100,9 +100,10 @@ Source: criteria
   of a `revert`).
 - An override without a settlement is stored without the key, so that the stored form of before does not change.
 - The test of the shown value lives in `bank-mcp/src/tools`, since a test of `ledger/` may not import the tools.
-- A deferred case that you may want fixed: after two deletions of a bill, with a link and `unset_settlement` in between, a row can report
-  changed evidence that `revert` refuses to clear. No total is wrong.
 - An unlink after a re-import can bring back a settlement that you took back, as "before the link" then had it. `unset_settlement` removes it.
+- Head review: round 1 of 5 ended clean with four low findings, all fixed: evidence left on a row after a second deletion, a fetch
+  before the `not_found` of a mixed call, the missing tests of a draft and an overlap, and two texts.
+- The verify gate asked for a second opinion on the new tests, corrected after a failed run. A reviewer that edited nothing accepted them.
 
 ## Open Questions
 

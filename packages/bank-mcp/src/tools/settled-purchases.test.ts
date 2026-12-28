@@ -249,10 +249,16 @@ describe('refuses a settlement', () => {
     await expectRefusal(made, list, args);
   });
 
-  it('for everyone with a draft, an overlap or a pending correction', async () => {
+  it.each<[string, (made: Linked) => unknown]>([
+    ['correction_pending', ({ id }) => pendingCorrection(id)],
+    ['overlap', () => saved([[state.cardA, [line('70.00', 'Grocer', { transaction_date: '2026-12-06', posting_date: '2026-12-06' })]]], {
+      statement_date: '2026-12-06', period_from: '2026-11-06', period_to: '2026-12-06',
+    })],
+    ['draft', ({ statementId }) => sql((db) => db.prepare("UPDATE ledger_statements SET state = 'draft' WHERE id = ?").run(statementId))],
+  ])('for everyone with %s', async (code, block) => {
     const made = await linked();
-    pendingCorrection(made.id);
-    expect((await refusedSettle(made, { owner_confirmed: true })).details.blocked[0].blocked_by).toEqual(['correction_pending']);
+    await block(made);
+    expect((await refusedSettle(made, { owner_confirmed: true })).details.blocked[0].blocked_by).toEqual([code]);
   });
 
   it('whole, with a stale one beside a good one', async () => {
@@ -499,6 +505,15 @@ describe('invalid and private settlements', () => {
     expect(state.asked).toEqual([]);
     expect(ofAlice()).toEqual(before);
   });
+
+  it('fetches nothing for a call that also takes back the settlement of an unknown transaction', async () => {
+    const made = await linked();
+    const [first] = ((await settling(made)).adjustments as Body[]);
+    state.asked = [];
+    const args = adjustArgs(first, entryOf(randomUUID(), 'unset_settlement', 1));
+    expect((await refused(ADJUST, args)).code).toBe('not_found');
+    expect(state.asked).toEqual([]);
+  });
 });
 
 /** The 3495.00 purchase, linked and settled. */
@@ -653,6 +668,18 @@ describe('a settlement after a deletion', () => {
     change(made.id, 'amount = 10100');
     expect(await row(made.id)).toMatchObject({ evidence_changed: true, needs_review: true });
     await revert(made.id);
+    expect((await row(made.id)).evidence_changed).toBe(false);
+  });
+
+  it('gives no evidence to a row whose settlement was taken back before the second deletion', async () => {
+    const posted = { ...abroad(), transaction_date: undefined, posting_date: '2026-12-10' };
+    const made = await settledPurchase(posted);
+    await removeStatement(made.statementId);
+    const again = await ofA(posted);
+    await link(again, made.id);
+    await unsettle(made.id);
+    await removeStatement(again);
+    change(made.id, 'amount = 10100');
     expect((await row(made.id)).evidence_changed).toBe(false);
   });
 

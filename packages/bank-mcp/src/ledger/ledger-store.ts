@@ -325,7 +325,6 @@ export interface StatementLinkRecord {
   linked_at: number;
 }
 
-/** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 /** The columns of a listed row that say what lies over its value. */
 interface SettledColumns {
   settled_amount: number | null;
@@ -338,6 +337,7 @@ function settlementOf({ settled_amount: billed, own_base: base, own_rate: rate }
   return billed === null ? null : { billed_amount: billed, valuation: { base_amount: base, fx_rate: rate } };
 }
 
+/** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 export interface LedgerTransaction extends TransactionFacts {
   /** The billed amount that lies over the value, which is then `base_amount`; `null` without one. */
   settlement: { billed_amount: number; valuation: Valuation } | null;
@@ -1881,8 +1881,10 @@ export class LedgerStore {
   /** The sources of the rows that a call settles, to be fetched before it. */
   settlementSources(owner: string, adjustments: readonly Adjustment[]): LedgerSource[] {
     this.requireSettings(owner);
-    const numbers = new Set(adjustments.filter(({ operation }) => operation === 'set_settlement')
-      .map(({ transaction_id: id }) => this.decidedRow(owner, id).source));
+    // Every row of a settlement is looked up first, so that an unknown one is answered before any fetch.
+    const numbers = new Set(adjustments.filter(({ operation }) => operation === 'set_settlement' || operation === 'unset_settlement')
+      .map(({ operation, transaction_id: id }) => ({ operation, source: this.decidedRow(owner, id).source }))
+      .filter(({ operation }) => operation === 'set_settlement').map(({ source }) => source));
     return [...numbers].map((number) => this.sourceByNumber(number));
   }
 

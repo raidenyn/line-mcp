@@ -124,7 +124,7 @@ While a row has a link (`statement_links`), `assign` and `revert` are refused: t
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement` also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now.
+The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now.
 
 ## Refused adjustments
 
