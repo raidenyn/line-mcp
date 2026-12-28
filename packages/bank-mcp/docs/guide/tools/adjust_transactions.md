@@ -7,7 +7,7 @@
 | `hide` | `origin: "manual"` or `"statement"` | Takes an added row out of lists, review and totals. |
 | `restore` | `origin: "manual"` or `"statement"` | Shows a hidden row again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
-| `revert` | any row with `overrides.purchase` or `overrides.assigned: true` | Takes the purchase date and, on a row of a bank message, the assigned account or card away. |
+| `revert` | any row with `overrides.purchase`, `overrides.assigned: true` or a `settlement` | Takes the purchase date, the settlement and, on a row of a bank message, the assigned account or card away. |
 | `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
 | `set_settlement` | a linked purchase that does not show the billed amount | Counts it at the amount billed by the entry of its link. |
@@ -74,7 +74,7 @@ To take back what a deleted statement left on a row:
 ] }
 ```
 
-The row then shows the date of its message and, without an account of its identifier, no account. `revert` takes both away together. The `base_amount` and `rate` never change: they are those of the day of the message.
+The row then shows the date of its message and, without an account of its identifier, no account. `revert` takes them away together, a settlement with them: `base_amount` and `rate` are then the value under it again, that of the message, the addition or the rate, and the totals change back. To take away only the settlement and keep the date and account, use `unset_settlement`.
 
 To pair a purchase with its full refund, only when the owner says that they belong together:
 

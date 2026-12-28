@@ -275,6 +275,17 @@ describe('contract: Tool envelope', () => {
     expect(Object.keys(properties)).not.toContain('billed_amount');
   });
 
+  it('names the settlement wherever revert and has_override are described', async () => {
+    const { tools } = await client.listTools();
+    const adjust = tools.find(({ name }) => name === 'adjust_transactions')!;
+    const { adjustments } = adjust.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
+    expect(adjust.description).toMatch(/operation "revert" takes away [^.]*settlement/);
+    expect(adjustments.items.properties.operation.description).toMatch(/"revert" takes away [^.]*settlement/);
+    const list = tools.find(({ name }) => name === 'list_transactions')!;
+    const { filter } = list.inputSchema.properties as Record<string, { properties: Record<string, Body> }>;
+    expect(filter.properties.has_override.description).toContain('settlement');
+  });
+
   it('uses each of the six codes', async () => {
     const error = async (name: string, args: Args = {}): Promise<Body> => ((await call(name, args)).structuredContent as Body).error;
     expect(await error('ledger_status')).toMatchObject({ code: 'setup_required', action: expect.stringContaining('add_source') as string });

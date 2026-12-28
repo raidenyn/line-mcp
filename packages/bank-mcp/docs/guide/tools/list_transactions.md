@@ -51,7 +51,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `has_statement_link` | `true`: only rows with an entry in `statement_links`. `false`: only the others. |
 | `statements` | `statement_id` values of `reconcile_transactions`: rows linked to an entry of any of them. An id that this account does not have is `not_found`. |
 | `evidence_changed` | `true`: only rows with `evidence_changed: true`. `false`: only the others. |
-| `has_override` | `true`: only rows with `overrides.purchase` or `overrides.assigned: true`. `false`: only the others. |
+| `has_override` | `true`: only rows with `overrides.purchase`, `overrides.assigned: true` or a `settlement`. `false`: only the others. |
 | `report_period` | `{ "from", "to" }`, both required, each `YYYY-MM-DD` or `null` for an open end: the days by which refund pairs are judged in place of the period of the filter. It selects no transaction. The `filter` of a time bucket of `analyze_transactions` has it, so that its list counts what the figure counts. |
 
 For example, what of the current month no statement has confirmed yet:
