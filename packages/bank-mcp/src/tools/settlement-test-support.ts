@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unnecessary-type-assertion -- tool answers, read as in the tests */
 import { randomUUID } from 'crypto';
 
-import { type Args, TOOL, alert, compare, fetched, line, ofA, ok, sql } from './statement-test-support';
+import { type Args, TOOL, alert, compare, fetched, line, ofA, ok, sql, state } from './statement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Body = Record<string, any>;
@@ -77,3 +77,34 @@ export async function removeStatement(statementId: string): Promise<Body> {
   });
   return plan;
 }
+
+/** Stages a corrected bill of card A over a statement and reviews it. */
+export async function corrected(statementId: string, ...entries: Body[]): Promise<Body> {
+  const total = entries.reduce((sum, entry) => sum + Number(entry.billed_amount), 0).toFixed(2);
+  const statement = {
+    account_id: state.bank, statement_date: '2027-01-05', currency: 'THB', period_from: '2026-12-06', period_to: '2027-01-05',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: total,
+    sections: [{ card_id: state.cardA, opening_balance: '0.00', closing_balance: total, entries }],
+  };
+  const preview = await ok(TOOL, { action: 'preview', statement, statement_id: statementId }) as Body;
+  await ok(TOOL, {
+    action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
+    validation_token: preview.replacement.validation_token, idempotency_key: randomUUID(),
+  });
+  return ok(TOOL, { action: 'activate', statement_id: statementId }) as Promise<Body>;
+}
+
+export const linkItem = (found: Body): Body => (found.items as Body[]).find((item) => item.link_id !== undefined)!;
+
+/** Puts the version of a review in force, moving the link to the first candidate, or dropping it. */
+export async function activate(found: Body, drop = false): Promise<Body> {
+  const item = linkItem(found);
+  const link_id = item.link_id as string;
+  const decision = drop ? { link_id, drop: true } : { link_id, entry_id: (item.candidates as Body[])[0].entry_id as string };
+  return ok(TOOL, {
+    action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+    reason: 'The bank sent a corrected bill.', decisions: [decision], idempotency_key: randomUUID(),
+  }) as Promise<Body>;
+}
+
+export const lastEntry = async (id: string): Promise<Body> => ((await row(id)).adjustment_history as Body[]).at(-1)!;

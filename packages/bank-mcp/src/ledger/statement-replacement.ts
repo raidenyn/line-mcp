@@ -8,7 +8,7 @@ import { LedgerError } from './errors';
 import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
 import {
-  eitherSettled, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
+  eitherAdopted, eitherSettled, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
   type SettledValues,
 } from './overrides';
 import { canonicalJson } from './request-hash';
@@ -427,7 +427,8 @@ class Switch {
 
   /** The four fields of a row that a switch took or gave a settlement. */
   private settled(before: DecidedRow, after: DecidedRow): Partial<SettledValues> {
-    return eitherSettled(before, after) ? settledValues(after, this.host.settings(this.owner).base_currency, false) : {};
+    return eitherSettled(before, after)
+      ? settledValues(after, this.host.settings(this.owner).base_currency, eitherAdopted(before, after)) : {};
   }
 
   private drop(match: ReviewedMatch, before: DecidedRow): DroppedMatch {

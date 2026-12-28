@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
 import {
-  eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
+  eitherAdopted, eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
   type MoneyValues, type Override,
   type Prepared as SqlOf,
 } from './overrides';
@@ -326,7 +326,8 @@ export class StatementLinks {
   private moneyValues(owner: string, before: DecidedRow, after: DecidedRow): (row: DecidedRow) => Partial<MoneyValues> {
     if (!eitherSettled(before, after)) return () => ({});
     const base = this.host.settings(owner).base_currency;
-    return (row) => moneyOf(row, base, false);
+    const adopted = eitherAdopted(before, after);
+    return (row) => moneyOf(row, base, adopted);
   }
 
   /** The match of a link id whose entry belongs to the statement. */

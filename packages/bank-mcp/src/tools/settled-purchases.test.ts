@@ -6,7 +6,7 @@ import {
   startRegex, state, stop, stopRegex,
 } from './statement-test-support';
 import {
-  ADJUST, original, abroad, row, fetchedIds, purchase, entriesOf, link, linked, type Linked, entryOf, adjustArgs, lists, change, everything, pendingCorrection, removeStatement, type Body,
+  ADJUST, original, abroad, row, fetchedIds, purchase, entriesOf, link, linked, type Linked, entryOf, adjustArgs, lists, change, everything, pendingCorrection, removeStatement, type Body, corrected, activate, lastEntry,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -462,36 +462,7 @@ async function settledPurchase(entry: Body = abroad()): Promise<Linked> {
   return made;
 }
 
-/** Stages a corrected bill of card A over a statement and reviews it. */
-async function corrected(statementId: string, ...entries: Body[]): Promise<Body> {
-  const total = entries.reduce((sum, entry) => sum + Number(entry.billed_amount), 0).toFixed(2);
-  const statement = {
-    account_id: state.bank, statement_date: '2027-01-05', currency: 'THB', period_from: '2026-12-06', period_to: '2027-01-05',
-    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: total,
-    sections: [{ card_id: state.cardA, opening_balance: '0.00', closing_balance: total, entries }],
-  };
-  const preview = await ok(TOOL, { action: 'preview', statement, statement_id: statementId }) as Body;
-  await ok(TOOL, {
-    action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
-    validation_token: preview.replacement.validation_token, idempotency_key: randomUUID(),
-  });
-  return ok(TOOL, { action: 'activate', statement_id: statementId }) as Promise<Body>;
-}
-
-const linkItem = (found: Body): Body => (found.items as Body[]).find((item) => item.link_id !== undefined)!;
-
-/** Puts the version of a review in force, moving the link to the first candidate, or dropping it. */
-async function activate(found: Body, drop = false): Promise<Body> {
-  const item = linkItem(found);
-  const decision = drop ? { link_id: item.link_id, drop: true } : { link_id: item.link_id, entry_id: item.candidates[0].entry_id };
-  return ok(TOOL, {
-    action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
-    reason: 'The bank sent a corrected bill.', decisions: [decision], idempotency_key: randomUUID(),
-  }) as Promise<Body>;
-}
-
 const billed = (amount: string): Body => line(amount, 'Starbucks', original('100.00'));
-const lastEntry = async (id: string): Promise<Body> => ((await row(id)).adjustment_history as Body[]).at(-1)!;
 
 async function unlinkAfter(statementId: string, id: string): Promise<void> {
   const [found] = (await row(id)).statement_links as Body[];

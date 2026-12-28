@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'crypto';
 
 import {
-  type Args, alert, fetched, line, ofA, ok, refused, saved, sql, start, startRegex, state, stop, stopRegex,
+  type Args, TOOL, alert, fetched, line, ofA, ok, refused, saved, sql, start, startRegex, state, stop, stopRegex,
 } from './statement-test-support';
 import {
   ADJUST, abroad, adjustArgs, change, entriesOf, entryOf, everything, link, linked, lists, original, pendingCorrection, purchase,
-  removeStatement, row, type Body, type Linked,
+  removeStatement, row, type Body, type Linked, activate, corrected, lastEntry, linkItem,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -317,5 +317,115 @@ describe('arguments', () => {
     const made = await linked();
     const answer = await ok(ADJUST, await adopting(made, { adopt_original: false }));
     expect((answer.adjusted as Body[])[0].settlement.original).toBeNull();
+  });
+});
+
+const unlinkRow = async (made: Linked): Promise<void> => {
+  const { token } = await entriesOf(made.statementId);
+  const [found] = (await row(made.id)).statement_links as Body[];
+  await ok(TOOL, {
+    action: 'unlink', statement_id: made.statementId, comparison_token: token, link_id: found.link_id as string,
+    expected_revision: found.revision, reason: 'wrong', idempotency_key: randomUUID(),
+  });
+};
+const adoptedPurchase = async (): Promise<Linked> => {
+  const made = await bahtLinked();
+  await adopt(made);
+  return made;
+};
+const revertRow = async (id: string): Promise<Body> =>
+  ((await ok(ADJUST, adjustArgs(entryOf(id, 'revert', await revision(id))))).adjusted as Body[])[0];
+const USD = { amount: '100.00', currency: 'USD' };
+const OWN = { amount: '3485.00', currency: 'THB' };
+const billed = (amount: string, more: Body = original('100.00')): Body => line(amount, 'Starbucks', more);
+
+describe('the ways back and the deletion', () => {
+  it('unlinks with all of it, naming both states', async () => {
+    const made = await adoptedPurchase();
+    await unlinkRow(made);
+    expect(await row(made.id)).toMatchObject({ ...OWN, base_amount: '3485.00', settlement: null });
+    expect(await month()).toEqual(['3485.00', '3485.00']);
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'unlink', old_values: USD, new_values: OWN });
+  });
+
+  it('keeps the adoption when the statement is deleted, and reverts all of it after', async () => {
+    const made = await adoptedPurchase();
+    const before = await row(made.id);
+    await removeStatement(made.statementId);
+    const kept = await row(made.id);
+    expect(kept).toMatchObject({ ...SHOWN, statement_links: [] });
+    expect(await month()).toEqual(['3495.00', '3495.00']);
+    for (const key of ['date', 'occurred_at', 'category', 'state']) expect(kept[key]).toEqual(before[key]);
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'statement_deleted', old_values: USD, new_values: USD });
+    expect(await revertRow(made.id)).toMatchObject({ ...OWN, base_amount: '3485.00', settlement: null });
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'revert', old_values: USD, new_values: OWN });
+  });
+
+  it('gives an earlier adoption back when a later link is taken back', async () => {
+    const made = await adoptedPurchase();
+    await removeStatement(made.statementId);
+    const statementId = await ofA(abroad());
+    await unlinkRow({ id: made.id, statementId, linkId: await link(statementId, made.id) });
+    expect(await row(made.id)).toMatchObject(SHOWN);
+  });
+});
+
+describe('an adoption after a replacement', () => {
+  it('moves to the corrected billed amount and takes it back to what the message says', async () => {
+    const made = await adoptedPurchase();
+    const answer = await activate(await corrected(made.statementId, billed('3500.00')));
+    expect(answer.moved[0]).toMatchObject({
+      ...USD, base_amount: '3500.00', settlement: { billed_amount: '3500.00', original: OWN },
+    });
+    expect(await lastEntry(made.id)).toMatchObject({ operation: 'relink', old_values: USD, new_values: USD });
+    await unlinkRow(made);
+    expect(await row(made.id)).toMatchObject(OWN);
+  });
+
+  it.each<[string, Body]>([
+    ['101.00 USD', billed('3500.00', original('101.00'))],
+    ['100.00 EUR', billed('3500.00', original('100.00', 'EUR'))],
+    ['3,495.00 THB without an original', billed('3495.00', {})],
+  ])('refuses a move to an entry of %s', async (_, entry) => {
+    const made = await adoptedPurchase();
+    const found = await corrected(made.statementId, entry);
+    const error = await refused(TOOL, {
+      action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token,
+      expected_revision: found.current_revision, reason: 'r', idempotency_key: randomUUID(),
+      decisions: [{ link_id: linkItem(found).link_id, entry_id: linkItem(found).candidates[0]?.entry_id ?? found.items[0].entry_id }],
+    });
+    expect((error.details as Body).refused[0].reason).toBe('amount_differs');
+    expect(await row(made.id)).toMatchObject(SHOWN);
+  });
+
+  it('is kept by a kept link', async () => {
+    const made = await adoptedPurchase();
+    const before = await row(made.id);
+    const found = await corrected(made.statementId, abroad(), line('10.00', 'Kiosk'));
+    await ok(TOOL, {
+      action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token,
+      expected_revision: found.current_revision, reason: 'r', idempotency_key: randomUUID(),
+    });
+    const after = await row(made.id);
+    expect([after.amount, after.adjustment_history]).toEqual(['100.00', before.adjustment_history]);
+  });
+
+  it('is taken off whole by a dropped link', async () => {
+    const made = await adoptedPurchase();
+    const answer = await activate(await corrected(made.statementId, billed('3500.00')), true);
+    expect(answer.dropped[0]).toMatchObject({ ...OWN, base_amount: '3485.00', settlement: null });
+  });
+});
+
+describe('a settlement without an adoption', () => {
+  it('has no amount in any history entry or answer', async () => {
+    const made = await linked();
+    await ok(ADJUST, await adopting(made, { owner_confirmed: true }));
+    const answer = await activate(await corrected(made.statementId, billed('3500.00')));
+    expect(answer.moved[0]).not.toHaveProperty('amount');
+    await unlinkRow(made);
+    for (const { old_values: was, new_values: is } of (await row(made.id)).adjustment_history as Body[]) {
+      expect([was, is].filter((values) => 'amount' in (values as Body))).toEqual([]);
+    }
   });
 });
