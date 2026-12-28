@@ -40,8 +40,7 @@ import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
   assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
-  type Original, type Refusal, forgetMessage, rememberMessage,
-} from './overrides';
+  type Original, type Refusal, forgetMessage, rememberMessage, type OwnValues } from './overrides';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
@@ -331,8 +330,9 @@ export interface StatementLinkRecord {
 /** The columns of a listed row that say what lies over its value. */
 interface SettledColumns {
   settled_amount: number | null;
-  own_base: number | null;
-  own_rate: number | null;
+  /** The value without a settlement: of a corrected amount, else the own one. */
+  under_base: number | null;
+  under_rate: number | null;
   own_amount: number;
   own_currency: string;
   adopted_amount: number | null;
@@ -342,10 +342,28 @@ interface SettledColumns {
 function settlementOf(row: SettledColumns): LedgerTransaction['settlement'] {
   if (row.settled_amount === null) return null;
   return {
-    billed_amount: row.settled_amount, valuation: { base_amount: row.own_base, fx_rate: row.own_rate },
+    billed_amount: row.settled_amount, valuation: { base_amount: row.under_base, fx_rate: row.under_rate },
     original: row.adopted_amount === null ? null : { amount: row.own_amount, currency: row.own_currency },
   };
 }
+
+/** The columns of a listed row that keep what its message or addition says. */
+interface OwnColumns {
+  is_corrected: number;
+  own_amount: number;
+  own_currency: string;
+  own_date: string;
+  own_at: number | null;
+  own_base: number | null;
+  own_rate: number | null;
+}
+
+const correctedOf = (row: OwnColumns): LedgerTransaction['corrected'] => (row.is_corrected === 0 ? null : {
+  original: {
+    amount: row.own_amount, currency: row.own_currency, date: row.own_date, occurred_at: row.own_at,
+    base_amount: row.own_base, fx_rate: row.own_rate,
+  },
+});
 
 /** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 export interface LedgerTransaction extends TransactionFacts {
@@ -354,6 +372,8 @@ export interface LedgerTransaction extends TransactionFacts {
    * the own amount and currency while `amount` and `currency` are the adopted ones.
    */
   settlement: { billed_amount: number; valuation: Valuation; original: Original | null } | null;
+  /** What the message or addition says, on a row whose amount or day the owner corrected. */
+  corrected: { original: OwnValues } | null;
   statement_links: StatementLinkRecord[];
   /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
@@ -2276,6 +2296,9 @@ export class LedgerStore {
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
              ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded,
              ${SHOWN_BASE} AS base_amount, ${SHOWN_RATE} AS fx_rate, t.base_amount AS own_base, t.fx_rate AS own_rate, t.settled_amount,
+             CASE WHEN t.corrected_amount IS NULL THEN t.base_amount ELSE t.corrected_base END AS under_base,
+             CASE WHEN t.corrected_amount IS NULL THEN t.fx_rate ELSE t.corrected_rate END AS under_rate,
+             t.corrected_amount IS NOT NULL OR t.corrected_date IS NOT NULL AS is_corrected,
              t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals, ${REFUND_PAIR} AS refund_pair,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
@@ -2299,8 +2322,8 @@ export class LedgerStore {
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
-      | 'refund_pair' | 'settlement'
-    > & LaidOver & SettledColumns & { refund_pair: string | null;
+      | 'refund_pair' | 'settlement' | 'corrected'
+    > & LaidOver & SettledColumns & OwnColumns & { refund_pair: string | null;
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
@@ -2322,12 +2345,17 @@ export class LedgerStore {
         seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName,
         own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned,
         own_base: ownBase, own_rate: ownRate, settled_amount: settled,
-        own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted, ...row
+        own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted,
+        under_base: underBase, under_rate: underRate, is_corrected: isCorrected, ...row
       }) => ({
         ...row,
         settlement: settlementOf({
-          settled_amount: settled, own_base: ownBase, own_rate: ownRate,
+          settled_amount: settled, under_base: underBase, under_rate: underRate,
           own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted,
+        }),
+        corrected: correctedOf({
+          is_corrected: isCorrected, own_amount: ownAmount, own_currency: ownCurrency, own_date: ownDate, own_at: ownAt,
+          own_base: ownBase, own_rate: ownRate,
         }),
         statement_links: linked.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,

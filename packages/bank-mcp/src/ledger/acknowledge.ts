@@ -30,6 +30,13 @@ export function isReviewList(filter: TransactionFilter): boolean {
   return filter.needs_review === true || filter.state === 'open';
 }
 
+/** What the message of a corrected row says; nothing for another, so that the token of its page stays. */
+function ownValues({ corrected }: LedgerTransaction): unknown[] {
+  if (!corrected) return [];
+  const { amount, currency, date, occurred_at: at, base_amount: value, fx_rate: rate } = corrected.original;
+  return ['corrected', amount, currency, date, at, value, rate];
+}
+
 /** Changes with everything that an acknowledgement of these rows freezes, and with which of them are `auto`. */
 export function fingerprint(rows: readonly LedgerTransaction[]): string {
   return queryHash(rows.filter(({ state }) => state === 'auto').map((row) => [
@@ -38,6 +45,8 @@ export function fingerprint(rows: readonly LedgerTransaction[]): string {
     row.evidence_changed,
     ...(row.settlement ? [row.settlement.valuation.base_amount, row.settlement.valuation.fx_rate] : []),
     ...(row.settlement?.original ? [row.settlement.original.amount, row.settlement.original.currency] : []),
+    // Added for a corrected row only, as the next one for a hidden row, so that the token of other pages stays.
+    ...ownValues(row),
     // Added for a hidden row only, so that the token of a page without one stays as it was.
     ...(row.hidden ? ['hidden'] : []),
   ]));

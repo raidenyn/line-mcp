@@ -621,6 +621,32 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       FROM ledger_transactions t WHERE t.origin = 'line' AND t.duplicate_of IS NOT NULL;
     `,
   },
+  {
+    step: 24,
+    // What the owner says in place of the amount, value day and day of a message or addition. The index of the added
+    // rows by their corrected day holds the expression of `shownDate`.
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_amount INTEGER NULL CHECK (corrected_amount > 0);
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_currency TEXT NULL
+        CHECK ((corrected_currency IS NULL) = (corrected_amount IS NULL));
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_value_date TEXT NULL
+        CHECK ((corrected_value_date IS NULL) = (corrected_amount IS NULL));
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_base INTEGER NULL
+        CHECK (corrected_base IS NULL OR corrected_amount IS NOT NULL);
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_rate REAL NULL
+        CHECK (corrected_rate IS NULL OR corrected_base IS NOT NULL);
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_date TEXT NULL;
+      ALTER TABLE ledger_transactions ADD COLUMN corrected_at INTEGER NULL
+        CHECK (corrected_at IS NULL OR corrected_date IS NOT NULL);
+      CREATE INDEX ledger_transactions_corrected_day ON ledger_transactions (owner, source, corrected_date)
+        WHERE corrected_date IS NOT NULL;
+      CREATE INDEX ledger_transactions_corrected_unvalued ON ledger_transactions (owner, source)
+        WHERE corrected_amount IS NOT NULL AND corrected_base IS NULL;
+      CREATE INDEX ledger_transactions_added_corrected
+        ON ledger_transactions (owner, source, COALESCE(purchase_date, corrected_date, date))
+        WHERE origin = 'statement';
+    `,
+  },
 ];
 
 /**

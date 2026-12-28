@@ -971,6 +971,8 @@ describe('contract: Ledger data model', () => {
     const fields = Object.keys(row as Body);
     expect(fields[fields.indexOf('converted') + 1]).toBe('settlement');
     expect((row as Body).settlement).toBeNull();
+    expect(fields[fields.indexOf('settlement') + 1]).toBe('corrected');
+    expect((row as Body).corrected).toBeNull();
   });
 
   it('gives the billed amount of a settled row with the valuation under it', () => {
@@ -1001,6 +1003,7 @@ describe('contract: Ledger data model', () => {
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
       'origin', 'direct_account', 'revision', 'hidden', 'purchase_date', 'purchase_at',
+      'corrected_amount', 'corrected_currency', 'corrected_value_date', 'corrected_base', 'corrected_rate', 'corrected_date', 'corrected_at',
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',

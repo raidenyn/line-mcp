@@ -56,3 +56,16 @@ describe('fingerprint of a settled row', () => {
     expect(fingerprint([under(100)])).toBe(all[0]);
   });
 });
+
+const original = {
+  amount: 100, currency: 'THB', date: '2026-06-05', occurred_at: null, base_amount: null, fx_rate: null,
+};
+
+describe('fingerprint of a corrected row', () => {
+  it('keeps the token of a row without a correction and gives a corrected one another', () => {
+    expect(fingerprint([{ ...row, corrected: null }])).toBe('b30056ea45dcd6ec');
+    const changes = [{}, { amount: 1 }, { currency: 'USD' }, { date: '2026-06-04' }, { occurred_at: 0 }, { base_amount: 1 }, { fx_rate: 2 }];
+    const all = changes.map((change) => fingerprint([{ ...row, corrected: { original: { ...original, ...change } } }]));
+    expect(new Set([...all, 'b30056ea45dcd6ec']).size).toBe(changes.length + 1);
+  });
+});

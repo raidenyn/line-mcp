@@ -51,6 +51,12 @@ export interface Valuation {
   fx_rate: number | null;
 }
 
+/** What the owner says in place of the amount with its value day, and of the day, of a message or addition. */
+export interface Correction {
+  money: { amount: number; currency: string; value_date: string; base_amount: number | null; fx_rate: number | null } | null;
+  day: { date: string; occurred_at: number | null } | null;
+}
+
 /** What lies over the facts of a transaction. */
 export interface Override {
   purchase_date: string | null;
@@ -83,13 +89,16 @@ export interface DecidedRow {
   /** What its message says of an account now. */
   message: Named;
   own: OwnFacts;
-  /** The amount and currency are the adopted ones, when there are any, else the own ones. */
+  corrected: Correction | null;
+  /** The adopted, else corrected, else own amount and currency; the purchase, else corrected, else own day. */
   shown: { date: string; occurred_at: number | null; amount: number; currency: string };
   account: string | null;
   card: string | null;
   override: Override;
-  /** The stored value, under a settlement. */
+  /** The value that shows without a settlement: of the corrected amount, else the own one. */
   value: Valuation;
+  /** The value of the message or addition. */
+  own_value: Valuation;
   /** The active link; `settlement_reversed` when the owner took a settlement of it back. */
   link: { link_id: string; revision: number; entry_id: string; statement_id: string; settlement_reversed: boolean } | null;
 }
@@ -104,6 +113,8 @@ interface Row extends OwnFacts {
   link_id: string | null; link_revision: number; entry_id: string; statement_id: string; settlement_reversed: number;
   settled_amount: number | null; settled_entry: string | null; adopted_amount: number | null; adopted_currency: string | null;
   base_amount: number | null; fx_rate: number | null;
+  corrected_amount: number | null; corrected_currency: string | null; corrected_value_date: string | null;
+  corrected_base: number | null; corrected_rate: number | null; corrected_date: string | null; corrected_at: number | null;
 }
 
 const DECIDED = `
@@ -117,6 +128,8 @@ const DECIDED = `
     e.date AS e_date, e.day_from AS e_day_from, e.day_to AS e_day_to,
     e.accepted AS e_accepted, e.accepted_identifier AS e_accepted_identifier, e.accepted_record AS e_accepted_record,
     t.settled_amount, t.settled_entry, t.adopted_amount, t.adopted_currency, t.base_amount, t.fx_rate,
+    t.corrected_amount, t.corrected_currency, t.corrected_value_date, t.corrected_base, t.corrected_rate,
+    t.corrected_date, t.corrected_at,
     m.link_id, m.revision AS link_revision, m.entry AS entry_id, m.settlement_reversed, v.statement AS statement_id
   FROM ledger_transactions t
   ${ACCOUNT_JOIN}
@@ -137,8 +150,36 @@ function evidenceFrom(row: Row): Evidence | null {
   };
 }
 
-const shownDay = (row: Row): { date: string; occurred_at: number | null } =>
-  row.purchase_date === null ? { date: row.date, occurred_at: row.occurred_at } : { date: row.purchase_date, occurred_at: row.purchase_at };
+const moneyFrom = (row: Row): Correction['money'] => (row.corrected_amount === null ? null : {
+  amount: row.corrected_amount, currency: row.corrected_currency!, value_date: row.corrected_value_date!,
+  base_amount: row.corrected_base, fx_rate: row.corrected_rate,
+});
+
+const dayFrom = (row: Row): Correction['day'] =>
+  (row.corrected_date === null ? null : { date: row.corrected_date, occurred_at: row.corrected_at });
+
+function correctionFrom(row: Row): Correction | null {
+  const money = moneyFrom(row);
+  const day = dayFrom(row);
+  return money === null && day === null ? null : { money, day };
+}
+
+const shownDay = (row: Row): { date: string; occurred_at: number | null } => {
+  if (row.purchase_date !== null) return { date: row.purchase_date, occurred_at: row.purchase_at };
+  return dayFrom(row) ?? { date: row.date, occurred_at: row.occurred_at };
+};
+
+const ownMoney = ({ amount, currency }: Row): Original => ({ amount, currency });
+
+const correctedMoney = (row: Row): Original | null => {
+  const money = moneyFrom(row);
+  return money && { amount: money.amount, currency: money.currency };
+};
+
+const valueFrom = (row: Row): Valuation => {
+  const money = moneyFrom(row);
+  return money ? { base_amount: money.base_amount, fx_rate: money.fx_rate } : { base_amount: row.base_amount, fx_rate: row.fx_rate };
+};
 
 const originalFrom = ({ adopted_amount: amount, adopted_currency: currency }: Row): Original | null =>
   (amount === null ? null : { amount, currency: currency! });
@@ -147,7 +188,7 @@ const settlementFrom = (row: Row): Settlement | null =>
   (row.settled_amount === null ? null : { amount: row.settled_amount, entry: row.settled_entry!, adopted: originalFrom(row) });
 
 const shownFacts = (row: Row): DecidedRow['shown'] =>
-  ({ ...shownDay(row), ...(originalFrom(row) ?? { amount: row.amount, currency: row.currency }) });
+  ({ ...shownDay(row), ...(originalFrom(row) ?? correctedMoney(row) ?? ownMoney(row)) });
 
 const linkFrom = (row: Row): DecidedRow['link'] => (row.link_id === null ? null : {
   link_id: row.link_id, revision: row.link_revision, entry_id: row.entry_id, statement_id: row.statement_id,
@@ -169,11 +210,13 @@ export function readDecided(prepared: Prepared, owner: string, id: string): Deci
     evidence_changed: row.evidence_changed === 1,
     message: { identifier: row.identifier, record: row.named },
     own: { amount, currency, direction, date, occurred_at },
+    corrected: correctionFrom(row),
     shown: shownFacts(row),
     account: row.account,
     card: row.card,
     override: { purchase_date, purchase_at, direct_account, evidence: evidenceFrom(row), settlement: settlementFrom(row) },
-    value: { base_amount: row.base_amount, fx_rate: row.fx_rate },
+    value: valueFrom(row),
+    own_value: { base_amount: row.base_amount, fx_rate: row.fx_rate },
     link: linkFrom(row),
   };
 }
@@ -211,8 +254,33 @@ function writeEvidence(prepared: Prepared, owner: string, id: string, { accepted
   });
 }
 
+const correctionColumns = ({ money, day }: Correction) => ({
+  corrected_amount: money?.amount ?? null,
+  corrected_currency: money?.currency ?? null,
+  corrected_value_date: money?.value_date ?? null,
+  corrected_base: money?.base_amount ?? null,
+  corrected_rate: money?.fx_rate ?? null,
+  corrected_date: day?.date ?? null,
+  corrected_at: day?.occurred_at ?? null,
+});
+
+/**
+ * Sets the corrected values of a transaction, or takes them away, and keeps or forgets what the message of an alert
+ * says; the revision is left to the caller.
+ */
+export function writeCorrection(prepared: Prepared, owner: string, id: string, corrected: Correction | null): void {
+  prepared(`
+    UPDATE ledger_transactions SET corrected_amount = @corrected_amount, corrected_currency = @corrected_currency,
+      corrected_value_date = @corrected_value_date, corrected_base = @corrected_base, corrected_rate = @corrected_rate,
+      corrected_date = @corrected_date, corrected_at = @corrected_at
+    WHERE owner = @owner AND id = @id
+  `).run({ ...correctionColumns(corrected ?? { money: null, day: null }), owner, id });
+  if (corrected === null) forgetMessage(prepared, owner, id, 'corrected');
+  else rememberMessage(prepared, owner, id, 'corrected');
+}
+
 /** The decisions about an alert that keep what its message said. */
-export type MessageDecision = 'hidden' | 'duplicate';
+export type MessageDecision = 'hidden' | 'duplicate' | 'corrected';
 
 /** Keeps what the message of an alert says now, for one decision; nothing for a row that is of no message. */
 export function rememberMessage(prepared: Prepared, owner: string, id: string, decision: MessageDecision): void {
@@ -225,7 +293,7 @@ export function rememberMessage(prepared: Prepared, owner: string, id: string, d
 }
 
 /** The decisions that keep a message, in the order of their names. */
-export const MESSAGE_DECISIONS: readonly MessageDecision[] = ['duplicate', 'hidden'];
+export const MESSAGE_DECISIONS: readonly MessageDecision[] = ['corrected', 'duplicate', 'hidden'];
 
 /** Takes what the message says now for each decision that keeps one of it. */
 export function renewMessages(prepared: Prepared, owner: string, id: string): void {
@@ -319,6 +387,25 @@ export function shownSettlement(
     billed_amount: formatAmount(billed, minorDigits(base)),
     valuation: { base_amount: baseText(under, base), rate: rateOf(rate) },
     original: own && { amount: formatAmount(own.amount, minorDigits(own.currency)), currency: own.currency },
+  };
+}
+
+/** What the message or addition of a corrected row says, in minor units. */
+export type OwnValues = Original & { date: string; occurred_at: number | null } & Valuation;
+
+export interface ShownCorrection {
+  original: { amount: string; currency: string; date: string; occurred_at: number | null; base_amount: string | null; rate: string | null };
+}
+
+/** `corrected` of a row and of an answer. */
+export function shownCorrection(own: OwnValues | null, base: string): ShownCorrection | null {
+  if (own === null) return null;
+  const { amount, currency, date, occurred_at, base_amount: value, fx_rate: rate } = own;
+  return {
+    original: {
+      amount: formatAmount(amount, minorDigits(currency)), currency, date, occurred_at,
+      base_amount: baseText(value, base), rate: rateOf(rate),
+    },
   };
 }
 
