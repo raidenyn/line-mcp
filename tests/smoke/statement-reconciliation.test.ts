@@ -560,6 +560,36 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect(await total(BOTH)).toEqual(figures);
   });
 
+  it('scenario 2: hides an alert that is no payment and brings it back', async () => {
+    await world.mock.deliver(MOCK_LEDGER_MID, [{ id: 'm1-stand', createdAtMs: now(), text: '<x1111> PAY 60.00 THB at Juice Stand on 2026-07-24' }]);
+    const stand = (await rows()).find(({ merchant_code }) => merchant_code === 'Juice Stand')!;
+    const itemOf = async (): Promise<Answer> => (await compare()).items.find((item: Answer) => item.transactions.some((one: Answer) => one.id === stand.id));
+    expect(await itemOf()).toMatchObject({ result: 'ledger_only' });
+    const [figures, compared] = [await total(BOTH), await itemOf()];
+    const adjust = async (operation: string): Promise<Answer> => {
+      await ok('adjust_transactions', { adjustments: [adjustment(await row(stand.id), operation)], idempotency_key: `${operation}-stand` });
+      return row(stand.id);
+    };
+    const seen = async (filter: Args): Promise<boolean> => (await rows({ filter })).some(({ id }) => id === stand.id);
+
+    expect(await adjust('hide')).toMatchObject({ hidden: true });
+    const hidden = async (): Promise<void> => {
+      expect(await total(BOTH)).toMatchObject({
+        outcome: (Number(figures.outcome) - 60).toFixed(2), count: figures.count - 1,
+      });
+      expect([await seen({ needs_review: true }), await seen({}), await seen({ hidden: true })]).toEqual([false, false, true]);
+      expect(await itemOf()).toMatchObject({ result: 'prior_decision', reasons: ['hidden'] });
+    };
+    await hidden();
+    await stop();
+    await start();
+    await hidden();
+
+    expect(await adjust('restore')).toMatchObject({ hidden: false });
+    expect(await total(BOTH)).toEqual(figures);
+    expect((await itemOf()).result).toBe(compared.result);
+  });
+
   it('scenario 2: keeps the second owner apart', async () => {
     const { account } = await ok('manage_accounts', {
       action: 'add_account', provider: 'standalone', name: 'Wallet', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
@@ -632,7 +662,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     // LINE still has the later alerts; the cash payment, the bill and its purchases are gone.
     expect(restored.slice(3)).toMatchObject([
       { merchant_code: 'Night Bus', origin: 'line' }, { merchant_code: 'Tea House', origin: 'line', duplicate_of: null },
-      { merchant_code: 'Juice Bar', origin: 'line' },
+      { merchant_code: 'Juice Bar', origin: 'line' }, { merchant_code: 'Juice Stand', origin: 'line', hidden: false },
     ]);
     expect((await reconcile('list')).statements).toEqual([]);
     expect((await ok('manage_accounts', { action: 'list_accounts' })).accounts).toHaveLength(1);
@@ -700,7 +730,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     const refused = await send(TOOL, { action: 'preview', statement });
     expect(refused.error.code).toBe('invalid_argument');
     expect(JSON.stringify(refused)).not.toContain(FULL_CARD);
-    await saysNothingOf([FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']);
+    await saysNothingOf([FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Juice Stand', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']);
   });
 });
 
