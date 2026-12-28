@@ -12,6 +12,7 @@
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
 | `set_settlement` | a linked purchase that does not show the billed amount, or has only the base currency where the bill prints another original | Counts it at the amount billed by the entry of its link; with `adopt_original`, in the original of the entry too. |
 | `unset_settlement` | any row with a `settlement` | Takes the billed amount, and an adopted original, off; the row shows what lies under them again. |
+| `accept_evidence` | any row with `evidence_changed: true` | Keeps what was decided about it, a link, an assignment, a hiding or a duplicate mark, and takes what its message says now as what that rests on. |
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -32,7 +33,7 @@ An entry of `adjustments`, the first five fields required:
 |---|---|
 | `transaction_id` | The `id` of the row. |
 | `expected_revision` | The `revision` of the row that the owner saw. |
-| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund`, `unpair_refund`, `set_settlement` or `unset_settlement`, see above. |
+| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund`, `unpair_refund`, `set_settlement`, `unset_settlement` or `accept_evidence`, see above. |
 | `reason` | Why, 1 to 500 characters. No full card number. |
 | `evidence` | What it rests on, such as what the owner said, 1 to 500 characters. No full card number. |
 | `account_id`, `card_id` | For `assign` exactly one of the two: the account, or the card, to put the row under. Other operations refuse both. |
@@ -97,6 +98,18 @@ To take a pair off, with either side:
 ] }
 ```
 
+## Accepting a changed message
+
+A row has `evidence_changed: true` when its message says something else than when the owner decided about it. Show the owner what the message says now and what the decision is. Only when they say that the decision still holds:
+
+```json
+{ "idempotency_key": "keep-2026-12-taxi", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 3, "operation": "accept_evidence", "reason": "the same taxi", "evidence": "the owner said so on 2026-12-12" }
+] }
+```
+
+The link, assignment, hiding or mark stays. No amount, day, account, settlement or total changes, and nothing is asked of LINE. A further change of the message is reported again. When the message no longer is the payment of the entry that the row is linked to, `accept_evidence` is refused (`wrong_account`, `direction_differs` or `amount_differs`): offer to `unlink` it with `reconcile_transactions`. When the row has a proposed `correction`, decide it with `classify_transactions` first.
+
 ## Settling a linked purchase
 
 `compare` of [`reconcile_transactions`](reconcile_transactions.md) offers `settle` for a linked entry whose payment does not show the billed amount. An allowed one needs no question; send it without `owner_confirmed`, several in one call if you like:
@@ -107,7 +120,7 @@ To take a pair off, with either side:
 ] }
 ```
 
-The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The category, tags, comment and day stay, and so do the amount and currency unless an original was adopted. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`.
+The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The category, tags, comment and day stay, and so do the amount and currency unless an original was adopted. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`, until `accept_evidence`.
 
 To take a settlement back:
 
@@ -139,7 +152,7 @@ The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
+The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `accept_evidence` has `evidence_changed: false`. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
 
 ## Refused adjustments
 
@@ -160,6 +173,8 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
 
 A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`; with `adopt_original`, only when the row shows the adopted original of the entry too); without `adopt_original`, `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle; but when `compare` offers `settle` blocked by `original_unconfirmed`, `currency_differs` only means that `adopt_original` is missing, see "Adopting the original of the bill"); with it, `not_adoptable` (`because`: `direction_differs`; `added_from_statement`: the row was added from a statement; `payment_foreign`: its message or addition is not in the base currency; `original_not_foreign`: the entry prints no original, or one in the base currency) and `paired` (the row is in a refund pair, given as `refund_pair`: `unpair_refund` first, when the owner wants it); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
+
+An `accept_evidence` is refused by the first of these: `stale`; `correction_pending` (decide the correction with `classify_transactions` first); `no_change` (there is no changed evidence); and on a linked row `wrong_account`, `direction_differs` or `amount_differs`, each with `link_id`: the message is no longer the payment of the entry, so offer to `unlink`.
 
 ## Errors
 

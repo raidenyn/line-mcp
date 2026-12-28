@@ -35,6 +35,7 @@ import {
   SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
+import type { AcceptanceRefusal, LinkedEntries } from './evidence-acceptance';
 import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
@@ -271,9 +272,11 @@ function refusedAdjustment(refused: AdjustmentRefusals): LedgerError | undefined
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<
-  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0], Array<Record<string, unknown>>
+  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0] | AcceptanceRefusal[0], Array<Record<string, unknown>>
 >;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
+/** What a call reads of the statements before it judges and writes its adjustments. */
+interface Judged { offers: Offers; entries: LinkedEntries }
 
 /** The prepared statements a store keeps. */
 const STATEMENTS_MAX = 500;
@@ -1893,9 +1896,12 @@ export class LedgerStore {
       const targets = adjustments.map((adjustment, index) => this.targetOf(owner, adjustment, `adjustments[${index}]`));
       const rows = adjustments.map((adjustment) => this.decidedRow(owner, adjustment.transaction_id));
       const refunds = adjustments.map((adjustment, index) => this.refundOf(owner, adjustment, `adjustments[${index}]`));
-      const offers = this.bankStatements.settlements.read(owner, adjustments, rows);
-      this.requireAdjustable(owner, adjustments, rows, targets, refunds, offers);
-      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], offers)) };
+      const read = {
+        offers: this.bankStatements.settlements.read(owner, adjustments, rows),
+        entries: this.bankStatements.acceptances.read(owner, adjustments, rows),
+      };
+      this.requireAdjustable(owner, adjustments, rows, targets, refunds, read);
+      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], read)) };
     });
   }
 
@@ -1935,18 +1941,18 @@ export class LedgerStore {
   /** Every entry is checked on the state before the call, so the call is refused whole. */
   private requireAdjustable(
     owner: string, adjustments: readonly Adjustment[], rows: readonly DecidedRow[], targets: ReadonlyArray<AccountRow | null>,
-    refunds: ReadonlyArray<DecidedRow | null>, offers: Offers,
+    refunds: ReadonlyArray<DecidedRow | null>, read: Judged,
   ): void {
     const refused: AdjustmentRefusals = {
       not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
       paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
-      blocked: [], needs_owner: [],
+      blocked: [], needs_owner: [], correction_pending: [], wrong_account: [], direction_differs: [], amount_differs: [],
     };
     const undone = new Set<string>();
     adjustments.forEach((adjustment, index) => {
       const found = isPairing(adjustment)
         ? this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone)
-        : this.refusalOf(owner, adjustment, rows[index], targets[index], offers);
+        : this.refusalOf(owner, adjustment, rows[index], targets[index], read);
       if (!found) return;
       const [list, more] = found;
       refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
@@ -1966,10 +1972,11 @@ export class LedgerStore {
   }
 
   private refusalOf(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers, entries }: Judged,
   ): AdjustmentRefusal | undefined {
     const { expected_revision: expected, operation } = adjustment;
     if (isSettling(adjustment)) return this.bankStatements.settlements.refusalOf(offers, adjustment, row);
+    if (operation === 'accept_evidence') return this.bankStatements.acceptances.refusalOf(entries, adjustment, row);
     if (operation === 'assign') return refuseAssign(row, expected, target!);
     if (operation === 'revert') return refuseRevert(row, expected);
     return this.hidingRefusal(owner, operation === 'hide', expected, row);
@@ -1985,9 +1992,10 @@ export class LedgerStore {
   }
 
   private adjust(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers }: Judged,
   ): AdjustResult['adjusted'][number] {
     if (isSettling(adjustment)) return this.bankStatements.settlements.apply(owner, offers, adjustment, row);
+    if (adjustment.operation === 'accept_evidence') return this.bankStatements.acceptances.apply(owner, adjustment, row);
     if (isPairing(adjustment)) return this.refundPairs.apply(owner, adjustment);
     if (adjustment.operation === 'assign') return this.layOver(owner, adjustment, row, assigned(row, target!.id));
     if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row));

@@ -3,7 +3,7 @@
  * decision about it rests on. Only this module writes them.
  */
 import type Database from 'better-sqlite3';
-import { ACCOUNT_JOIN, NAMED_RECORD } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, NAMED_RECORD } from './filter-sql';
 import { formatAmount, minorDigits, rateText } from './money';
 import type { Days, EntryFacts } from './statement-match';
 
@@ -78,6 +78,10 @@ export interface DecidedRow {
   duplicate_of: string | null;
   /** It has a pending correction. */
   correction: boolean;
+  /** Its message no longer says what a decision about it rests on. */
+  evidence_changed: boolean;
+  /** What its message says of an account now. */
+  message: Named;
   own: OwnFacts;
   /** The amount and currency are the adopted ones, when there are any, else the own ones. */
   shown: { date: string; occurred_at: number | null; amount: number; currency: string };
@@ -92,7 +96,7 @@ export interface DecidedRow {
 
 interface Row extends OwnFacts {
   id: string; source: number; origin: DecidedRow['origin']; revision: number; hidden: number; duplicate_of: string | null;
-  correction: number; purchase_date: string | null; purchase_at: number | null; direct_account: string | null;
+  correction: number; evidence_changed: number; identifier: string | null; named: string | null; purchase_date: string | null; purchase_at: number | null; direct_account: string | null;
   account: string | null; card: string | null;
   e_account: string | null; e_amount: number | null; e_currency: string | null; e_direction: 'in' | 'out' | null;
   e_date: string | null; e_day_from: string | null; e_day_to: string | null;
@@ -105,6 +109,7 @@ interface Row extends OwnFacts {
 const DECIDED = `
   SELECT t.id, t.source, t.origin, t.revision, t.hidden, t.duplicate_of,
     EXISTS (SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending') AS correction,
+    ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier AS identifier, ${NAMED_RECORD} AS named,
     t.amount, t.currency, t.direction, t.date, t.occurred_at, t.purchase_date, t.purchase_at, t.direct_account,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
@@ -161,6 +166,8 @@ export function readDecided(prepared: Prepared, owner: string, id: string): Deci
     hidden: row.hidden === 1,
     duplicate_of: row.duplicate_of,
     correction: row.correction === 1,
+    evidence_changed: row.evidence_changed === 1,
+    message: { identifier: row.identifier, record: row.named },
     own: { amount, currency, direction, date, occurred_at },
     shown: shownFacts(row),
     account: row.account,
@@ -215,6 +222,18 @@ export function rememberMessage(prepared: Prepared, owner: string, id: string, d
     SELECT t.id, ?, t.owner, t.amount, t.currency, t.direction, t.date, t.account_identifier, ${NAMED_RECORD}
     FROM ledger_transactions t WHERE t.owner = ? AND t.id = ? AND t.origin = 'line'
   `).run(decision, owner, id);
+}
+
+/** The decisions that keep a message, in the order of their names. */
+export const MESSAGE_DECISIONS: readonly MessageDecision[] = ['duplicate', 'hidden'];
+
+/** Takes what the message says now for each decision that keeps one of it. */
+export function renewMessages(prepared: Prepared, owner: string, id: string): void {
+  const found = prepared('SELECT decision FROM ledger_message_evidence WHERE owner = ? AND transaction_id = ?')
+    .pluck().all(owner, id) as MessageDecision[];
+  for (const decision of MESSAGE_DECISIONS) {
+    if (found.includes(decision)) rememberMessage(prepared, owner, id, decision);
+  }
 }
 
 export function forgetMessage(prepared: Prepared, owner: string, id: string, decision: MessageDecision): void {

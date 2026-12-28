@@ -173,7 +173,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 |---|---|
 | `entry_changed` | The entry is not in the staged version as it was. |
 | `entries_alike` | The number of equal entries differs, so which is which cannot be said. |
-| `evidence_changed` | The message of the linked payment says something else than when it was linked. |
+| `evidence_changed` | The message of the linked payment says something else than when it was linked, or than when it was hidden or marked as a duplicate. |
 
 `transaction` is the payment as `list_transactions` shows it, with amounts as decimals. `candidates` are at most 10 free entries of the same card, direction and kind with the same original amount or description; they only help, any free entry can be chosen. `added_from_statement` says that the payment was added from this bill: it stays counted when its link is dropped. Later pages take `cursor` with the same `statement_id`; when something changed in between they answer `stale_token`.
 
@@ -194,7 +194,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `failed_read` | A message of those days failed to be read. | Fix the template with the owner. |
 | `deferred_read` | A message of those days waits to be read again. | Review again later. |
 | `near_cutoff` | The alert of a changed purchase could be that of the next or last bill. | Review with the owner. |
-| `evidence_changed` | The message of a linked payment says something else than when it was linked. | Review with the owner. |
+| `evidence_changed` | The message of a linked payment says something else than when it was linked, hidden or marked. | Review with the owner; `accept_evidence` of `adjust_transactions` ends it when they say the decision still holds. |
 | `correction_pending` | A changed purchase has a proposed correction. | Decide about it with the owner. |
 | `hidden` | The payment of a changed purchase is hidden. | Ask the owner. |
 | `marked_duplicate` | It is marked as a duplicate. | Ask the owner. |
@@ -301,7 +301,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `hidden`, `marked_duplicate`, `linked_elsewhere`, `pairing_rejected`, `linked` | A decision made before. |
 | `date_incomplete` | The entry has no complete date. |
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
-| `evidence_changed` | The message of a linked payment no longer says what it said when it was linked. Show both, and ask whether the link still holds. |
+| `evidence_changed` | The message of a linked payment no longer says what it said when it was linked, hidden or marked. Show both, and ask whether the link still holds; `accept_evidence` of `adjust_transactions` ends it when it does. |
 | `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
 A transaction that is linked to another statement, or marked as a duplicate of one that is, is a candidate of an entry only by its amount: the same amount and currency, or an amount (the base amount for a purchase in another currency) within a tenth on the days of the purchase, or a purchase in another currency that has no base amount. Its merchant alone does not make it one. So an amount more than a tenth apart, such as an adjustment of 10.00 posted beside a purchase of 3485.00, is a posting of its own and can be added. A hidden transaction that was added from a statement is a candidate only of an entry of its own card with exactly its amount and currency.
@@ -322,7 +322,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `failed_read` | link, add, settle | A message could not be read; show it and check the templates. |
 | `deferred_read` | link, add, settle | A message waits to be read again; compare again. |
 | `near_cutoff` | link, settle | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` the day is that of the message, not the printed one that the link laid over it. |
-| `evidence_changed` | link, settle | The message changed since the link of this payment; show it, and link or settle with `owner_confirmed` when the owner says so. |
+| `evidence_changed` | link, settle | The message changed since a decision about this payment; show it, and link or settle with `owner_confirmed`, or accept it with `accept_evidence` of `adjust_transactions`, when the owner says so. |
 | `unparsed_message` | add | No template reads a message with the amount or the merchant; show it. |
 | `card_unidentified` | add | Give the card or account its identifier with `manage_accounts`. |
 | `outside_period` | add | The entry is posted outside the period, or the period is not known. |

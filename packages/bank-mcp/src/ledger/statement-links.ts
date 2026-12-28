@@ -69,14 +69,21 @@ const settledSince = ({ settlement }: Override, replaced: Override): boolean =>
   settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry
     || !sameOriginal(settlement.adopted, replaced.settlement.adopted));
 
+/** The checks of the facts of a pair that an acceptance of changed evidence asks too. */
+export const wrongAccount: FactCheck = ({ row, entry, account }) =>
+  relationOf(row, entry.card_id, account) === null && ['wrong_account'];
+export const directionDiffers: FactCheck = ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'];
+export const amountDiffers: FactCheck = ({ row, entry }) =>
+  row.shown.currency === entry.currency && row.shown.amount !== entry.amount && ['amount_differs'];
+
 /** Whether the facts of the two fit; a link and a move of one share these, in this order. */
 export const FACT_CHECKS: readonly FactCheck[] = [
-  ({ row, entry, account }) => relationOf(row, entry.card_id, account) === null && ['wrong_account'],
+  wrongAccount,
   ({ row }) => row.hidden && ['hidden'],
   ({ row }) => row.duplicate_of !== null && ['marked_duplicate', { duplicate_of: row.duplicate_of }],
   ({ row }) => row.correction && ['correction_pending'],
-  ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'],
-  ({ row, entry }) => row.shown.currency === entry.currency && row.shown.amount !== entry.amount && ['amount_differs'],
+  directionDiffers,
+  amountDiffers,
 ];
 
 /** In the order in which a pair is refused: the first that holds is its reason. */

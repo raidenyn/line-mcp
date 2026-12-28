@@ -987,14 +987,14 @@ describe('added transaction scenario 4: hide, restore and history', () => {
       .toMatchObject({ code: 'invalid_argument', details: { field: 'adjustments[1].refund_id' } });
   });
 
-  it('requires a key and shows eight operations', async () => {
+  it('requires a key and shows nine operations', async () => {
     const { accountId } = await addWallet(SETUP);
     const row = await addOne(accountId);
     expect(await refused('adjust_transactions', { adjustments: [adjustment('hide', row)] }))
       .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Args> } }>;
-    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement']);
+    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement', 'accept_evidence']);
   });
 
   it('answers another owner like an unknown id', async () => {

@@ -16,6 +16,7 @@ import type { Valuation } from './valuation';
 import { StatementAdditions } from './statement-additions';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
+import { EvidenceAcceptance } from './evidence-acceptance';
 import { StatementSettlements } from './statement-settlements';
 import { StatementOverlaps, type Covered } from './statement-overlaps';
 import { StatementReplacement } from './statement-replacement';
@@ -488,6 +489,7 @@ export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
   readonly settlements: StatementSettlements;
+  readonly acceptances: EvidenceAcceptance;
   readonly additions: StatementAdditions;
   readonly overlapReviews: StatementOverlaps;
   readonly replacement: StatementReplacement;
@@ -496,6 +498,7 @@ export class StatementStore {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
     this.settlements = new StatementSettlements(host, this, this.comparison);
+    this.acceptances = new EvidenceAcceptance(host, this);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
     this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison);
