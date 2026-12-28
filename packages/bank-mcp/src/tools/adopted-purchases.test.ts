@@ -106,6 +106,8 @@ describe('adopting a printed original amount', () => {
     const made = await linked(abroad(), added.transactions[0].id as string);
     await adopt(made);
     expect(await row(made.id)).toMatchObject({ ...SHOWN, origin: 'manual' });
+    for (const operation of ['hide', 'restore']) await ok(ADJUST, adjustArgs(entryOf(made.id, operation, await revision(made.id))));
+    expect(await row(made.id)).toMatchObject({ ...SHOWN, hidden: false });
   });
 
   it('keeps the value when the message says the billed amount already', async () => {
@@ -280,6 +282,8 @@ describe('one call', () => {
     expect(adjusted[0]).toMatchObject(SHOWN);
     expect(adjusted[1]).toMatchObject({ base_amount: '351.00', settlement: { original: null } });
     expect(adjusted[1]).not.toHaveProperty('amount');
+    const actors = await Promise.all(ids.map(async (id) => ((await row(id)).adjustment_history as Body[]).at(-1)!.actor as string));
+    expect(actors).toEqual(['owner', 'agent']);
   });
 
   it('answers a repeat from the store without asking the source, and not a changed one', async () => {

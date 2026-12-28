@@ -961,6 +961,16 @@ describe('refresh: balance cross-check', () => {
     expect(flags()).toEqual([0]);
   });
 
+  it.each([['9000.00', 1], ['9650.00', 0]])('checks a balance of %s by the own amounts of adopted purchases', async (balance, flag) => {
+    hold(...history);
+    await refresh();
+    db.prepare(`UPDATE ledger_transactions
+      SET settled_amount = 10000, settled_entry = 'entry', adopted_amount = 300, adopted_currency = 'USD'`).run();
+    hold(...history, usd(balance));
+    await refresh();
+    expect(db.prepare("SELECT balance_mismatch FROM ledger_transactions WHERE currency = 'USD'").pluck().all()).toEqual([flag]);
+  });
+
   it('does not check a message older than another of its account', async () => {
     hold(...history);
     await refresh();

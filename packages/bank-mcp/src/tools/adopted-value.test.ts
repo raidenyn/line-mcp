@@ -200,6 +200,17 @@ describe('the own amount stays under an adoption', () => {
     ]);
   });
 
+  it('keeps the adopted values when the owner accepts a correction of the own amount', async () => {
+    readAgain(purchase, 348000);
+    const { correction } = await row(purchase);
+    expect(correction).toMatchObject({ old_values: { amount: '3485.00', currency: 'THB' }, new_values: { amount: '3480.00', currency: 'THB' } });
+    await ok('classify_transactions', { corrections: [{ correction_id: correction.id, decision: 'accept' }] });
+    expect(await row(purchase)).toMatchObject({
+      amount: '100.00', currency: 'USD', base_amount: '3495.00', evidence_changed: true, correction: null,
+      settlement: { original: { amount: '3480.00', currency: 'THB' } },
+    });
+  });
+
   it('asks no rate of its shown currency', async () => {
     const rates = vi.fn<() => Promise<number | null>>().mockResolvedValue(34.85);
     state.rates = rates;

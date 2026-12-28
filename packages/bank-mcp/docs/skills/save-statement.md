@@ -269,7 +269,7 @@ Then take the total again and read the row, and say what counts now:
 { "transaction_ids": ["<transaction id>"] }
 ```
 
-`unset_settlement` takes all three back, the original amount, its currency and the billed amount, together. A call refused with `paired` in `details` names the other side as `refund_pair`: tell the owner that the pair has to be undone first, and undo it only when they say so, see `line://skills/daily-report`.
+`unset_settlement` takes all three back, the original amount, its currency and the billed amount, together. A call refused with `paired` in `details` names the other side as `refund_pair`: tell the owner that the pair has to be undone first, and undo it only when they say so, see `line://skills/daily-report`. Say before they decide that both rows then count again, and that the two cannot be paired again while the purchase shows the original and the refund shows baht: that takes the same original on the refund, or `unset_settlement` on the purchase.
 
 ## Add what is missing
 

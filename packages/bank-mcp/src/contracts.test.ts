@@ -1788,11 +1788,12 @@ describe('contract: settlements', () => {
   it('adopts nothing for another owner who knows the link and the revision', async () => {
     const made = await bahtPurchase();
     const { revision } = await rowOf(made.id);
+    store.addSource('u-bob', { provider: 'line', source_id: BANK, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' }, {});
     expect(() => store.adjustTransactions('u-bob', [{
       transaction_id: made.id, expected_revision: revision as number, operation: 'set_settlement', target: null, refund: null,
       link_id: made.linkId, owner_confirmed: true, adopt_original: true, reason: 'r', evidence: 'e',
-    }], {})).toThrow(expect.objectContaining({ code: expect.any(String) as string }));
-    expect(await rowOf(made.id)).toMatchObject(OWN);
+    }], {})).toThrow(expect.objectContaining({ code: 'not_found' }));
+    expect(await rowOf(made.id)).toMatchObject({ ...OWN, revision, settlement: null });
   });
 
   it('names what only the owner can settle, and why a pair does not fit', async () => {

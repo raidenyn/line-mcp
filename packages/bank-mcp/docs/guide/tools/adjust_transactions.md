@@ -117,7 +117,7 @@ A purchase abroad whose bank message says only the base currency can take the or
 ] }
 ```
 
-The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount` of the bill, and `settlement.original` with what the message or addition says (3485.00 THB). The server takes all three from the entry; there is no field for them. A payment added from a statement cannot adopt. A payment in a refund pair cannot either: unpair it first. A pair made with the adopted amount stops to fit (`refund_pair.fits: false`) when the adoption is taken back. `unset_settlement` takes all three back at once.
+The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount` of the bill, and `settlement.original` with what the message or addition says (3485.00 THB). The server takes all three from the entry; there is no field for them. A payment added from a statement cannot adopt. A payment in a refund pair cannot either: unpair it first. Both rows then count again, and they cannot be paired again while one shows the original and the other the base currency (`not_refund`). A pair made with the adopted amount stops to fit (`refund_pair.fits: false`) when the adoption is taken back. `unset_settlement` takes all three back at once.
 
 To take a settlement back:
 
