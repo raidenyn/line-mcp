@@ -551,6 +551,31 @@ export function contentHash(statement: Statement): string {
   return createHash('sha256').update(canonicalJson({ ...statement, sections: inOrder(sections) })).digest('hex');
 }
 
+function saidByEntry(entry: StatementEntry): string {
+  return canonicalJson({
+    transaction_date: entry.transaction_date, transaction_time: entry.transaction_time, posting_date: entry.posting_date,
+    description: entry.description, direction: entry.direction, billed_amount: entry.billed_amount,
+    original_amount: entry.original_amount, original_currency: entry.original_currency,
+    informational: entry.informational === true,
+  });
+}
+
+/**
+ * What a bill says, whatever the order of its sections and entries. Page numbers and the basis of the period are
+ * how it was read, not what it says. It names each field, since a statement that is read back carries more.
+ */
+export function saidBy(statement: Statement): string {
+  const sections = statement.sections.map((section) => canonicalJson({
+    card_id: section.card_id, opening_balance: section.opening_balance, closing_balance: section.closing_balance,
+    entries: section.entries.map(saidByEntry).sort(),
+  }));
+  return canonicalJson({
+    statement_date: statement.statement_date, bank_reference: statement.bank_reference, currency: statement.currency,
+    period_from: statement.period_from, period_to: statement.period_to,
+    opening_balance: statement.opening_balance, closing_balance: statement.closing_balance, sections: sections.sort(),
+  });
+}
+
 function sharesCoverage(a: Coverage, b: Coverage): boolean {
   if (a.cards.some((card) => card !== '' && b.cards.includes(card))) return true;
   return a.account === b.account && (a.cards.includes('') || b.cards.includes(''));
