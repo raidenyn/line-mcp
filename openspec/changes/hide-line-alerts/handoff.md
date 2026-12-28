@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: `none — change complete`; the whole-branch review, receipts and the pull request follow
+- Current task: `none — change complete`, reviewed and verified; finalize runs
 - Head commit: the commit that holds this file, on `feat/287-hide-line-alerts-that-are-no-payments-an`
 - Tasks: `11` of `11` complete
 
@@ -16,11 +16,11 @@
 
 - `./verify` — passed after each task
 - `pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` — 26 of 26 passed
-- `./verify task-end` — runs on the commit that holds this file; its result is in the pull request
+- `./verify task-end` — passed on e5840d0; it runs again before the pull request
 
 ## Remaining
 
-- Whole-branch review, `apply.md`, `verify.md`, finalize and the pull request
+- Archive, the pull request, its head review and the merge
 
 ## Risks
 
