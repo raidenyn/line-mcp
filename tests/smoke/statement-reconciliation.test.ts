@@ -382,9 +382,18 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
   });
 
   it('scenario 3: reads everything and writes nothing with the new writes off', async () => {
+    const of = { statement_id: world.statement };
+    const other = { ...bill('2026-07-28'), bank_reference: 'REF-OFF' };
+    const checked = await reconcile('preview', { ...of, statement: other });
+    const { staged } = await reconcile('stage', {
+      ...of, statement: other, validation_token: checked.replacement.validation_token,
+      expected_revision: checked.current_revision, idempotency_key: 'stage-off-read',
+    });
     const reads = async (): Promise<unknown[]> => {
       const compared = await compare();
-      return [
+      // The times of the fetch move with the clock.
+      const review = { ...await reconcile('activate', of), sources: undefined };
+      return [review,
         await rows({ include_adjustment_history: true, include_changes: true }), await total(BOTH), compared.items, compared.comparison_token,
         await reconcile('get', { statement_id: world.statement }), await reconcile('list'),
         await ok('manage_accounts', { action: 'list_accounts' }),
@@ -393,7 +402,6 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     const before = await reads();
     const [cash, lamp] = [await row(world.cash.id), await row(world.added[0].id)];
     const compared = await compare();
-    const of = { statement_id: world.statement };
     const { validation_token } = await reconcile('preview', { statement: { ...bill(), statement_date: '2026-08-06' } });
     await stop();
     await start({ writes: 'off' });
@@ -410,7 +418,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
       [TOOL, { action: 'link', ...of, ...token, links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: cash.id }], ...key }],
       [TOOL, { action: 'unlink', ...of, ...token, link_id, expected_revision: 1, reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'stage', ...of, statement: bill(), validation_token, expected_revision: compared.statement.revision, ...key }],
-      [TOOL, { action: 'activate', ...of }],
+      [TOOL, { action: 'activate', ...of, confirm_token: 'any', expected_revision: 1, reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'discard', ...of, version_id: 'any', expected_revision: 1, ...key }],
       [TOOL, { action: 'confirm_overlap', ...of, ...token, overlap_ids: ['any'], reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'delete', ...of }],
@@ -421,6 +429,8 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect(await reads()).toEqual(before);
     await stop();
     await start();
+    const { current_revision } = await reconcile('activate', of);
+    await reconcile('discard', { ...of, version_id: staged.version_id, expected_revision: current_revision, idempotency_key: 'discard-off-read' });
   });
 
   it('scenario 1: unlinks, deletes and imports the bill again without a second purchase', async () => {

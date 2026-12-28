@@ -1046,3 +1046,46 @@ describe('switches the longest bill', () => {
     }, {})).toMatchObject({ kept: 250 });
   });
 });
+
+describe('the gaps that a fetch takes away', () => {
+  const usd = (billed: number, day: string, posted: string): StatementEntry => line(billed, {
+    description: `Coffee ${day}`, original_amount: 10000, original_currency: 'USD', transaction_date: day, posting_date: posted,
+  });
+  const early = (billed: number): StatementEntry => usd(billed, '2026-12-10', '2026-12-11');
+  const late = (billed: number): StatementEntry => usd(billed, '2026-12-25', '2026-12-26');
+
+  /** Two linked purchases of 100.00 USD, both settled at 3,495.00. */
+  const bought = () => {
+    const first = pay('m1', 10000, { currency: 'USD' });
+    const second = pay('m2', 10000, { currency: 'USD', date: '2026-12-25' });
+    const id = ofA(early(349500), late(349500));
+    link(id, 0, first);
+    link(id, 1, second);
+    db.exec("UPDATE ledger_transactions SET settled_amount = 349500, settled_entry = 'e-old'");
+    return id;
+  };
+
+  /** Each gap for the later payment only. */
+  const GAPS: Array<[string, () => void]> = [
+    ['not_caught_up', () => caughtUp(noon('2026-12-12'))],
+    ['unread_messages', () => db.prepare('UPDATE ledger_sources SET unread_since = ?').run(noon('2026-12-23'))],
+    ['failed_read', () => db.prepare("UPDATE ledger_messages SET reread_failed_at = 1 WHERE message_id = 'm2'").run()],
+    ['deferred_read', () => db.prepare("UPDATE ledger_messages SET reread_due = 1 WHERE message_id = 'm2'").run()],
+  ];
+
+  const blocked = (id: string): unknown => (review(id).head.automatic as { blocked_by: string[] }).blocked_by;
+
+  it.each(GAPS)('names %s of a changed, linked purchase', (code, change) => {
+    const id = bought();
+    stageA(id, early(349500), late(350000));
+    change();
+    expect(blocked(id)).toEqual([code]);
+  });
+
+  it.each(GAPS.slice(1))('names no %s of a purchase that is billed as before', (_code, change) => {
+    const id = bought();
+    stageA(id, early(350000), late(349500));
+    change();
+    expect(blocked(id)).toEqual([]);
+  });
+});

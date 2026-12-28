@@ -416,13 +416,15 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     };
     const { staged } = await call!(stage);
     const review = await call!({ action: 'activate', statement_id: first });
+    // The times of the fetch move with the clock.
+    const reviewed = async (): Promise<unknown> => ({ ...await call({ action: 'activate', statement_id: first }), sources: undefined });
     const reads = async (): Promise<unknown[]> => [
-      await call(preview), await compare(first), await compare(second), await call({ action: 'list' }),
+      await reviewed(), await call(preview), await compare(first), await compare(second), await call({ action: 'list' }),
       await call({ action: 'get', statement_id: first }),
     ];
     const before = await reads();
-    expect(before[4]).toMatchObject({ statement: { staged: { version_id: staged.version_id } } });
-    expect(before[3]).toMatchObject({ statements: expect.arrayContaining([expect.objectContaining({
+    expect(before[5]).toMatchObject({ statement: { staged: { version_id: staged.version_id } } });
+    expect(before[4]).toMatchObject({ statements: expect.arrayContaining([expect.objectContaining({
       overlaps: [expect.objectContaining({ reviewed: true })],
     })]) });
 
@@ -434,7 +436,6 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
         idempotency_key: 'discard-off',
       },
       { ...confirm, idempotency_key: 'overlap-off' },
-      { action: 'activate', statement_id: first },
       {
         action: 'activate', statement_id: first, confirm_token: review.confirm_token, expected_revision: review.current_revision,
         reason: 'mine', idempotency_key: 'activate-off',

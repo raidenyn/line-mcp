@@ -497,7 +497,7 @@ export class StatementStore {
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
-    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews);
+    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */

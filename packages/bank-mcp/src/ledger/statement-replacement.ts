@@ -12,9 +12,11 @@ import {
   type SettledValues,
 } from './overrides';
 import { canonicalJson } from './request-hash';
-import { entryFactsOf } from './statement-comparison';
+import { automaticOf, type Automatic } from './statement-automatic';
+import { entryFactsOf, type StatementComparison } from './statement-comparison';
 import { FACT_CHECKS, laidOver, withoutLink, writeMatch, type Facing, type StatementLinks } from './statement-links';
 import { couldPair, type EntryFacts } from './statement-match';
+import { compareVersions, type Newer } from './statement-newer';
 import { REPLACING } from './statement-store';
 import type { StatementOverlaps } from './statement-overlaps';
 import { correspond, entryKey, type Correspondence, type VersionEntry } from './statement-versions';
@@ -85,7 +87,7 @@ export interface ActivatedStatement {
 
 const CANDIDATES_SHOWN = 10;
 
-interface MatchRow {
+export interface MatchRow {
   link_id: string;
   revision: number;
   state: 'active' | 'reference';
@@ -111,6 +113,9 @@ const MATCHES = `
 /** What the two versions and the matches of the one in force say. */
 interface Compared {
   staged: StagedContent;
+  /** What the two versions differ in beyond billed amounts of foreign purchases, and whether that is all. */
+  newer: Newer;
+  automatic: Automatic;
   correspondence: Correspondence;
   rows: MatchRow[];
   matches: ReviewedMatch[];
@@ -144,7 +149,7 @@ function mayBe(old: StatementEntryRecord, entry: StatementEntryRecord, { active,
       || entry.description === old.description);
 }
 
-function compared(staged: StagedContent, rows: MatchRow[]): Compared {
+function compared(staged: StagedContent, rows: MatchRow[]): Omit<Compared, 'newer' | 'automatic'> {
   const correspondence = correspond(keyed(staged.active), keyed(staged.next));
   const before = byId(staged.active);
   const reviewed = rows.map((row) => ({ row, reasons: reasonsOf(row, correspondence) }));
@@ -477,6 +482,7 @@ export class StatementReplacement {
     },
     private readonly links: StatementLinks,
     private readonly overlaps: StatementOverlaps,
+    private readonly comparison: StatementComparison,
   ) {}
 
   review(owner: string, statementId: string): Review {
@@ -519,7 +525,7 @@ export class StatementReplacement {
   private work(owner: string, statementId: string): { found: Compared; review: Review } {
     const staged = this.statements.staged(owner, statementId);
     const ids = JSON.stringify(staged.active.entries.map(({ entry_id }) => entry_id));
-    const found = compared(staged, this.host.prepared(MATCHES).all(owner, ids) as MatchRow[]);
+    const found = this.judged(owner, staged, this.host.prepared(MATCHES).all(owner, ids) as MatchRow[]);
     const decided = found.matches.filter(({ reasons }) => reasons.length > 0);
     const rows = this.host.answer(owner, [...new Set(decided.map(({ transaction_id }) => transaction_id))]).rows;
     const items = itemsOf(found, new Map(rows.map((row) => [row.id, row])));
@@ -535,7 +541,16 @@ export class StatementReplacement {
     return { found, review };
   }
 
-  private headOf({ staged, correspondence, matches }: Compared, toReview: number, blockedBy: Review['blocked_by']) {
+  /** The two versions compared, with whether the staged one can be put in force without the owner. */
+  private judged(owner: string, staged: StagedContent, rows: MatchRow[]): Compared {
+    const newer = compareVersions(staged.active, staged.next);
+    const changed = new Set(rows.filter(({ state, entry_id }) => state === 'active' && newer.changed.has(entry_id))
+      .map(({ entry_id }) => entry_id));
+    const blocks = this.comparison.settlingBlocks(owner, staged.record.statement_id, changed);
+    return { ...compared(staged, rows), newer, automatic: automaticOf(staged, newer, rows, blocks) };
+  }
+
+  private headOf({ staged, correspondence, matches, automatic }: Compared, toReview: number, blockedBy: Review['blocked_by']) {
     const { record, active, next, overlaps } = staged;
     return {
       statement_id: record.statement_id,
@@ -548,6 +563,7 @@ export class StatementReplacement {
       links: { kept: matches.length - toReview, to_review: toReview },
       overlaps: overlaps.map(({ shown }) => shown),
       blocked_by: blockedBy,
+      automatic,
     };
   }
 

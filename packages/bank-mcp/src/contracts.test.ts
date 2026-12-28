@@ -1526,11 +1526,14 @@ describe('contract: replacing a statement', () => {
     });
   }
 
+  let accountId: string;
+
   /** A payment linked to a saved bill, and a changed bill staged beside it; the statement id. */
   async function staged(): Promise<string> {
     await setUp();
     const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
     pay(BANK, '-100.00 THB 2026-06-01 lunch');
+    accountId = account.id as string;
     const statement = billOf(account.id as string, [entry('100.00')]);
     const { validation_token } = await tool({ action: 'preview', statement });
     const { statement_id } = await tool({ action: 'save', statement, validation_token, idempotency_key: 'r-save' });
@@ -1558,7 +1561,7 @@ describe('contract: replacing a statement', () => {
   it('keeps the shapes of the review, of each item and of the answer', async () => {
     const found = await reviewOf(await staged());
     expect(keys(found)).toEqual([
-      'active', 'blocked_by', 'changes', 'confirm_token', 'current_revision', 'items', 'links', 'next_cursor', 'overlaps', 'sources',
+      'active', 'automatic', 'blocked_by', 'changes', 'confirm_token', 'current_revision', 'items', 'links', 'next_cursor', 'overlaps', 'sources',
       'staged', 'statement_id',
     ]);
     const versionKeys = [
@@ -1656,6 +1659,13 @@ describe('contract: replacing a statement', () => {
     const args = confirming(found, movedTo(found));
     const answer = await tool(args);
     expect(await tool(args)).toEqual(answer);
+    const statementId = found.statement_id as string;
+    await stageOf(statementId, billOf(accountId, [entry('100.00', '2026-06-03'), entry('7.00')]), 'r-stage-2');
+    const readable = async (): Promise<Body> => {
+      // The times of the fetch move with the clock.
+      return { ...await reviewOf(statementId), sources: undefined };
+    };
+    const before = await readable();
     await client.close();
     await server.close();
     store.close();
@@ -1663,7 +1673,7 @@ describe('contract: replacing a statement', () => {
     expect(await tool(args)).toEqual(answer);
     const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
     expect(await error({ ...args, idempotency_key: 'other' })).toMatchObject(off);
-    expect(await error({ action: 'activate', statement_id: found.statement_id as string })).toMatchObject(off);
+    expect(await readable()).toEqual(before);
   });
 });
 

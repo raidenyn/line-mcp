@@ -41,7 +41,7 @@ const DESCRIPTION =
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink, delete, stage, activate, discard and confirm_overlap answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, delete, stage, discard, confirm_overlap and the confirming activate answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
@@ -384,7 +384,6 @@ async function reviewPage<P extends Principal>({ owner, input, deps }: Call<P>, 
   const limit = parseLimit(input.limit);
   const query = queryHash({ statementId });
   const position = decodeCursor<[string, number]>(input.cursor, 'activation', query, [isToken, isPosition]);
-  deps.ledger.requireReconciliationWrites(REPLACING);
   const { comparison, replacement } = deps.ledger.bankStatements;
   let fetched: Record<string, unknown> = {};
   if (position === undefined) {
