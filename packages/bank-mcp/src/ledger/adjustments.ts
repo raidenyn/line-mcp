@@ -207,6 +207,8 @@ export interface AdjustmentValues {
 
 /** One stored adjustment of a transaction, as `list_transactions` shows it. */
 export interface AdjustmentRecord {
+  /** Of a settlement that a newer bill made: who says that it is the newer one. */
+  order_basis?: string;
   operation: string;
   actor: string;
   reason: string;

@@ -1526,11 +1526,14 @@ describe('contract: replacing a statement', () => {
     });
   }
 
+  let accountId: string;
+
   /** A payment linked to a saved bill, and a changed bill staged beside it; the statement id. */
   async function staged(): Promise<string> {
     await setUp();
     const { account } = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
     pay(BANK, '-100.00 THB 2026-06-01 lunch');
+    accountId = account.id as string;
     const statement = billOf(account.id as string, [entry('100.00')]);
     const { validation_token } = await tool({ action: 'preview', statement });
     const { statement_id } = await tool({ action: 'save', statement, validation_token, idempotency_key: 'r-save' });
@@ -1558,7 +1561,7 @@ describe('contract: replacing a statement', () => {
   it('keeps the shapes of the review, of each item and of the answer', async () => {
     const found = await reviewOf(await staged());
     expect(keys(found)).toEqual([
-      'active', 'blocked_by', 'changes', 'confirm_token', 'current_revision', 'items', 'links', 'next_cursor', 'overlaps', 'sources',
+      'active', 'automatic', 'blocked_by', 'changes', 'confirm_token', 'current_revision', 'items', 'links', 'next_cursor', 'overlaps', 'sources',
       'staged', 'statement_id',
     ]);
     const versionKeys = [
@@ -1610,6 +1613,19 @@ describe('contract: replacing a statement', () => {
     [activating({ confirm_token: undefined }), 'confirm_token'],
     [activating({ limit: 5 }), 'limit'],
     [activating({ cursor: 'c' }), 'cursor'],
+    [{ action: 'activate', statement_id: 's', automatic: true }, 'automatic'],
+    [{ action: 'activate', statement_id: 's', order_basis: 'printed' }, 'order_basis'],
+    [activating({ automatic: false }), 'automatic'],
+    [activating({ automatic: 'true' }), 'automatic'],
+    [activating({ automatic: 1 }), 'automatic'],
+    [activating({ automatic: null }), 'automatic'],
+    [activating({ automatic: true, order_basis: 'printed', decisions: [] }), 'decisions'],
+    [activating({ automatic: true, order_basis: 'printed', overlap_ids: ['o'] }), 'overlap_ids'],
+    [activating({ automatic: true, decisions: [], overlap_ids: ['o'] }), 'decisions'],
+    [activating({ automatic: true }), 'order_basis'],
+    [activating({ automatic: true, order_basis: 'bank' }), 'order_basis'],
+    [activating({ automatic: true, order_basis: true }), 'order_basis'],
+    [activating({ order_basis: 'owner' }), 'order_basis'],
     [{ action: 'activate', statement_id: 's', decisions: [] }, 'decisions'],
     [{ action: 'activate', statement_id: 's', overlap_ids: ['o'] }, 'overlap_ids'],
     [activating({ comparison_token: 't' }), 'comparison_token'],
@@ -1656,6 +1672,13 @@ describe('contract: replacing a statement', () => {
     const args = confirming(found, movedTo(found));
     const answer = await tool(args);
     expect(await tool(args)).toEqual(answer);
+    const statementId = found.statement_id as string;
+    await stageOf(statementId, billOf(accountId, [entry('100.00', '2026-06-03'), entry('7.00')]), 'r-stage-2');
+    const readable = async (): Promise<Body> => {
+      // The times of the fetch move with the clock.
+      return { ...await reviewOf(statementId), sources: undefined };
+    };
+    const before = await readable();
     await client.close();
     await server.close();
     store.close();
@@ -1663,7 +1686,7 @@ describe('contract: replacing a statement', () => {
     expect(await tool(args)).toEqual(answer);
     const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
     expect(await error({ ...args, idempotency_key: 'other' })).toMatchObject(off);
-    expect(await error({ action: 'activate', statement_id: found.statement_id as string })).toMatchObject(off);
+    expect(await readable()).toEqual(before);
   });
 });
 
@@ -1825,5 +1848,126 @@ describe('contract: settlements', () => {
     const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
     expect(await error(settle)).toMatchObject(off);
     expect(await error(unsettle)).toMatchObject(off);
+  });
+
+  describe('contract: automatic replacement', () => {
+    const keysOf = (value: Body): string[] => Object.keys(value).sort();
+    const SETTLED = [
+      'base_amount', 'converted', 'entry_id', 'link_id', 'link_revision', 'old_base_amount', 'old_link_id', 'rate', 'revision',
+      'settlement', 'transaction_id',
+    ];
+    const ANSWER = [
+      'dropped', 'kept', 'moved', 'order_basis', 'overlaps_confirmed', 'previous_version_id', 'revision', 'settled', 'statement_id',
+      'version', 'version_id',
+    ];
+
+    /** Stages the saved bill of the one linked purchase with another billed amount, and reviews it. */
+    async function billedAnew(): Promise<Body> {
+      const [saved] = (await tool({ action: 'list' })).statements as Body[];
+      const statement_id = saved.statement_id as string;
+      const [account] = ((await ok('manage_accounts', { action: 'list_accounts' })).accounts as Body[])
+        .filter((one) => one.name === 'Cash');
+      const statement = {
+        account_id: account.id, statement_date: '2026-06-03', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-03',
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '260.00',
+        sections: [{ opening_balance: '0.00', closing_balance: '260.00', entries: [{
+          page: 1, transaction_date: '2026-06-01', description: 'lunch', direction: 'debit', billed_amount: '260.00',
+          original_amount: '100.00', original_currency: 'USD',
+        }] }],
+      };
+      const preview = await tool({ action: 'preview', statement, statement_id });
+      await tool({
+        action: 'stage', statement, statement_id, expected_revision: preview.current_revision,
+        validation_token: (preview.replacement as Body).validation_token, idempotency_key: 'anew',
+      });
+      return tool({ action: 'activate', statement_id });
+    }
+
+    const accepting = (found: Body, key = 'accept'): Args => ({
+      action: 'activate', statement_id: found.statement_id as string, confirm_token: found.confirm_token as string,
+      expected_revision: found.current_revision as number, reason: 'Billed again.', automatic: true, order_basis: 'printed',
+      idempotency_key: key,
+    });
+
+    it('keeps the shapes of the judgement, the answer, a settled purchase and its history', async () => {
+      const made = await linkedPurchase();
+      await ok('adjust_transactions', await settlementOf(made.id, 'set_settlement', { link_id: made.linkId, owner_confirmed: true }));
+      const found = await billedAnew();
+      expect(found.automatic).toEqual({ allowed: true, blocked_by: [] });
+      const answer = await tool(accepting(found));
+      expect(keysOf(answer)).toEqual(ANSWER);
+      expect(answer).toMatchObject({ order_basis: 'printed', moved: [], dropped: [], overlaps_confirmed: [] });
+      const [settled] = answer.settled as Body[];
+      expect(keysOf(settled)).toEqual(SETTLED);
+      const [row] = (await ok('list_transactions', { transaction_ids: [made.id], include_adjustment_history: true }))
+        .transactions as Body[];
+      const last = (row.adjustment_history as Body[]).at(-1)!;
+      expect(keysOf(last)).toEqual([
+        'actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'order_basis', 'reason', 'revision',
+      ]);
+      expect(keysOf(last.new_values as Body)).toEqual(['base_amount', 'rate', 'settled_entry']);
+    });
+
+    it('keeps the shape of an adopted purchase', async () => {
+      const made = await bahtPurchase();
+      await ok('adjust_transactions', await adoptionOf(made));
+      const answer = await tool(accepting(await billedAnew()));
+      const [settled] = answer.settled as Body[];
+      expect(keysOf(settled)).toEqual([...SETTLED, 'amount', 'currency'].sort());
+    });
+
+    it('keeps the refusal of a bill that needs the owner', async () => {
+      const made = await linkedPurchase();
+      change(made.id, 'hidden = 1');
+      const found = await billedAnew();
+      expect(found.automatic).toEqual({ allowed: false, blocked_by: ['hidden'] });
+      const refusal = ((await call('reconcile_transactions', accepting(found))).structuredContent as Body).error as Body;
+      expect(keysOf(refusal)).toEqual(['action', 'code', 'details', 'message']);
+      expect(refusal).toMatchObject({ code: 'conflict', details: { reason: 'not_automatic', blocked_by: ['hidden'] } });
+    });
+
+    it('gives the answer of the activation by the owner neither key', async () => {
+      await linkedPurchase();
+      const found = await billedAnew();
+      const [item] = (found.items as Body[]).filter((one) => one.link_id !== undefined);
+      const answer = await tool({
+        action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token,
+        expected_revision: found.current_revision, reason: 'mine', idempotency_key: 'by-owner',
+        decisions: [{ link_id: item.link_id, drop: true }],
+      });
+      expect(answer).not.toHaveProperty('order_basis');
+      expect(answer).not.toHaveProperty('settled');
+    });
+  });
+
+  it('keeps the keys of the element of adjusted for every other operation', async () => {
+    const made = await linkedPurchase();
+    const run = async (id: string, operation: string, more: Args = {}): Promise<string[]> => {
+      const [adjusted] = (await ok('adjust_transactions', await settlementOf(id, operation, more))).adjusted as Body[];
+      return Object.keys(adjusted).sort();
+    };
+    await run(made.id, 'set_settlement', { link_id: made.linkId, owner_confirmed: true });
+    expect(await run(made.id, 'unset_settlement'))
+      .toEqual(['base_amount', 'converted', 'hidden', 'rate', 'revision', 'settlement', 'transaction_id']);
+    const added = (await ok('add_transactions', {
+      transactions: [{ account_id: (((await ok('manage_accounts', { action: 'list_accounts' })).accounts as Body[])[0]).id,
+        date: '2026-06-02', description: 'Tea', direction: 'out', amount: '3.00', currency: 'THB' },
+      { account_id: (((await ok('manage_accounts', { action: 'list_accounts' })).accounts as Body[])[0]).id,
+        date: '2026-06-02', description: 'Back', direction: 'in', amount: '3.00', currency: 'THB' }],
+      idempotency_key: 'more',
+    })).transactions as Body[];
+    const [tea, back] = added.map((one) => one.id as string);
+    const PLAIN = ['hidden', 'revision', 'transaction_id'];
+    expect(await run(tea, 'hide')).toEqual(PLAIN);
+    expect(await run(tea, 'restore')).toEqual(PLAIN);
+    await run(tea, 'pair_refund', { refund_id: back, refund_revision: (await rowOf(back)).revision });
+    expect(await run(tea, 'unpair_refund')).toEqual(['hidden', 'refund', 'revision', 'transaction_id']);
+    pay(BANK, '-10.00 THB 2026-06-03 bus FROM x9');
+    const [loose] = ((await ok('list_transactions', {})).transactions as Body[])
+      .filter((one) => JSON.stringify(one).includes('bus'));
+    const bank = await accounts({ action: 'add_account', provider: 'line', source_id: BANK, name: 'Bank', identifier: 'x1' });
+    const MOVED = ['account_id', 'card_id', 'date', 'hidden', 'occurred_at', 'revision', 'transaction_id'];
+    expect(await run(loose.id as string, 'assign', { account_id: (bank.account as Body).id })).toEqual(MOVED);
+    expect(await run(loose.id as string, 'revert')).toEqual(MOVED);
   });
 });

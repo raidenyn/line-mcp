@@ -585,6 +585,15 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
         CHECK ((adopted_currency IS NULL) = (adopted_amount IS NULL));
     `,
   },
+  {
+    // A version that the owner or a later submission took away was never in force: a bill that equals only
+    // such a version is no replay. An adjustment keeps what a comparison of two versions ordered them by.
+    step: 22,
+    sql: `
+      ALTER TABLE ledger_statement_versions ADD COLUMN discarded INTEGER NOT NULL DEFAULT 0 CHECK (discarded IN (0, 1));
+      ALTER TABLE ledger_adjustments ADD COLUMN order_basis TEXT NULL;
+    `,
+  },
 ];
 
 /**

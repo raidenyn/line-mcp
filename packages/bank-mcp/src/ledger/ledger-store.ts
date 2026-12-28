@@ -2012,15 +2012,15 @@ export class LedgerStore {
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
   private adjusted(owner: string, id: string, record: {
     operation: string; actor: 'owner' | 'agent'; reason: string; evidence: string;
-    old_values: AdjustmentValues; new_values: AdjustmentValues;
+    old_values: AdjustmentValues; new_values: AdjustmentValues; order_basis?: string;
   }): number {
     const revision = this.prepared('UPDATE ledger_transactions SET revision = revision + 1 WHERE owner = ? AND id = ? RETURNING revision')
       .pluck().get(owner, id) as number;
     this.prepared(`
-      INSERT INTO ledger_adjustments (owner, transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values)
-      VALUES (@owner, @id, @operation, @actor, @reason, @evidence, @at, @revision, @old_values, @new_values)
+      INSERT INTO ledger_adjustments (owner, transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values, order_basis)
+      VALUES (@owner, @id, @operation, @actor, @reason, @evidence, @at, @revision, @old_values, @new_values, @order_basis)
     `).run({
-      ...record, owner, id, revision, at: this.now(),
+      ...record, order_basis: record.order_basis ?? null, owner, id, revision, at: this.now(),
       old_values: JSON.stringify(record.old_values), new_values: JSON.stringify(record.new_values),
     });
     return revision;
@@ -2498,16 +2498,20 @@ export class LedgerStore {
 
   private adjustmentsOf(ids: readonly string[]): Map<string, AdjustmentRecord[]> {
     const rows = this.prepared(`
-      SELECT transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values
+      SELECT transaction_id, operation, actor, reason, evidence, at, revision, old_values, new_values, order_basis
       FROM ledger_adjustments
       WHERE transaction_id IN (SELECT value FROM json_each(?))
       ORDER BY id
     `).all(JSON.stringify(ids)) as Array<
-      Omit<AdjustmentRecord, 'old_values' | 'new_values'> & { transaction_id: string; old_values: string; new_values: string }
+      Omit<AdjustmentRecord, 'old_values' | 'new_values' | 'order_basis'> &
+      { transaction_id: string; old_values: string; new_values: string; order_basis: string | null }
     >;
     const history = new Map<string, AdjustmentRecord[]>(ids.map((id) => [id, []]));
-    for (const { transaction_id: id, old_values: before, new_values: after, ...entry } of rows) {
-      history.get(id)!.push({ ...entry, old_values: JSON.parse(before) as AdjustmentRecord['old_values'], new_values: JSON.parse(after) as AdjustmentRecord['new_values'] });
+    for (const { transaction_id: id, old_values: before, new_values: after, order_basis: basis, ...entry } of rows) {
+      history.get(id)!.push({
+        ...entry, ...(basis === null ? {} : { order_basis: basis }),
+        old_values: JSON.parse(before) as AdjustmentRecord['old_values'], new_values: JSON.parse(after) as AdjustmentRecord['new_values'],
+      });
     }
     return history;
   }

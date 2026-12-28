@@ -161,8 +161,8 @@ const adjustment = (one: Answer, operation: string, more: Args = {}): Args => ({
   transaction_id: one.id, expected_revision: one.revision, operation, reason: OWNER_SAID, evidence: OWNER_SAID, ...more,
 });
 
-/** A data root as v1.1.0 left it, with the sign-in of both owners. */
-async function installOldLedger(): Promise<void> {
+/** A data root as an older build left it, with the sign-in of both owners; `dump` is the ledger that it wrote. */
+async function installOldLedger(dump: string): Promise<void> {
   prepareSeededDataRoot({ dataRoot: world.dataRoot, appPort: world.port, fixtures: world.fixtures });
   persistAuthData({ ...world.fixtures.seededAuth, mid: OTHER_OWNER }, 'Other', path.join(world.dataRoot, 'auth'));
   await start();
@@ -171,34 +171,56 @@ async function installOldLedger(): Promise<void> {
   fs.writeFileSync(path.join(world.dataRoot, 'templates', `${MOCK_LEDGER_MID}.json`), JSON.stringify(TEMPLATES));
   for (const end of ['', '-wal', '-shm']) fs.rmSync(bankDb() + end, { force: true });
   const old = new Database(bankDb());
-  old.exec(fs.readFileSync(path.join(PROJECT_ROOT, 'tests/support/ledger-v1.1.0.sql'), 'utf8'));
+  old.exec(fs.readFileSync(path.join(PROJECT_ROOT, 'tests/support', dump), 'utf8'));
   old.close();
 }
 
-describe.sequential('verified M1 of the statement reconciliation', () => {
-  beforeAll(async () => {
-    vi.stubEnv('NODE_OPTIONS', preload('shifted-clock.cjs'));
-    vi.stubEnv('CLOCK_OFFSET_MS', String(CLOCK_OFFSET_MS));
-    world.mock = await startMockLineServer(PROJECT_ROOT);
-    vi.unstubAllEnvs();
-    world.line = await startLineGate(world.mock.origin);
-    world.port = await reserveFreePort();
-    world.dataRoot = createTemporaryDataRoot('line-smoke-m1-');
-    const epochSeconds = Math.floor(now() / 1000);
-    world.fixtures = buildMockFixtures({ origin: world.mock.origin, epochSeconds });
-    await world.mock.configure({
-      scenarioId: 'verified-m1', mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
-    });
-    await world.mock.deliver(MOCK_LEDGER_MID, OLD_ALERTS);
-    await installOldLedger();
-  }, 60_000);
+/** A mock LINE that holds `alerts`, and a data root of its own with the ledger of `dump`. */
+async function setUp(scenarioId: string, alerts: Parameters<RunningMock['deliver']>[1], dump: string): Promise<void> {
+  Object.assign(world, { app: undefined, owner: undefined, other: undefined, output: '' });
+  vi.stubEnv('NODE_OPTIONS', preload('shifted-clock.cjs'));
+  vi.stubEnv('CLOCK_OFFSET_MS', String(CLOCK_OFFSET_MS));
+  world.mock = await startMockLineServer(PROJECT_ROOT);
+  vi.unstubAllEnvs();
+  world.line = await startLineGate(world.mock.origin);
+  world.port = await reserveFreePort();
+  world.dataRoot = createTemporaryDataRoot(`line-smoke-${scenarioId}-`);
+  const epochSeconds = Math.floor(now() / 1000);
+  world.fixtures = buildMockFixtures({ origin: world.mock.origin, epochSeconds });
+  await world.mock.configure({
+    scenarioId, mode: 'seeded', epochSeconds, expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: {},
+  });
+  await world.mock.deliver(MOCK_LEDGER_MID, alerts);
+  await installOldLedger(dump);
+}
 
-  afterAll(async () => {
-    await stop();
-    await world.line?.close();
-    await world.mock?.shutdown();
-    if (world.dataRoot) fs.rmSync(world.dataRoot, { recursive: true, force: true });
-  }, 30_000);
+async function takeDown(): Promise<void> {
+  await stop();
+  await world.line?.close();
+  await world.mock?.shutdown();
+  if (world.dataRoot) fs.rmSync(world.dataRoot, { recursive: true, force: true });
+}
+
+/** Stops the server: its output has no secret and none of `words`, and the mock saw nothing wrong. */
+async function saysNothingOf(words: string[]): Promise<void> {
+  const { seededAuth, tokenFixtures } = world.fixtures;
+  await stop();
+  expect(world.output).toContain('LINE MCP server listening');
+  const secrets = [
+    'mock-mcp-signing-secret', seededAuth.accessToken, seededAuth.refreshToken, seededAuth.certificate!,
+    tokenFixtures.rotatedAccessToken, tokenFixtures.rotatedRefreshToken,
+  ];
+  for (const text of [...secrets, ...words]) {
+    expect(world.output.toLowerCase().includes(text.toLowerCase()), text.slice(0, 12)).toBe(false);
+  }
+  const report = await world.mock.report();
+  expect(report.verificationErrors).toEqual([]);
+  expect(report.ok).toBe(true);
+}
+
+describe.sequential('verified M1 of the statement reconciliation', () => {
+  beforeAll(() => setUp('verified-m1', OLD_ALERTS, 'ledger-v1.1.0.sql'), 60_000);
+  afterAll(takeDown, 30_000);
 
   it('scenario 1: upgrades the ledger of v1.1.0 and keeps what the owner decided', async () => {
     await start();
@@ -382,9 +404,18 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
   });
 
   it('scenario 3: reads everything and writes nothing with the new writes off', async () => {
+    const of = { statement_id: world.statement };
+    const other = { ...bill('2026-07-28'), bank_reference: 'REF-OFF' };
+    const checked = await reconcile('preview', { ...of, statement: other });
+    const { staged } = await reconcile('stage', {
+      ...of, statement: other, validation_token: checked.replacement.validation_token,
+      expected_revision: checked.current_revision, idempotency_key: 'stage-off-read',
+    });
     const reads = async (): Promise<unknown[]> => {
       const compared = await compare();
-      return [
+      // The times of the fetch move with the clock.
+      const review = { ...await reconcile('activate', of), sources: undefined };
+      return [review,
         await rows({ include_adjustment_history: true, include_changes: true }), await total(BOTH), compared.items, compared.comparison_token,
         await reconcile('get', { statement_id: world.statement }), await reconcile('list'),
         await ok('manage_accounts', { action: 'list_accounts' }),
@@ -393,7 +424,6 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     const before = await reads();
     const [cash, lamp] = [await row(world.cash.id), await row(world.added[0].id)];
     const compared = await compare();
-    const of = { statement_id: world.statement };
     const { validation_token } = await reconcile('preview', { statement: { ...bill(), statement_date: '2026-08-06' } });
     await stop();
     await start({ writes: 'off' });
@@ -410,7 +440,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
       [TOOL, { action: 'link', ...of, ...token, links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: cash.id }], ...key }],
       [TOOL, { action: 'unlink', ...of, ...token, link_id, expected_revision: 1, reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'stage', ...of, statement: bill(), validation_token, expected_revision: compared.statement.revision, ...key }],
-      [TOOL, { action: 'activate', ...of }],
+      [TOOL, { action: 'activate', ...of, confirm_token: 'any', expected_revision: 1, reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'discard', ...of, version_id: 'any', expected_revision: 1, ...key }],
       [TOOL, { action: 'confirm_overlap', ...of, ...token, overlap_ids: ['any'], reason: OWNER_SAID, ...key }],
       [TOOL, { action: 'delete', ...of }],
@@ -421,6 +451,8 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect(await reads()).toEqual(before);
     await stop();
     await start();
+    const { current_revision } = await reconcile('activate', of);
+    await reconcile('discard', { ...of, version_id: staged.version_id, expected_revision: current_revision, idempotency_key: 'discard-off-read' });
   });
 
   it('scenario 1: unlinks, deletes and imports the bill again without a second purchase', async () => {
@@ -668,18 +700,129 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     const refused = await send(TOOL, { action: 'preview', statement });
     expect(refused.error.code).toBe('invalid_argument');
     expect(JSON.stringify(refused)).not.toContain(FULL_CARD);
-    const { seededAuth, tokenFixtures } = world.fixtures;
+    await saysNothingOf([FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']);
+  });
+});
+
+/** What LINE held when the build of M1 read the chat; `tests/support/ledger-m1.sql` has the ledger that it left. */
+const M1_ALERTS = [
+  { id: 'm2-grocer', createdAtMs: Date.UTC(2026, 6, 18, 5), text: '<x1111> PAY 120.00 THB at Grocer on 2026-07-18' },
+  { id: 'm2-hotel', createdAtMs: Date.UTC(2026, 6, 19, 5), text: '<x1111> PAY 100.00 USD at Hotel on 2026-07-19' },
+];
+
+/** The bill that the build of M1 saved, with `hotel` as what the purchase abroad was billed at. */
+const hotelBill = (hotel = '3485.00'): Args => {
+  const balances = { opening_balance: '0.00', closing_balance: (120 + Number(hotel)).toFixed(2) };
+  return {
+    account_id: world.bank, statement_date: '2026-08-05', currency: 'THB', period_from: '2026-07-06', period_to: '2026-08-05',
+    period_basis: 'statement', page_count: 1, pages: [1], ...balances,
+    sections: [{
+      card_id: world.visa, ...balances,
+      entries: [
+        entry('2026-07-18', 'GROCER', '120.00'),
+        entry('2026-07-19', 'HOTEL', hotel, { original_amount: '100.00', original_currency: 'USD' }),
+      ],
+    }],
+  };
+};
+
+describe.sequential('verified M2 of the statement reconciliation', () => {
+  beforeAll(() => setUp('verified-m2', M1_ALERTS, 'ledger-m1.sql'), 60_000);
+  afterAll(takeDown, 30_000);
+
+  let grocer: string;
+  let hotel: string;
+
+  const item = async (description: string): Promise<Answer> =>
+    ((await compare()).items as Answer[]).find((one) => one.entry?.description === description)!;
+  const adjust = async (operation: string, key: string, more: Args = {}): Promise<Answer> => {
+    await ok('adjust_transactions', { adjustments: [adjustment(await row(hotel), operation, more)], idempotency_key: key });
+    return row(hotel);
+  };
+  const linkHotel = async (key: string): Promise<void> => {
+    const { comparison_token, items } = await compare();
+    const { entry: found } = (items as Answer[]).find((one) => one.entry?.description === 'HOTEL')!;
+    await reconcile('link', {
+      statement_id: world.statement, comparison_token, idempotency_key: key,
+      links: [{ entry_id: found.entry_id, transaction_id: hotel, owner_confirmed: true, reason: OWNER_SAID }],
+    });
+  };
+
+  it('upgrades the ledger of M1', async () => {
+    await start();
+    const [first, second] = await rows();
+    expect([first, second]).toMatchObject([
+      { merchant_code: 'Grocer', state: 'checked', category: 'Food', amount: '120.00', statement_links: [expect.anything()] },
+      { merchant_code: 'Hotel', amount: '100.00', currency: 'USD', base_amount: '21.50', statement_links: [] },
+    ]);
+    [grocer, hotel] = [first.id, second.id];
+    expect(fs.readdirSync(path.dirname(bankDb())).filter((name) => name.includes('before-step'))).toEqual(['bank.db.before-step-20']);
+    const { accounts: [bank] } = await ok('manage_accounts', { action: 'list_accounts' });
+    const { cards: [visa] } = await ok('manage_accounts', { action: 'list_cards' });
+    const { statements: [saved] } = await reconcile('list');
+    [world.bank, world.visa, world.statement] = [bank.id, visa.id, saved.statement_id];
+    expect((await reconcile('get', { statement_id: world.statement })).statement.state).toBe('open');
+  });
+
+  it('links and settles a foreign purchase', async () => {
+    await linkHotel('m2-link');
+    const found = await item('HOTEL');
+    expect(found.automatic_action).toMatchObject({ action: 'settle', allowed: true });
+    await adjust('set_settlement', 'm2-settle', { link_id: found.link.link_id });
+    expect((await total(JULY)).outcome).toBe('3605.00');
+  });
+
+  it('accepts a newer bill automatically', async () => {
+    const of = { statement_id: world.statement };
+    const statement = hotelBill('3495.00');
+    const preview = await reconcile('preview', { ...of, statement });
+    await reconcile('stage', {
+      ...of, statement, validation_token: preview.replacement.validation_token, expected_revision: preview.current_revision,
+      idempotency_key: 'm2-stage',
+    });
+    const review = await reconcile('activate', of);
+    expect(review.automatic).toEqual({ allowed: true, blocked_by: [] });
+    await reconcile('activate', {
+      ...of, confirm_token: review.confirm_token, expected_revision: review.current_revision, reason: OWNER_SAID,
+      automatic: true, order_basis: 'printed', idempotency_key: 'm2-accept',
+    });
+    expect((await total(JULY)).outcome).toBe('3615.00');
+    expect((await rows()).map(({ statement_links }) => statement_links.length)).toEqual([1, 1]);
+    expect(await row(grocer)).toMatchObject({ state: 'checked', category: 'Food' });
+    const [shown] = await rows({ transaction_ids: [hotel], include_adjustment_history: true });
+    expect(shown.adjustment_history.at(-1).order_basis).toBe('printed');
+  });
+
+  it('undoes the settlement and sets it again after a restart', async () => {
+    expect(await adjust('unset_settlement', 'm2-unsettle')).toMatchObject({ base_amount: '21.50', settlement: null });
     await stop();
-    expect(world.output).toContain('LINE MCP server listening');
-    const secrets = [
-      'mock-mcp-signing-secret', seededAuth.accessToken, seededAuth.refreshToken, seededAuth.certificate!,
-      tokenFixtures.rotatedAccessToken, tokenFixtures.rotatedRefreshToken,
-    ];
-    for (const text of [...secrets, FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']) {
-      expect(world.output.toLowerCase().includes(text.toLowerCase()), text.slice(0, 12)).toBe(false);
-    }
-    const report = await world.mock.report();
-    expect(report.verificationErrors).toEqual([]);
-    expect(report.ok).toBe(true);
+    await start();
+    const found = await item('HOTEL');
+    expect(found.automatic_action).toEqual({ action: 'settle', allowed: false, blocked_by: ['settlement_reversed'] });
+    expect(await adjust('set_settlement', 'm2-settle-again', { link_id: found.link.link_id, owner_confirmed: true }))
+      .toMatchObject({ base_amount: '3495.00' });
+  });
+
+  it('unlinks and deletes', async () => {
+    const { comparison_token, items } = await compare();
+    const { link } = (items as Answer[]).find((one) => one.entry?.description === 'HOTEL')!;
+    await reconcile('unlink', {
+      statement_id: world.statement, comparison_token, link_id: link.link_id, expected_revision: link.revision, reason: OWNER_SAID,
+      idempotency_key: 'm2-unlink',
+    });
+    expect((await row(hotel)).base_amount).toBe('21.50');
+    await linkHotel('m2-link-again');
+    await adjust('set_settlement', 'm2-settle-last', { link_id: (await item('HOTEL')).link.link_id, owner_confirmed: true });
+    const plan = await reconcile('delete', { statement_id: world.statement });
+    await reconcile('delete', {
+      statement_id: world.statement, confirm_token: plan.confirm_token, expected_revision: plan.current_revision,
+      idempotency_key: 'm2-delete',
+    });
+    expect((await row(hotel)).base_amount).toBe('3495.00');
+    expect((await total(JULY)).outcome).toBe('3615.00');
+  });
+
+  it('says no merchant in the logs', async () => {
+    await saysNothingOf(['Grocer', 'Hotel', OWNER_SAID, 'x1111']);
   });
 });

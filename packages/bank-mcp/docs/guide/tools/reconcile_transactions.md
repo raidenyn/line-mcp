@@ -151,13 +151,13 @@ It answers `statement_id`, its new `revision`, `reused`, `overlaps` (the ids of 
 
 ### The review
 
-`activate` with the `statement_id` only fetches new messages and reviews the staged version against the one in force. It changes nothing.
+`activate` with the `statement_id` only fetches new messages and reviews the staged version against the one in force. It changes nothing, and it can be read while the writes are off.
 
 ```json
 { "action": "activate", "statement_id": "9d2b…", "limit": 50 }
 ```
 
-It answers `statement_id`, `current_revision`, `active` and `staged` (each with `version_id`, `version`, `state`, `problems`, `statement_date`, `bank_reference`, `period_from`, `period_to`, `cards` and `entries`), `changes` (`unchanged`, `removed`, `added`), `links` (`kept`, `to_review`), `items`, `overlaps` of the staged version with `reviewed` where a confirmation holds, `blocked_by`, `confirm_token`, `next_cursor` and the fetch fields of `compare`. A staged draft has `blocked_by: ["draft"]` and no token: stage the bill again with all its pages.
+It answers `statement_id`, `current_revision`, `active` and `staged` (each with `version_id`, `version`, `state`, `problems`, `statement_date`, `bank_reference`, `period_from`, `period_to`, `cards` and `entries`), `changes` (`unchanged`, `removed`, `added`), `links` (`kept`, `to_review`), `items`, `overlaps` of the staged version with `reviewed` where a confirmation holds, `blocked_by`, `automatic`, `confirm_token`, `next_cursor` and the fetch fields of `compare`. A staged draft has `blocked_by: ["draft"]` and no token: stage the bill again with all its pages.
 
 An entry is unchanged when card, dates, time, description, direction, amounts and whether it is informational are the same and both versions have as many such entries. A link of an unchanged entry whose message still says the same is **kept** without a decision. Every other link and reference needs the owner. `items` lists those first, then the entries that disappear, then the new ones:
 
@@ -176,6 +176,32 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `evidence_changed` | The message of the linked payment says something else than when it was linked. |
 
 `transaction` is the payment as `list_transactions` shows it, with amounts as decimals. `candidates` are at most 10 free entries of the same card, direction and kind with the same original amount or description; they only help, any free entry can be chosen. `added_from_statement` says that the payment was added from this bill: it stays counted when its link is dropped. Later pages take `cursor` with the same `statement_id`; when something changed in between they answer `stale_token`.
+
+`automatic` says whether the staged version could be put in force without the owner: `allowed`, and `blocked_by` with every reason against it, each once, in the order below. It is on every page and changes nothing else of the review. `allowed` is `true` when the staged version differs from the one in force only in the billed amounts of purchases and credits that print an original in another currency than the bill, with totals that follow, and nothing stands in the way of settling those. Page numbers, the page count and the order of cards and entries are no difference. `refresh_failed`, `not_caught_up`, `unread_messages` and `deferred_read` can pass by themselves: review again later.
+
+| Code of `blocked_by` | Meaning | What to do |
+|---|---|---|
+| `draft` | The staged version is a draft. | Stage the bill again with all its pages. |
+| `overlap` | It overlaps a statement and nobody confirmed that they are two bills. | Ask the owner. |
+| `statement_changed` | Another statement date, reference, currency, period or basis of it, or other cards. | Review with the owner. |
+| `entries_changed` | An entry is new, missing, or differs other than in the billed amount of a foreign purchase or credit. | Review with the owner. |
+| `totals_changed` | Another opening balance, or a closing balance that does not follow from the entries. | Check the reading of the bill. |
+| `entries_alike` | Entries that say the same are billed at amounts that do not say which is which. | Review with the owner. |
+| `stale_replay` | It says what a version says that was in force before. | Ask which bill is the newer one. When it is the staged one, go on with the owner's decisions, since no `order_basis` passes this; else `discard` it. |
+| `refresh_failed` | The source of the statement could not be read. | Review again later. |
+| `not_caught_up` | The source is not read up to today. | Review again later. |
+| `unread_messages` | Messages of the days of a changed purchase are not read. | Review again later. |
+| `failed_read` | A message of those days failed to be read. | Fix the template with the owner. |
+| `deferred_read` | A message of those days waits to be read again. | Review again later. |
+| `near_cutoff` | The alert of a changed purchase could be that of the next or last bill. | Review with the owner. |
+| `evidence_changed` | The message of a linked payment says something else than when it was linked. | Review with the owner. |
+| `correction_pending` | A changed purchase has a proposed correction. | Decide about it with the owner. |
+| `hidden` | The payment of a changed purchase is hidden. | Ask the owner. |
+| `marked_duplicate` | It is marked as a duplicate. | Ask the owner. |
+| `settlement_reversed` | The owner took its settlement back. | Ask the owner. |
+| `original_differs` | It does not show the original amount and currency of its entry. | Review with the owner. |
+
+The reasons of a link hold only for a purchase that is billed anew, but for `evidence_changed`. A reference gives no reason.
 
 ### Activating
 
@@ -197,16 +223,40 @@ A refused call changes nothing and answers `conflict` with the first of these in
 
 | `reason` | Meaning | What to do |
 |---|---|---|
-| `writes_disabled` | The operator turned these writes off. | Tell the owner; do not retry. |
+| `writes_disabled` | The operator turned these writes off. Only the confirming call answers it. | Tell the owner; do not retry. |
 | (none) | `current_revision` says that `expected_revision` is old. | Review again. |
 | `nothing_staged` | There is no staged version. | Stage the bill. |
 | `blocked` | The staged version is a draft. | Stage the bill again with all its pages. |
 | `statement_exists` | Another saved statement has this account, date, cards and reference. | Show the owner that statement. |
 | `stale_token` | Something changed since the review. | Review again and show what differs. |
+| `not_automatic` | Only with `automatic`: `details.blocked_by` has a reason against it. Nothing changed. | Review again, show the owner the reasons and go on with their decisions. |
 | `not_in_review` | A decision names a kept link. | Leave it out. |
 | `undecided` | `link_ids` have no decision. | Ask the owner about each. |
 | `overlap_unreviewed` | `statement_ids` overlap and are not confirmed. | Ask whether they are other bills, then send `overlap_ids`. |
 | `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`. | Drop the link, or settle the payment first. |
+
+### Accepting a newer bill
+
+When `automatic.allowed` is `true`, the owner has to decide nothing. Put the staged version in force with `automatic: true` and `order_basis`, without `decisions` or `overlap_ids`:
+
+```json
+{ "action": "activate", "statement_id": "9d2b…", "confirm_token": "77e1…", "expected_revision": 2,
+  "reason": "The bank billed the purchases abroad again at the rate of the day.", "automatic": true, "order_basis": "printed",
+  "idempotency_key": "accept-1" }
+```
+
+`order_basis` says who knows that the staged bill is the newer one: `printed` when the bill shows it, such as "revised", a version number or a print date apart from the statement date, and `owner` when the owner said so. The server cannot check it. It is kept in the history of each payment that the switch settles.
+
+It fetches new messages and judges again inside the switch. It puts the version in force, keeps every link and reference, and settles the payment of each link whose entry is billed anew at the new amount. State, category, tags, comment, day and account of a payment stay, and an adopted original stays. No payment is added, removed or hidden. A link whose entry is billed as before changes neither history nor revision.
+
+It answers as `activate` does, with `moved`, `dropped` and `overlaps_confirmed` empty, `kept` counting all links and references, and:
+
+| Field | Meaning |
+|---|---|
+| `order_basis` | What the call said. |
+| `settled` | One element per settled payment, in the order of the entries of the version before: `old_link_id`, `link_id`, `link_revision`, `entry_id`, `transaction_id`, `revision`, `old_base_amount` (what the payment counted with before, `null` without a value), `base_amount`, `rate`, `converted` and `settlement`, and `amount` and `currency` with an adoption. |
+
+Tell the owner the old and new amounts and which totals changed. `unset_settlement` of `adjust_transactions` takes one settlement back, and `unlink` gives a payment what it had before its first link.
 
 ## Reading
 
@@ -358,5 +408,5 @@ No file or part of a file, no full card number (the last digits are enough), no 
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field. `details.field` is its path, such as `statement.sections[0].entries[3].billed_amount`. The value is not repeated. |
 | `not_found` | An account, card, statement, version, entry, payment or link that the owner does not have. |
-| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
+| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_automatic` (see [Activating](#activating)), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
 | `internal_error` | An unexpected failure. |

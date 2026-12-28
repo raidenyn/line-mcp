@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LedgerError } from './errors';
 import {
-  STATEMENT_SCHEMA, cardsOf, checkStatement, contentHash, overlaps, parseStatement, requireDaysUpTo, stateOf,
+  STATEMENT_SCHEMA, cardsOf, checkStatement, contentHash, overlaps, parseStatement, requireDaysUpTo, saidBy, stateOf,
   type Coverage, type Problem,
 } from './statements';
 import { requirePrivateText } from './standalone';
@@ -365,5 +365,55 @@ describe('an informational entry', () => {
       sections: [{ opening_balance: '0.00', closing_balance: '50.00', entries: [entry('50.00', 'debit')] }],
     };
     expect(contentHash(parseStatement(plain))).toBe('7747e5ee12c7af1c4ccb66f22bd56baa450cb2e44028fdeff4f3769b89157a55');
+  });
+});
+
+describe('what a bill says', () => {
+  const said = (change?: (statement: Raw) => void): string => saidBy(parseStatement(bill(change)));
+  const base = said();
+
+  const SAME: Array<[string, (s: Raw) => void]> = [
+    ['another page count and pages', (s) => { s.page_count = 3; s.pages = [1, 2, 3]; }],
+    ['another page of an entry', (s) => { first(s).page = 2; }],
+    ['another basis of the period', (s) => { s.period_basis = 'owner'; }],
+    ['entries in another order', (s) => { s.sections[0].entries.reverse(); }],
+    ['sections in another order', (s) => { s.sections.reverse(); }],
+    ['informational said as false', (s) => { first(s).informational = false; }],
+  ];
+
+  it.each(SAME)('is the same with %s', (_name, change) => {
+    expect(said(change)).toBe(base);
+  });
+
+  const DIFFERENT: Array<[string, (s: Raw) => void]> = [
+    ['the statement date', (s) => { s.statement_date = '2027-01-06'; }],
+    ['the reference', (s) => { s.bank_reference = 'R-2'; }],
+    ['the currency', (s) => { s.currency = 'USD'; }],
+    ['the start of the period', (s) => { s.period_from = '2026-12-07'; }],
+    ['the end of the period', (s) => { s.period_to = '2027-01-04'; }],
+    ['the opening balance', (s) => { s.opening_balance = '501.00'; }],
+    ['the closing balance', (s) => { s.closing_balance = '516.50'; }],
+    ['a card of a section', (s) => { s.sections[0].card_id = 'c-z'; }],
+    ['the opening of a section', (s) => { s.sections[0].opening_balance = '101.00'; }],
+    ['the closing of a section', (s) => { s.sections[0].closing_balance = '136.50'; }],
+    ['the day of an entry', (s) => { first(s).transaction_date = '2026-12-09'; }],
+    ['the time of an entry', (s) => { first(s).transaction_time = '10:00'; }],
+    ['the posting day', (s) => { first(s).posting_date = '2026-12-12'; }],
+    ['the description', (s) => { first(s).description = 'Other'; }],
+    ['the direction', (s) => { first(s).direction = 'credit'; }],
+    ['the billed amount', (s) => { first(s).billed_amount = '51.00'; }],
+    ['the original', (s) => { first(s).original_amount = '2.00'; first(s).original_currency = 'USD'; }],
+    ['the informational kind', (s) => { first(s).informational = true; }],
+    ['an entry less', (s) => { s.sections[0].entries.pop(); }],
+  ];
+
+  it.each(DIFFERENT)('differs with %s', (_name, change) => {
+    expect(said(change)).not.toBe(base);
+  });
+
+  it('is the same for a statement that carries the columns of its row', () => {
+    const statement = parseStatement(bill());
+    const row = { ...statement, id: 'x', page: 9, sections: statement.sections.map((section) => ({ ...section, id: 3 })) };
+    expect(saidBy(row)).toBe(saidBy(statement));
   });
 });

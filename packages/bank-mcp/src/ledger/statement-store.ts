@@ -20,7 +20,7 @@ import { StatementSettlements } from './statement-settlements';
 import { StatementOverlaps, type Covered } from './statement-overlaps';
 import { StatementReplacement } from './statement-replacement';
 import {
-  cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, stateOf,
+  cardsOf, checkStatement, contentHash, overlaps, requireDaysUpTo, saidBy, stateOf,
   type Check, type Coverage, type Problem, type Statement, type StatementEntry, type StatementSection, type Warning,
 } from './statements';
 
@@ -35,6 +35,7 @@ export interface StatementHost {
   requireWrites(what: string): void;
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
   adjusted(owner: string, id: string, record: {
+    order_basis?: string;
     operation: string; actor: 'owner' | 'agent'; reason: string; evidence: string;
     old_values: AdjustmentValues; new_values: AdjustmentValues;
   }): number;
@@ -120,6 +121,8 @@ export interface StagedContent {
   next: VersionContent;
   /** Of the staged version. */
   coverage: Coverage;
+  /** The staged version says what a version that was in force before says. */
+  replay: boolean;
   overlaps: Array<{ shown: Overlap; revision: number; coverage: Coverage }>;
 }
 
@@ -495,7 +498,7 @@ export class StatementStore {
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
-    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews);
+    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -599,8 +602,19 @@ export class StatementStore {
       active: this.content(owner, row.account, row.version_id),
       next,
       coverage,
+      replay: this.wasInForce(owner, row, statement),
       overlaps: found.map((other) => ({ shown: overlapOf(other, reviewed), revision: other.revision, coverage: coverageOf(other) })),
     };
+  }
+
+  /** `row.version` is the one in force. A version below it was in force, unless it was taken away first. */
+  private wasInForce(owner: string, row: { id: string; account: string; version: number }, next: Statement): boolean {
+    const former = this.host.prepared(`
+      SELECT id FROM ledger_statement_versions
+      WHERE owner = ? AND statement = ? AND version < ? AND discarded = 0
+    `).pluck().all(owner, row.id, row.version) as string[];
+    const said = saidBy(next);
+    return former.some((versionId) => saidBy(this.content(owner, row.account, versionId).statement) === said);
   }
 
   preview(owner: string, statement: Statement, statementId?: string): StatementPreview {
@@ -698,7 +712,13 @@ export class StatementStore {
     });
   }
 
+  /** The staged version that another one, or nothing, takes the place of was never in force. */
   private setStaged(owner: string, statementId: string, version: number | null): void {
+    this.host.prepared(`
+      UPDATE ledger_statement_versions SET discarded = 1
+      WHERE owner = ? AND statement = ?
+        AND version = (SELECT staged_version FROM ledger_statements WHERE owner = ? AND id = ?)
+    `).run(owner, statementId, owner, statementId);
     this.host.prepared(`
       UPDATE ledger_statements SET staged_version = ?, revision = revision + 1, updated_at = ?
       WHERE owner = ? AND id = ?

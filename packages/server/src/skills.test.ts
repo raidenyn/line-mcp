@@ -504,7 +504,9 @@ describe('skills', () => {
         'missing entry id': missing?.entry.entry_id,
       });
     };
-    const calls = [...(await read('line://skills/save-statement')).matchAll(FENCE)]
+    // The calls that accept a newer bill need a bill with a purchase abroad; a test of their own runs them.
+    const skill = await read('line://skills/save-statement');
+    const calls = [...skill.replace(partOf(skill, 'Accept a newer bill'), '').matchAll(FENCE)]
       .filter(([, info]) => /^json (reconcile|add)_transactions$/.test(info.trim()));
     const actions: string[] = [];
     for (const [index, [, info, body]] of calls.entries()) {
@@ -546,7 +548,7 @@ describe('skills', () => {
       links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: id, owner_confirmed: true, reason: 'The same purchase' }],
     });
     return {
-      'statement id': statement_id, 'transaction id': id, 'transaction revision': linked[0].revision, 'link id': linked[0].link_id,
+      'account id': account, 'card id': card, 'statement id': statement_id, 'transaction id': id, 'transaction revision': linked[0].revision, 'link id': linked[0].link_id,
       'first day': '2026-06-01', 'last day': '2026-06-30', reason: 'The bill', evidence: 'The entry of the bill',
     };
   }
@@ -562,6 +564,42 @@ describe('skills', () => {
     expect(answers[4].adjusted).toMatchObject([{ base_amount: null, settlement: null }]);
     expect((await ask('list_transactions', { transaction_ids: [values['transaction id']] })).transactions)
       .toMatchObject([{ base_amount: null, statement_links: [{ link_id: values['link id'] }] }]);
+  });
+
+  it('runs the calls that accept a newer bill', async () => {
+    const { ask } = await reviewer('u-skill-newer');
+    const values = await linkedAbroad(ask);
+    const text = await read('line://skills/save-statement');
+    const [settle] = callsUnder(text, 'Settle foreign purchases').filter(({ body }) => body.includes('"set_settlement"'));
+    await runCalls(ask, [settle], values, 'newer-settle');
+    const statement = bill(values['account id'] as string, values['card id'] as string, [{
+      transaction_date: '2026-06-03', description: 'Hotel', direction: 'debit', billed_amount: '3505.00', original_amount: '100.00',
+      original_currency: 'USD',
+    }]);
+    const statement_id = values['statement id'];
+    const preview = await ask('reconcile_transactions', { action: 'preview', statement, statement_id });
+    await ask('reconcile_transactions', {
+      action: 'stage', statement, statement_id, expected_revision: preview.current_revision,
+      validation_token: preview.replacement.validation_token, idempotency_key: 'newer-stage',
+    });
+    const review = await ask('reconcile_transactions', { action: 'activate', statement_id });
+    expect(review.automatic).toEqual({ allowed: true, blocked_by: [] });
+    Object.assign(values, { 'confirm token': review.confirm_token, 'statement revision': review.current_revision });
+
+    const calls = callsUnder(text, 'Accept a newer bill');
+    expect(calls.map(({ tool }) => tool)).toEqual(['analyze_transactions', 'reconcile_transactions', 'analyze_transactions']);
+    const [before, accepted, after] = await runCalls(ask, calls, values, 'newer');
+    expect([before.total.outcome, after.total.outcome]).toEqual(['3495.00', '3505.00']);
+    expect(accepted.settled).toMatchObject([{ old_base_amount: '3495.00', base_amount: '3505.00' }]);
+
+    const part = partOf(text, 'Accept a newer bill');
+    for (const words of [/`automatic\.allowed`/, /`printed`/, /`owner`/, /one question/, /which bill is newer/i, /nothing about (the |their )?links/,
+      /`discard`/, /`old_base_amount`/, /`base_amount`/, /total of the period before and after/, /`not_automatic`/,
+      /[Nn]ever change what a bill prints/]) expect(part).toMatch(words);
+    // A review that has to wait is one that is not allowed, so the rule stands where such a review leads.
+    for (const words of [/`refresh_failed`/, /`not_caught_up`/, /`unread_messages`/, /`deferred_read`/, /review it again later/]) {
+      expect(partOf(text, 'Decide with the owner')).toMatch(words);
+    }
   });
 
   /** Sends the calls of a section in their order; their answers. */

@@ -214,6 +214,7 @@ With `include_adjustment_history`, each row has `adjustment_history`, oldest fir
 | `actor` | Who did it: `owner`. |
 | `reason` | Why, as given with the adjustment. |
 | `evidence` | What it rests on, as given with the adjustment. |
+| `order_basis` | Only on a settlement that a newer bill made (`activate` with `automatic`): `printed` when the bill shows that it is the newer one, `owner` when the owner said so. |
 | `at` | When, epoch milliseconds. |
 | `revision` | The revision of the row after it. |
 | `old_values`, `new_values` | What it changed. |
