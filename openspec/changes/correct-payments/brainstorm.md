@@ -104,6 +104,11 @@ Source: criteria
 - Plan review: round 1 of 5 ended clean; its five low findings (a test that SQLite refuses, money values only for `correct` and its `revert`, an amount without a value that is named again with a new day, the rows of the upgrade test, a passage of `daily-report`) are fixed.
 - A link or settlement that you confirm also accepts what the message says now for the correction under it.
 
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply review: round 1 of 5 found one high point (a test of the balance flag and template preview that proved nothing). Two low ones were raised to high and fixed with it: an unvalued corrected amount could keep the wrong rate day, and `accept_evidence` texts left out corrections. Round 2 ended clean.
+- Apply review, not fixed (low): the case where both rates arrive after a revert is only half tested; `daily_average` of a corrected month is only checked to exist; the `list_transactions` tool description of `evidence_changed` and three code comments do not name a correction.
+- A test file that had failed was changed (`ledger-store.test.ts`, task 1.1); an independent reader accepted the change, since it adds the row of schema step 24 and loosens nothing.
+
 ## Open Questions
 
 None.
