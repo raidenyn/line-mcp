@@ -8,23 +8,25 @@
 
 ## State
 
-- Current task: `1.1` — not started; the planning is complete and nothing is implemented
-- Head commit: the commit that adds this file, on `feat/283-accept-newer-bills-that-differ-only-in-f`
-- Tasks: `0` of `11` complete
+- Current task: `none — change complete`
+- Head commit: the commit that adds this file after `49f9011`, on `feat/283-accept-newer-bills-that-differ-only-in-f`
+- Tasks: `11` of `11` complete
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — all items pass
-- Planning reviews of the proposal, design, specs, tasks and plan — each ended clean; `brainstorm.md`, "Decided without you", has the rounds
+- `./verify` — passed after each task, the last time on the tree of `49f9011`
+- `pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` — 25 of 25 passed
+- `./verify task-end` — run on the commit after this one; its result is in the pull request. `pnpm run build`, `lint`, `test:unit` and `test:smoke` are the parts of the CI run of that commit.
+- `tests/support/ledger-m1.sql` was written once by the server built from `git archive 74fe468` (19 schema steps) against the LINE mock, all through its tools, with the clock a day before the one of the smoke test.
 
 ## Remaining
 
-- Tasks 1.1 to 3.2 of `tasks.md`, in their order, by `plan.md`
+- The whole-branch review, the receipt, verification and the pull request.
 
 ## Risks
 
-- The refactoring of `entryBlockers` (1.3) could change a comparison or its token; its existing tests stay unedited.
-- An older build that runs in between does not mark the versions it takes away, so the owner may be asked once more than needed; 3.1 rehearses it.
+- An older build that runs in between does not mark the versions it takes away, so the owner may be asked once more than needed; see below.
+- Two lint fixes in tests were made after a failed verify and accepted by a non-editing reviewer (`verify-gate accept`); the pull request names them.
 
 ### Older build
 
