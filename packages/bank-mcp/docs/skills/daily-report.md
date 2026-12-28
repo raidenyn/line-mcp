@@ -33,7 +33,7 @@ Put everything into one message:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
   - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays. When one of them was added from a statement (`origin` `statement`) and the other is a later bank alert, the added row stays, since it has the value of the bill, and the alert is its duplicate; when they are two payments, nothing is marked;
-  - a row with `evidence_changed: true` that is `hidden: true` or has a `duplicate_of`: see [A decision that no longer fits](#a-decision-that-no-longer-fits);
+  - a row with `evidence_changed: true` that is `hidden: true`, has a `duplicate_of` or has a `corrected`: see [A decision that no longer fits](#a-decision-that-no-longer-fits);
   - a row with `evidence_changed: true` otherwise: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
 
   A `comment` of the row is what the owner said about it before. When it answers a question already, offer that answer instead of asking what the payment was.
@@ -53,12 +53,17 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 
 ### A decision that no longer fits
 
-A hidden or marked row with `evidence_changed: true` has a message that now says something else than when the owner decided. When it has a pending `correction`, ask about the `correction` first, and say that after its acceptance the row still needs one of `accept_evidence`, `restore` or taking the mark off.
+A hidden, marked or corrected row with `evidence_changed: true` has a message that now says something else than when the owner decided. When it has a pending `correction`, ask about the `correction` first, and say that after its acceptance the row still needs one of `accept_evidence`, `restore` or taking the mark off.
 
-`accept_evidence` accepts every decision of the row at once: the hiding, the mark and a link or assignment (`statement_links`, `overrides.assigned`). So name every decision of the row in the question, and send it only after a yes to all of them.
+`accept_evidence` accepts every decision of the row at once: the hiding, the mark, a correction and a link or assignment (`statement_links`, `overrides.assigned`). So name every decision of the row in the question, and send it only after a yes to all of them.
 
 - A row with `hidden: true`: say that it is hidden and in no total, what its message says now, and ask whether it stays hidden, which is `accept_evidence`, or comes back, which is `restore`. When it is linked or assigned too, ask whether that tie is still right before you accept.
 - A row with a `duplicate_of`: show both rows with what the message says now, and ask whether they are still one payment and, when the row is linked or assigned too, whether that tie is still right. Send `accept_evidence` only after a yes to all of it, else undo what no longer holds.
+
+- A row with `corrected`: show the values that it shows now, the earlier ones (`corrected.original`) and what the message says now, and ask whether the correction still holds and whether each other decision of the row does. Send `accept_evidence` only after a yes to all of it.
+  - The correction is wrong: first undo the link, settlement, hiding, mark or refund pair under which `correct` is refused. Then send another `correct` with the right values, or `revert` when neither the correction nor an assignment or a day of a deleted statement is to stay. Offer to bring back what is still right, and send `accept_evidence` for what the owner confirmed when the row still has `evidence_changed: true`.
+  - The correction is right and the link, hiding or mark is wrong: undo only that, and send `accept_evidence` for the confirmed correction when the row still has `evidence_changed: true`.
+  - The correction is right and the assignment or the day of a deleted statement is wrong: say that `revert` takes the correction away too. Undo first a link, a hiding, a mark or a pair, `revert`, send `correct` again with the same values, and offer to bring back what is still right.
 
 Send these after the one write of the report and before the final list, with the current `revision` of the row: read it again when the write changed it, such as by an accepted `correction`.
 
@@ -158,7 +163,7 @@ Show the rows as before, and the summary, copied from this answer. Say what was 
 
 ## When the owner asks
 
-- **"Why did the total change?"** The facts of a row can change after a report. List the rows that changed since then, within the days of that total, and ask the owner for the day of that report when this conversation does not have it. Read `changes` of each row: which amount it had, and when it changed. Only `new`, `revised`, `valued` and `correction_accepted` move a total; a correction that is only proposed or was rejected does not. What counts now is the `base_amount` of the row. When these rows do not explain it, repeat the call without the days: a row may have moved to another day.
+- **"Why did the total change?"** The facts of a row can change after a report. List the rows that changed since then, within the days of that total, and ask the owner for the day of that report when this conversation does not have it. Read `changes` of each row: which amount it had, and when it changed. Only `new`, `revised`, `valued` and `correction_accepted` move a total; a correction that is only proposed or was rejected does not. A `correct` of `adjust_transactions` and its `revert` move a total too: they are in `adjustment_history`, not in `changes`. What counts now is the `base_amount` of the row. When these rows do not explain it, repeat the call without the days: a row may have moved to another day.
 
   ```json list_transactions
   { "filter": { "date_from": "<first day>", "date_to": "<last day>", "changed_since": "<day of the last report>" }, "include_changes": true, "include_adjustment_history": true, "limit": 50 }
