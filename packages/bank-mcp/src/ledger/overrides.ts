@@ -380,9 +380,17 @@ export function purchaseOf(printed: Printed, row: Pick<DecidedRow, 'own' | 'show
 }
 
 /** What a decision rests on: the own facts and the days of a pair, when there is one. */
-export function evidenceOf(account: string, own: OwnFacts, days: Days | null): Evidence {
+export function evidenceOf(account: string, own: OwnFacts, days: Days | null, accepted: Named | null = null): Evidence {
   const { amount, currency, direction, date } = own;
-  return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null, accepted: null };
+  return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null, accepted };
+}
+
+/** What was accepted about the account of a row, while its message still names it; else null. */
+export function stillAccepted({ message, override }: Pick<DecidedRow, 'message' | 'override'>): Named | null {
+  const accepted = override.evidence?.accepted ?? null;
+  if (accepted === null) return null;
+  if (message.record !== null) return accepted.record === message.record ? accepted : null;
+  return accepted.record === null && accepted.identifier === message.identifier ? accepted : null;
 }
 
 /** Why an assignment or a revert does not fit, with what `details` says beside the entry. */
@@ -414,8 +422,12 @@ const ASSIGNED_ONLY = {
 };
 
 /** The account and the evidence of an assignment; evidence of an earlier link keeps its other columns. */
-export function assigned({ override }: DecidedRow, account: string): Override {
-  return { ...override, direct_account: account, evidence: { ...(override.evidence ?? ASSIGNED_ONLY), account } };
+export function assigned(row: DecidedRow, account: string): Override {
+  const { override } = row;
+  return {
+    ...override, direct_account: account,
+    evidence: { ...(override.evidence ?? ASSIGNED_ONLY), account, accepted: stillAccepted(row) },
+  };
 }
 
 /** What a transaction has once nothing lies over it any more. */

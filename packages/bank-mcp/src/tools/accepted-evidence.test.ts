@@ -6,8 +6,8 @@ import {
   accounts, alert, ofA, ok, refused, start, startRegex, state, stop, stopRegex, sql, line, TOOL, type Args,
 } from './statement-test-support';
 import {
-  type Body, type Linked, ADJUST, SECOND, adjust, adjustArgs, change, changing, corrected, entryOf, everything,
-  fetchedIds, link, linkItem, linked, pendingCorrection, removeStatement, retemplate, row,
+  type Body, type Linked, ADJUST, SECOND, abroad, activate, adjust, adjustArgs, change, changing, corrected, entryOf, everything,
+  fetchedIds, link, linkItem, linked, pendingCorrection, purchase, removeStatement, retemplate, row,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -326,5 +326,135 @@ describe('an acceptance beside other adjustments', () => {
     await ok(ADJUST, adjustArgs(...await entries((await row(first.id)).revision)));
     const last = async (id: string): Promise<string> => (await row(id)).adjustment_history.at(-1).operation as string;
     expect([await last(first.id), await last(second), await last(third.id)]).toEqual([ACCEPT, 'hide', 'set_settlement']);
+  });
+});
+
+const unlink = async (statementId: string, linkId: string): Promise<unknown> => ok(TOOL, {
+  action: 'unlink', statement_id: statementId, link_id: linkId, expected_revision: 1, reason: 'r',
+  comparison_token: (await ok(TOOL, { action: 'compare', statement_id: statementId })).comparison_token, idempotency_key: 'u',
+});
+
+/** An alert that names no card of the ledger, assigned to card A. */
+async function assignedTo(amount = '120.00', more: Parameters<typeof alert>[1] = {}): Promise<string> {
+  const id = await one(amount, { account: 'x9999', ...more });
+  await adjust(id, 'assign', { card_id: state.cardA });
+  return id;
+}
+
+/** Reads another message of the row and accepts it. */
+async function acceptNaming(id: string, set: string): Promise<void> {
+  await row(id);
+  change(id, set);
+  expect(await changed(id)).toBe(true);
+  await accept(id);
+}
+
+/** Puts a review in force that asks for no decision. */
+const activateKept = (found: Body): Promise<unknown> => ok(TOOL, {
+  action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+  reason: 'The bank sent a corrected bill.', idempotency_key: 'k',
+});
+
+describe('an accepted message in later decisions', () => {
+  const posted = (): Body => line('120.00', 'Starbucks Silom', { transaction_date: undefined });
+  const bill = (): Body[] => [line('120.00'), line('10.00', 'Kiosk')];
+
+  it('stays through a move of its link', async () => {
+    const id = await assignedTo();
+    const made = await linked(line('120.00'), id);
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    await activateKept(await corrected(made.statementId, ...bill()));
+    expect((await row(id)).evidence_changed).toBe(false);
+  });
+
+  it('gives way to the present message at a move when the message changed again', async () => {
+    const id = await assignedTo();
+    const made = await linked(line('120.00'), id);
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    await row(id);
+    change(id, "account_identifier = 'x8888'");
+    await activate(await corrected(made.statementId, ...bill()));
+    expect((await row(id)).evidence_changed).toBe(false);
+  });
+
+  it('gives way to the present message at a new link', async () => {
+    const id = await assignedTo();
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    await row(id);
+    change(id, "account_identifier = 'x8888'");
+    await linked(line('120.00'), id);
+    expect((await row(id)).evidence_changed).toBe(false);
+  });
+
+  it('gives way to the present message at an assignment', async () => {
+    const made = await linkedThen('account_identifier = NULL');
+    await accept(made.id);
+    await removeStatement(made.statementId);
+    await row(made.id);
+    change(made.id, "account_identifier = 'x8888'");
+    await adjust(made.id, 'assign', { card_id: state.cardA });
+    expect(await row(made.id)).toMatchObject({ card: { id: state.cardA }, evidence_changed: false });
+  });
+
+  it('stays through the confirmation of a settlement', async () => {
+    const made = await linked(abroad(), await purchase('100.00', { account: 'x9999' }));
+    await acceptNaming(made.id, "account_identifier = 'x2222'");
+    await adjust(made.id, 'set_settlement', { link_id: made.linkId, owner_confirmed: true });
+    expect((await row(made.id)).evidence_changed).toBe(false);
+  });
+
+  it('outlives a deletion of the statement whose link laid nothing over the transaction', async () => {
+    const id = await assignedTo();
+    const made = await linked(posted(), id);
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    await removeStatement(made.statementId);
+    expect(await row(id)).toMatchObject({ card: { id: state.cardA }, evidence_changed: false });
+  });
+
+  it('accepted before a link outlives the link and a deletion', async () => {
+    const id = await assignedTo();
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    const made = await linked(posted(), id);
+    await removeStatement(made.statementId);
+    expect((await row(id)).evidence_changed).toBe(false);
+  });
+
+  it('is given back with the assignment and settlement from before an unlinked link', async () => {
+    const id = await purchase('100.00', { account: 'x9999' });
+    await adjust(id, 'assign', { card_id: state.cardA });
+    const first = await linked(abroad(), id);
+    await adjust(id, 'set_settlement', { link_id: first.linkId, owner_confirmed: true });
+    await removeStatement(first.statementId);
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    const before = await row(id);
+    const second = await linked(abroad(), id);
+    await unlink(second.statementId, second.linkId);
+    const after = await row(id);
+    expect(after).toMatchObject({ evidence_changed: false, date: before.date, card: before.card, settlement: before.settlement });
+    change(id, "account_identifier = 'x8888'");
+    expect((await row(id)).evidence_changed).toBe(true);
+  });
+
+  it('is not started by an assignment after a revert', async () => {
+    const id = await assignedTo();
+    await acceptNaming(id, "account_identifier = 'x2222'");
+    await adjust(id, 'revert');
+    await row(id);
+    change(id, "account_identifier = 'x9999'");
+    await adjust(id, 'assign', { card_id: state.cardA });
+    await row(id);
+    change(id, "account_identifier = 'x2222'");
+    expect((await row(id)).evidence_changed).toBe(true);
+  });
+
+  it('keeps a hidden one reported when its settlement is taken back', async () => {
+    const made = await linked();
+    await adjust(made.id, 'set_settlement', { link_id: made.linkId, owner_confirmed: true });
+    await removeStatement(made.statementId);
+    await adjust(made.id, 'hide');
+    await row(made.id);
+    change(made.id, 'amount = 1');
+    await adjust(made.id, 'unset_settlement');
+    expect((await row(made.id)).evidence_changed).toBe(true);
   });
 });

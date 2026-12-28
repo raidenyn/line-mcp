@@ -9,8 +9,7 @@ import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
 import {
   eitherAdopted, eitherSettled, moneyOf, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
-  type SettledValues,
-} from './overrides';
+  type SettledValues, stillAccepted } from './overrides';
 import { canonicalJson } from './request-hash';
 import { automaticOf, type Automatic } from './statement-automatic';
 import { entryFactsOf, type StatementComparison } from './statement-comparison';
@@ -483,7 +482,7 @@ class Switch {
     if (state === 'active') {
       const facts = this.facts.get(entry)!;
       writeOverride(this.sql, this.owner, id, {
-        ...laidOver({ entry: facts, row: this.row(id), account: this.account }),
+        ...laidOver({ entry: facts, row: this.row(id), account: this.account }, stillAccepted(before)),
         settlement: movedSettlement(before, facts),
       });
     }
