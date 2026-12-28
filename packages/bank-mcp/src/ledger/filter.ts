@@ -88,8 +88,8 @@ export const FILTER_SCHEMA = {
     has_comment: { type: 'boolean', description: 'true: only transactions with a comment of the owner. false: only the others.' },
     has_statement_link: { type: 'boolean', description: 'true: only transactions linked to a statement entry. false: only the others.' },
     statements: texts('statement_id values of reconcile_transactions: transactions linked to an entry of any of them.'),
-    evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. false: only the others.' },
-    has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, with an assigned account or card, or with a settlement. false: only the others.' },
+    evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer says what it said at a link, an assignment, a hiding, a duplicate mark or a correction. false: only the others.' },
+    has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, with an assigned account or card, with a corrected amount or day, or with a settlement. false: only the others.' },
     report_period: {
       type: 'object', additionalProperties: false, required: ['from', 'to'],
       properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } },

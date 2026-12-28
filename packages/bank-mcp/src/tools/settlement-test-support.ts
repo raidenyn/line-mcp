@@ -134,3 +134,6 @@ export async function adjust(id: string, operation: string, more: Args = {}): Pr
   const answer = await ok(ADJUST, adjustArgs(entryOf(id, operation, revision as number, more)));
   return (answer.adjusted as Body[])[0];
 }
+
+/** Lays `correction` over a transaction at its present revision; its element of `adjusted`. */
+export const correct = (id: string, correction: Args): Promise<Body> => adjust(id, 'correct', { correction });

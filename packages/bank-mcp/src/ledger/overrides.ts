@@ -324,7 +324,7 @@ export function parseOverride(stored: string): Override {
   };
 }
 
-/** Over an added transaction only a date or a settlement can lie: its account is the one it was added with. */
+/** Over an added transaction only a date or a settlement can lie, beside a correction: its account is the one it was added with. */
 const liesOver = (origin: DecidedRow['origin'], override: Override): boolean =>
   override.purchase_date !== null || override.settlement !== null || (origin === 'line' && override.direct_account !== null);
 
@@ -498,7 +498,7 @@ export function refuseAssign(row: DecidedRow, expected: number, target: { source
   return target.source === row.source ? undefined : ['wrong_source', {}];
 }
 
-const hasOverride = ({ origin, override }: DecidedRow): boolean => liesOver(origin, override);
+const hasOverride = ({ origin, override, corrected }: DecidedRow): boolean => corrected !== null || liesOver(origin, override);
 
 export function refuseRevert(row: DecidedRow, expected: number): Refusal | undefined {
   return staleRefusal(row, expected) ?? linkedRefusal(row) ?? (hasOverride(row) ? undefined : ['no_change', {}]);

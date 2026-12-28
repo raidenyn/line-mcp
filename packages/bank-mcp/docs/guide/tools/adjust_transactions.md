@@ -1,13 +1,14 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md), to hide a bank alert that is no payment, or to bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, with or without the original amount that the bill prints, or take that back.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md), to hide a bank alert that is no payment, or to bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to correct a wrong amount, currency, day or time of a payment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, with or without the original amount that the bill prints, or take that back.
 
 | Operation | Rows | What it does |
 |---|---|---|
 | `hide` | any row | Takes a row out of lists, review and totals. |
 | `restore` | any hidden row | Shows it again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
-| `revert` | any row with `overrides.purchase`, `overrides.assigned: true` or a `settlement` | Takes the purchase date, the settlement with an adopted original, and, on a row of a bank message, the assigned account or card away. |
+| `revert` | any row with `overrides.purchase`, `overrides.assigned: true`, `corrected` or a `settlement` | Takes the purchase date, the correction, the settlement with an adopted original, and, on a row of a bank message, the assigned account or card away. |
+| `correct` | a payment of any origin without a link | Lays the right amount, currency, day or time over it; what the message or addition says is kept. |
 | `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
 | `set_settlement` | a linked purchase that does not show the billed amount, or has only the base currency where the bill prints another original | Counts it at the amount billed by the entry of its link; with `adopt_original`, in the original of the entry too. |
@@ -18,7 +19,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 
 **Prerequisites:** The `id` and the current `revision` of the row, from `list_transactions`. `filter: { "hidden": true }` lists the hidden ones, `filter: { "has_override": true }` the rows that `revert` fits. For `pair_refund`, the `id` and `revision` of both rows. For `assign`, the `account_id` or `card_id` from `manage_accounts`. For `set_settlement`, the `link_id` of `statement_links` of the row, and a `compare` of its statement that offers `settle`.
 
-**Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong added payment has no editor: hide it and add it again.
+**Next steps:** `list_transactions` with `include_adjustment_history: true` shows who changed a row, when, why and on what evidence. A wrong amount, day or time of a payment is put right with `correct`; an added payment with a wrong account, direction or description is hidden and added again.
 
 ## Arguments
 
@@ -33,11 +34,12 @@ An entry of `adjustments`, the first five fields required:
 |---|---|
 | `transaction_id` | The `id` of the row. |
 | `expected_revision` | The `revision` of the row that the owner saw. |
-| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund`, `unpair_refund`, `set_settlement`, `unset_settlement` or `accept_evidence`, see above. |
+| `operation` | `hide`, `restore`, `assign`, `revert`, `pair_refund`, `unpair_refund`, `set_settlement`, `unset_settlement`, `accept_evidence` or `correct`, see above. |
 | `reason` | Why, 1 to 500 characters. No full card number. |
 | `evidence` | What it rests on, such as what the owner said, 1 to 500 characters. No full card number. |
 | `account_id`, `card_id` | For `assign` exactly one of the two: the account, or the card, to put the row under. Other operations refuse both. |
 | `refund_id`, `refund_revision` | For `pair_refund` both are required: the `id` and `revision` of the refund, with the purchase as `transaction_id`. Other operations refuse both. A transaction is named at most once in a call, as `transaction_id` or as `refund_id`. |
+| `correction` | For `correct`, required: at least one of `amount` (a decimal text such as `"125.00"`), `currency` (ISO 4217, only with `amount`), `date` (YYYY-MM-DD) and `time` (HH:MM or HH:MM:SS, only with `date`). Other operations refuse it. |
 | `link_id` | For `set_settlement`, required: the `link_id` of the link of the row. Other operations refuse it. |
 | `owner_confirmed` | For `set_settlement` only: `true` when the owner said yes, after you showed them what blocks it. Other operations refuse it. There is no amount field: the server takes the amount from the entry. |
 | `adopt_original` | For `set_settlement` only: `true` also adopts the original amount and currency that the entry prints. It needs `owner_confirmed: true`; `false` is as absent. Other operations refuse it. |
@@ -98,6 +100,20 @@ To take a pair off, with either side:
 ] }
 ```
 
+## Correcting a payment
+
+Only when a payment has a wrong amount, currency, day or time, and the owner says what is right after seeing both:
+
+```json
+{ "idempotency_key": "correct-2026-12-10-lunch", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 1, "operation": "correct", "correction": { "amount": "125.00" }, "reason": "the tip was missing", "evidence": "the owner said so on 2026-12-12" }
+] }
+```
+
+Send only the fields that are wrong. `amount` without `currency` is in the currency that the row shows. A `date` is the day to show, in the timezone of the source; with `time` the row has that instant, without it no time. A later `correct` replaces the fields that it names, `date` and `time` as one, and a field given its own value again has no correction. An amount in the base currency is its own base amount; another one is converted at the stored rate of the day that the row shows, else the row is `unvalued`. An amount that the message states is not used. A day or time alone changes no value that is there. Category, tags, comment, marks, direction, merchant text and account stay. The call asks LINE and no rate source for nothing.
+
+The row then shows the corrected values in every list, figure and comparison, and `corrected.original` says what the message or addition says. `revert` takes the correction away, together with the assigned account and a date left by a deleted statement. A linked row is refused: unlink it first. A corrected bank message that later says something else has `evidence_changed: true`, and `accept_evidence` accepts it with the correction kept.
+
 ## Accepting a changed message
 
 A row has `evidence_changed: true` when its message says something else than when the owner decided about it. Show the owner what the message says now and what the decision is. Only when they say that the decision still holds:
@@ -108,7 +124,7 @@ A row has `evidence_changed: true` when its message says something else than whe
 ] }
 ```
 
-The link, assignment, hiding or mark stays. No amount, day, account, settlement or total changes, and nothing is asked of LINE. A further change of the message is reported again. When the message no longer is the payment of the entry that the row is linked to, `accept_evidence` is refused (`wrong_account`, `direction_differs` or `amount_differs`): offer to `unlink` it with `reconcile_transactions`. When the row has a proposed `correction`, decide it with `classify_transactions` first.
+The link, assignment, hiding, mark or correction stays. No amount, day, account, settlement or total changes, and nothing is asked of LINE. A further change of the message is reported again. When the message no longer is the payment of the entry that the row is linked to, `accept_evidence` is refused (`wrong_account`, `direction_differs` or `amount_differs`): offer to `unlink` it with `reconcile_transactions`. When the row has a proposed `correction`, decide it with `classify_transactions` first.
 
 ## Settling a linked purchase
 
@@ -152,7 +168,7 @@ The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `accept_evidence` has `evidence_changed: false`. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
+The entries are in the order of the call. For `assign`, `revert` and `correct` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. An entry of `correct`, and of a `revert` of a corrected row, also has `amount`, `currency`, `base_amount`, `rate`, `converted`, `settlement` and `corrected` (`null` after the `revert`). A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `accept_evidence` has `evidence_changed: false`. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
 
 ## Refused adjustments
 
@@ -162,15 +178,17 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 |---|---|---|
 | `not_line` | `assign` of an added row, which names its account itself. | To move it, hide it and add it again. |
 | `stale` | `expected_revision` is not the current one, given as `current_revision`. | Read the row again, show the owner what changed, and repeat with a new key only when it still holds. |
-| `linked` | `assign` or `revert` of a row with a link (`link_id`, `statement_id`). | Use `unlink` of `reconcile_transactions`, after asking the owner. |
+| `linked` | `assign`, `revert` or `correct` of a row with a link (`link_id`, `statement_id`). | Use `unlink` of `reconcile_transactions`, after asking the owner. |
 | `has_account` | `assign` of a row that already belongs to an account or card (`account_id`, `card_id`). | Tell the owner where it is. An assigned one can be freed with `revert` first. |
 | `wrong_source` | `assign` to an account or card of another source. | Name a record of the chat that the message came from. |
-| `no_change` | It is hidden or shown already (`hidden`), or `revert` found nothing over the row. | Tell the owner; nothing is to be done. |
+| `no_change` | It is hidden or shown already (`hidden`), `revert` found nothing over the row, or `correct` would change nothing. | Tell the owner; nothing is to be done. |
 | `pointed_to` | Other rows are marked as duplicates of it (`duplicates`). | Ask the owner which row stays, take the marks off with `classify_transactions`, then hide. |
 | `paired` | `pair_refund` of a row that is in a pair (`refund_pair`: the other id). | Tell the owner what it is paired with; `unpair_refund` first, when they want another pair. |
 | `left_out` | `pair_refund` of a row that is left out of totals already (`because`: `hidden`, `duplicate`, `reversal`, `refunded` or `internal_transfer`). | Tell the owner. Restore the row, or take the mark or the category off, only when they say it was wrong. |
 | `not_refund` | `pair_refund` of rows that are no full refund (`because`: `direction`, `currency` or `amount`; `refund_id`). | Do not pair them. The purchase is `transaction_id` and the credit `refund_id`. |
 | `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
+
+A `correct` is refused by the first of these: `stale`; `linked`; `hidden` (restore it first, when the owner says so); `marked_duplicate` (`duplicate_of`); `correction_pending` (decide the proposed correction with `classify_transactions` first); `settled` (a deleted statement left a settlement: `unset_settlement` or `revert` first); `paired` (`refund_pair`: `unpair_refund` first); `no_change`. A day before 2000-01-01 or after tomorrow, and an amount with more digits than its currency, are `invalid_argument`.
 
 A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`; with `adopt_original`, only when the row shows the adopted original of the entry too); without `adopt_original`, `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle; but when `compare` offers `settle` blocked by `original_unconfirmed`, `currency_differs` only means that `adopt_original` is missing, see "Adopting the original of the bill"); with it, `not_adoptable` (`because`: `direction_differs`; `added_from_statement`: the row was added from a statement; `payment_foreign`: its message or addition is not in the base currency; `original_not_foreign`: the entry prints no original, or one in the base currency) and `paired` (the row is in a refund pair, given as `refund_pair`: `unpair_refund` first, when the owner wants it); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
 
