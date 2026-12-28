@@ -12,6 +12,7 @@ export interface EntryFacts {
   occurred_at: number | null; // of date and time in the timezone of the source
   description: string; direction: 'in' | 'out';
   billed: number; amount: number; currency: string; // the original amount and currency when printed, else the billed ones
+  original_printed: boolean;
   merchant: number | null; // of the owner's merchants, for the description
   informational: boolean; // printed by the bill and not posted: never an input of matchStatement
 }

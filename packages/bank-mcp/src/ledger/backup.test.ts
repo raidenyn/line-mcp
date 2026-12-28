@@ -63,7 +63,7 @@ describe('the copy before a schema step', () => {
     const copy = inspect(join(dir, FIRST));
     expect(copy).toMatchObject({ steps: 13, rows: ['t-1'], integrity: 'ok' });
     expect(copy.columns).not.toContain('origin');
-    expect(inspect(path)).toMatchObject({ steps: 19, rows: ['t-1'] });
+    expect(inspect(path)).toMatchObject({ steps: 20, rows: ['t-1'] });
   });
 
   it('copies a ledger of step 14 as before-step-15', () => {
@@ -127,6 +127,15 @@ describe('the copy before a schema step', () => {
     open();
     open();
     expect(files()).toEqual(['bank.db', 'bank.db.before-step-19']);
+  });
+
+  it('copies a ledger of step 19 as before-step-20', () => {
+    const db = new Database(path);
+    applySchemaSteps(db, LEDGER_SCHEMA_STEPS.slice(0, 19), NOW);
+    db.close();
+    open();
+    open();
+    expect(files()).toEqual(['bank.db', 'bank.db.before-step-20']);
   });
 
   it('copies nothing for a new or a current ledger, or in memory', () => {

@@ -111,6 +111,7 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
     description: printed.description, direction: printed.direction === 'debit' ? 'out' : 'in', billed: printed.billed_amount,
     amount: abroad ? printed.original_amount! : printed.billed_amount,
     currency: abroad ? printed.original_currency! : read.currency,
+    original_printed: abroad,
     merchant: read.merchantOf(printed.description),
     informational: !isPosted(printed),
   };

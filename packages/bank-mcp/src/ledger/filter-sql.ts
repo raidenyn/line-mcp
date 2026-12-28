@@ -140,8 +140,9 @@ export const LEFT_OUT_REASON = `CASE
   WHEN ${CANCELLED} THEN 'refund_pair'
   ELSE 'internal_transfer' END`;
 
-/** A purchase date lies over a transaction `t`, or an account over one of a bank message. */
-export const HAS_OVERRIDE = `(t.purchase_date IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
+/** A purchase date or a settlement lies over a transaction `t`, or an account over one of a bank message. */
+export const HAS_OVERRIDE =
+  `(t.purchase_date IS NOT NULL OR t.settled_amount IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
 
 /**
  * Ties a transaction `t` to its record `a`: the one an added row names itself,

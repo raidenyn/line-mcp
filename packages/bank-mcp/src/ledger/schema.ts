@@ -566,6 +566,15 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       );
     `,
   },
+  {
+    // A settlement lies over a transaction, apart from the base amount and rate that its message or a rate gives.
+    step: 20,
+    sql: `
+      ALTER TABLE ledger_transactions ADD COLUMN settled_amount INTEGER NULL CHECK (settled_amount > 0);
+      ALTER TABLE ledger_transactions ADD COLUMN settled_entry TEXT NULL CHECK ((settled_entry IS NULL) = (settled_amount IS NULL));
+      ALTER TABLE ledger_statement_matches ADD COLUMN settlement_reversed INTEGER NOT NULL DEFAULT 0 CHECK (settlement_reversed IN (0, 1));
+    `,
+  },
 ];
 
 /**

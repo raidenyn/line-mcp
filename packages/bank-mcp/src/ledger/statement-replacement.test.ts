@@ -160,7 +160,7 @@ const rows = () => store.listTransactions(ALICE, {
 const row = (id: string) => rows().find((one) => one.id === id)!;
 const operations = (id: string): string[] => row(id).adjustments!.map(({ operation }) => operation);
 const matches = () => db.prepare('SELECT * FROM ledger_statement_matches ORDER BY id').all() as Array<{
-  entry: string; transaction_id: string; state: string; link_id: string | null; replaced: string | null; updated_at: number;
+  entry: string; transaction_id: string; state: string; link_id: string | null; replaced: string | null; updated_at: number; settlement_reversed: number;
 }>;
 const inState = (state: string) => matches().filter((match) => match.state === state);
 /** The entry ids of the version in force, in the order of saving. */
@@ -326,6 +326,95 @@ describe('lays the new entry over the payment', () => {
     stage(id, bill([section(cardB, coffee())]));
     activate(id, { decisions: [move(id, transaction, 'Coffee')] });
     expect(row(transaction)).toMatchObject({ card: { id: cardB } });
+  });
+});
+
+describe('takes a settlement along', () => {
+  const settle = (id: string, amount: number): void => {
+    db.prepare('UPDATE ledger_transactions SET settled_amount = ?, settled_entry = ? WHERE id = ?').run(amount, 'e-old', id);
+  };
+  const settlement = (id: string) => db.prepare('SELECT settled_amount, settled_entry FROM ledger_transactions WHERE id = ?')
+    .get(id) as { settled_amount: number | null; settled_entry: string | null };
+  const none = { settled_amount: null, settled_entry: null };
+  const foreign = (billed: number, more: Partial<StatementEntry> = {}): StatementEntry =>
+    line(billed, { description: 'Coffee', original_amount: 10000, original_currency: 'USD', ...more });
+
+  /** A purchase of 100.00 USD linked to the entry of it, and settled. */
+  const settled = () => {
+    const transaction = pay('m1', 10000, { currency: 'USD' });
+    const id = ofA(foreign(349500));
+    link(id, 0, transaction);
+    settle(transaction, 349500);
+    return { transaction, id };
+  };
+
+  it('to the billed amount of the new entry, and an unlink gives back what was there before the link', () => {
+    const { transaction, id } = settled();
+    stageA(id, foreign(350000));
+    activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+    const [entry] = entriesNow(id);
+    expect(settlement(transaction)).toEqual({ settled_amount: 350000, settled_entry: entry });
+    unlink(id, row(transaction).statement_links[0].link_id);
+    expect(settlement(transaction)).toEqual(none);
+  });
+
+  it('also when the original is in the base currency', () => {
+    const transaction = pay('m1', 100000);
+    const original = (billed: number): StatementEntry =>
+      line(billed, { description: 'Coffee', original_amount: 100000, original_currency: 'THB' });
+    const id = ofA(original(101000));
+    link(id, 0, transaction);
+    settle(transaction, 101000);
+    stageA(id, original(101200));
+    activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+    expect(settlement(transaction).settled_amount).toBe(101200);
+  });
+
+  it.each<[string, Partial<StatementEntry>]>([
+    ['no original', { original_amount: null, original_currency: null }],
+    ['another currency', { original_currency: 'EUR' }],
+  ])('and drops it for an entry with %s', (_name, change) => {
+    const { transaction, id } = settled();
+    stageA(id, foreign(350000, change));
+    activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+    expect(settlement(transaction)).toEqual(none);
+  });
+
+  it('that stays when a move is refused for another amount of the same currency', () => {
+    const { transaction, id } = settled();
+    stageA(id, foreign(350000, { original_amount: 10100 }));
+    expect(refusal(() => activate(id, { decisions: [move(id, transaction, 'Coffee')] })).reason).toBe('amount_differs');
+    expect(settlement(transaction).settled_amount).toBe(349500);
+  });
+
+  it('and gives none to a row without one, also when what the link replaced had one', () => {
+    const { transaction, id } = settled();
+    db.exec(`UPDATE ledger_statement_matches SET replaced = json_set(replaced, '$.settlement', json('{"amount":7,"entry":"e-x"}'))`);
+    db.exec('UPDATE ledger_transactions SET settled_amount = NULL, settled_entry = NULL');
+    stageA(id, foreign(350000));
+    activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+    expect(settlement(transaction)).toEqual(none);
+  });
+
+  it.each<[string, () => StatementEntry[]]>([['kept', () => [foreign(349500), tea()]], ['moved', () => [foreign(350000)]]])(
+    'and the reversal of a %s link', (name, entries) => {
+      const { transaction, id } = settled();
+      db.exec('UPDATE ledger_statement_matches SET settlement_reversed = 1');
+      stageA(id, ...entries());
+      activate(id, name === 'kept' ? {} : { decisions: [move(id, transaction, 'Coffee')] });
+      expect(inState('active')).toMatchObject([{ settlement_reversed: 1 }]);
+    },
+  );
+
+  it('there and back', () => {
+    const { transaction, id } = settled();
+    for (const billed of [350000, 349500]) {
+      stageA(id, foreign(billed));
+      activate(id, { decisions: [move(id, transaction, 'Coffee')] });
+    }
+    expect(settlement(transaction).settled_amount).toBe(349500);
+    unlink(id, row(transaction).statement_links[0].link_id);
+    expect(settlement(transaction)).toEqual(none);
   });
 });
 
