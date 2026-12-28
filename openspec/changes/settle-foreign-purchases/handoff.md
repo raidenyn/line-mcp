@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: `3.2 Gate`, then the whole-branch review of the apply phase
+- Current task: `none — all tasks complete`; the whole-branch review ended clean at round 2 of 5
 - Head commit: the commit that holds this file, on `feat/281-settle-matched-foreign-purchases-at-the`
 - Tasks: `11` of `11` complete with this commit
 
@@ -21,7 +21,11 @@
 
 ## Remaining
 
-- The whole-branch review, `apply.md`, `verify.md`, then the finalize step of the schema.
+- `verify.md`, then the finalize step of the schema.
+- Deferred minors of the whole-branch review: `release` in `ledger/statement-links.ts` can keep evidence on a row with nothing over it after a
+  second deletion; the doc comment of `LedgerTransaction` stands above `SettledColumns`; one test of `tools/settled-purchases.test.ts` names
+  `draft` and `overlap` but tests only the pending correction; the guide of `adjust_transactions` does not say that a `revert` of a settled
+  row also answers the money fields.
 
 ## Risks
 
