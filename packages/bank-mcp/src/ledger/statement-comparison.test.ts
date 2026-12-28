@@ -654,3 +654,92 @@ describe('the rest', () => {
       .toEqual([['matched', false, 'link'], ['statement_only', false, 'add'], ['ledger_only', true, null]]);
   });
 });
+
+describe('settlingBlocks', () => {
+  const blocksOf = (id: string, ...entries: string[]) => store.bankStatements.comparison
+    .settlingBlocks(ALICE, id, new Set(entries.length > 0 ? entries : [entryId(id)]));
+  const atBilled = () => {
+    const made = linked();
+    settled(made.transaction);
+    return made;
+  };
+  const entryBlocks = (id: string) => blocksOf(id).entries.get(entryId(id));
+
+  it('judges a settled purchase, which the comparison has no action for', () => {
+    const { id } = atBilled();
+    expect(action(id)!.action).toBeNull();
+    expect(blocksOf(id).source).toEqual([]);
+    expect(entryBlocks(id)).toEqual({ codes: [], fits: true });
+  });
+
+  it.each<[string, () => void]>([
+    ['refresh_failed', () => setSource(ERROR)],
+    ['not_caught_up', () => caughtUp(noon('2026-12-12'))],
+  ])('names %s of the source', (code, change) => {
+    const { id } = atBilled();
+    change();
+    expect(blocksOf(id).source).toEqual([code]);
+    expect(entryBlocks(id)!.codes).toEqual([]);
+  });
+
+  it.each<[string, (made: { transaction: string }) => void]>([
+    ['unread_messages', () => setSource(`unread_since = ${noon('2026-12-10')}`)],
+    ['failed_read', () => db.prepare('UPDATE ledger_messages SET reread_failed_at = 1').run()],
+    ['deferred_read', () => db.prepare('UPDATE ledger_messages SET reread_due = 1').run()],
+    ['evidence_changed', ({ transaction }) => setTransaction(transaction, "account_identifier = 'x2222'")],
+    ['correction_pending', ({ transaction }) => correction(transaction)],
+    ['settlement_reversed', reversed],
+  ])('names %s of an entry', (code, change) => {
+    const made = atBilled();
+    change(made);
+    expect(blocksOf(made.id).source).toEqual([]);
+    expect(entryBlocks(made.id)!.codes).toEqual([code]);
+  });
+
+  it('names near_cutoff of the day of the message', () => {
+    const made = linked(abroad({ transaction_date: '2026-12-24', posting_date: '2026-12-25' }), dollars({ date: '2026-12-25' }),
+      { period_to: '2026-12-25' });
+    settled(made.transaction);
+    expect(entryBlocks(made.id)!.codes).toEqual(['near_cutoff']);
+  });
+
+  it('does not name an unread message that could be the alert', () => {
+    const { id } = atBilled();
+    unread('u', '2026-12-10', 'spent USD 100.00');
+    expect(entryBlocks(id)!.codes).toEqual([]);
+  });
+
+  it.each(['hidden = 1', 'duplicate_of = id'])('judges a row with %s like any other', (change) => {
+    const { id, transaction } = atBilled();
+    setTransaction(transaction, change);
+    expect(entryBlocks(id)).toEqual({ codes: [], fits: true });
+  });
+
+  it('says that a settlement does not fit another original', () => {
+    const { id, transaction } = atBilled();
+    setTransaction(transaction, 'amount = 10100');
+    expect(entryBlocks(id)!.fits).toBe(false);
+  });
+
+  it('says that a settlement fits a baht row only once it is adopted', () => {
+    const { id, transaction } = bahtPaid();
+    expect(entryBlocks(id)!.fits).toBe(false);
+    adopted(transaction);
+    expect(entryBlocks(id)!.fits).toBe(true);
+  });
+
+  it('answers only for the asked entries that have a link', () => {
+    const transaction = dollars();
+    const id = save(bill([section(cardA, abroad(), line(5000))]));
+    match(entryId(id, 0), transaction);
+    expect([...blocksOf(id, entryId(id, 0), entryId(id, 1)).entries.keys()]).toEqual([entryId(id, 0)]);
+    expect([...blocksOf(id, entryId(id, 1)).entries.keys()]).toEqual([]);
+  });
+
+  it('leaves a draft and an overlap of the version in force out of the source', () => {
+    const draft = save(bill([section(cardA, abroad())], { page_count: 2 }));
+    expect(blocksOf(draft).source).toEqual([]);
+    save(bill([section(cardA, line(500))], { statement_date: '2027-01-04', period_to: '2027-01-04' }));
+    expect(blocksOf(draft).source).toEqual([]);
+  });
+});

@@ -125,6 +125,14 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
   };
 }
 
+/** What holds for a settlement of linked entries, whatever their transactions show. */
+export interface SettlingBlocks {
+  /** `refresh_failed`, `not_caught_up`. */
+  source: BlockCode[];
+  /** For each linked entry that was asked for: its codes, and whether a settlement fits. */
+  entries: Map<string, { codes: BlockCode[]; fits: boolean }>;
+}
+
 export interface ReadContext { timezone: string; currency: string; merchantOf: (text: string | null) => number | null }
 
 /** The entries with what was sent of them: both lists are in the order of saving. */
@@ -312,8 +320,7 @@ function outsidePeriod(read: Read, { facts }: Entry): boolean {
 interface Records { identified(cardId: string | null): boolean }
 
 /** What holds for one entry, whatever its action. */
-function entryBlockers(read: Read, records: Records, entry: Entry, outcome: EntryResult) {
-  const { action, row, asks, day } = offerOf(read, entry, outcome);
+function blockersOf(read: Read, records: Records, entry: Entry, { action, row, asks, day }: Offer) {
   const messages = messagesOf(read, entry, row);
   const holds: Partial<Record<BlockCode, boolean>> = {
     ...asks,
@@ -329,7 +336,7 @@ function entryBlockers(read: Read, records: Records, entry: Entry, outcome: Entr
   return { action, holds: CODES.filter((code) => holds[code]), messages };
 }
 
-type EntryBlockers = ReturnType<typeof entryBlockers>;
+type EntryBlockers = ReturnType<typeof blockersOf>;
 
 /** An informational entry has no action, so nothing stands in its way and it names no gap. */
 const UNBLOCKED: EntryBlockers = { action: null, holds: [], messages: { failed_read: [], deferred_read: [], unparsed_message: [] } };
@@ -356,13 +363,25 @@ function notCaughtUp(read: Read, now: number): boolean {
   return day < dayAt(timezone, now) && (read.window === null || day < read.window.to);
 }
 
-/** What blocks every action on the statement. */
-function statementBlockers(read: Read, now: number): BlockCode[] {
+/** What the source of the statement has not delivered. */
+function sourceBlockers(read: Read, now: number): BlockCode[] {
   const holds: Partial<Record<BlockCode, boolean>> = {
     refresh_failed: read.source.last_error !== null,
     not_caught_up: notCaughtUp(read, now),
   };
-  return [...read.current.blocked, ...CODES.filter((code) => holds[code])];
+  return CODES.filter((code) => holds[code]);
+}
+
+/** What blocks every action on the statement. */
+const statementBlockers = (read: Read, now: number): BlockCode[] => [...read.current.blocked, ...sourceBlockers(read, now)];
+
+/** The codes of a settlement of one linked entry, and whether the transaction can take its billed amount. */
+function settlingOf(read: Read, records: Records, entry: Entry, row: RowFacts): { codes: BlockCode[]; fits: boolean } {
+  const found = blockersOf(read, records, entry, settleOffer(read, entry, row, null));
+  return {
+    codes: found.holds.filter((code) => APPLIES.settle.includes(code)),
+    fits: settlementFit(entry.facts, row, read.base).fits,
+  };
 }
 
 /** Every condition that holds for any entry, but those of the statement as it was saved. */
@@ -531,6 +550,21 @@ export class StatementComparison {
     return comparison;
   }
 
+  /** The codes of `settle` for linked entries, also for those whose transaction shows the billed amount. */
+  settlingBlocks(owner: string, statementId: string, entryIds: ReadonlySet<string>): SettlingBlocks {
+    return this.host.read(() => {
+      const read = this.gather(owner, statementId);
+      const records = this.records(owner, read.current);
+      const linked = new Map([...read.rows.values()].map((row) => [row.linked_entry, row]));
+      const asked = read.entries.flatMap((entry) => {
+        const { entry_id } = entry.record;
+        const row = linked.get(entry_id);
+        return row && entryIds.has(entry_id) ? [[entry_id, settlingOf(read, records, entry, row)] as const] : [];
+      });
+      return { source: sourceBlockers(read, this.host.now()), entries: new Map(asked) };
+    });
+  }
+
   private work(owner: string, statementId: string): Comparison {
     const read = this.gather(owner, statementId);
     const found = resultsOf(read, this.rejected(owner, read.entries));
@@ -538,7 +572,7 @@ export class StatementComparison {
     const all = statementBlockers(read, this.host.now());
     const entries = read.entries.map((entry, index) => {
       const outcome = found.entries[index];
-      return { entry, outcome, own: entry.facts.informational ? UNBLOCKED : entryBlockers(read, records, entry, outcome) };
+      return { entry, outcome, own: entry.facts.informational ? UNBLOCKED : blockersOf(read, records, entry, offerOf(read, entry, outcome)) };
     });
     const items = [
       ...entries.map(({ entry, outcome, own }) => entryItem(read, all, entry, outcome, own)),
