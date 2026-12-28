@@ -51,7 +51,7 @@ All are optional. Without any, the answer is the first page of every transaction
 | `has_statement_link` | `true`: only rows with an entry in `statement_links`. `false`: only the others. |
 | `statements` | `statement_id` values of `reconcile_transactions`: rows linked to an entry of any of them. An id that this account does not have is `not_found`. |
 | `evidence_changed` | `true`: only rows with `evidence_changed: true`. `false`: only the others. |
-| `has_override` | `true`: only rows with `overrides.purchase` or `overrides.assigned: true`. `false`: only the others. |
+| `has_override` | `true`: only rows with `overrides.purchase`, `overrides.assigned: true` or a `settlement`. `false`: only the others. |
 | `report_period` | `{ "from", "to" }`, both required, each `YYYY-MM-DD` or `null` for an open end: the days by which refund pairs are judged in place of the period of the filter. It selects no transaction. The `filter` of a time bucket of `analyze_transactions` has it, so that its list counts what the figure counts. |
 
 For example, what of the current month no statement has confirmed yet:
@@ -83,6 +83,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
       "base_amount": "1234.50",
       "rate": null,
       "converted": false,
+      "settlement": null,
       "balance_mismatch": false,
       "merchant_code": "7-11 BANGKOK",
       "account_identifier": "x1234",
@@ -121,6 +122,7 @@ A transaction with a known time belongs to the day of that time in the owner tim
 - `amount` is an exact decimal without a sign; `direction` says which way the money went.
 - `base_amount` is the amount in `base_currency`, without a sign, or `null` when there is none. It is the amount itself, the amount the bank message states in the base currency, or a conversion at the published rate of the transaction's date.
 - `converted` is true exactly when a rate was applied, and `rate` is that rate from one unit of `currency`. A converted amount is an estimate at a daily rate and not what the bank charged; a purchase of today keeps the last published rate.
+- `settlement` is `null`, or says that the bank billed this purchase and the billed amount lies over its value: `{ "billed_amount": "339.90", "valuation": { "base_amount": "338.35", "rate": "33.835" }, "original": null }`. `base_amount` is then the billed amount, `rate` is `null` and `converted` is false. `valuation` holds what the message, the addition or a rate gives, which stays stored; either of its two can be `null`. Lists, summaries, `analyze_transactions`, comparisons of a statement and the hints of a late alert all use the billed amount.
 - `balance_mismatch` says that the converted amount and the change of the account balance disagree by more than 15%, for example after a missed message. It does not say that the amount is wrong, and it changes nothing.
 - `unvalued` counts the transactions that the query matches and that have no base amount, on every page, with their incoming and outgoing totals per currency. Report it to the owner next to any figure. A rate is asked for again after half an hour, and a transaction that gets one is valued then.
 - `account_identifier` is what the message says about its account. `account` and `card` are the records of `manage_accounts` that hold that identifier: `card` is `null` for a transaction of the account itself, both are `null` when nothing holds it. They follow every change made there, for old rows too.

@@ -338,6 +338,121 @@ describe('does the arithmetic of the links only', () => {
   });
 });
 
+const abroad = (more: Partial<StatementEntry> = {}): StatementEntry =>
+  line(349500, { original_amount: 10000, original_currency: 'USD', ...more });
+const dollars = (more: Payment = {}): string =>
+  pay('m1', 10000, { currency: 'USD', rates: [{ date: more.date ?? '2026-12-10', currency: 'USD', rate: 34.85 }], ...more });
+
+/** A statement of one entry with a link to a transaction that the owner confirmed. */
+function linked(entry: StatementEntry = abroad(), transaction: string = dollars(), more: Partial<Statement> = {}) {
+  const id = save(bill([section(cardA, entry)], more));
+  store.bankStatements.links.link(ALICE, { statementId: id, token: compare(id).token }, [
+    { entry_id: entryId(id), transaction_id: transaction, owner_confirmed: true, reason: 'mine' },
+  ], {});
+  return { id, transaction };
+}
+
+const action = (id: string) => items(id)[0].automatic_action;
+const SETTLE = { action: 'settle', allowed: true, blocked_by: [] };
+const heldBy = (...blocked_by: string[]) => ({ action: 'settle', allowed: false, blocked_by });
+const settled = (transaction: string): void => setTransaction(transaction, "settled_amount = 349500, settled_entry = 'e'");
+const reversed = (): void => {
+  db.prepare('UPDATE ledger_statement_matches SET settlement_reversed = 1').run();
+};
+const baht = () => linked(line(101000, { original_amount: 100000, original_currency: 'THB' }), pay('m1', 100000));
+
+describe('offers to settle a linked purchase', () => {
+  it('that does not show the billed amount, with a value or without one', () => {
+    const { id, transaction } = linked();
+    expect(action(id)).toEqual(SETTLE);
+    setTransaction(transaction, 'base_amount = NULL, fx_rate = NULL');
+    expect(action(id)).toEqual(SETTLE);
+  });
+
+  it('once: the settled one has no action and no difference', () => {
+    const { id, transaction } = linked();
+    settled(transaction);
+    expect(items(id)[0]).toMatchObject({
+      settlement: { difference: '0.00' }, automatic_action: { action: null, allowed: false, blocked_by: [] },
+    });
+    expect((compare(id).head.arithmetic as { linked: object[] }).linked[0]).toMatchObject({ debits: '3495.00' });
+  });
+
+  it.each<[string, string]>([
+    ['shows the billed amount', 'base_amount = 349500'],
+    ['is hidden', 'hidden = 1'],
+    ['is marked as a duplicate', 'duplicate_of = id'],
+    ['has another foreign currency', "currency = 'EUR'"],
+  ])('not when the transaction %s', (_, change) => {
+    const { id, transaction } = linked();
+    setTransaction(transaction, change);
+    expect(action(id)).toEqual({ action: null, allowed: false, blocked_by: [] });
+  });
+});
+
+describe('blocks a settlement', () => {
+  it.each<[string, (made: { transaction: string }) => void]>([
+    ['refresh_failed', () => setSource(ERROR)],
+    ['not_caught_up', () => caughtUp(noon('2026-12-12'))],
+    ['unread_messages', () => setSource(`unread_since = ${noon('2026-12-10')}`)],
+    ['failed_read', () => db.prepare('UPDATE ledger_messages SET reread_failed_at = 1').run()],
+    ['deferred_read', () => db.prepare('UPDATE ledger_messages SET reread_due = 1').run()],
+    ['evidence_changed', ({ transaction }) => setTransaction(transaction, "account_identifier = 'x2222'")],
+    ['correction_pending', ({ transaction }) => correction(transaction)],
+    ['settlement_reversed', reversed],
+  ])('by %s', (code, change) => {
+    const made = linked();
+    change(made);
+    expect(action(made.id)).toEqual(heldBy(code));
+  });
+
+  it('by a draft', () => {
+    const id = save(bill([section(cardA, abroad())], { page_count: 2 }));
+    match(entryId(id), dollars());
+    expect(action(id)).toEqual(heldBy('draft'));
+  });
+
+  it('by an original in the base currency', () => {
+    expect(action(baht().id)).toEqual(heldBy('original_in_base'));
+  });
+
+  it('by a missing original', () => {
+    expect(action(linked(line(349500)).id)).toEqual(heldBy('original_missing'));
+  });
+
+  it('by every code in its order', () => {
+    const { id, transaction } = linked(line(349500));
+    setSource(ERROR);
+    db.prepare('UPDATE ledger_messages SET reread_failed_at = 1').run();
+    correction(transaction);
+    reversed();
+    expect(action(id)).toEqual(heldBy('refresh_failed', 'failed_read', 'correction_pending', 'original_missing', 'settlement_reversed'));
+  });
+
+  it('by the boundary that the day of its message gives, not the printed one', () => {
+    const made = linked(abroad({ transaction_date: '2026-12-24', posting_date: '2026-12-25' }), dollars({ date: '2026-12-25' }),
+      { period_to: '2026-12-25' });
+    expect(action(made.id)).toEqual(heldBy('near_cutoff'));
+    expect(gaps(made.id)).toEqual([{ code: 'near_cutoff' }]);
+    settled(made.transaction);
+    expect(gaps(made.id)).toEqual([]);
+  });
+
+  it('and names no code of one pair in the gaps', () => {
+    const { id, transaction } = linked(line(349500));
+    correction(transaction);
+    reversed();
+    expect(gaps(id)).toEqual([]);
+  });
+
+  it('with a token that changes with the reversal', () => {
+    const { id } = linked();
+    const before = compare(id).token;
+    reversed();
+    expect(compare(id).token).not.toBe(before);
+  });
+});
+
 describe('the comparison token', () => {
   const token = (id: string): string => compare(id).token;
 

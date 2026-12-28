@@ -596,6 +596,66 @@ describe('after the same bill is saved again', () => {
   });
 });
 
+const settle = (id: string, amount: number, entry = 'e-old'): void => {
+  db.prepare('UPDATE ledger_transactions SET settled_amount = ?, settled_entry = ? WHERE id = ?').run(amount, entry, id);
+};
+const reversed = (): number[] => db.prepare('SELECT settlement_reversed FROM ledger_statement_matches ORDER BY id')
+  .pluck().all() as number[];
+
+describe('keeps a settlement over a link', () => {
+  it('through a link, and gives back that of before', () => {
+    const transaction = pay('m1', 12000);
+    settle(transaction, 12500);
+    const id = ofA(line(12000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction));
+    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old' });
+    unlink(id, linkId);
+    expect(read(transaction).override.settlement).toEqual({ amount: 12500, entry: 'e-old' });
+  });
+
+  it('and takes the settlement of this link away with it', () => {
+    const transaction = pay('m1', 12000);
+    const before = read(transaction).override;
+    const id = ofA(line(12000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction));
+    settle(transaction, 12500);
+    unlink(id, linkId);
+    expect(read(transaction).override).toEqual(before);
+  });
+
+  it('and keeps the evidence of a settlement after a deletion', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000, { transaction_date: null, posting_date: '2026-12-11' }));
+    link(id, pair(id, 0, transaction, true));
+    settle(transaction, 12500);
+    remove(id);
+    expect(read(transaction).override).toMatchObject({
+      settlement: { amount: 12500, entry: 'e-old' }, evidence: { amount: 12000, account: cardA },
+    });
+  });
+
+  it('and begins a new link without a reversal', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction));
+    db.exec('UPDATE ledger_statement_matches SET settlement_reversed = 1');
+    expect(read(transaction).link!.settlement_reversed).toBe(true);
+    unlink(id, linkId);
+    link(id, pair(id, 0, transaction, true));
+    expect(reversed()).toEqual([0]);
+    expect(read(transaction).link!.settlement_reversed).toBe(false);
+  });
+
+  it('and takes back a link that stored what it replaced without one', () => {
+    const transaction = pay('m1', 12000);
+    const id = ofA(line(12000));
+    const [{ link_id: linkId }] = link(id, pair(id, 0, transaction));
+    db.exec("UPDATE ledger_statement_matches SET replaced = json_remove(replaced, '$.settlement')");
+    unlink(id, linkId);
+    expect(read(transaction).override.settlement).toBeNull();
+  });
+});
+
 describe('takes the longest call', () => {
   let current: ReturnType<typeof target>;
   let wanted: Parameters<ReturnType<typeof links>['link']>[2];

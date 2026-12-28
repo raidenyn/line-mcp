@@ -7,7 +7,10 @@ import { createHash, randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import { EVIDENCE_CHANGED } from './filter-sql';
 import type { LedgerTransaction, WriteKeys } from './ledger-store';
-import { readDecided, shownValues, writeOverride, type DecidedRow, type Override } from './overrides';
+import {
+  eitherSettled, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
+  type SettledValues,
+} from './overrides';
 import { canonicalJson } from './request-hash';
 import { entryFactsOf } from './statement-comparison';
 import { FACT_CHECKS, laidOver, withoutLink, writeMatch, type Facing, type StatementLinks } from './statement-links';
@@ -59,14 +62,14 @@ export interface Confirmation {
   overlapIds: readonly string[];
 }
 
-export interface MovedMatch {
+export type MovedMatch = {
   kind: 'link' | 'reference'; old_link_id: string; entry_id: string; transaction_id: string; link_id: string; link_revision: number;
   revision: number; date: string; occurred_at: number | null; account_id: string | null; card_id: string | null;
-}
+} & Partial<SettledValues>;
 
-export interface DroppedMatch {
+export type DroppedMatch = {
   kind: 'link' | 'reference'; link_id: string; transaction_id: string; revision: number; still_counted: boolean;
-}
+} & Partial<SettledValues>;
 
 export interface ActivatedStatement {
   statement_id: string;
@@ -233,14 +236,25 @@ function requireEntries({ after }: Compared, decisions: readonly Decision[]): vo
 /** A match of the version in force as it was before the switch. */
 interface OldMatch {
   entry: string; transaction_id: string; state: 'active' | 'reference'; created_at: number; updated_at: number;
-  link_id: string; replaced: string | null;
+  link_id: string; replaced: string | null; settlement_reversed: number;
 }
 
 interface Rejected { entry: string; transaction_id: string }
 
 const OLD_MATCHES = `
-  SELECT entry, transaction_id, state, created_at, updated_at, link_id, replaced FROM ledger_statement_matches
+  SELECT entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed FROM ledger_statement_matches
   WHERE owner = ? AND state IN ('active', 'reference') AND entry IN (SELECT value FROM json_each(?))`;
+
+/**
+ * A settled transaction moved to another entry counts at its billed amount when the entry prints the amount and
+ * currency of the transaction, and loses the settlement otherwise.
+ */
+function movedSettlement(before: DecidedRow, entry: EntryFacts): Settlement | null {
+  const { own, override } = before;
+  if (override.settlement === null || !entry.original_printed) return null;
+  const agrees = entry.amount === own.amount && entry.currency === own.currency && entry.direction === own.direction;
+  return agrees ? { amount: entry.billed, entry: entry.entry_id } : null;
+}
 
 /** One switch: the writes of an activation in their order, inside its write. */
 class Switch {
@@ -332,7 +346,7 @@ class Switch {
   private restore(): void {
     for (const { match } of this.decided) {
       const { state, replaced } = this.old.get(match.link_id)!;
-      if (state === 'active') writeOverride(this.sql, this.owner, match.transaction_id, JSON.parse(replaced!) as Override);
+      if (state === 'active') writeOverride(this.sql, this.owner, match.transaction_id, parseOverride(replaced!));
     }
   }
 
@@ -366,8 +380,8 @@ class Switch {
   /** A new match of the partner with a new link id; what it replaced and its times stay. */
   private keep(kept: readonly ReviewedMatch[]): void {
     const insert = this.sql(`
-      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced)
-      VALUES (@owner, @entry, @transaction_id, @state, @created_at, @updated_at, @link_id, @replaced)
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
+      VALUES (@owner, @entry, @transaction_id, @state, @created_at, @updated_at, @link_id, @replaced, @settlement_reversed)
     `);
     for (const match of kept) {
       const old = this.old.get(match.link_id)!;
@@ -379,17 +393,29 @@ class Switch {
     const entry = entryId!;
     const id = match.transaction_id;
     const state = match.kind === 'link' ? 'active' : 'reference';
-    const replaced = state === 'active' ? JSON.parse(this.old.get(match.link_id)!.replaced!) as Override : null;
-    if (state === 'active') writeOverride(this.sql, this.owner, id, laidOver({ entry: this.facts.get(entry)!, row: this.row(id), account: this.account }));
-    const made = writeMatch(this.host, this.owner, entry, id, replaced, state);
+    const old = this.old.get(match.link_id)!;
+    const replaced = state === 'active' ? parseOverride(old.replaced!) : null;
+    if (state === 'active') {
+      const facts = this.facts.get(entry)!;
+      writeOverride(this.sql, this.owner, id, {
+        ...laidOver({ entry: facts, row: this.row(id), account: this.account }),
+        settlement: movedSettlement(before, facts),
+      });
+    }
+    const made = writeMatch(this.host, this.owner, entry, id, replaced, state, old.settlement_reversed === 1);
     const after = this.row(id);
     const revision = state === 'reference' ? after.revision : this.links.history(this.owner, 'relink', {
       id, link_id: made.link_id, entry_id: entry, reason: this.reason,
     }, before, after);
     return {
       kind: match.kind, old_link_id: match.link_id, entry_id: entry, transaction_id: id, link_id: made.link_id,
-      link_revision: made.revision, revision, ...shownValues(after),
+      link_revision: made.revision, revision, ...shownValues(after), ...this.settled(before, after),
     };
+  }
+
+  /** The four fields of a row that a switch took or gave a settlement. */
+  private settled(before: DecidedRow, after: DecidedRow): Partial<SettledValues> {
+    return eitherSettled(before, after) ? settledValues(after, this.host.settings(this.owner).base_currency) : {};
   }
 
   private drop(match: ReviewedMatch, before: DecidedRow): DroppedMatch {
@@ -400,7 +426,7 @@ class Switch {
     }, before, after);
     return {
       kind: match.kind, link_id: match.link_id, transaction_id: id, revision,
-      still_counted: after.origin === 'statement' && !after.hidden && after.duplicate_of === null,
+      still_counted: after.origin === 'statement' && !after.hidden && after.duplicate_of === null, ...this.settled(before, after),
     };
   }
 

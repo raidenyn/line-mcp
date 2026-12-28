@@ -16,6 +16,7 @@ import type { Valuation } from './valuation';
 import { StatementAdditions } from './statement-additions';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
+import { StatementSettlements } from './statement-settlements';
 import { StatementOverlaps, type Covered } from './statement-overlaps';
 import { StatementReplacement } from './statement-replacement';
 import {
@@ -282,7 +283,7 @@ const DELETION_WARNINGS = [
 ];
 
 const LINK_WARNING =
-  'The linked transactions keep the purchase date and account of this statement; revert of adjust_transactions takes them away.';
+  'The linked transactions keep the purchase date, account and settlement of this statement; revert of adjust_transactions takes them away.';
 const WRITES = 'Saving and deleting statements';
 
 const deletionWarnings = (links: readonly ActiveLink[]): string[] =>
@@ -481,6 +482,7 @@ function statementOf(accountId: string, row: VersionRow, sections: readonly Sect
 export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
+  readonly settlements: StatementSettlements;
   readonly additions: StatementAdditions;
   readonly overlapReviews: StatementOverlaps;
   readonly replacement: StatementReplacement;
@@ -488,6 +490,7 @@ export class StatementStore {
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
+    this.settlements = new StatementSettlements(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
     this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews);

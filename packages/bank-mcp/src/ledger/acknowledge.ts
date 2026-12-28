@@ -36,6 +36,7 @@ export function fingerprint(rows: readonly LedgerTransaction[]): string {
     row.id, row.amount, row.currency, row.direction, row.date, row.occurred_at, row.account_identifier, row.merchant_code,
     row.base_amount, row.fx_rate, row.merchant, row.category, row.reversal, row.refunded, row.duplicate_of,
     row.evidence_changed,
+    ...(row.settlement ? [row.settlement.valuation.base_amount, row.settlement.valuation.fx_rate] : []),
   ]));
 }
 

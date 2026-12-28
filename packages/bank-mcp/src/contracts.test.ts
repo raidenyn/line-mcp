@@ -25,6 +25,8 @@ import { PresetStore } from './preset-store';
 import { RegexExecutor } from './regex-executor';
 import { TemplateStore } from './template-store';
 import { registerBankTools } from './tools';
+import { toRow } from './tools/transaction-row';
+import type { LedgerTransaction } from './ledger/ledger-store';
 
 type Args = Record<string, unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -262,6 +264,26 @@ describe('contract: Tool envelope', () => {
         error: { code: 'invalid_argument', message: expect.any(String) as string, details: { field: 'cursor' } },
       });
     }
+  });
+
+  it('gives adjust_transactions the operations and fields of a settlement', async () => {
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
+    const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
+    const { properties } = adjustments.items;
+    expect(properties.operation.enum).toEqual(expect.arrayContaining(['set_settlement', 'unset_settlement']));
+    expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' } });
+    expect(Object.keys(properties)).not.toContain('billed_amount');
+  });
+
+  it('names the settlement wherever revert and has_override are described', async () => {
+    const { tools } = await client.listTools();
+    const adjust = tools.find(({ name }) => name === 'adjust_transactions')!;
+    const { adjustments } = adjust.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
+    expect(adjust.description).toMatch(/operation "revert" takes away [^.]*settlement/);
+    expect(adjustments.items.properties.operation.description).toMatch(/"revert" takes away [^.]*settlement/);
+    const list = tools.find(({ name }) => name === 'list_transactions')!;
+    const { filter } = list.inputSchema.properties as Record<string, { properties: Record<string, Body> }>;
+    expect(filter.properties.has_override.description).toContain('settlement');
   });
 
   it('uses each of the six codes', async () => {
@@ -944,6 +966,20 @@ describe('contract: Ledger data model', () => {
       // Manual ledger entries
       'origin', 'revision', 'statement_links', 'hidden', 'adjustment_history',
     ]));
+    const fields = Object.keys(row as Body);
+    expect(fields[fields.indexOf('converted') + 1]).toBe('settlement');
+    expect((row as Body).settlement).toBeNull();
+  });
+
+  it('gives the billed amount of a settled row with the valuation under it', () => {
+    const stored = {
+      amount: 1000, currency: 'USD', base_amount: 33990, fx_rate: null, changes: [], correction: null,
+      settlement: { billed_amount: 33990, valuation: { base_amount: 33835, fx_rate: 33.835 } },
+    } as unknown as LedgerTransaction;
+    expect(toRow(stored, 'THB')).toMatchObject({
+      base_amount: '339.90', rate: null, converted: false,
+      settlement: { billed_amount: '339.90', valuation: { base_amount: '338.35', rate: '33.835' }, original: null },
+    });
   });
 
   /** The tables Appendix D assigns to M1 and those M2 adds, under their names in `bank/bank.db`, with the columns that hold what it lists. */
@@ -1628,5 +1664,97 @@ describe('contract: replacing a statement', () => {
     const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
     expect(await error({ ...args, idempotency_key: 'other' })).toMatchObject(off);
     expect(await error({ action: 'activate', statement_id: found.statement_id as string })).toMatchObject(off);
+  });
+});
+
+// Contract "settlements" (statement reconciliation RFC, M2): later tasks read these keys.
+describe('contract: settlements', () => {
+  newLedgerForEach();
+
+  const tool = (args: Args): Promise<Body> => ok('reconcile_transactions', args);
+  const error = async (args: Args): Promise<Body> => ((await call('adjust_transactions', args)).structuredContent as Body).error as Body;
+  const rowOf = async (id: string): Promise<Body> => ((await ok('list_transactions', { transaction_ids: [id] })).transactions as Body[])[0];
+
+  /** A purchase of 100.00 USD in a wallet, valued at 2, linked to an entry billed at 250.00 THB. */
+  async function linkedPurchase(): Promise<{ id: string; linkId: string }> {
+    await setUp();
+    const { account } = await accounts({ action: 'add_account', provider: 'standalone', name: 'Cash' });
+    const [{ id }] = (await ok('add_transactions', {
+      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Lunch', direction: 'out', amount: '100.00', currency: 'USD' }],
+      idempotency_key: 'lunch',
+    })).transactions as Body[];
+    const entry = {
+      page: 1, transaction_date: '2026-06-01', description: 'lunch', direction: 'debit', billed_amount: '250.00',
+      original_amount: '100.00', original_currency: 'USD',
+    };
+    const statement = {
+      account_id: account.id, statement_date: '2026-06-03', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-03',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '250.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '250.00', entries: [entry] }],
+    };
+    const { validation_token } = await tool({ action: 'preview', statement });
+    const { statement_id } = await tool({ action: 'save', statement, validation_token, idempotency_key: 'bill' });
+    const compared = await tool({ action: 'compare', statement_id });
+    const linked = await tool({
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'link',
+      links: [{ entry_id: (compared.items as Body[])[0].entry.entry_id, transaction_id: id, owner_confirmed: true, reason: 'mine' }],
+    });
+    return { id: id as string, linkId: (linked.linked as Body[])[0].link_id as string };
+  }
+
+  /** Changes a fact of the purchase after it was linked, as a new reading of its message does. */
+  const change = (id: string, set: string): void => {
+    const db = new Database(join(root, 'bank.db'));
+    db.prepare(`UPDATE ledger_transactions SET ${set} WHERE id = ?`).run(id);
+    db.close();
+  };
+
+  const settlementOf = async (id: string, operation: string, more: Args = {}): Promise<Args> => ({
+    adjustments: [{ transaction_id: id, expected_revision: (await rowOf(id)).revision, operation, reason: 'r', evidence: 'e', ...more }],
+    idempotency_key: operation,
+  });
+
+  it('keeps the shapes of an answer and of a settled row', async () => {
+    const { id, linkId } = await linkedPurchase();
+    const settlement = { billed_amount: '250.00', valuation: { base_amount: '200.00', rate: '2' }, original: null };
+    const [adjusted] = (await ok('adjust_transactions', await settlementOf(id, 'set_settlement', { link_id: linkId, owner_confirmed: true })))
+      .adjusted as Body[];
+    expect(adjusted).toEqual({
+      transaction_id: id, revision: expect.any(Number), hidden: false, base_amount: '250.00', rate: null, converted: false, settlement,
+    });
+    expect(await rowOf(id)).toMatchObject({
+      amount: '100.00', currency: 'USD', base_amount: '250.00', rate: null, converted: false, settlement,
+    });
+  });
+
+  it('names what only the owner can settle, and why a pair does not fit', async () => {
+    const { id, linkId } = await linkedPurchase();
+    change(id, 'amount = 10100');
+    expect(await error(await settlementOf(id, 'set_settlement', { link_id: linkId }))).toMatchObject({
+      code: 'conflict', details: { not_settleable: [{ field: 'adjustments[0]', transaction_id: id, because: 'amount_differs' }] },
+    });
+  });
+
+  it('names the blocks that only the yes of the owner lifts', async () => {
+    const { id, linkId } = await linkedPurchase();
+    change(id, "date = '2026-05-01'");
+    expect(await error(await settlementOf(id, 'set_settlement', { link_id: linkId }))).toMatchObject({
+      code: 'conflict', details: { needs_owner: [{ field: 'adjustments[0]', transaction_id: id, blocked_by: ['near_cutoff', 'evidence_changed'] }] },
+    });
+  });
+
+  it('knows no purchase of another owner, and refuses both operations while the writes are off', async () => {
+    const { id, linkId } = await linkedPurchase();
+    const settle = await settlementOf(id, 'set_settlement', { link_id: linkId });
+    const unsettle = await settlementOf(id, 'unset_settlement');
+    const [entry] = settle.adjustments as Body[];
+    expect(await error({ ...settle, adjustments: [{ ...entry, transaction_id: 'nobody' }] })).toMatchObject({ code: 'not_found' });
+    await client.close();
+    await server.close();
+    store.close();
+    await connect({ reconciliationWrites: false });
+    const off = { code: 'conflict', details: { reason: 'writes_disabled' } };
+    expect(await error(settle)).toMatchObject(off);
+    expect(await error(unsettle)).toMatchObject(off);
   });
 });

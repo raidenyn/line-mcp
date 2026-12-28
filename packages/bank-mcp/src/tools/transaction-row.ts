@@ -1,5 +1,6 @@
 import type { LedgerTransaction, UnvaluedTotal } from '../ledger/ledger-store';
 import { formatAmount, minorDigits, rateText } from '../ledger/money';
+import { shownSettlement } from '../ledger/overrides';
 import { toFactValues, toLoggedValues } from './logged-values';
 import { truncateRawText } from './raw-text';
 
@@ -41,6 +42,7 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     base_amount: baseAmount === null ? null : formatAmount(baseAmount, minorDigits(base)),
     rate: rate === null ? null : rateText(rate),
     converted: rate !== null,
+    settlement: row.settlement && shownSettlement(row.settlement.billed_amount, row.settlement.valuation, base),
     balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,

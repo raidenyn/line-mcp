@@ -28,6 +28,10 @@ export const shownAt = (alias: string): string =>
   `CASE WHEN ${alias}.purchase_date IS NULL THEN ${alias}.occurred_at ELSE ${alias}.purchase_at END`;
 export const SHOWN_DATE = shownDate('t');
 export const SHOWN_AT = shownAt('t');
+/** The base amount of a transaction: the billed one of a settlement that lies over it, or else its own; a rate only with its own. */
+export const shownBase = (alias: string): string => `COALESCE(${alias}.settled_amount, ${alias}.base_amount)`;
+export const SHOWN_BASE = shownBase('t');
+export const SHOWN_RATE = 'CASE WHEN t.settled_amount IS NULL THEN t.fx_rate END';
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
 const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
@@ -80,7 +84,7 @@ const isLateAlert = (a: string, l: string): string => `(
   AND ${sameRecord(a, l)}
   AND (${l}.currency = ${a}.currency AND ${l}.amount = ${a}.amount
     OR (${l}.merchant_id IS NULL OR ${a}.merchant_id IS NULL OR ${l}.merchant_id = ${a}.merchant_id)
-      AND (${l}.base_amount IS NULL OR ABS(${l}.base_amount - ${a}.base_amount) * 10 <= ${a}.base_amount))
+      AND (${shownBase(l)} IS NULL OR ABS(${shownBase(l)} - ${shownBase(a)}) * 10 <= ${shownBase(a)}))
   AND NOT ${provenTwo(a, l)})`;
 
 /**
@@ -140,8 +144,9 @@ export const LEFT_OUT_REASON = `CASE
   WHEN ${CANCELLED} THEN 'refund_pair'
   ELSE 'internal_transfer' END`;
 
-/** A purchase date lies over a transaction `t`, or an account over one of a bank message. */
-export const HAS_OVERRIDE = `(t.purchase_date IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
+/** A purchase date or a settlement lies over a transaction `t`, or an account over one of a bank message. */
+export const HAS_OVERRIDE =
+  `(t.purchase_date IS NOT NULL OR t.settled_amount IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
 
 /**
  * Ties a transaction `t` to its record `a`: the one an added row names itself,

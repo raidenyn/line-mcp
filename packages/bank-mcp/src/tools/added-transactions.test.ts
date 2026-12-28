@@ -942,7 +942,10 @@ describe('added transaction scenario 4: hide, restore and history', () => {
     ['assign with both targets', [{ operation: 'assign', account_id: 'a', card_id: 'c' }], 'adjustments[0].card_id'],
     ['hide with account_id', [{ account_id: 'a' }], 'adjustments[0].account_id'],
     ['revert with card_id', [{ operation: 'revert', card_id: 'c' }], 'adjustments[0].card_id'],
-    ['the operation set_settlement', [{ operation: 'set_settlement' }], 'adjustments[0].operation'],
+    ['set_settlement without link_id', [{ operation: 'set_settlement' }], 'adjustments[0].link_id'],
+    ['hide with link_id', [{ link_id: 'l' }], 'adjustments[0].link_id'],
+    ['unset_settlement with owner_confirmed', [{ operation: 'unset_settlement', owner_confirmed: true }], 'adjustments[0].owner_confirmed'],
+    ['owner_confirmed that is a text', [{ operation: 'set_settlement', link_id: 'l', owner_confirmed: 'yes' }], 'adjustments[0].owner_confirmed'],
     ['the operation correct', [{ operation: 'correct' }], 'adjustments[0].operation'],
     ['a revision 0', [{ expected_revision: 0 }], 'adjustments[0].expected_revision'],
     ['a revision that is a text', [{ expected_revision: '1' }], 'adjustments[0].expected_revision'],
@@ -981,14 +984,14 @@ describe('added transaction scenario 4: hide, restore and history', () => {
       .toMatchObject({ code: 'invalid_argument', details: { field: 'adjustments[1].refund_id' } });
   });
 
-  it('requires a key and shows six operations', async () => {
+  it('requires a key and shows eight operations', async () => {
     const { accountId } = await addWallet(SETUP);
     const row = await addOne(accountId);
     expect(await refused('adjust_transactions', { adjustments: [adjustment('hide', row)] }))
       .toMatchObject({ code: 'invalid_argument', details: { field: 'idempotency_key' } });
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Args> } }>;
-    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund']);
+    expect(adjustments.items.properties.operation.enum).toEqual(['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement']);
   });
 
   it('answers another owner like an unknown id', async () => {

@@ -132,7 +132,7 @@ export class StatementAdditions {
     const rows = entries.map((prepared) => rowOf(current, prepared));
     const ids = this.host.store(owner, rows);
     ids.forEach((id, index) => writeMatch(this.host, owner, entries[index].entry.entry_id, id, {
-      purchase_date: null, purchase_at: null, direct_account: rows[index].account, evidence: null,
+      purchase_date: null, purchase_at: null, direct_account: rows[index].account, evidence: null, settlement: null,
     }));
     return ids;
   }

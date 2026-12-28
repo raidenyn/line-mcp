@@ -133,10 +133,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
-  /** Takes steps 14 to 19 out of a ledger, which gives the file that the release before this one left. */
-  const removeSteps14To19 = (file: string): void => {
+  /** Takes steps 14 to 20 out of a ledger, which gives the file that the release before this one left. */
+  const removeSteps14To20 = (file: string): void => {
     const db = new Database(file);
     db.exec(`
+      ALTER TABLE ledger_transactions DROP COLUMN settled_entry;
+      ALTER TABLE ledger_transactions DROP COLUMN settled_amount;
       DROP TABLE ledger_statement_overlap_reviews;
       DROP INDEX ledger_transactions_added_shown;
       DROP TABLE ledger_refund_pairs;
@@ -155,7 +157,19 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       ALTER TABLE ledger_transactions DROP COLUMN revision;
       ALTER TABLE ledger_transactions DROP COLUMN direct_account;
       ALTER TABLE ledger_transactions DROP COLUMN origin;
-      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19);
+      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19, 20);
+    `);
+    db.close();
+  };
+  /** Takes step 20 out of a new ledger, which gives the file that the release before settlements left. */
+  const removeStep20 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(`
+      ALTER TABLE ledger_transactions DROP COLUMN settled_entry;
+      ALTER TABLE ledger_transactions DROP COLUMN settled_amount;
+      ALTER TABLE ledger_statement_matches DROP COLUMN settlement_reversed;
+      DELETE FROM ledger_schema_steps WHERE step = 20;
+      UPDATE ledger_statement_matches SET replaced = json_remove(replaced, '$.settlement') WHERE replaced IS NOT NULL;
     `);
     db.close();
   };
@@ -203,7 +217,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { transactions } = await call!('list_transactions');
     expect(transactions).toMatchObject([{ amount: '100.00' }]);
     await stop();
-    removeSteps14To19(paths!.bankDbPath);
+    removeSteps14To20(paths!.bankDbPath);
     const old = oldRows(paths!.bankDbPath);
     expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
 
@@ -411,5 +425,126 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       expect((await call!(args)).error, JSON.stringify(args)).toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
     }
     expect(await reads()).toEqual(before);
+  });
+
+  type Answer = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  type Call = (name: string, args?: Record<string, unknown>) => Promise<Answer>;
+
+  /** The rate service answers 34.85; every other request goes where it went. */
+  const fixedRates = (): void => {
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => (
+      String(input).startsWith('https://api.frankfurter.dev/') ? Response.json({ rates: { THB: 34.85 } }) : real(input, init)
+    ));
+  };
+
+  /** Starts the server over the data root, after a stop of the one that runs. */
+  async function restart(bankReconciliationWrites = true): Promise<{ call: Call; bankDbPath: string }> {
+    await client?.close();
+    await server?.stop();
+    server = createServer({ dataRoot, port: 0, testAuth: [{ token: 't', authData: AUTH_DATA }], bankReconciliationWrites });
+    const { port, active } = await server.start();
+    const opened = client = new Client({ name: 'ledger-rollback-test', version: '0.0.0' });
+    await opened.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { Authorization: 'Bearer t' } },
+    }));
+    const call: Call = async (name, args = {}) => (await opened.callTool({ name, arguments: args })).structuredContent as Answer;
+    return { call, bankDbPath: active.bankDbPath };
+  }
+
+  async function stopServer(): Promise<void> {
+    await client!.close();
+    await server!.stop();
+    client = server = undefined;
+  }
+
+  /** A purchase of 100.00 USD, linked to an entry that was billed at 3495.00 THB; their ids. */
+  async function linkedForeignPurchase(call: Call): Promise<{ id: string; linkId: string }> {
+    const { account } = await call('manage_accounts', {
+      action: 'add_account', provider: 'standalone', name: 'Card', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const [{ id }] = (await call('add_transactions', {
+      transactions: [{ account_id: account.id, date: '2026-03-20', description: 'Cab', direction: 'out', amount: '100.00', currency: 'USD' }],
+      idempotency_key: 'cab',
+    })).transactions;
+    const entry = {
+      page: 1, transaction_date: '2026-03-20', description: 'Cab', direction: 'debit', billed_amount: '3495.00',
+      original_amount: '100.00', original_currency: 'USD',
+    };
+    const statement = {
+      account_id: account.id, statement_date: '2026-03-31', currency: 'THB', period_from: '2026-03-01', period_to: '2026-03-31',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '3495.00',
+      sections: [{ opening_balance: '0.00', closing_balance: '3495.00', entries: [entry] }],
+    };
+    const { validation_token } = await call('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id } = await call('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'bill' });
+    const compared = await call('reconcile_transactions', { action: 'compare', statement_id });
+    const { linked } = await call('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: compared.comparison_token, idempotency_key: 'link',
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: id, owner_confirmed: true, reason: 'the same' }],
+    });
+    return { id, linkId: linked[0].link_id as string };
+  }
+
+  /** The linked purchase with its history, and the totals. */
+  const shown = async (call: Call, id: string): Promise<Answer> => ({
+    row: (await call('list_transactions', { transaction_ids: [id], include_adjustment_history: true })).transactions[0],
+    summary: (await call('list_transactions', { include_summary: true })).summary,
+  });
+
+  const adjust = async (call: Call, id: string, operation: string, key: string, more: Answer = {}): Promise<Answer> => {
+    const { row } = await shown(call, id);
+    return call('adjust_transactions', {
+      adjustments: [{ transaction_id: id, expected_revision: row.revision, operation, reason: 'r', evidence: 'e', ...more }],
+      idempotency_key: key,
+    });
+  };
+
+  it('upgrades a ledger of before settlements, settles its link and takes the settlement back', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, linkId } = await linkedForeignPurchase(first.call);
+    const before = await shown(first.call, id);
+    await stopServer();
+    removeStep20(first.bankDbPath);
+
+    const { call } = await restart();
+    expect(fs.existsSync(`${first.bankDbPath}.before-step-20`)).toBe(true);
+    expect(await shown(call, id)).toEqual(before);
+    expect((await adjust(call, id, 'set_settlement', 'settle', { link_id: linkId })).adjusted)
+      .toMatchObject([{ base_amount: '3495.00', settlement: { billed_amount: '3495.00' } }]);
+    expect((await adjust(call, id, 'unset_settlement', 'unsettle')).adjusted)
+      .toMatchObject([{ base_amount: '3485.00', rate: '34.85', settlement: null }]);
+  });
+
+  it('keeps a settlement while v0.2.0 uses the root, and changes none with the writes off', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, linkId } = await linkedForeignPurchase(first.call);
+    await adjust(first.call, id, 'set_settlement', 'settle', { link_id: linkId });
+    const before = await shown(first.call, id);
+    expect(before.row).toMatchObject({ base_amount: '3495.00', settlement: { billed_amount: '3495.00' } });
+    await stopServer();
+    // What the file holds: the value under the settlement, and the settlement beside it.
+    const stored = (): unknown => read(first.bankDbPath, (db) => db.prepare(
+      'SELECT base_amount, fx_rate, settled_amount, settled_entry FROM ledger_transactions WHERE id = ?',
+    ).get(id));
+    const columns = stored();
+    expect(columns).toMatchObject({ base_amount: 348500, fx_rate: 34.85, settled_amount: 349500, settled_entry: expect.any(String) });
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    const old = new Database(first.bankDbPath);
+    old.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('Rent', 'Landlord');
+    old.close();
+    expect(stored()).toEqual(columns);
+    expect(await shown((await restart()).call, id)).toEqual(before);
+
+    const { call } = await restart(false);
+    expect(await shown(call, id)).toEqual(before);
+    for (const [operation, more] of [['set_settlement', { link_id: linkId }], ['unset_settlement', {}]] as const) {
+      expect((await adjust(call, id, operation, `${operation}-off`, more)).error)
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await shown(call, id)).toEqual(before);
   });
 });

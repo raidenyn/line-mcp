@@ -5,12 +5,13 @@
 import { createHash } from 'crypto';
 import { dayAt, dayMs, instantAt, startOfDay } from './dates';
 import { LedgerError } from './errors';
-import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_DATE } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, LATE_ALERTS, SHOWN_AT, SHOWN_BASE, SHOWN_DATE } from './filter-sql';
 import type { LedgerSource } from './ledger-store';
 import { significantWords } from './merchant-words';
 import { isHold, statesAmount } from './message-evidence';
 import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
+import { settlementFit } from './settlement-fit';
 import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
@@ -22,10 +23,13 @@ import { isDay } from './validation';
 /** In the order of the answer. */
 const CODES = [
   'draft', 'overlap', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read', 'near_cutoff',
-  'evidence_changed', 'unparsed_message', 'card_unidentified', 'outside_period',
+  'evidence_changed', 'unparsed_message', 'card_unidentified', 'outside_period', 'correction_pending', 'original_in_base',
+  'original_missing', 'settlement_reversed',
 ] as const;
 export type BlockCode = typeof CODES[number];
-type Action = 'link' | 'add';
+type Action = 'link' | 'add' | 'settle';
+/** The codes about one pair and its settlement, which no gap lists. */
+const OF_ONE_PAIR: readonly BlockCode[] = ['correction_pending', 'original_in_base', 'original_missing', 'settlement_reversed'];
 
 export interface ComparisonRow {
   id: string; date: string; occurred_at: number | null; amount: string; currency: string; direction: 'in' | 'out';
@@ -90,6 +94,8 @@ interface Read {
   links: Map<string, NonNullable<ComparisonItem['link']>>;
   /** The transaction an informational entry refers to, by the entry. */
   referred: Map<string, string>;
+  /** The entries whose link had a settlement that the owner took back. */
+  reversed: Set<string>;
   /** Each row as it is answered, made once: many entries can name it. */
   answered: Map<string, ComparisonRow>;
 }
@@ -111,6 +117,7 @@ function factsOf(record: StatementEntryRecord, printed: StatementEntry, read: Re
     description: printed.description, direction: printed.direction === 'debit' ? 'out' : 'in', billed: printed.billed_amount,
     amount: abroad ? printed.original_amount! : printed.billed_amount,
     currency: abroad ? printed.original_currency! : read.currency,
+    original_printed: abroad,
     merchant: read.merchantOf(printed.description),
     informational: !isPosted(printed),
   };
@@ -147,7 +154,7 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, t.base_amount, t.merchant_code, t.origin,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, t.amount, t.currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
@@ -175,7 +182,7 @@ function correctionOf(row: DbRow, merchantOf: ReadContext['merchantOf']): RowFac
 }
 
 const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts => ({
-  id: row.id, seq: row.seq, date: row.date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
+  id: row.id, seq: row.seq, date: row.date, own_date: row.own_date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
   direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
@@ -233,10 +240,42 @@ function messagesOf(read: Read, entry: Entry, row: RowFacts | null) {
   };
 }
 
-/** Whether the alert of a pair could be that of a posting on the next or the last bill. */
-function nearCutoff(read: Read, { facts }: Entry, row: RowFacts | null): boolean {
-  if (row === null || row.date === facts.transaction_date) return false;
-  return read.period === null || !inDays(row.date, read.period) || nearEnd(row.date, read.period);
+/** Whether the alert of a pair, of this day, could be that of a posting on the next or the last bill. */
+function nearCutoff(read: Read, { facts }: Entry, day: string | null): boolean {
+  if (day === null || day === facts.transaction_date) return false;
+  return read.period === null || !inDays(day, read.period) || nearEnd(day, read.period);
+}
+
+/** What can be done with an entry, and the transaction of its pair or link that this is judged by. */
+interface Offer {
+  action: Action | null;
+  row: RowFacts | null;
+  /** The codes of a settlement that the pair does not have by its messages. */
+  asks: Partial<Record<BlockCode, boolean>>;
+  /** The day that `near_cutoff` judges: for a link that day of the message, which it may have been laid over. */
+  day: string | null;
+}
+
+/** The settlement of the linked entry, when its transaction does not show the billed amount and one fits. */
+function settlementOffer(read: Read, { facts, printed }: Entry, outcome: EntryResult): Offer | null {
+  if (facts.informational || !outcome.reasons.includes('linked')) return null;
+  const row = read.rows.get(outcome.rows[0])!;
+  if (row.base_amount === printed.billed_amount || row.hidden || row.duplicate_of !== null) return null;
+  const fit = settlementFit(facts, row, read.base);
+  if (!fit.fits) return null;
+  const asks = {
+    correction_pending: row.correction !== null,
+    settlement_reversed: read.reversed.has(facts.entry_id),
+    ...(fit.asks === null ? {} : { [fit.asks]: true }),
+  };
+  return { action: 'settle', row, asks, day: row.own_date };
+}
+
+function offerOf(read: Read, entry: Entry, outcome: EntryResult): Offer {
+  const settle = settlementOffer(read, entry, outcome);
+  if (settle) return settle;
+  const row = pairRow(read, outcome);
+  return { action: ACTIONS[outcome.result] ?? null, row, asks: {}, day: row?.date ?? null };
 }
 
 function unreadMessages(read: Read, { facts }: Entry): boolean {
@@ -253,29 +292,31 @@ interface Records { identified(cardId: string | null): boolean }
 
 /** What holds for one entry, whatever its action. */
 function entryBlockers(read: Read, records: Records, entry: Entry, outcome: EntryResult) {
-  const row = pairRow(read, outcome);
+  const { action, row, asks, day } = offerOf(read, entry, outcome);
   const messages = messagesOf(read, entry, row);
   const holds: Partial<Record<BlockCode, boolean>> = {
+    ...asks,
     unread_messages: unreadMessages(read, entry),
     failed_read: messages.failed_read.length > 0,
     deferred_read: messages.deferred_read.length > 0,
-    near_cutoff: nearCutoff(read, entry, row),
+    near_cutoff: nearCutoff(read, entry, day),
     evidence_changed: row !== null && row.evidence_changed,
     unparsed_message: messages.unparsed_message.length > 0,
     card_unidentified: read.source.provider === 'line' && !records.identified(entry.record.card_id),
     outside_period: outsidePeriod(read, entry),
   };
-  return { holds: CODES.filter((code) => holds[code]), messages };
+  return { action, holds: CODES.filter((code) => holds[code]), messages };
 }
 
 type EntryBlockers = ReturnType<typeof entryBlockers>;
 
 /** An informational entry has no action, so nothing stands in its way and it names no gap. */
-const UNBLOCKED: EntryBlockers = { holds: [], messages: { failed_read: [], deferred_read: [], unparsed_message: [] } };
+const UNBLOCKED: EntryBlockers = { action: null, holds: [], messages: { failed_read: [], deferred_read: [], unparsed_message: [] } };
 
 const APPLIES: Record<Action, readonly BlockCode[]> = {
   link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed'],
   add: ['unread_messages', 'failed_read', 'deferred_read', 'unparsed_message', 'card_unidentified', 'outside_period'],
+  settle: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed', ...OF_ONE_PAIR],
 };
 
 /** What stands in the way of the action of an entry, with the messages that are the evidence. */
@@ -310,7 +351,7 @@ function gapsOf(read: Read, all: readonly BlockCode[], blockers: ReadonlyArray<{
     ({ code, messages: new Set(blockers.flatMap(({ own }) => own.messages[code])).size });
   const cards = () => [...new Set(blockers.filter(({ own }) => own.holds.includes('card_unidentified'))
     .map(({ entry }) => entry.record.card_id))].map((card_id) => ({ code: 'card_unidentified', card_id }));
-  return CODES.filter((code) => held.has(code) && code !== 'draft' && code !== 'overlap').flatMap((code): object[] => {
+  return CODES.filter((code) => held.has(code) && code !== 'draft' && code !== 'overlap' && !OF_ONE_PAIR.includes(code)).flatMap((code): object[] => {
     if (code === 'failed_read' || code === 'deferred_read' || code === 'unparsed_message') return [counted(code)];
     if (code === 'card_unidentified') return cards();
     return [code === 'unread_messages' ? { code, since: read.unreadSince } : { code }];
@@ -345,7 +386,7 @@ function settlementOf(read: Read, { printed }: Entry, outcome: EntryResult): Com
 }
 
 function entryItem(read: Read, all: readonly BlockCode[], entry: Entry, outcome: EntryResult, own: EntryBlockers): ComparisonItem {
-  const action = ACTIONS[outcome.result] ?? null;
+  const { action } = own;
   const blocked = action === null ? { codes: [], messages: [] } : blockedFor(action, all, own);
   return {
     result: outcome.result, reasons: outcome.reasons, entry: entry.record,
@@ -532,16 +573,17 @@ export class StatementComparison {
   }
 
   /** The links and references of the entries. */
-  private decided(owner: string, entries: readonly Entry[]): Pick<Read, 'links' | 'referred'> {
+  private decided(owner: string, entries: readonly Entry[]): Pick<Read, 'links' | 'referred' | 'reversed'> {
     const found = this.host.prepared(`
-      SELECT entry, link_id, revision, state, transaction_id FROM ledger_statement_matches
+      SELECT entry, link_id, revision, state, transaction_id, settlement_reversed FROM ledger_statement_matches
       WHERE owner = ? AND state IN ('active', 'reference') AND link_id IS NOT NULL AND entry IN (SELECT value FROM json_each(?))
     `).all(owner, JSON.stringify(entries.map(({ record }) => record.entry_id))) as Array<{
-      entry: string; link_id: string; revision: number; state: string; transaction_id: string;
+      entry: string; link_id: string; revision: number; state: string; transaction_id: string; settlement_reversed: number;
     }>;
     return {
       links: new Map(found.map(({ entry, link_id, revision }) => [entry, { link_id, revision }])),
       referred: new Map(found.filter(({ state }) => state === 'reference').map((one) => [one.entry, one.transaction_id])),
+      reversed: new Set(found.filter((one) => one.settlement_reversed === 1).map(({ entry }) => entry)),
     };
   }
 

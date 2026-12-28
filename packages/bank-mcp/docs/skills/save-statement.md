@@ -2,7 +2,7 @@
 
 **When to use:** When the owner gives you a bank statement or card bill to keep, sends a missing page or a correction of one, asks what of a bill the ledger has or misses, says that an entry was matched to the wrong payment or that a saved bill is wrong, asks which statements are saved, or wants one deleted.
 
-You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Adding a missing entry makes a new payment of the ledger. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount.
+You read the file; the ledger gets only what you write down as structured data. Saving and comparing a statement change no transaction and no figure. Adding a missing entry makes a new payment of the ledger. Linking an entry to a payment can change the date and account that the ledger shows for it, and never an amount. Settling a linked purchase makes the ledger count the amount that the bank billed.
 
 ## Order of work
 
@@ -13,10 +13,11 @@ You read the file; the ledger gets only what you write down as structured data. 
 5. Save, see [Save](#save).
 6. Compare it with the ledger, see [Compare](#compare).
 7. Link what fits, see [Link](#link).
-8. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
-9. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
-10. Settle the credits, see [Credits of the bill](#credits-of-the-bill).
-11. Say what is left, see [Report what is left](#report-what-is-left).
+8. Count the billed amounts of the purchases abroad, see [Settle foreign purchases](#settle-foreign-purchases).
+9. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
+10. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
+11. Settle the credits, see [Credits of the bill](#credits-of-the-bill).
+12. Say what is left, see [Report what is left](#report-what-is-left).
 
 To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To undo a link or an addition, or to remove a statement, see [Unlink, hide or delete](#unlink-hide-or-delete).
 
@@ -159,7 +160,7 @@ A statement that shares days and a card with another one has the gap `overlap`, 
 
 ## Link
 
-A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; its amount never changes. The guide lists what changes.
+A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; a link alone changes no amount. The guide lists what changes.
 
 - Link every pair whose `automatic_action` is `link` with `allowed: true`, all in one call, without asking.
 - For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: show the bank message and the entry with both amounts, ask what happened, and do not link it. Change nothing of this pair by yourself: no link, addition, hiding or correction.
@@ -191,6 +192,52 @@ Unlink only when the owner says that a match is wrong, with the token of a compa
 ```
 
 Say that the pair is not linked by itself again, and compare to show what the entry has now.
+
+## Settle foreign purchases
+
+A bill shows the final amount that the bank charged for a purchase in another currency, and the ledger may hold its own value at the rate of the day. After the links, compare again. An entry whose `automatic_action` is `settle` with `allowed: true` is settled without asking. First take the total of the period of the bill:
+
+```json analyze_transactions
+{ "filter": { "date_from": "<first day>", "date_to": "<last day>" } }
+```
+
+Then settle all of them in one call, above 100 in calls of at most 100, each with the `link_id` of its item and the `id` and `revision` of its payment there. There is no amount to send: the server takes it from the entry. The `evidence` names the entry, its original amount and the billed one:
+
+```json adjust_transactions
+{
+  "adjustments": [{
+    "transaction_id": "<transaction id>", "expected_revision": "<transaction revision>", "operation": "set_settlement",
+    "link_id": "<link id>", "reason": "<reason>", "evidence": "<evidence>"
+  }],
+  "idempotency_key": "<new key>"
+}
+```
+
+When the call answers `conflict` with a payment in `details.stale`, something changed in between: compare again and send what is still allowed with a new key. Then take the same total again, and compare:
+
+```json analyze_transactions
+{ "filter": { "date_from": "<first day>", "date_to": "<last day>" } }
+```
+
+```json reconcile_transactions
+{ "action": "compare", "statement_id": "<statement id>" }
+```
+
+Tell the owner how many purchases now count at the billed amount, and the total spent in the period before and after.
+
+For every `settle` that is not allowed and whose `blocked_by` the owner can pass, show the purchase, the amount in the ledger, the billed amount and the reason in plain words, and ask. Send it with `owner_confirmed: true` only after a yes. With `original_in_base` the bill prints the original in the base currency: show both amounts, say that the bill does not explain the difference, which may hold a fee, and never name one that the bill does not print. With `settlement_reversed` the owner took it back before: report the difference and offer the settlement, but send it only after a yes. A `draft`, an unconfirmed `overlap` and a `correction_pending` are resolved first.
+
+When the owner says that a purchase is to count at the earlier value, take the settlement back with their reason. The link stays, and it is not settled by itself again. Then say which value counts now:
+
+```json adjust_transactions
+{
+  "adjustments": [{
+    "transaction_id": "<transaction id>", "expected_revision": "<settled revision>", "operation": "unset_settlement",
+    "reason": "<reason>", "evidence": "<evidence>"
+  }],
+  "idempotency_key": "<new key>"
+}
+```
 
 ## Add what is missing
 
@@ -263,9 +310,9 @@ End every review with this report, from all pages of the last comparison:
 - **The numbers:** `counts` in plain words, and how many of the `entries` of `arithmetic` are linked (`linked_entries`).
 - **The differences:** `difference` of `linked` in `arithmetic`, for each card and for the whole. It is what the linked payments do not explain. Name it as it is, never explain it away, and never set two differences off against each other. Payments without a value are left out of it: `unvalued` counts them.
 - **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
-- **Other values:** every `settlement` whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`. The ledger keeps its own value.
+- **Other values:** every `settlement` that is left and whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`, with why it is not settled. The ledger keeps its own value.
 
-Two things are left for later, because the server cannot do them yet: taking over the final value of a purchase in another currency, and opening an investigation of an amount. Say so, and offer no way round it, such as hiding a payment and adding it again with another amount.
+Two things are left for later, because the server cannot do them yet: taking the billed amount of a purchase in another currency whose bank message shows only the base currency, and opening an investigation of an amount. Say so, and offer no way round it, such as hiding a payment and adding it again with another amount.
 
 Never say that a statement is closed, settled or reconciled, also when nothing is open and every difference is zero: `open` is the last state of a saved statement. Say instead that every entry is linked and that no difference is left.
 
@@ -354,7 +401,7 @@ Show the owner what stays, what changes and what disappears, and every item with
 
 A link that is dropped is sent as `{ "link_id": "…", "drop": true }`. On `stale_token` or a changed revision, review again, show what differs and ask again.
 
-A dropped link with `still_counted: true` leaves a payment that was added from the bill and still counts. Say so and ask whether it was wrong. When its card, direction or amount was wrong, only after a yes `hide` it with `adjust_transactions`, then compare and add the corrected entry, see [Add what is missing](#add-what-is-missing); the purchase then counts once. The amount here is the original one of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move its link instead of dropping it, and tell the owner about a `settlement` difference. Hidden, such a payment can keep the corrected entry from being added: bring it back with `restore` and link it with `owner_confirmed`.
+A dropped link with `still_counted: true` leaves a payment that was added from the bill and still counts. Say so and ask whether it was wrong. When its card, direction or amount was wrong, only after a yes `hide` it with `adjust_transactions`, then compare and add the corrected entry, see [Add what is missing](#add-what-is-missing); the purchase then counts once. The amount here is the original one of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move its link instead of dropping it. After the switch compare again, say which settled amounts it changed or took away, as the items of `moved` and `dropped` show, and settle what is allowed then, see [Settle foreign purchases](#settle-foreign-purchases). Hidden, such a payment can keep the corrected entry from being added: bring it back with `restore` and link it with `owner_confirmed`.
 
 When the owner does not want the corrected bill, discard it and say that the saved statement is as before. For example after staging it again:
 
@@ -409,9 +456,9 @@ When the owner does not want the corrected bill, discard it and say that the sav
 
 | What the owner means | What to do | What happens |
 |---|---|---|
-| "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone. The payment stays, still counts, and has its own day and account again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. When the payment was added from the bill and the entry is another payment of the ledger, ask whether to hide it too, since both count otherwise. |
+| "This entry is another payment." | `unlink`, see [Link](#link) | One tie is gone, and with it the settlement of the link. The payment stays, still counts, and has its own day, account and value again. The entry has no payment now, and this pair is not linked by itself again. It may not be possible to add the entry either: compare, and report it as open. When the payment was added from the bill and the entry is another payment of the ledger, ask whether to hide it too, since both count otherwise. |
 | "This payment was never made", about one added from the bill | `hide` of `adjust_transactions` | The payment is in no list and no total, and can be restored. The bill stays, its entry still shows as `linked`, and the difference does not change: name it in the report. |
-| "Do not keep this statement." | `delete`, see [Delete](#delete) | The statement, its entries and its links are gone. Every payment stays with its total, also the added ones, and a later import of the bill is not recognised as a repeat. |
+| "Do not keep this statement." | `delete`, see [Delete](#delete) | The statement, its entries and its links are gone. Every payment stays with its total and its settlement, also the added ones, and a later import of the bill is not recognised as a repeat. |
 
 Neither unlinking nor deleting removes a payment. A bill that was read wrong is replaced, see [Replace a saved bill](#replace-a-saved-bill).
 
@@ -423,10 +470,10 @@ Only when the owner says so; a wrong bill is replaced and not deleted. The first
 { "action": "delete", "statement_id": "<statement id>" }
 ```
 
-Tell the owner what would be deleted and every one of the `warnings`: backups may still hold the statement, a later import of it is not recognised as a repeat, and, when it has links, the linked payments keep the date and account of the bill. The payments that were added from it stay, with their descriptions and totals. Only after a yes:
+Tell the owner what would be deleted and every one of the `warnings`: backups may still hold the statement, a later import of it is not recognised as a repeat, and, when it has links, the linked payments keep the date, account and settlement of the bill. The payments that were added from it stay, with their descriptions and totals. Only after a yes:
 
 ```json reconcile_transactions
 { "action": "delete", "statement_id": "<statement id>", "confirm_token": "<confirm token>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }
 ```
 
-After a deletion with links, offer to take away a date or account that stayed: `revert` of `adjust_transactions`, as `line://guide/tools/adjust_transactions` describes, only for the payments that the owner names.
+After a deletion with links, offer to take away a date, account or settlement that stayed: `revert` of `adjust_transactions`, as `line://guide/tools/adjust_transactions` describes, only for the payments that the owner names.

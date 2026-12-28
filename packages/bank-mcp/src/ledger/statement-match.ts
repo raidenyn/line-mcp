@@ -12,12 +12,13 @@ export interface EntryFacts {
   occurred_at: number | null; // of date and time in the timezone of the source
   description: string; direction: 'in' | 'out';
   billed: number; amount: number; currency: string; // the original amount and currency when printed, else the billed ones
+  original_printed: boolean;
   merchant: number | null; // of the owner's merchants, for the description
   informational: boolean; // printed by the bill and not posted: never an input of matchStatement
 }
 
 export interface RowFacts {
-  id: string; seq: number; date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
+  id: string; seq: number; date: string; own_date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
   base_amount: number | null; merchant_code: string | null; merchant: number | null;
   account: string | null; card: string | null; // account null: unassigned
   origin: 'line' | 'manual' | 'statement'; revision: number; hidden: boolean; duplicate_of: string | null;

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -374,5 +374,16 @@ describe('registerBankResources', () => {
       expect(read.contents[0].text).not.toContain('Guide file not found');
       expect(read.contents[0].text.length).toBeGreaterThan(100);
     }
+  });
+});
+
+describe('the guides of settlements', () => {
+  const guide = (name: string): string => readFileSync(join(__dirname, '..', 'docs', 'guide', 'tools', `${name}.md`), 'utf8');
+
+  it('say that revert takes a settlement too and changes the value back', () => {
+    const adjust = guide('adjust_transactions');
+    expect(adjust).toMatch(/\| `revert` \|[^\n]*settlement/);
+    expect(adjust).not.toContain('The `base_amount` and `rate` never change');
+    expect(guide('list_transactions')).toMatch(/\| `has_override` \|[^\n]*settlement/);
   });
 });

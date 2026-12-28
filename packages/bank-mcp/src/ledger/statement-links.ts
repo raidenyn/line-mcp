@@ -7,7 +7,9 @@ import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
 import {
-  evidenceOf, purchaseOf, readDecided, shownValues, writeOverride, type DecidedRow, type Override, type Prepared as SqlOf,
+  eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
+  type MoneyValues, type Override,
+  type Prepared as SqlOf,
 } from './overrides';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { pairDays, relationOf, type EntryFacts } from './statement-match';
@@ -62,6 +64,10 @@ function certain({ item, row }: Prepared): boolean {
 
 type FactCheck = (pair: Facing) => ReturnType<Check>;
 
+/** Whether a settlement lies over the row that the link did not find there. */
+const settledSince = ({ settlement }: Override, replaced: Override): boolean =>
+  settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry);
+
 /** Whether the facts of the two fit; a link and a move of one share these, in this order. */
 export const FACT_CHECKS: readonly FactCheck[] = [
   ({ row, entry, account }) => relationOf(row, entry.card_id, account) === null && ['wrong_account'],
@@ -114,6 +120,7 @@ export function laidOver({ entry, row, account }: Facing): Override {
     ...(purchaseOf(entry, row) ?? { purchase_date, purchase_at }),
     direct_account: direct,
     evidence: evidenceOf(decided, row.own, pairDays(entry)),
+    settlement: row.override.settlement,
   };
 }
 
@@ -123,7 +130,7 @@ export function withoutLink(sql: SqlOf, owner: string, id: string): DecidedRow {
   if (row.link === null) return row;
   const replaced = sql('SELECT replaced FROM ledger_statement_matches WHERE owner = ? AND link_id = ?')
     .pluck().get(owner, row.link.link_id) as string;
-  writeOverride(sql, owner, id, JSON.parse(replaced) as Override);
+  writeOverride(sql, owner, id, parseOverride(replaced));
   const bare = readDecided(sql, owner, id)!;
   writeOverride(sql, owner, id, row.override);
   return bare;
@@ -135,16 +142,18 @@ const unknown = (field: string): LedgerError =>
 /** Makes the pair of an entry and a transaction active; `replaced` is what an unlink of a link puts back. */
 export function writeMatch(
   host: Pick<StatementHost, 'prepared' | 'now'>, owner: string, entry: string, id: string, replaced: Override | null,
-  state: MatchState = 'active',
+  state: MatchState = 'active', reversed = false,
 ): { link_id: string; revision: number } {
   return host.prepared(`
-    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced)
-    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced)
+    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
+    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced, @reversed)
     ON CONFLICT (entry, transaction_id) DO UPDATE SET state = excluded.state, link_id = COALESCE(link_id, excluded.link_id),
-      revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at
+      revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at,
+      settlement_reversed = excluded.settlement_reversed
     RETURNING link_id, revision
   `).get({
-    owner, entry, id, state, now: host.now(), link_id: randomUUID(), replaced: replaced === null ? null : JSON.stringify(replaced),
+    owner, entry, id, state, now: host.now(), link_id: randomUUID(), replaced: replaced === null ? null : storedOverride(replaced),
+    reversed: reversed ? 1 : 0,
   }) as { link_id: string; revision: number };
 }
 
@@ -189,7 +198,7 @@ export class StatementLinks {
       requireUnlinkable(found, link.expected_revision);
       const { entry_id: entry, transaction_id: id } = found;
       const before = this.row(owner, id)!;
-      if (found.state === 'active') writeOverride(this.sql, owner, id, JSON.parse(found.replaced!) as Override);
+      if (found.state === 'active') writeOverride(this.sql, owner, id, parseOverride(found.replaced!));
       this.host.prepared(`
         UPDATE ledger_statement_matches SET state = 'rejected', revision = revision + 1, replaced = NULL, updated_at = ?
         WHERE owner = ? AND link_id = ?
@@ -216,20 +225,21 @@ export class StatementLinks {
       WHERE m.owner = ? AND v.statement = ? AND m.state = 'active' AND m.link_id IS NOT NULL
       ORDER BY m.link_id
     `).all(owner, statementId) as Array<Omit<ActiveLink, 'replaced'> & { replaced: string }>;
-    return rows.map(({ replaced, ...link }) => ({ ...link, replaced: JSON.parse(replaced) as Override }));
+    return rows.map(({ replaced, ...link }) => ({ ...link, replaced: parseOverride(replaced) }));
   }
 
   /**
-   * Called by the deletion of a statement before its matches go. The date and account stay, with the evidence;
-   * a link that laid nothing over its transaction gives back the evidence from before it.
+   * Called by the deletion of a statement before its matches go. The date, account and settlement stay, with the
+   * evidence; a link that laid nothing over its transaction gives back the evidence from before it, unless a
+   * settlement was made on it.
    */
   release(owner: string, statementId: string): void {
     for (const link of this.active(owner, statementId)) {
       const { link_id, transaction_id: id, replaced, transaction_date: printed } = link;
       const before = this.row(owner, id)!;
       const dated = printed !== null && isDay(printed);
-      if (!dated && before.override.direct_account === replaced.direct_account) {
-        writeOverride(this.sql, owner, id, { ...before.override, evidence: replaced.evidence });
+      if (!dated && before.override.direct_account === replaced.direct_account && !settledSince(before.override, replaced)) {
+        writeOverride(this.sql, owner, id, withoutTrace(before.origin, { ...before.override, evidence: replaced.evidence }));
       }
       this.history(owner, 'statement_deleted', { id, link_id, reason: DELETED }, before, before);
     }
@@ -303,12 +313,19 @@ export class StatementLinks {
   ): number {
     // A move ends one link and makes another: the transaction was linked and stays so.
     const [was, is] = { link: [false, true], relink: [true, true], unlink: [true, false], statement_deleted: [true, false] }[operation];
+    const money = this.moneyValues(owner, before, after);
     return this.host.adjusted(owner, id, {
       operation, actor, reason,
       evidence: entry_id === undefined ? `Link ${link_id}` : `Statement entry ${entry_id}`,
-      old_values: { linked: was, ...shownValues(before) },
-      new_values: { linked: is, ...shownValues(after) },
+      old_values: { linked: was, ...shownValues(before), ...money(before) },
+      new_values: { linked: is, ...shownValues(after), ...money(after) },
     });
+  }
+
+  private moneyValues(owner: string, before: DecidedRow, after: DecidedRow): (row: DecidedRow) => Partial<MoneyValues> {
+    if (!eitherSettled(before, after)) return () => ({});
+    const base = this.host.settings(owner).base_currency;
+    return (row) => moneyOf(row, base);
   }
 
   /** The match of a link id whose entry belongs to the statement. */
