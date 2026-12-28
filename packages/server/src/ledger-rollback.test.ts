@@ -191,6 +191,16 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
+  /** Takes step 22 out of a new ledger, which gives the file that the release before newer bills left. */
+  const removeStep22 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(`
+      ALTER TABLE ledger_adjustments DROP COLUMN order_basis;
+      ALTER TABLE ledger_statement_versions DROP COLUMN discarded;
+      DELETE FROM ledger_schema_steps WHERE step = 22;
+    `);
+    db.close();
+  };
   const oldRows = (file: string): unknown => read(file, (db) => ({
     steps: db.prepare('SELECT MAX(step) FROM ledger_schema_steps').pluck().get(),
     rows: db.prepare('SELECT id, amount FROM ledger_transactions ORDER BY seq').all(),
@@ -613,4 +623,102 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     }
     expect(await shown(call, id)).toEqual(before);
   });
+
+  /** The bill of the linked purchase with another billed amount. */
+  const billAt = (account: string, billed: string): Answer => ({
+    account_id: account, statement_date: '2026-03-31', currency: 'THB', period_from: '2026-03-01', period_to: '2026-03-31',
+    period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: billed,
+    sections: [{ opening_balance: '0.00', closing_balance: billed, entries: [{
+      page: 1, transaction_date: '2026-03-20', description: 'Cab', direction: 'debit', billed_amount: billed,
+      original_amount: '100.00', original_currency: 'USD',
+    }] }],
+  });
+
+  /** A settled purchase of 100.00 USD with a version of its bill staged; how to review, activate and stage more. */
+  async function billedAnew(call: Call, billed: string): Promise<{ id: string; statementId: string; account: string }> {
+    const { id, linkId } = await linkedForeignPurchase(call);
+    await adjust(call, id, 'set_settlement', 'settle', { link_id: linkId });
+    const [statement] = (await call('reconcile_transactions', { action: 'list' })).statements;
+    const account = (await call('manage_accounts', { action: 'list_accounts' })).accounts[0].id as string;
+    await stageBill(call, statement.statement_id as string, account, billed, 'stage');
+    return { id, statementId: statement.statement_id as string, account };
+  }
+
+  async function stageBill(call: Call, statementId: string, account: string, billed: string, key: string): Promise<void> {
+    const statement = billAt(account, billed);
+    const preview = await call('reconcile_transactions', { action: 'preview', statement, statement_id: statementId });
+    await call('reconcile_transactions', {
+      action: 'stage', statement, statement_id: statementId, expected_revision: preview.current_revision,
+      validation_token: preview.replacement.validation_token, idempotency_key: key,
+    });
+  }
+
+  const reviewOf = (call: Call, statementId: string): Promise<Answer> =>
+    call('reconcile_transactions', { action: 'activate', statement_id: statementId });
+
+  const accepting = (review: Answer, key: string): Answer => ({
+    action: 'activate', statement_id: review.statement_id, confirm_token: review.confirm_token,
+    expected_revision: review.current_revision, reason: 'billed again', automatic: true, order_basis: 'printed', idempotency_key: key,
+  });
+
+  it('upgrades a ledger of step 21 with a staged version and accepts it', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, statementId } = await billedAnew(first.call, '3505.00');
+    const before = await shown(first.call, id);
+    await stopServer();
+    removeStep22(first.bankDbPath);
+
+    const { call } = await restart();
+    expect(fs.existsSync(`${first.bankDbPath}.before-step-22`)).toBe(true);
+    expect(await shown(call, id)).toEqual(before);
+    const review = await reviewOf(call, statementId);
+    expect(review.automatic).toEqual({ allowed: true, blocked_by: [] });
+    expect((await call('reconcile_transactions', accepting(review, 'accept'))).settled)
+      .toMatchObject([{ old_base_amount: '3495.00', base_amount: '3505.00' }]);
+  });
+
+  it('counts a version of before the upgrade as one that was in force', async () => {
+    fixedRates();
+    const first = await restart();
+    const { statementId, account } = await billedAnew(first.call, '3505.00');
+    await first.call('reconcile_transactions', accepting(await reviewOf(first.call, statementId), 'accept'));
+    await stopServer();
+    removeStep22(first.bankDbPath);
+
+    const { call } = await restart();
+    await stageBill(call, statementId, account, '3495.00', 'again');
+    expect((await reviewOf(call, statementId)).automatic).toEqual({ allowed: false, blocked_by: ['stale_replay'] });
+  });
+
+  it('keeps an automatic switch while v0.2.0 uses the root, and makes none with the writes off', async () => {
+    fixedRates();
+    const first = await restart();
+    const { id, statementId, account } = await billedAnew(first.call, '3505.00');
+    const args = accepting(await reviewOf(first.call, statementId), 'accept');
+    const answer = await first.call('reconcile_transactions', args);
+    const read = async (call: Call): Promise<unknown[]> => [
+      await shown(call, id), await call('reconcile_transactions', { action: 'get', statement_id: statementId }),
+    ];
+    const before = await read(first.call);
+    expect((before[0] as Answer).row.adjustment_history.at(-1)).toMatchObject({ order_basis: 'printed' });
+    await stopServer();
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    const old = new Database(first.bankDbPath);
+    old.prepare('INSERT INTO categories (name, pattern) VALUES (?, ?)').run('Rent', 'Landlord');
+    old.close();
+    const again = await restart();
+    expect(await read(again.call)).toEqual(before);
+    await stageBill(again.call, statementId, account, '3515.00', 'more');
+
+    const { call } = await restart(false);
+    const review = await reviewOf(call, statementId);
+    expect(review.automatic).toEqual({ allowed: true, blocked_by: [] });
+    expect((await shown(call, id))).toEqual(before[0]);
+    expect((await call('reconcile_transactions', accepting(review, 'off'))).error)
+      .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    expect(await call('reconcile_transactions', args)).toEqual(answer);
+  });
+
 });

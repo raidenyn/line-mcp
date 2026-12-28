@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { randomUUID } from 'crypto';
 import { RegexExecutionError } from '../regex-executor';
 import {
-  BANK, TEMPLATE, TOOL, accounts, alert, compare, fetched, line, ok, refused, saved, say, sql, start, stop, startRegex, stopRegex, state,
+  BANK, TEMPLATE, TOOL, accounts, alert, asOwner, compare, fetched, line, ok, refused, saved, say, sql, start, stop, startRegex, stopRegex, state,
 } from './statement-test-support';
 import {
   ADJUST, adjustArgs, change, entriesOf, entryOf, everything, link, original, pendingCorrection, purchase, row,
@@ -727,5 +727,63 @@ describe('an automatic activation', () => {
     await accept(await billedAnew(made));
     await accept(await reissue(made.statementId, (statement) => { priced(statement, '3600.00'); }));
     expect((await row(made.bought)).base_amount).toBe('3600.00');
+  });
+});
+
+describe('a later bill', () => {
+  /** A settled purchase of the first bill; the second bill is of the period after it. */
+  const settledBase = async (): Promise<Base> => {
+    const made = await base();
+    state.now = Date.parse('2027-02-10T05:00:00Z');
+    return made;
+  };
+  const second = (entries: Body[]): Promise<string> => send(statementOf([[state.cardA, entries]], {
+    statement_date: '2027-02-05', period_from: '2027-01-06', period_to: '2027-02-05',
+  }));
+  const december = async (): Promise<unknown> =>
+    ((await ok('analyze_transactions', { filter: { date_from: '2026-12-01', date_to: '2026-12-31' } })) as Body).total;
+
+  it('that names a settled purchase changes nothing of its period, also with a confirmed reference', async () => {
+    const made = await settledBase();
+    const [before, total] = [await row(made.bought), await december()];
+    const statementId = await second([line('3495.00', 'Starbucks', { ...original('100.00'), informational: true, posting_date: '2027-01-10' })]);
+    await link(statementId, made.bought, 0);
+    expect(await row(made.bought)).toEqual({ ...before, statement_links: expect.any(Array) });
+    expect(await december()).toEqual(total);
+    await accept(await billedAnew(made));
+    expect((await row(made.bought)).base_amount).toBe('3495.00');
+  });
+
+  it('that posts an adjustment adds a payment of its own', async () => {
+    const made = await settledBase();
+    const statementId = await second([line('10.00', 'Adjustment', { transaction_date: '2027-01-10', posting_date: '2027-01-11' })]);
+    const { token, items } = await entriesOf(statementId);
+    const added = await ok('add_transactions', {
+      statement_id: statementId, comparison_token: token, entries: [{ entry_id: items[0].entry.entry_id }], idempotency_key: randomUUID(),
+    }) as Body;
+    expect(added.transactions[0]).toMatchObject({ amount: '10.00', date: '2027-01-10' });
+    expect((await row(made.bought)).base_amount).toBe('3485.00');
+    await accept(await billedAnew(made));
+    expect((await row(made.bought)).base_amount).toBe('3495.00');
+  });
+});
+
+describe('another owner', () => {
+  it('is answered as for an unknown statement, and no source is asked', async () => {
+    const made = await base();
+    const found = await billedAnew(made);
+    const before = everything();
+    asOwner('u-bob');
+    state.asked.length = 0;
+    await ok('manage_accounts', {
+      action: 'add_source', provider: 'line', source_id: 'c-bob', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const known = await refused(TOOL, { action: 'activate', statement_id: made.statementId });
+    expect(known).toMatchObject({ code: 'not_found' });
+    expect(await refusedAccept(found)).toMatchObject({ code: 'not_found' });
+    expect(state.asked).toEqual([]);
+    asOwner('u-alice');
+    expect((await row(made.bought)).base_amount).toBe('3485.00');
+    expect(everything().length).toBe(before.length);
   });
 });
