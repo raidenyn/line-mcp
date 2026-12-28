@@ -8,23 +8,24 @@
 
 ## State
 
-- Current task: `1.1`, not started; the planning files are complete
+- Current task: `none — change complete`; the whole-branch review, receipts and the pull request follow
 - Head commit: the commit that holds this file, on `feat/287-hide-line-alerts-that-are-no-payments-an`
-- Tasks: `0` of `11` complete
+- Tasks: `11` of `11` complete
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — passed
-- Planning reviews of proposal, design, specs, tasks and plan — each ended without a critical or high finding; `brainstorm.md` has the rounds
-- The SQL of step 23 and of the changed evidence — tried in a scratch script on a synthetic ledger; no test or product code is written yet
+- `./verify` — passed after each task
+- `pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` — 26 of 26 passed
+- `./verify task-end` — runs on the commit that holds this file; its result is in the pull request
 
 ## Remaining
 
-- All tasks of `tasks.md`, by `plan.md`, Execution `direct`
+- Whole-branch review, `apply.md`, `verify.md`, finalize and the pull request
 
 ## Risks
 
 - Those of `design.md`, Risks / Trade-offs
+- A version before step 23 keeps a hidden alert hidden and cannot restore it
 
 ### Older build
 

@@ -26,7 +26,7 @@
 
 - [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has a hidden LINE alert, a marked one and a linked one with an accepted message; open one copy with the old build and its writes off, list it and take the mark off, open the copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old unmark:` and `- Reopened:` with what was shown. (evidence: rehearsal with the merge base build, recorded in handoff.md, at c415399)
   Verify: `test "$(grep -cE "^- (Old list|Old unmark|Reopened): .{20,}" openspec/changes/hide-line-alerts/handoff.md)" = 3 && ./verify`
-- [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
+- [x] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout. (evidence: ./verify task-end on the commit of this tick, result in the pull request, after c415399)
   Verify: `grep -q "task-end" openspec/changes/hide-line-alerts/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
