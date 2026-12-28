@@ -24,7 +24,7 @@
 
 ## 3. Hand-off
 
-- [ ] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has a corrected LINE alert, a corrected added payment and a corrected, linked alert; open one copy with the old build and its writes off, list it, open the copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old total:` and `- Reopened:` with what was shown.
+- [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has a corrected LINE alert, a corrected added payment and a corrected, linked alert; open one copy with the old build and its writes off, list it, open the copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old total:` and `- Reopened:` with what was shown. (evidence: handoff.md Older build, ./verify at 68f6d6f)
   Verify: `test "$(grep -cE "^- (Old list|Old total|Reopened): .{20,}" openspec/changes/correct-payments/handoff.md)" = 3 && ./verify`
 - [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
   Verify: `grep -q "task-end" openspec/changes/correct-payments/handoff.md && ./verify task-end`
