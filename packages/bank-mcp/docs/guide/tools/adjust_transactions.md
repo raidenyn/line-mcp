@@ -107,18 +107,6 @@ To take a pair off, with either side:
 
 The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The category, tags, comment and day stay, and so do the amount and currency unless an original was adopted. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`.
 
-## Adopting the original of the bill
-
-A purchase abroad whose bank message says only the base currency can take the original amount and currency that the bill prints. `compare` offers it as `settle` blocked by `original_unconfirmed`, so it is never done by itself: show the owner the message and the entry, and ask whether the payment is to count with that original. After their yes:
-
-```json
-{ "idempotency_key": "adopt-2026-12", "adjustments": [
-  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 2, "operation": "set_settlement", "link_id": "d1e2f3a4-5555-4c43-9a55-0f1f7d2f9a10", "adopt_original": true, "owner_confirmed": true, "reason": "paid in dollars", "evidence": "the owner said yes on 2026-12-10" }
-] }
-```
-
-The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount` of the bill, and `settlement.original` with what the message or addition says (3485.00 THB). The server takes all three from the entry; there is no field for them. A payment added from a statement cannot adopt. A payment in a refund pair cannot either: unpair it first. Both rows then count again, and they cannot be paired again while one shows the original and the other the base currency (`not_refund`). A pair made with the adopted amount stops to fit (`refund_pair.fits: false`) when the adoption is taken back. `unset_settlement` takes all three back at once.
-
 To take a settlement back:
 
 ```json
@@ -130,6 +118,18 @@ To take a settlement back:
 The link and the purchase day stay, and the row shows the value of its message, addition or rate. It works on a hidden or marked row too, linked or not. The link remembers it: a `settle` of it is then blocked by `settlement_reversed` until the owner confirms one or the link ends.
 
 While a row has a link (`statement_links`), `assign` and `revert` are refused: take the link back with `unlink` of `reconcile_transactions`, which restores what was there before.
+
+## Adopting the original of the bill
+
+A purchase abroad whose bank message says only the base currency can take the original amount and currency that the bill prints. `compare` offers it as `settle` blocked by `original_unconfirmed`, so it is never done by itself: show the owner the message and the entry, and ask whether the payment is to count with that original. After their yes:
+
+```json
+{ "idempotency_key": "adopt-2026-12", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 2, "operation": "set_settlement", "link_id": "d1e2f3a4-5555-4c43-9a55-0f1f7d2f9a10", "adopt_original": true, "owner_confirmed": true, "reason": "paid in dollars", "evidence": "the owner said yes on 2026-12-10" }
+] }
+```
+
+The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount` of the bill, and `settlement.original` with what the message or addition says (3485.00 THB). The server takes all three from the entry; there is no field for them. A payment added from a statement cannot adopt. A payment in a refund pair cannot either: unpair it first. Both rows then count again, and they cannot be paired again while one shows the original and the other the base currency (`not_refund`). A pair made with the adopted amount stops to fit (`refund_pair.fits: false`) when the adoption is taken back. `unset_settlement` takes all three back at once.
 
 ## Result
 
@@ -158,7 +158,7 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | `not_refund` | `pair_refund` of rows that are no full refund (`because`: `direction`, `currency` or `amount`; `refund_id`). | Do not pair them. The purchase is `transaction_id` and the credit `refund_id`. |
 | `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
 
-A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`; with `adopt_original`, only when the row shows the adopted original of the entry too); without `adopt_original`, `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle); with it, `not_adoptable` (`because`: `direction_differs`; `added_from_statement`: the row was added from a statement; `payment_foreign`: its message or addition is not in the base currency; `original_not_foreign`: the entry prints no original, or one in the base currency) and `paired` (the row is in a refund pair, given as `refund_pair`: `unpair_refund` first, when the owner wants it); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
+A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`; with `adopt_original`, only when the row shows the adopted original of the entry too); without `adopt_original`, `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle; but when `compare` offers `settle` blocked by `original_unconfirmed`, `currency_differs` only means that `adopt_original` is missing, see "Adopting the original of the bill"); with it, `not_adoptable` (`because`: `direction_differs`; `added_from_statement`: the row was added from a statement; `payment_foreign`: its message or addition is not in the base currency; `original_not_foreign`: the entry prints no original, or one in the base currency) and `paired` (the row is in a refund pair, given as `refund_pair`: `unpair_refund` first, when the owner wants it); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
 
 ## Errors
 

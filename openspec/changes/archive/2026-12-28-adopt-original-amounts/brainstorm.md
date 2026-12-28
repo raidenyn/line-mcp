@@ -89,6 +89,7 @@ Source: criteria
 - Review cap: 5 for apply reviews, head review (the conductor's instruction names 5, which is also the default).
 - Apply review: round 1 of 5 at `b0ea441` had no critical or high finding and two low ones; both are fixed, and round 2 at `83fbc6a` found them addressed.
 - Two edits of test files were accepted for the verify gate by a reviewer that edited nothing: a lint-only edit of `adopted-purchases.test.ts`, and three corrected assertions of new tests in `contracts.test.ts` and `adopted-value.test.ts` (the shape of a correction, the revision argument, a ledger for the second owner).
+- Head review: round 1 of 5 at `3d8d764` had no critical or high finding and two low ones, both wording in the `adjust_transactions` guide (`currency_differs` without `adopt_original`, and the undo text standing under the adoption heading); both are fixed.
 
 ## Open Questions
 
