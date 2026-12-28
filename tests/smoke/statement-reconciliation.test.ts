@@ -560,6 +560,28 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     }
   });
 
+  it('scenario 3: settles the foreign purchases at the billed amounts and takes one back', async () => {
+    const before = await total(JULY);
+    const offered = allowed(await compare(), 'settle');
+    expect(offered.map((item) => item.entry.description)).toEqual(['BOOKSHOP', 'KIOSK']);
+    const adjustments = offered.map((item) => adjustment(item.transactions[0], 'set_settlement', { link_id: item.link.link_id }));
+    await ok('adjust_transactions', { adjustments, idempotency_key: 'settle' });
+    const settled = await total(JULY);
+    expect(Number(settled.outcome) - Number(before.outcome)).toBeCloseTo(1251.97, 2);
+    const shown = await rows({ include_adjustment_history: true });
+    await stop();
+    await start();
+    expect([await rows({ include_adjustment_history: true }), await total(JULY)]).toEqual([shown, settled]);
+
+    const bookshop = await row(OLD_ROWS.bookshop);
+    await ok('adjust_transactions', { adjustments: [adjustment(bookshop, 'unset_settlement')], idempotency_key: 'unsettle' });
+    expect(Number((await total(JULY)).outcome) - Number(before.outcome)).toBeCloseTo(9.5, 2);
+    expect(await row(OLD_ROWS.bookshop)).toMatchObject({ settlement: null, statement_links: bookshop.statement_links });
+    const again = (await compare()).items as Answer[];
+    expect(again.find((item) => item.entry?.description === 'BOOKSHOP')!.automatic_action)
+      .toEqual({ action: 'settle', allowed: false, blocked_by: ['settlement_reversed'] });
+  });
+
   it('scenario 3: puts the copy of before the upgrade back, and loses only what came later', async () => {
     const kept = await rows();
     await stop();
