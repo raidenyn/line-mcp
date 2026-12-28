@@ -8,9 +8,9 @@
 
 ## State
 
-- Current task: `3.2`, the pre-PR gate; tasks 1.1 to 3.1 are done
+- Current task: verify and finalize; all tasks are done and the branch review ended at round 2
 - Head commit: the commit that holds this file, on `feat/282-adopt-a-bill-s-foreign-amount-for-a-baht`
-- Tasks: `10` of `11` complete
+- Tasks: `11` of `11` complete
 
 ## Verified
 
@@ -32,7 +32,7 @@ All four are what `design.md` § Migration Plan and § Risks / Trade-offs name.
 
 ## Remaining
 
-- Task 3.2 (`./verify task-end`), then the receipt, the whole-branch review, verify and finalize
+- Verify (`./verify task-end` on the clean checkout), finalize, the pull request and its head review
 
 ## Risks
 

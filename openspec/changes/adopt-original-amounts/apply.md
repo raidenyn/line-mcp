@@ -6,7 +6,7 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `adopt-original-amounts`
-**Iteration**: `1`
+**Iteration**: `2`
 **Executor**: `executing-plans`
 
 ---
@@ -22,8 +22,8 @@
 
 ## Commits
 
-- **Range**: `9185e65..b0ea441`
-- **Count**: `11`
+- **Range**: `9185e65..4bde995`
+- **Count**: `14`
 
 ---
 
