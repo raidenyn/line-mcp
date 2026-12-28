@@ -107,3 +107,15 @@ Source: criteria
 ## Open Questions
 
 None.
+
+## Questions to the owner
+
+### 2026-12-28: the secret scan flags an example value of a guide
+
+PR #284: the required check `check` failed because gitleaks (`generic-api-key`) flags the made-up idempotency key of the second
+example in `packages/bank-mcp/docs/guide/tools/adjust_transactions.md`, line 112 of commit 2030de1. It is not a secret. The scan
+reads every commit of the pull request and history is not rewritten, so may an entry for it go into `.gitleaksignore`, as for the
+similar example of PR #276?
+
+Answer: "Ignore it": add one fingerprint line for that commit, and shorten the example value so that the squash commit on `main`
+is not flagged again.

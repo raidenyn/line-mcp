@@ -109,7 +109,7 @@ The call first fetches the new bank messages of the sources of those rows, so a 
 To take a settlement back:
 
 ```json
-{ "idempotency_key": "unsettle-2026-12-taxi", "adjustments": [
+{ "idempotency_key": "undo-taxi", "adjustments": [
   { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 3, "operation": "unset_settlement", "reason": "the bill line was a fee", "evidence": "the owner's message of 2026-12-10" }
 ] }
 ```
