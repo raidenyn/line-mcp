@@ -508,3 +508,22 @@ describe('late rate of a corrected amount', () => {
     expect(await row(id)).toMatchObject({ base_amount: '360.00', rate: '36' });
   });
 });
+
+describe('keys and logs of a correction', () => {
+  it('answers a repeated call as before, and refuses its key with another amount', async () => {
+    const id = await one();
+    const args = adjustArgs(entryOf(id, 'correct', (await row(id)).revision as number, { correction: { amount: '125.00' } }));
+    const first = await ok(ADJUST, args);
+    expect(await ok(ADJUST, args)).toEqual(first);
+    expect((await row(id)).adjustment_history).toHaveLength(1);
+    const other = { ...args, adjustments: [{ ...(args.adjustments as Body[])[0], correction: { amount: '126.00' } }] };
+    expect(await refused(ADJUST, other)).toMatchObject({ code: 'conflict', details: { reason: 'idempotency_key_reused' } });
+  });
+
+  it('writes no reason, evidence, amount or merchant to the log', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const id = await one('4321.00', { merchant: 'Secretshop' });
+    await adjust(id, 'correct', { correction: { amount: '4399.00' }, reason: 'Hidden motive.', evidence: 'Private slip.' });
+    expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toMatch(/motive|Private|4321|4399|432100|439900|Secretshop/);
+  });
+});

@@ -672,9 +672,10 @@ describe('composed server — ledger owner isolation', () => {
     const rows = (await call(aliceClient, 'list_transactions', { filter: { date_from: '2026-03-01', date_to: '2026-03-31' } })).transactions;
     const fee = rows.find((one: { merchant_code: string }) => one.merchant_code === 'Toll');
     const before = await call(bobClient, 'analyze_transactions');
-    for (const operation of ['hide', 'restore', 'accept_evidence']) {
+    for (const operation of ['hide', 'restore', 'accept_evidence', 'correct']) {
+      const more = operation === 'correct' ? { correction: { amount: '8.00' } } : {};
       const answer = await call(bobClient, 'adjust_transactions', {
-        adjustments: [{ transaction_id: fee.id, expected_revision: fee.revision, operation, reason: 'r', evidence: 'e' }],
+        adjustments: [{ transaction_id: fee.id, expected_revision: fee.revision, operation, reason: 'r', evidence: 'e', ...more }],
         idempotency_key: `isolated-${operation}`,
       });
       expect(answer.error.code).toBe('not_found');
