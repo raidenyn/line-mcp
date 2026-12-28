@@ -30,7 +30,7 @@ export interface RowFacts {
     merchant: number | null; same_account: boolean;
   } | null;
   linked_entry: string | null; // the entry of its active match, of any statement
-  evidence_changed: boolean; // its message no longer fits a link or an assignment
+  evidence_changed: boolean; // its message no longer says what it said at a decision of the owner
   late: string[]; // the added rows or the alerts that may be the same payment
 }
 

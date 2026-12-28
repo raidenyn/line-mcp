@@ -7,7 +7,8 @@ import { randomUUID } from 'crypto';
 import { LedgerError } from './errors';
 import type { WriteKeys } from './ledger-store';
 import {
-  eitherAdopted, eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, storedOverride, withoutTrace, writeOverride, type DecidedRow,
+  eitherAdopted, eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, stillAccepted, storedOverride, withoutTrace,
+  writeOverride, type DecidedRow, type Named,
   type MoneyValues, type Override,
   type Prepared as SqlOf,
 } from './overrides';
@@ -69,14 +70,21 @@ const settledSince = ({ settlement }: Override, replaced: Override): boolean =>
   settlement !== null && (settlement.amount !== replaced.settlement?.amount || settlement.entry !== replaced.settlement?.entry
     || !sameOriginal(settlement.adopted, replaced.settlement.adopted));
 
+/** The checks of the facts of a pair that an acceptance of changed evidence asks too. */
+export const wrongAccount: FactCheck = ({ row, entry, account }) =>
+  relationOf(row, entry.card_id, account) === null && ['wrong_account'];
+export const directionDiffers: FactCheck = ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'];
+export const amountDiffers: FactCheck = ({ row, entry }) =>
+  row.shown.currency === entry.currency && row.shown.amount !== entry.amount && ['amount_differs'];
+
 /** Whether the facts of the two fit; a link and a move of one share these, in this order. */
 export const FACT_CHECKS: readonly FactCheck[] = [
-  ({ row, entry, account }) => relationOf(row, entry.card_id, account) === null && ['wrong_account'],
+  wrongAccount,
   ({ row }) => row.hidden && ['hidden'],
   ({ row }) => row.duplicate_of !== null && ['marked_duplicate', { duplicate_of: row.duplicate_of }],
   ({ row }) => row.correction && ['correction_pending'],
-  ({ row, entry }) => row.own.direction !== entry.direction && ['direction_differs'],
-  ({ row, entry }) => row.shown.currency === entry.currency && row.shown.amount !== entry.amount && ['amount_differs'],
+  directionDiffers,
+  amountDiffers,
 ];
 
 /** In the order in which a pair is refused: the first that holds is its reason. */
@@ -112,7 +120,7 @@ function requireFitting(pairs: readonly Prepared[]): void {
 }
 
 /** What a link lays over the transaction of a pair. */
-export function laidOver({ entry, row, account }: Facing): Override {
+export function laidOver({ entry, row, account }: Facing, accepted: Named | null = stillAccepted(row)): Override {
   const { purchase_date, purchase_at, direct_account } = row.override;
   const unassigned = row.origin === 'line' && row.account === null;
   const direct = unassigned ? entry.card_id ?? account : direct_account;
@@ -120,7 +128,7 @@ export function laidOver({ entry, row, account }: Facing): Override {
   return {
     ...(purchaseOf(entry, row) ?? { purchase_date, purchase_at }),
     direct_account: direct,
-    evidence: evidenceOf(decided, row.own, pairDays(entry)),
+    evidence: evidenceOf(decided, row.own, pairDays(entry), accepted),
     settlement: row.override.settlement,
   };
 }
@@ -232,7 +240,7 @@ export class StatementLinks {
   /**
    * Called by the deletion of a statement before its matches go. The date, account and settlement stay, with the
    * evidence; a link that laid nothing over its transaction gives back the evidence from before it, unless a
-   * settlement was made on it.
+   * settlement was made on it or the present evidence holds an accepted message.
    */
   release(owner: string, statementId: string): void {
     for (const link of this.active(owner, statementId)) {
@@ -240,7 +248,8 @@ export class StatementLinks {
       const before = this.row(owner, id)!;
       const dated = printed !== null && isDay(printed);
       if (!dated && before.override.direct_account === replaced.direct_account && !settledSince(before.override, replaced)) {
-        writeOverride(this.sql, owner, id, withoutTrace(before.origin, { ...before.override, evidence: replaced.evidence }));
+        const evidence = before.override.evidence?.accepted ? before.override.evidence : replaced.evidence;
+        writeOverride(this.sql, owner, id, withoutTrace(before.origin, { ...before.override, evidence }));
       }
       this.history(owner, 'statement_deleted', { id, link_id, reason: DELETED }, before, before);
     }

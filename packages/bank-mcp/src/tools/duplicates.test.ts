@@ -329,6 +329,62 @@ describe('classify_transactions duplicates refusals', () => {
   });
 });
 
+describe('the message of a marked duplicate', () => {
+  const change = (shop: string, column: string, value: unknown): void => {
+    database().prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE id = ?`).run(value, ids[shop]);
+  };
+  const remembered = (): unknown[] => database().prepare('SELECT * FROM ledger_message_evidence').all();
+  const copy = async (): Promise<Row> => (await named('cafe_1'))[0];
+
+  it.each<[string, unknown]>([
+    ['amount', 1], ['currency', 'USD'], ['direction', 'in'], ['date', '2026-06-04'], ['account_identifier', 'x9999'],
+  ])('is reported when its %s changes, and no longer once the mark is taken off', async (column, value) => {
+    await mark({ cafe_1: 'kiosk' });
+    expect(await copy()).toMatchObject({ evidence_changed: false, needs_review: false });
+
+    change('cafe_1', column, value);
+    expect(await copy()).toMatchObject({ evidence_changed: true, needs_review: true, duplicate_of: ids.kiosk });
+    expect(await shops(REVIEW)).toContain('cafe_1');
+
+    await mark({ cafe_1: null });
+    expect(await copy()).toMatchObject({ evidence_changed: false });
+    expect(remembered()).toEqual([]);
+  });
+
+  it('stays reported when the same mark is sent again, and is taken anew by a mark that points elsewhere', async () => {
+    await mark({ cafe_1: 'kiosk' });
+    change('cafe_1', 'amount', 1);
+    expect(await mark({ cafe_1: 'kiosk' })).toMatchObject({ duplicates: { marked: 0, unmarked: 0 } });
+    expect(await copy()).toMatchObject({ evidence_changed: true });
+
+    await mark({ cafe_1: 'misc' });
+    expect(await copy()).toMatchObject({ evidence_changed: false, duplicate_of: ids.misc });
+  });
+
+  it('is remembered for no payment that was added by hand', async () => {
+    const account = (await call('manage_accounts', { action: 'add_account', provider: 'line', source_id: CHAT, name: 'Bank' })).account as Args;
+    const added = await call('add_transactions', {
+      transactions: [{ account_id: account.id, date: '2026-06-05', description: 'Lunch', direction: 'out', amount: '100.00', currency: 'THB' }],
+      idempotency_key: 'add',
+    }) as unknown as { transactions: Row[] };
+    ids.lunch = added.transactions[0].id;
+    await mark({ lunch: 'kiosk' });
+    expect(remembered()).toEqual([]);
+  });
+
+  it('is what it says after the correction that the same call accepts', async () => {
+    database().prepare("UPDATE ledger_transactions SET state = 'checked' WHERE id = ?").run(ids.cafe_1);
+    database().prepare(`
+      INSERT INTO ledger_corrections (id, owner, transaction_id, proposed_at, amount, currency, direction, date, account_identifier, merchant_code)
+      SELECT 'p-1', owner, id, 1, 1, currency, direction, date, account_identifier, merchant_code FROM ledger_transactions WHERE id = ?
+    `).run(ids.cafe_1);
+
+    await classify({ corrections: [{ correction_id: 'p-1', decision: 'accept' }], duplicates: marks({ cafe_1: 'kiosk' }) });
+
+    expect(await copy()).toMatchObject({ amount: '0.01', evidence_changed: false, duplicate_of: ids.kiosk });
+  });
+});
+
 describe('duplicates beside the other lists', () => {
   it('makes the token of a page with the marked row stale', async () => {
     const [first, second] = await pages();

@@ -38,6 +38,8 @@ export function fingerprint(rows: readonly LedgerTransaction[]): string {
     row.evidence_changed,
     ...(row.settlement ? [row.settlement.valuation.base_amount, row.settlement.valuation.fx_rate] : []),
     ...(row.settlement?.original ? [row.settlement.original.amount, row.settlement.original.currency] : []),
+    // Added for a hidden row only, so that the token of a page without one stays as it was.
+    ...(row.hidden ? ['hidden'] : []),
   ]));
 }
 

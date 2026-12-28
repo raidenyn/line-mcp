@@ -657,4 +657,30 @@ describe('composed server — ledger owner isolation', () => {
     expect(seen.map((one) => one.id)).not.toContain(bought.id);
     expect(seen.flatMap((one) => one.possible_duplicates)).toEqual([]);
   });
+
+  it('keeps the hiding and the acceptance of an alert to its owner', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, name: string, args: Record<string, unknown> = {}): Promise<any> =>
+      (await client.callTool({ name, arguments: args }) as CallToolResult).structuredContent;
+    fixture.templates.upsert(ALICE_CHAT, {
+      name: 'fee', amount_sign: 'debit', pattern: 'FEE (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>\\w+)',
+    });
+    fixture.cache.upsertMessages('u-alice', ALICE_CHAT, [{
+      id: 'm-fee', from: 'bank', to: ALICE_CHAT, toType: 2, createdTime: String(Date.UTC(2026, 2, 12, 5)),
+      contentType: 0, hasContent: false, text: 'FEE 7.00 THB at Toll',
+    }]);
+    const rows = (await call(aliceClient, 'list_transactions', { filter: { date_from: '2026-03-01', date_to: '2026-03-31' } })).transactions;
+    const fee = rows.find((one: { merchant_code: string }) => one.merchant_code === 'Toll');
+    const before = await call(bobClient, 'analyze_transactions');
+    for (const operation of ['hide', 'restore', 'accept_evidence']) {
+      const answer = await call(bobClient, 'adjust_transactions', {
+        adjustments: [{ transaction_id: fee.id, expected_revision: fee.revision, operation, reason: 'r', evidence: 'e' }],
+        idempotency_key: `isolated-${operation}`,
+      });
+      expect(answer.error.code).toBe('not_found');
+    }
+    expect((await call(aliceClient, 'list_transactions', { transaction_ids: [fee.id] })).transactions)
+      .toMatchObject([{ id: fee.id, hidden: false, revision: fee.revision }]);
+    expect((await call(bobClient, 'analyze_transactions')).total).toEqual(before.total);
+  });
 });

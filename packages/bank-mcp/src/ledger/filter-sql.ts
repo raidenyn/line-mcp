@@ -10,7 +10,7 @@ const DAY_MS = 86_400_000;
 export const OPEN = `t.state <> 'checked'`;
 /** The owner marked it as a duplicate of another transaction. */
 const MARKED_DUPLICATE = 't.duplicate_of IS NOT NULL';
-/** The owner hid an added transaction: it is as if it did not exist, unless a query asks for it. */
+/** The owner hid the transaction: it is as if it did not exist, unless a query asks for it. */
 export const HIDDEN = 't.hidden = 1';
 /** What counts as open for the owner: a list of open transactions shows no marked duplicate and no hidden row. */
 export const OPEN_SHOWN = `(${OPEN} AND NOT ${MARKED_DUPLICATE} AND NOT ${HIDDEN})`;
@@ -37,19 +37,34 @@ export const shownCurrency = (alias: string): string => `COALESCE(${alias}.adopt
 export const SHOWN_RATE = 'CASE WHEN t.settled_amount IS NULL THEN t.fx_rate END';
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
-const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
+export const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
 
 /**
- * What a transaction `t` says now no longer fits what was said when a link or the owner decided about it: its
- * identifier names another record; after a link, also another account or card, amount, currency or direction,
- * or another day that is also outside the days of a pair of the entry.
+ * The record that the message of `t` names against the one of a link or assignment `e`; once the owner accepted a
+ * message, that message is as good as the record.
  */
-export const EVIDENCE_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (
-  COALESCE(${NAMED_RECORD} <> e.account, 0)
-  OR (e.amount IS NOT NULL AND (
-    COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account
-    OR t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
+const ACCOUNT_CHANGED = `CASE WHEN e.accepted = 1
+  THEN ${NAMED_RECORD} IS NOT e.account
+    AND (${NAMED_RECORD} IS NOT e.accepted_record OR (${NAMED_RECORD} IS NULL AND t.account_identifier IS NOT e.accepted_identifier))
+  ELSE COALESCE(${NAMED_RECORD} <> e.account, 0)
+    OR (e.amount IS NOT NULL AND COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account) END`;
+
+/** After a link, also another amount, currency or direction, or another day outside the days of a pair of the entry. */
+const DECIDED_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (${ACCOUNT_CHANGED}
+  OR (e.amount IS NOT NULL AND (t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
     OR (t.date <> e.date AND NOT COALESCE(t.date BETWEEN e.day_from AND e.day_to, 0))))))`;
+
+/** The message of a hidden or marked alert, while it is one. */
+const MESSAGE_CHANGED = `EXISTS (SELECT 1 FROM ledger_message_evidence f WHERE f.transaction_id = t.id
+  AND ((f.decision = 'hidden' AND t.hidden = 1) OR (f.decision = 'duplicate' AND t.duplicate_of IS NOT NULL))
+  AND (t.amount <> f.amount OR t.currency <> f.currency OR t.direction <> f.direction OR t.date <> f.date
+    OR (t.account_identifier IS NOT f.identifier AND (${NAMED_RECORD} IS NULL OR ${NAMED_RECORD} IS NOT f.record))))`;
+
+/**
+ * What a transaction `t` says now no longer fits what was said when the owner decided about it: at a link, an
+ * assignment, a hiding or a duplicate mark, or at the last acceptance of a changed message.
+ */
+export const EVIDENCE_CHANGED = `(${DECIDED_CHANGED} OR ${MESSAGE_CHANGED})`;
 
 /** An active link of a transaction `t`, over `ledger_statement_matches x`. */
 const LINKED = `x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL`;
@@ -125,9 +140,12 @@ export const LATE_ALERTS = `(
 const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND EXISTS (
   SELECT 1 FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
 
-/** A proposed correction and changed evidence need review whatever the date, also on a marked duplicate; a hidden row never does. */
-export const NEEDS_REVIEW = `(NOT ${HIDDEN} AND ((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
-  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT}))`;
+/**
+ * A proposed correction and changed evidence need review whatever the date, also on a marked duplicate and a hidden
+ * row; a hidden row has no other reason, since the two other parts leave it out themselves.
+ */
+export const NEEDS_REVIEW = `((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
+  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT})`;
 /** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
 const STILL_FITS = `(${shownCurrency('o')} = ${shownCurrency('t')} AND ${shownAmount('o')} = ${shownAmount('t')}
   AND o.direction <> t.direction)`;
@@ -181,7 +199,8 @@ const MESSAGE_COPIES = `(
   SELECT json_group_array(other.transaction_id ORDER BY other.id)
   FROM ledger_messages own
   JOIN ledger_messages other ON other.duplicate_group = own.duplicate_group AND other.id <> own.id
-  WHERE own.transaction_id = t.id AND other.transaction_id IS NOT NULL)`;
+  JOIN ledger_transactions c ON c.id = other.transaction_id AND c.hidden = 0
+  WHERE own.transaction_id = t.id)`;
 
 /** The transactions that may be the same payment: the copies of the message, then the late alerts. */
 export const POSSIBLE_DUPLICATES = `(
@@ -271,14 +290,14 @@ export interface SqlConditions {
 /**
  * Which hidden rows and marked duplicates a query leaves out. A query that names
  * its transactions by id (`named`) finds both. A hidden row is otherwise found
- * only with `hidden: true`, which finds marked ones too. A marked duplicate with
- * a proposed correction is on the review list.
+ * with `hidden: true`, which finds marked ones too, and on the review list. A
+ * marked duplicate with a proposed correction or changed evidence is on that list.
  */
 export function visibilityConditions(filter: TransactionFilter, named: boolean): string[] {
   const where: string[] = [];
   const { hidden, marked_duplicate: marked } = filter;
   if (hidden !== undefined) where.push(hidden ? HIDDEN : `NOT (${HIDDEN})`);
-  else if (!named) where.push(`NOT (${HIDDEN})`);
+  else if (!named && filter.needs_review !== true) where.push(`NOT (${HIDDEN})`);
   if (marked !== undefined) where.push(marked ? MARKED_DUPLICATE : `NOT ${MARKED_DUPLICATE}`);
   else if (!named && filter.needs_review !== true && hidden !== true) where.push(`NOT ${MARKED_DUPLICATE}`);
   return where;

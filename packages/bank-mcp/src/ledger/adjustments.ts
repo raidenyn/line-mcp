@@ -3,7 +3,7 @@ import type { MoneyValues, SettledValues } from './overrides';
 import { holdsCardNumber } from './standalone';
 import { LIST_MAX, optionalChoice, requireString } from './validation';
 
-const OPERATIONS = ['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement'] as const;
+const OPERATIONS = ['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement', 'accept_evidence'] as const;
 const TARGETS = ['account_id', 'card_id'] as const;
 const REFUND = ['refund_id', 'refund_revision'] as const;
 const SETTLING = ['link_id', 'owner_confirmed', 'adopt_original'] as const;
@@ -34,6 +34,8 @@ export interface AdjustResult {
     transaction_id: string; revision: number; hidden: boolean;
     /** What `assign` and `revert` show now. */
     date?: string; occurred_at?: number | null; account_id?: string | null; card_id?: string | null;
+    /** `false` after `accept_evidence`. */
+    evidence_changed?: boolean;
     /** The other side of a pair that was made or undone. */
     refund?: { transaction_id: string; revision: number };
   } & Partial<SettledValues>>;
@@ -50,9 +52,9 @@ export const ADJUSTMENTS_SCHEMA = {
     additionalProperties: false,
     required: ['transaction_id', 'expected_revision', 'operation', 'reason', 'evidence'],
     properties: {
-      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual" or "statement", "assign" one with origin "line".'),
+      transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take any row, "assign" one with origin "line".'),
       expected_revision: { type: 'integer', minimum: 1, description: 'The revision of the row that the owner saw.' },
-      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date, the settlement and the assigned account that lie over a row. "pair_refund" ties a purchase to its full refund, the refund_id, so that the two cancel in a period that holds both; "unpair_refund" takes the tie back, by either side. "set_settlement" counts a linked purchase at the amount the bank billed, which the server takes from the entry of link_id; "unset_settlement" takes that back. With adopt_original, "set_settlement" also counts the purchase in the original amount and currency that the bill prints, and "unset_settlement" takes all three back.' },
+      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes a payment, or a bank alert that is no payment, out of lists, review and totals, only when the owner says so; a changed message brings a hidden alert back into the review, never into totals. "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date, the settlement and the assigned account that lie over a row. "pair_refund" ties a purchase to its full refund, the refund_id, so that the two cancel in a period that holds both; "unpair_refund" takes the tie back, by either side. "set_settlement" counts a linked purchase at the amount the bank billed, which the server takes from the entry of link_id; "unset_settlement" takes that back. With adopt_original, "set_settlement" also counts the purchase in the original amount and currency that the bill prints, and "unset_settlement" takes all three back. "accept_evidence" keeps what was decided about a row whose message changed (evidence_changed: true): a link, an assignment, a hiding or a duplicate mark; send it only after the owner saw what the message says now and said that the decision still holds. It changes no amount, day, account or total.' },
       account_id: text('For "assign" without a card: an account id of manage_accounts.'),
       card_id: text('For "assign" of a card: a card id of manage_accounts. "assign" needs account_id or card_id, one of the two.'),
       refund_id: text('For "pair_refund": the id of the credit that refunds the purchase named by transaction_id in full.'),
@@ -189,6 +191,7 @@ export function parseAdjustments(value: unknown): Adjustment[] {
 /** What an adjustment changed: `hidden` alone for `hide` and `restore`, else what the transaction showed. */
 export interface AdjustmentValues {
   hidden?: boolean;
+  evidence_changed?: boolean;
   linked?: boolean;
   /** The id of the other side of a refund pair. */
   refund_pair?: string | null;

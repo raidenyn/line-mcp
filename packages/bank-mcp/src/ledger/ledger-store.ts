@@ -31,15 +31,16 @@ import { isTimeBucket, type Breakdown, type FigureRow, type GroupValue } from '.
 import { UNCATEGORISED, type TransactionFilter } from './filter';
 import {
   ACCOUNT_JOIN, BREAKDOWN_VALUES, CATEGORY_JOIN, COUNTS_IN_TOTALS, DAY_FUNCTION, DAY_VALUE, HAS_CORRECTION, LEFT_OUT_REASON, MERCHANT_JOIN, MINOR_DIGITS_FUNCTION, NEEDS_REVIEW, OPEN,
-  HIDDEN, OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency,
+  OPEN_SHOWN, POSSIBLE_DUPLICATES, REFUND_PAIR, TAG_NAMES, EVIDENCE_CHANGED, SHOWN_AT, SHOWN_BASE, SHOWN_DATE, shownAmount, shownCurrency,
   SHOWN_RATE,
   filterConditions, tagValues, type CategoryChoice,
 } from './filter-sql';
+import type { AcceptanceRefusal, LinkedEntries } from './evidence-acceptance';
 import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
   assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
-  type Original, type Refusal,
+  type Original, type Refusal, forgetMessage, rememberMessage,
 } from './overrides';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
@@ -271,9 +272,11 @@ function refusedAdjustment(refused: AdjustmentRefusals): LedgerError | undefined
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<
-  'not_added' | 'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0], Array<Record<string, unknown>>
+  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0] | AcceptanceRefusal[0], Array<Record<string, unknown>>
 >;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
+/** What a call reads of the statements before it judges and writes its adjustments. */
+interface Judged { offers: Offers; entries: LinkedEntries }
 
 /** The prepared statements a store keeps. */
 const STATEMENTS_MAX = 500;
@@ -352,7 +355,7 @@ export interface LedgerTransaction extends TransactionFacts {
    */
   settlement: { billed_amount: number; valuation: Valuation; original: Original | null } | null;
   statement_links: StatementLinkRecord[];
-  /** Its message no longer fits a link or an assignment. */
+  /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
   /** The other side of the pair of a purchase and its full refund, `null` without one. */
   refund_pair: { transaction_id: string; date: string; fits: boolean } | null;
@@ -1498,6 +1501,8 @@ export class LedgerStore {
       const accepted = this.applyClassified(plan, now);
       const tagged = plan.tags && this.applyTags(owner, plan.tags);
       for (const decision of plan.decisions ?? []) this.applyDecision(owner, decision, now);
+      // After the decisions, so that a mark rests on what the message says once they are applied.
+      this.rememberMarks(owner, plan.marks ?? []);
       this.applyComments(plan.comments ?? []);
       const written = [plan.changes, accepted, plan.marks, plan.decisions, plan.comments].some((entries) => entries && entries.length > 0);
       if (written || tagged?.some(({ changed }) => changed > 0)) {
@@ -1544,6 +1549,14 @@ export class LedgerStore {
     const classified = new Set([...changes.map(({ id }) => id), ...accepted, ...marks.map(({ transaction_id: id }) => id)]);
     for (const id of classified) this.traceClassification(id, 'owner', now);
     return accepted;
+  }
+
+  /** Keeps what the message of each newly marked row says, and forgets it once the mark is taken off. */
+  private rememberMarks(owner: string, marks: readonly DuplicateMark[]): void {
+    for (const { transaction_id: id, duplicate_of: of } of marks) {
+      const message = of === null ? forgetMessage : rememberMessage;
+      message((sql) => this.prepared(sql), owner, id, 'duplicate');
+    }
   }
 
   private classifyResult(
@@ -1883,9 +1896,12 @@ export class LedgerStore {
       const targets = adjustments.map((adjustment, index) => this.targetOf(owner, adjustment, `adjustments[${index}]`));
       const rows = adjustments.map((adjustment) => this.decidedRow(owner, adjustment.transaction_id));
       const refunds = adjustments.map((adjustment, index) => this.refundOf(owner, adjustment, `adjustments[${index}]`));
-      const offers = this.bankStatements.settlements.read(owner, adjustments, rows);
-      this.requireAdjustable(owner, adjustments, rows, targets, refunds, offers);
-      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], offers)) };
+      const read = {
+        offers: this.bankStatements.settlements.read(owner, adjustments, rows),
+        entries: this.bankStatements.acceptances.read(owner, adjustments, rows),
+      };
+      this.requireAdjustable(owner, adjustments, rows, targets, refunds, read);
+      return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], read)) };
     });
   }
 
@@ -1925,18 +1941,18 @@ export class LedgerStore {
   /** Every entry is checked on the state before the call, so the call is refused whole. */
   private requireAdjustable(
     owner: string, adjustments: readonly Adjustment[], rows: readonly DecidedRow[], targets: ReadonlyArray<AccountRow | null>,
-    refunds: ReadonlyArray<DecidedRow | null>, offers: Offers,
+    refunds: ReadonlyArray<DecidedRow | null>, read: Judged,
   ): void {
     const refused: AdjustmentRefusals = {
-      not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
+      not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
       paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
-      blocked: [], needs_owner: [],
+      blocked: [], needs_owner: [], correction_pending: [], wrong_account: [], direction_differs: [], amount_differs: [],
     };
     const undone = new Set<string>();
     adjustments.forEach((adjustment, index) => {
       const found = isPairing(adjustment)
         ? this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone)
-        : this.refusalOf(owner, adjustment, rows[index], targets[index], offers);
+        : this.refusalOf(owner, adjustment, rows[index], targets[index], read);
       if (!found) return;
       const [list, more] = found;
       refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
@@ -1956,17 +1972,17 @@ export class LedgerStore {
   }
 
   private refusalOf(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers, entries }: Judged,
   ): AdjustmentRefusal | undefined {
     const { expected_revision: expected, operation } = adjustment;
     if (isSettling(adjustment)) return this.bankStatements.settlements.refusalOf(offers, adjustment, row);
+    if (operation === 'accept_evidence') return this.bankStatements.acceptances.refusalOf(entries, adjustment, row);
     if (operation === 'assign') return refuseAssign(row, expected, target!);
     if (operation === 'revert') return refuseRevert(row, expected);
     return this.hidingRefusal(owner, operation === 'hide', expected, row);
   }
 
   private hidingRefusal(owner: string, hide: boolean, expected: number, row: DecidedRow): AdjustmentRefusal | undefined {
-    if (row.origin === 'line') return ['not_added', {}];
     if (row.revision !== expected) return ['stale', { current_revision: row.revision }];
     if (row.hidden === hide) return ['no_change', { hidden: hide }];
     if (!hide) return undefined;
@@ -1976,9 +1992,10 @@ export class LedgerStore {
   }
 
   private adjust(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, offers: Offers,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers }: Judged,
   ): AdjustResult['adjusted'][number] {
     if (isSettling(adjustment)) return this.bankStatements.settlements.apply(owner, offers, adjustment, row);
+    if (adjustment.operation === 'accept_evidence') return this.bankStatements.acceptances.apply(owner, adjustment, row);
     if (isPairing(adjustment)) return this.refundPairs.apply(owner, adjustment);
     if (adjustment.operation === 'assign') return this.layOver(owner, adjustment, row, assigned(row, target!.id));
     if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row));
@@ -1988,6 +2005,8 @@ export class LedgerStore {
   private setHidden(owner: string, adjustment: Adjustment, hidden: boolean): AdjustResult['adjusted'][number] {
     const { transaction_id: id, operation, reason, evidence } = adjustment;
     this.prepared('UPDATE ledger_transactions SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, id);
+    const message = hidden ? rememberMessage : forgetMessage;
+    message((sql) => this.prepared(sql), owner, id, 'hidden');
     const revision = this.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence, old_values: { hidden: !hidden }, new_values: { hidden },
     });
@@ -2159,7 +2178,7 @@ export class LedgerStore {
     return this.prepared(`
       SELECT COUNT(*) FILTER (WHERE ${OPEN_SHOWN}) AS open,
              COUNT(*) FILTER (WHERE ${NEEDS_REVIEW}) AS needs_review,
-             COUNT(*) FILTER (WHERE NOT ${HIDDEN} AND ${HAS_CORRECTION}) AS proposed_corrections
+             COUNT(*) FILTER (WHERE ${HAS_CORRECTION}) AS proposed_corrections
       FROM ledger_transactions t
       JOIN ledger_sources s ON s.id = t.source
       WHERE t.owner = ? AND t.source = ?

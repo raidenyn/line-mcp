@@ -270,7 +270,9 @@ describe('contract: Tool envelope', () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'adjust_transactions')!;
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
     const { properties } = adjustments.items;
-    expect(properties.operation.enum).toEqual(expect.arrayContaining(['set_settlement', 'unset_settlement']));
+    expect(properties.operation.enum).toEqual([
+      'hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement', 'accept_evidence',
+    ]);
     expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' }, adopt_original: { type: 'boolean' } });
     expect(Object.keys(properties)).not.toContain('billed_amount');
   });
@@ -1014,7 +1016,11 @@ describe('contract: Ledger data model', () => {
       'direction', 'billed_amount', 'original_amount', 'original_currency', 'informational',
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
-    ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
+    ledger_decided_evidence: [
+      'transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to',
+      'accepted', 'accepted_identifier', 'accepted_record',
+    ],
+    ledger_message_evidence: ['transaction_id', 'decision', 'amount', 'currency', 'direction', 'date', 'identifier', 'record'],
     ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
     ledger_statement_overlap_reviews: ['one', 'other', 'one_coverage', 'other_coverage', 'reason', 'reviewed_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],
@@ -1177,6 +1183,50 @@ describe('contract: added transaction', () => {
       expect(Object.keys(step).sort()).toEqual(['actor', 'at', 'evidence', 'new_values', 'old_values', 'operation', 'reason', 'revision']);
       expect(step.actor).toBe('owner');
     }
+  });
+});
+
+// The acceptance of changed evidence: what later operations of a correction extend.
+describe('contract: accepted evidence', () => {
+  newLedgerForEach();
+
+  const entry = (id: string, more: Args = {}): Args =>
+    ({ transaction_id: id, expected_revision: 2, operation: 'accept_evidence', reason: 'r', evidence: 'e', ...more });
+  const adjust = (adjustment: Args, key: string): Promise<CallToolResult> =>
+    call('adjust_transactions', { adjustments: [adjustment], idempotency_key: key });
+
+  /** The first bank row of the ledger, hidden, with a message that then says another amount. */
+  async function changedRow(): Promise<string> {
+    await setUp();
+    const [found] = (await ok('list_transactions')).transactions as Body[];
+    await ok('adjust_transactions', {
+      adjustments: [entry(found.id as string, { expected_revision: 1, operation: 'hide' })], idempotency_key: 'hide',
+    });
+    const db = new Database(join(root, 'bank.db'));
+    db.prepare('UPDATE ledger_message_evidence SET amount = amount + 1').run();
+    db.close();
+    return found.id as string;
+  }
+
+  it('answers with the row and keeps the step in the history', async () => {
+    const id = await changedRow();
+    const answer = await ok('adjust_transactions', { adjustments: [entry(id)], idempotency_key: 'accept' });
+    expect(answer.adjusted).toEqual([{ transaction_id: id, revision: 3, hidden: true, evidence_changed: false }]);
+    const [row] = (await ok('list_transactions', { transaction_ids: [id], include_adjustment_history: true })).transactions as Body[];
+    expect((row.adjustment_history as Body[]).at(-1)).toEqual({
+      operation: 'accept_evidence', actor: 'owner', reason: 'r', evidence: 'e', at: expect.any(Number) as number, revision: 3,
+      old_values: { evidence_changed: true }, new_values: { evidence_changed: false },
+    });
+  });
+
+  it.each<[string, unknown]>([['account_id', 'a'], ['link_id', 'l'], ['owner_confirmed', true]])('takes no %s', async (field, value) => {
+    const result = await adjust(entry('t', { [field]: value }), 'k');
+    expect(result.structuredContent).toMatchObject({ error: { code: 'invalid_argument', details: { field: `adjustments[0].${field}` } } });
+  });
+
+  it('has no operation correct yet', async () => {
+    const result = await adjust(entry('t', { operation: 'correct' }), 'k');
+    expect(result.structuredContent).toMatchObject({ error: { code: 'invalid_argument', details: { field: 'adjustments[0].operation' } } });
   });
 });
 

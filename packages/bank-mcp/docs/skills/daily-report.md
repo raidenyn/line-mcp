@@ -33,7 +33,8 @@ Put everything into one message:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
   - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays. When one of them was added from a statement (`origin` `statement`) and the other is a later bank alert, the added row stays, since it has the value of the bill, and the alert is its duplicate; when they are two payments, nothing is marked;
-  - a row with `evidence_changed: true`: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
+  - a row with `evidence_changed: true` that is `hidden: true` or has a `duplicate_of`: see [A decision that no longer fits](#a-decision-that-no-longer-fits);
+  - a row with `evidence_changed: true` otherwise: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
 
   A `comment` of the row is what the owner said about it before. When it answers a question already, offer that answer instead of asking what the payment was.
 - **One question for all the rest:** is the list right as it is?
@@ -48,7 +49,18 @@ Wait for the answer. Silence, or an answer to something else, is no yes. When th
 ### A tie that no longer fits
 
 - When the owner says no, take it back after the one write of the report and before the final list, since both make a page token stale. A row with `statement_links` is unlinked as `line://skills/save-statement` says; a row without one gets `revert` of `adjust_transactions`.
-- When the owner says that the tie is still right, take back and revert nothing. Say that the row stays on the review list while its message does not fit.
+- When the owner says that the tie is still right, take back and revert nothing. Send `accept_evidence` of `adjust_transactions`, after the one write of the report and before the final list; the row then no longer needs review for its message. When the call is refused as `wrong_account`, `direction_differs` or `amount_differs`, say what the message says now and offer the undoing instead.
+
+### A decision that no longer fits
+
+A hidden or marked row with `evidence_changed: true` has a message that now says something else than when the owner decided. When it has a pending `correction`, ask about the `correction` first, and say that after its acceptance the row still needs one of `accept_evidence`, `restore` or taking the mark off.
+
+`accept_evidence` accepts every decision of the row at once: the hiding, the mark and a link or assignment (`statement_links`, `overrides.assigned`). So name every decision of the row in the question, and send it only after a yes to all of them.
+
+- A row with `hidden: true`: say that it is hidden and in no total, what its message says now, and ask whether it stays hidden, which is `accept_evidence`, or comes back, which is `restore`. When it is linked or assigned too, ask whether that tie is still right before you accept.
+- A row with a `duplicate_of`: show both rows with what the message says now, and ask whether they are still one payment and, when the row is linked or assigned too, whether that tie is still right. Send `accept_evidence` only after a yes to all of it, else undo what no longer holds.
+
+Send these after the one write of the report and before the final list, with the current `revision` of the row: read it again when the write changed it, such as by an accepted `correction`.
 
 ## Pair a refund
 

@@ -154,7 +154,7 @@ export class StatementSettlements {
         amount: facts.billed, entry: facts.entry_id,
         adopted: adopts ? { amount: facts.amount, currency: facts.currency } : row.override.settlement?.adopted ?? null,
       },
-      evidence: confirmed ? evidenceOf(account, row.own, pairDays(facts)) : row.override.evidence,
+      evidence: confirmed ? evidenceOf(account, row.own, pairDays(facts), row.override.evidence?.accepted ?? null) : row.override.evidence,
     });
     this.remember(owner, row, false);
   }

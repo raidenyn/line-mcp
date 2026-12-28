@@ -317,6 +317,51 @@ describe('classify_transactions acknowledge', () => {
     });
   });
 
+  async function adjust(shop: string, operation: 'hide' | 'restore'): Promise<void> {
+    const revision = database().prepare('SELECT revision FROM ledger_transactions WHERE id = ?').pluck().get(ids[shop]) as number;
+    const answer = await call('adjust_transactions', {
+      adjustments: [{ transaction_id: ids[shop], expected_revision: revision, operation, reason: 'r', evidence: 'e' }],
+      idempotency_key: `${operation}-${shop}-${revision}`,
+    });
+    expect(answer.error).toBeUndefined();
+  }
+
+  /** The pages of the review with a hidden auto row that its changed message brought back. */
+  async function withHidden(): Promise<{ shown: Body[]; place: number }> {
+    await adjust('cafe_1', 'hide');
+    rewrite('cafe_1', '2026-06-05', '2026-06-04');
+    await call('ledger_status');
+    const shown = await pages();
+    const place = shown.findIndex((page) => page.transactions.some(({ id }) => id === ids.cafe_1));
+    expect(shown[place].transactions.find(({ id }) => id === ids.cafe_1)).toMatchObject({ hidden: true, state: 'auto' });
+    return { shown, place };
+  }
+
+  it('checks a hidden auto row of an acknowledged page', async () => {
+    const { shown } = await withHidden();
+    expect((await classify({ acknowledge: tokens(shown) })).error).toBeUndefined();
+    expect((await list({ transaction_ids: [ids.cafe_1] })).transactions[0]).toMatchObject({ state: 'checked', hidden: true });
+  });
+
+  it.each<[string, () => Promise<{ shown: Body[]; place: number }>]>([
+    ['its hidden row is restored', async () => {
+      const found = await withHidden();
+      await adjust('cafe_1', 'restore');
+      return found;
+    }],
+    ['an auto row of it is hidden', async () => {
+      const shown = await pages();
+      await adjust('cafe_1', 'hide');
+      return { shown, place: shown.findIndex((page) => page.transactions.some(({ id }) => id === ids.cafe_1)) };
+    }],
+  ])('refuses a page after %s', async (_cause, read) => {
+    const { shown, place } = await read();
+    await refused({ acknowledge: tokens(shown) }, {
+      code: 'conflict',
+      details: { field: 'acknowledge', stale_tokens: [{ field: `acknowledge[${place}]`, ack_token: shown[place].ack_token }] },
+    });
+  });
+
   it('is not disturbed by a change of rows without an automatic category, or of tags', async () => {
     const shown = await pages();
     rewrite('misc', '300.00', '310.00');

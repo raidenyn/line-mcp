@@ -80,7 +80,7 @@ Only when the owner says so. Take the `revision` that the list shows for the row
 
 A hidden payment is in no list, review or total. To bring it back, send the same call with the operation `restore` and its current `revision`.
 
-- A payment that a bank message reports cannot be hidden.
+- Hide a row of a bank message only when the owner says that it is no payment, see `line://skills/save-statement`.
 - A wrong amount, day or account: hide the added row with this reason, and add a new one with the right facts, see [Add it](#add-it). Give the new row the category, the comment, the tags and the refunded mark that the old one has.
 - When the answer is `conflict` because the revision changed, read the row again, show what differs, and ask again only when that matters to the owner.
 

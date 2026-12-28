@@ -3,11 +3,17 @@
  * decision about it rests on. Only this module writes them.
  */
 import type Database from 'better-sqlite3';
-import { ACCOUNT_JOIN } from './filter-sql';
+import { ACCOUNT_JOIN, EVIDENCE_CHANGED, NAMED_RECORD } from './filter-sql';
 import { formatAmount, minorDigits, rateText } from './money';
 import type { Days, EntryFacts } from './statement-match';
 
 export type Prepared = (sql: string) => Database.Statement;
+
+/** What the message of a transaction names: its account identifier, and the account or card of the source that has it. */
+export interface Named {
+  identifier: string | null;
+  record: string | null;
+}
 
 export interface Evidence {
   /** The card, or the account itself, that the transaction had once the decision was made. */
@@ -19,6 +25,8 @@ export interface Evidence {
   date: string | null;
   day_from: string | null;
   day_to: string | null;
+  /** The message that the owner accepted beside this evidence, `null` without an acceptance. */
+  accepted: Named | null;
 }
 
 /** The amount and currency in which a bill says a payment was made. */
@@ -70,6 +78,10 @@ export interface DecidedRow {
   duplicate_of: string | null;
   /** It has a pending correction. */
   correction: boolean;
+  /** Its message no longer says what a decision about it rests on. */
+  evidence_changed: boolean;
+  /** What its message says of an account now. */
+  message: Named;
   own: OwnFacts;
   /** The amount and currency are the adopted ones, when there are any, else the own ones. */
   shown: { date: string; occurred_at: number | null; amount: number; currency: string };
@@ -84,10 +96,11 @@ export interface DecidedRow {
 
 interface Row extends OwnFacts {
   id: string; source: number; origin: DecidedRow['origin']; revision: number; hidden: number; duplicate_of: string | null;
-  correction: number; purchase_date: string | null; purchase_at: number | null; direct_account: string | null;
+  correction: number; evidence_changed: number; identifier: string | null; named: string | null; purchase_date: string | null; purchase_at: number | null; direct_account: string | null;
   account: string | null; card: string | null;
   e_account: string | null; e_amount: number | null; e_currency: string | null; e_direction: 'in' | 'out' | null;
   e_date: string | null; e_day_from: string | null; e_day_to: string | null;
+  e_accepted: number; e_accepted_identifier: string | null; e_accepted_record: string | null;
   link_id: string | null; link_revision: number; entry_id: string; statement_id: string; settlement_reversed: number;
   settled_amount: number | null; settled_entry: string | null; adopted_amount: number | null; adopted_currency: string | null;
   base_amount: number | null; fx_rate: number | null;
@@ -96,11 +109,13 @@ interface Row extends OwnFacts {
 const DECIDED = `
   SELECT t.id, t.source, t.origin, t.revision, t.hidden, t.duplicate_of,
     EXISTS (SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending') AS correction,
+    ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier AS identifier, ${NAMED_RECORD} AS named,
     t.amount, t.currency, t.direction, t.date, t.occurred_at, t.purchase_date, t.purchase_at, t.direct_account,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     e.account AS e_account, e.amount AS e_amount, e.currency AS e_currency, e.direction AS e_direction,
     e.date AS e_date, e.day_from AS e_day_from, e.day_to AS e_day_to,
+    e.accepted AS e_accepted, e.accepted_identifier AS e_accepted_identifier, e.accepted_record AS e_accepted_record,
     t.settled_amount, t.settled_entry, t.adopted_amount, t.adopted_currency, t.base_amount, t.fx_rate,
     m.link_id, m.revision AS link_revision, m.entry AS entry_id, m.settlement_reversed, v.statement AS statement_id
   FROM ledger_transactions t
@@ -111,11 +126,14 @@ const DECIDED = `
   LEFT JOIN ledger_statement_versions v ON v.id = n.version
   WHERE t.owner = ? AND t.id = ?`;
 
+const acceptedFrom = (row: Row): Named | null =>
+  (row.e_accepted === 1 ? { identifier: row.e_accepted_identifier, record: row.e_accepted_record } : null);
+
 function evidenceFrom(row: Row): Evidence | null {
   if (row.e_account === null) return null;
   return {
     account: row.e_account, amount: row.e_amount, currency: row.e_currency, direction: row.e_direction,
-    date: row.e_date, day_from: row.e_day_from, day_to: row.e_day_to,
+    date: row.e_date, day_from: row.e_day_from, day_to: row.e_day_to, accepted: acceptedFrom(row),
   };
 }
 
@@ -148,6 +166,8 @@ export function readDecided(prepared: Prepared, owner: string, id: string): Deci
     hidden: row.hidden === 1,
     duplicate_of: row.duplicate_of,
     correction: row.correction === 1,
+    evidence_changed: row.evidence_changed === 1,
+    message: { identifier: row.identifier, record: row.named },
     own: { amount, currency, direction, date, occurred_at },
     shown: shownFacts(row),
     account: row.account,
@@ -175,21 +195,65 @@ export function writeOverride(prepared: Prepared, owner: string, id: string, { e
   `).run({ ...columns, ...settlementColumns(settlement), owner, id });
   prepared('DELETE FROM ledger_decided_evidence WHERE owner = ? AND transaction_id = ?').run(owner, id);
   if (evidence === null) return;
+  writeEvidence(prepared, owner, id, evidence);
+}
+
+function writeEvidence(prepared: Prepared, owner: string, id: string, { accepted, ...evidence }: Evidence): void {
   prepared(`
     INSERT INTO ledger_decided_evidence
-      (transaction_id, owner, account, amount, currency, direction, date, day_from, day_to)
-    VALUES (@id, @owner, @account, @amount, @currency, @direction, @date, @day_from, @day_to)
-  `).run({ ...evidence, owner, id });
+      (transaction_id, owner, account, amount, currency, direction, date, day_from, day_to,
+       accepted, accepted_identifier, accepted_record)
+    VALUES (@id, @owner, @account, @amount, @currency, @direction, @date, @day_from, @day_to,
+      @accepted, @accepted_identifier, @accepted_record)
+  `).run({
+    ...evidence, accepted: accepted ? 1 : 0, accepted_identifier: accepted?.identifier ?? null,
+    accepted_record: accepted?.record ?? null, owner, id,
+  });
+}
+
+/** The decisions about an alert that keep what its message said. */
+export type MessageDecision = 'hidden' | 'duplicate';
+
+/** Keeps what the message of an alert says now, for one decision; nothing for a row that is of no message. */
+export function rememberMessage(prepared: Prepared, owner: string, id: string, decision: MessageDecision): void {
+  prepared(`
+    INSERT OR REPLACE INTO ledger_message_evidence
+      (transaction_id, decision, owner, amount, currency, direction, date, identifier, record)
+    SELECT t.id, ?, t.owner, t.amount, t.currency, t.direction, t.date, t.account_identifier, ${NAMED_RECORD}
+    FROM ledger_transactions t WHERE t.owner = ? AND t.id = ? AND t.origin = 'line'
+  `).run(decision, owner, id);
+}
+
+/** The decisions that keep a message, in the order of their names. */
+export const MESSAGE_DECISIONS: readonly MessageDecision[] = ['duplicate', 'hidden'];
+
+/** Takes what the message says now for each decision that keeps one of it. */
+export function renewMessages(prepared: Prepared, owner: string, id: string): void {
+  const found = prepared('SELECT decision FROM ledger_message_evidence WHERE owner = ? AND transaction_id = ?')
+    .pluck().all(owner, id) as MessageDecision[];
+  for (const decision of MESSAGE_DECISIONS) {
+    if (found.includes(decision)) rememberMessage(prepared, owner, id, decision);
+  }
+}
+
+export function forgetMessage(prepared: Prepared, owner: string, id: string, decision: MessageDecision): void {
+  prepared('DELETE FROM ledger_message_evidence WHERE owner = ? AND transaction_id = ? AND decision = ?').run(owner, id, decision);
 }
 
 /** A settlement as stored before adoptions, and one without, has no `adopted`. */
 const readSettlement = (stored: Settlement): Settlement => ({ ...stored, adopted: stored.adopted ?? null });
 
+/** Evidence as stored before acceptances, and one without, has no `accepted`. */
+const readEvidence = (stored: Evidence): Evidence => ({ ...stored, accepted: stored.accepted ?? null });
+
 /** The JSON of what a link replaced; one stored before settlements has none. */
 export function parseOverride(stored: string): Override {
   const found = JSON.parse(stored) as Override;
   // Added at the end, so that the stored JSON of an override stays as it was.
-  return { ...found, settlement: found.settlement ? readSettlement(found.settlement) : null };
+  return {
+    ...found, evidence: found.evidence ? readEvidence(found.evidence) : null,
+    settlement: found.settlement ? readSettlement(found.settlement) : null,
+  };
 }
 
 /** Over an added transaction only a date or a settlement can lie: its account is the one it was added with. */
@@ -203,9 +267,12 @@ export function withoutTrace(origin: DecidedRow['origin'], override: Override): 
 
 const storedSettlement = ({ adopted, ...settlement }: Settlement): object => (adopted === null ? settlement : { ...settlement, adopted });
 
-/** The JSON to keep of an override: without a settlement, or an adoption, it reads as one stored before them. */
+const storedEvidence = ({ accepted, ...evidence }: Evidence): object => (accepted ? { ...evidence, accepted } : evidence);
+
+/** The JSON to keep of an override: without a settlement, an adoption or an acceptance, it reads as one stored before them. */
 export function storedOverride({ settlement, ...override }: Override): string {
-  return JSON.stringify(settlement === null ? override : { ...override, settlement: storedSettlement(settlement) });
+  const kept = { ...override, evidence: override.evidence && storedEvidence(override.evidence) };
+  return JSON.stringify(settlement === null ? kept : { ...kept, settlement: storedSettlement(settlement) });
 }
 
 /** For the history and the answers. */
@@ -313,9 +380,17 @@ export function purchaseOf(printed: Printed, row: Pick<DecidedRow, 'own' | 'show
 }
 
 /** What a decision rests on: the own facts and the days of a pair, when there is one. */
-export function evidenceOf(account: string, own: OwnFacts, days: Days | null): Evidence {
+export function evidenceOf(account: string, own: OwnFacts, days: Days | null, accepted: Named | null = null): Evidence {
   const { amount, currency, direction, date } = own;
-  return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null };
+  return { account, amount, currency, direction, date, day_from: days?.from ?? null, day_to: days?.to ?? null, accepted };
+}
+
+/** What was accepted about the account of a row, while its message still names it; else null. */
+export function stillAccepted({ message, override }: Pick<DecidedRow, 'message' | 'override'>): Named | null {
+  const accepted = override.evidence?.accepted ?? null;
+  if (accepted === null) return null;
+  if (message.record !== null) return accepted.record === message.record ? accepted : null;
+  return accepted.record === null && accepted.identifier === message.identifier ? accepted : null;
 }
 
 /** Why an assignment or a revert does not fit, with what `details` says beside the entry. */
@@ -342,11 +417,17 @@ export function refuseRevert(row: DecidedRow, expected: number): Refusal | undef
   return staleRefusal(row, expected) ?? linkedRefusal(row) ?? (hasOverride(row) ? undefined : ['no_change', {}]);
 }
 
-const ASSIGNED_ONLY = { amount: null, currency: null, direction: null, date: null, day_from: null, day_to: null };
+const ASSIGNED_ONLY = {
+  amount: null, currency: null, direction: null, date: null, day_from: null, day_to: null, accepted: null,
+};
 
 /** The account and the evidence of an assignment; evidence of an earlier link keeps its other columns. */
-export function assigned({ override }: DecidedRow, account: string): Override {
-  return { ...override, direct_account: account, evidence: { ...(override.evidence ?? ASSIGNED_ONLY), account } };
+export function assigned(row: DecidedRow, account: string): Override {
+  const { override } = row;
+  return {
+    ...override, direct_account: account,
+    evidence: { ...(override.evidence ?? ASSIGNED_ONLY), account, accepted: stillAccepted(row) },
+  };
 }
 
 /** What a transaction has once nothing lies over it any more. */
