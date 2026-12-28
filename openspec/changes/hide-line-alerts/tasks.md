@@ -19,7 +19,7 @@
   Verify: `./verify && grep -q "accept_evidence" packages/bank-mcp/docs/skills/daily-report.md && ! grep -q "that a bank message reports cannot be hidden" packages/bank-mcp/docs/skills/record-payment.md`
 - [x] 2.2 Hide on the compiled server: `tests/smoke/statement-reconciliation.test.ts` hides a LINE alert without an entry, reads the total, the list and the comparison, and restores it (`./verify` runs no smoke test). (evidence: smoke statement-reconciliation 26/26 and ./verify at 57b48ac)
   Verify: `./verify && grep -q "hides an alert" tests/smoke/statement-reconciliation.test.ts && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts`
-- [ ] 2.3 Bring the documents in line: both overviews (`packages/bank-mcp/docs/guide/overview.md`, `packages/server/docs/guide/overview.md`), `README.md` with its paragraphs on the copy before an upgrade and on an older version, the guide descriptions in `packages/bank-mcp/src/resources.ts` where they name hiding, and `docs/ARCHITECTURE.md` (step 23, the two evidences, the acceptance).
+- [x] 2.3 Bring the documents in line: both overviews (`packages/bank-mcp/docs/guide/overview.md`, `packages/server/docs/guide/overview.md`), `README.md` with its paragraphs on the copy before an upgrade and on an older version, the guide descriptions in `packages/bank-mcp/src/resources.ts` where they name hiding, and `docs/ARCHITECTURE.md` (step 23, the two evidences, the acceptance). (evidence: ./verify at 20d60f4)
   Verify: `./verify && grep -q "ledger_message_evidence" docs/ARCHITECTURE.md && grep -q "step 23" docs/ARCHITECTURE.md && grep -q "before-step-23" README.md`
 
 ## 3. Hand-off
