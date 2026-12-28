@@ -8,7 +8,7 @@
 
 ## State
 
-- Current task: verify and finalize; all tasks are done and the branch review ended at round 2
+- Current task: the pull request; verify passed and the change is archived
 - Head commit: the commit that holds this file, on `feat/282-adopt-a-bill-s-foreign-amount-for-a-baht`
 - Tasks: `11` of `11` complete
 
@@ -32,7 +32,7 @@ All four are what `design.md` § Migration Plan and § Risks / Trade-offs name.
 
 ## Remaining
 
-- Verify (`./verify task-end` on the clean checkout), finalize, the pull request and its head review
+- The draft pull request, its checks, the head review and auto-merge
 
 ## Risks
 
