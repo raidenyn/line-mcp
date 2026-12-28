@@ -530,7 +530,7 @@ describe('an automatic activation', () => {
     expect(found.evidence_changed).toBe(true);
   });
 
-  it('gives back the value without a settlement, or the one from before the link', async () => {
+  it('gives back the value without a settlement', async () => {
     const made = await base();
     await accept(await billedAnew(made));
     await ok(ADJUST, adjustArgs(entryOf(made.bought, 'unset_settlement', (await row(made.bought)).revision as number)));
@@ -639,9 +639,10 @@ describe('an automatic activation', () => {
       expected_revision: staged.current_revision, reason: 'r', idempotency_key: 'same',
     };
     await ok(TOOL, owner);
-    const next = await reissue(made.statementId, (statement) => { priced(statement, '3510.00'); });
     const before = everything();
-    expect(await refusedAccept(next, { idempotency_key: 'same' })).toMatchObject({ details: { reason: 'idempotency_key_reused' } });
+    // The same arguments but for the two of an automatic call.
+    expect(await refused(TOOL, { ...owner, automatic: true, order_basis: 'printed' }))
+      .toMatchObject({ details: { reason: 'idempotency_key_reused' } });
     expect(everything()).toEqual(before);
   });
 

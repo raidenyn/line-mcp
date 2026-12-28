@@ -187,7 +187,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `entries_changed` | An entry is new, missing, or differs other than in the billed amount of a foreign purchase or credit. | Review with the owner. |
 | `totals_changed` | Another opening balance, or a closing balance that does not follow from the entries. | Check the reading of the bill. |
 | `entries_alike` | Entries that say the same are billed at amounts that do not say which is which. | Review with the owner. |
-| `stale_replay` | It says what a version says that was in force before. | Ask which bill is the newer one. |
+| `stale_replay` | It says what a version says that was in force before. | Ask which bill is the newer one. When it is the staged one, go on with the owner's decisions, since no `order_basis` passes this; else `discard` it. |
 | `refresh_failed` | The source of the statement could not be read. | Review again later. |
 | `not_caught_up` | The source is not read up to today. | Review again later. |
 | `unread_messages` | Messages of the days of a changed purchase are not read. | Review again later. |

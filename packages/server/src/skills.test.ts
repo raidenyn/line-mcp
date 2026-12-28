@@ -594,8 +594,12 @@ describe('skills', () => {
 
     const part = partOf(text, 'Accept a newer bill');
     for (const words of [/`automatic\.allowed`/, /`printed`/, /`owner`/, /one question/, /which bill is newer/i, /nothing about (the |their )?links/,
-      /`discard`/, /`old_base_amount`/, /`base_amount`/, /total of the period before and after/, /`refresh_failed`/, /`not_caught_up`/,
-      /`unread_messages`/, /`deferred_read`/, /`not_automatic`/, /[Nn]ever change what a bill prints/]) expect(part).toMatch(words);
+      /`discard`/, /`old_base_amount`/, /`base_amount`/, /total of the period before and after/, /`not_automatic`/,
+      /[Nn]ever change what a bill prints/]) expect(part).toMatch(words);
+    // A review that has to wait is one that is not allowed, so the rule stands where such a review leads.
+    for (const words of [/`refresh_failed`/, /`not_caught_up`/, /`unread_messages`/, /`deferred_read`/, /review it again later/]) {
+      expect(partOf(text, 'Decide with the owner')).toMatch(words);
+    }
   });
 
   /** Sends the calls of a section in their order; their answers. */

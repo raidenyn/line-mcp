@@ -452,11 +452,11 @@ Report each purchase of `settled` with its `old_base_amount` and its `base_amoun
 
 Never change what a bill prints so that it is allowed: another statement date or reference is a difference, and such a bill goes to the owner.
 
-A review that is not allowed may be blocked by something that passes by itself. When `blocked_by` has only `refresh_failed`, `not_caught_up`, `unread_messages` or `deferred_read`, the reason may pass by itself: say that the bank messages could not be read in full and that the bill waits, and review it again later, before you ask about any link. Ask about the links only when the owner does not want to wait.
-
 ### Decide with the owner
 
 When `automatic.allowed` is `false`, say the reasons of `blocked_by` in plain words, for example that the bill differs in more than foreign amounts.
+
+When `blocked_by` has only `refresh_failed`, `not_caught_up`, `unread_messages` or `deferred_read`, the reason may pass by itself: say that the bank messages could not be read in full and that the bill waits, and review it again later, before you ask about any link. Ask about the links only when the owner does not want to wait.
 
 Show the owner what stays, what changes and what disappears, and every item with a `link_id`. For each of them ask which entry of the corrected bill the payment belongs to, or whether its link is dropped. Never choose by yourself. With `blocked_by` `draft` there is no token: stage the bill again with all its pages. Confirm only after the answers, with their reason, one decision for every such item, and `overlap_ids` when the review shows an overlap that the owner says is another bill:
 
