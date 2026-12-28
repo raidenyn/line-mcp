@@ -24,8 +24,8 @@
 
 ## 3. Hand-off
 
-- [ ] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there, make a synthetic ledger with a settled, linked purchase, and with the writes on list and unlink it with that build on one copy and delete its statement on another, open each copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old unlink:`, `- Old delete:` and `- Reopened:` with what was shown.
-  Verify: `test "$(grep -cE "^- (Old list|Old unlink|Old delete|Reopened): .{20,}" openspec/changes/settle-foreign-purchases/handoff.md)" = 4 && ./verify`
+- [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there, make a synthetic ledger with a settled, linked purchase, and with the writes on list and unlink it with that build on one copy and delete its statement on another, open each copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old unlink:`, `- Old delete:` and `- Reopened:` with what was shown.
+  Verify: `test "$(grep -cE "^- (Old list|Old unlink|Old delete|Reopened): .{20,}" openspec/changes/settle-foreign-purchases/handoff.md)" = 4 && ./verify` (evidence: handoff.md Older build, the line count and ./verify at e740fb5)
 - [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
   Verify: `grep -q "task-end" openspec/changes/settle-foreign-purchases/handoff.md && ./verify task-end`
 
