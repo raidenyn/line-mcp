@@ -19,7 +19,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 11. Settle the credits, see [Credits of the bill](#credits-of-the-bill).
 12. Say what is left, see [Report what is left](#report-what-is-left).
 
-To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). To undo a link or an addition, or to remove a statement, see [Unlink, hide or delete](#unlink-hide-or-delete).
+To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). A newer bill that differs only in what purchases abroad were billed at needs no decision of the owner, see [Accept a newer bill](#accept-a-newer-bill). To undo a link or an addition, or to remove a statement, see [Unlink, hide or delete](#unlink-hide-or-delete).
 
 ## Before you send anything
 
@@ -416,6 +416,47 @@ Review it. Read every page with `cursor`; when a later page answers `stale_token
 ```json reconcile_transactions
 { "action": "activate", "statement_id": "<statement id>" }
 ```
+
+Read `automatic`. With `automatic.allowed` see [Accept a newer bill](#accept-a-newer-bill), else [Decide with the owner](#decide-with-the-owner).
+
+### Accept a newer bill
+
+With `automatic.allowed` the staged bill differs from the saved one only in what purchases abroad were billed at. It needs no decision of the owner and nothing about the links.
+
+First settle which bill is newer; `order_basis` says how you know. It is `printed` when the bill itself shows that it is the newer one, such as the word "revised", a version number or a print date apart from the statement date: ask nothing then. Else ask the owner one question, which bill is newer: it is `owner`, after they say that the staged one is. When the staged one is the older, `discard` it, see the calls below, and say that the saved statement is as before.
+
+Then take the total of the period of the bill, activate with the `confirm_token` and the `current_revision` of the review, and take the total again:
+
+```json analyze_transactions
+{ "filter": { "date_from": "<first day>", "date_to": "<last day>" } }
+```
+
+```json reconcile_transactions
+{
+  "action": "activate",
+  "statement_id": "<statement id>",
+  "confirm_token": "<confirm token>",
+  "expected_revision": "<statement revision>",
+  "reason": "<reason>",
+  "automatic": true,
+  "order_basis": "printed",
+  "idempotency_key": "<new key>"
+}
+```
+
+```json analyze_transactions
+{ "filter": { "date_from": "<first day>", "date_to": "<last day>" } }
+```
+
+Report each purchase of `settled` with its `old_base_amount` and its `base_amount`, and the total of the period before and after, and say that a single amount can be taken back, see [Settle foreign purchases](#settle-foreign-purchases). On `stale_token`, or `not_automatic` in `details.reason`, review again, and send it again only when that review still allows it, with a new key.
+
+Never change what a bill prints so that it is allowed: another statement date or reference is a difference, and such a bill goes to the owner.
+
+A review that is not allowed may be blocked by something that passes by itself. When `blocked_by` has only `refresh_failed`, `not_caught_up`, `unread_messages` or `deferred_read`, the reason may pass by itself: say that the bank messages could not be read in full and that the bill waits, and review it again later, before you ask about any link. Ask about the links only when the owner does not want to wait.
+
+### Decide with the owner
+
+When `automatic.allowed` is `false`, say the reasons of `blocked_by` in plain words, for example that the bill differs in more than foreign amounts.
 
 Show the owner what stays, what changes and what disappears, and every item with a `link_id`. For each of them ask which entry of the corrected bill the payment belongs to, or whether its link is dropped. Never choose by yourself. With `blocked_by` `draft` there is no token: stage the bill again with all its pages. Confirm only after the answers, with their reason, one decision for every such item, and `overlap_ids` when the review shows an overlap that the owner says is another bill:
 
