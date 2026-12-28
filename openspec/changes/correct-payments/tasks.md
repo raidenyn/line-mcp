@@ -26,7 +26,7 @@
 
 - [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has a corrected LINE alert, a corrected added payment and a corrected, linked alert; open one copy with the old build and its writes off, list it, open the copy again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old total:` and `- Reopened:` with what was shown. (evidence: handoff.md Older build, ./verify at 68f6d6f)
   Verify: `test "$(grep -cE "^- (Old list|Old total|Reopened): .{20,}" openspec/changes/correct-payments/handoff.md)" = 3 && ./verify`
-- [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
+- [x] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout. (evidence: handoff.md; ./verify task-end on the following commit)
   Verify: `grep -q "task-end" openspec/changes/correct-payments/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.

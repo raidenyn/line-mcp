@@ -8,22 +8,24 @@
 
 ## State
 
-- Current task: `1.1` — store a correction and show it; nothing is implemented yet
+- Current task: all tasks done; next are the whole-branch review, verification and the pull request
 - Head commit: the commit that holds this file, on `feat/288-correct-the-amount-or-day-of-a-payment-a`
-- Tasks: `0` of `11` complete
+- Tasks: `11` of `11` complete
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — passed
-- A scratch database with better-sqlite3 — the SQL of step 24 runs, its indexes serve their searches, and its columns can be dropped in the order of `plan.md`, task 1.1
+- `./verify` — passed after each task
+- `pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts` — 27 passed
+- `./verify task-end` — runs on the commit after this file; its result is in the pull request
 
 ## Remaining
 
-- All tasks of `tasks.md`
+- Whole-branch review, `apply.md`, `verify.md`, finalize and the pull request
 
 ## Risks
 
 - Those of `design.md`, Risks / Trade-offs
+- The verify gate flagged `ledger-store.test.ts` after a failed run in task 1.1; an independent reader accepted the added step 24 row; the pull request names it
 
 ### Older build
 
