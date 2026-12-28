@@ -594,6 +594,33 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
       ALTER TABLE ledger_adjustments ADD COLUMN order_basis TEXT NULL;
     `,
   },
+  {
+    // What a message said when the owner hid or marked its transaction, and the message that the owner
+    // accepted beside the evidence of a link or an assignment. Marks of before are watched from here on.
+    step: 23,
+    sql: `
+      CREATE TABLE ledger_message_evidence (
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        decision       TEXT NOT NULL,
+        owner          TEXT NOT NULL,
+        amount         INTEGER NOT NULL,
+        currency       TEXT NOT NULL,
+        direction      TEXT NOT NULL,
+        date           TEXT NOT NULL,
+        identifier     TEXT NULL,
+        record         TEXT NULL,
+        PRIMARY KEY (transaction_id, decision)
+      );
+      ALTER TABLE ledger_decided_evidence ADD COLUMN accepted INTEGER NOT NULL DEFAULT 0 CHECK (accepted IN (0, 1));
+      ALTER TABLE ledger_decided_evidence ADD COLUMN accepted_identifier TEXT NULL;
+      ALTER TABLE ledger_decided_evidence ADD COLUMN accepted_record TEXT NULL;
+      INSERT INTO ledger_message_evidence
+        (transaction_id, decision, owner, amount, currency, direction, date, identifier, record)
+      SELECT t.id, 'duplicate', t.owner, t.amount, t.currency, t.direction, t.date, t.account_identifier,
+        (SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)
+      FROM ledger_transactions t WHERE t.origin = 'line' AND t.duplicate_of IS NOT NULL;
+    `,
+  },
 ];
 
 /**

@@ -37,19 +37,34 @@ export const shownCurrency = (alias: string): string => `COALESCE(${alias}.adopt
 export const SHOWN_RATE = 'CASE WHEN t.settled_amount IS NULL THEN t.fx_rate END';
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
-const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
+export const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
 
 /**
- * What a transaction `t` says now no longer fits what was said when a link or the owner decided about it: its
- * identifier names another record; after a link, also another account or card, amount, currency or direction,
- * or another day that is also outside the days of a pair of the entry.
+ * The record that the message of `t` names against the one of a link or assignment `e`; once the owner accepted a
+ * message, that message is as good as the record.
  */
-export const EVIDENCE_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (
-  COALESCE(${NAMED_RECORD} <> e.account, 0)
-  OR (e.amount IS NOT NULL AND (
-    COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account
-    OR t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
+const ACCOUNT_CHANGED = `CASE WHEN e.accepted = 1
+  THEN ${NAMED_RECORD} IS NOT e.account
+    AND (${NAMED_RECORD} IS NOT e.accepted_record OR (${NAMED_RECORD} IS NULL AND t.account_identifier IS NOT e.accepted_identifier))
+  ELSE COALESCE(${NAMED_RECORD} <> e.account, 0)
+    OR (e.amount IS NOT NULL AND COALESCE(t.direct_account, ${NAMED_RECORD}) IS NOT e.account) END`;
+
+/** After a link, also another amount, currency or direction, or another day outside the days of a pair of the entry. */
+const DECIDED_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e.transaction_id = t.id AND (${ACCOUNT_CHANGED}
+  OR (e.amount IS NOT NULL AND (t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
     OR (t.date <> e.date AND NOT COALESCE(t.date BETWEEN e.day_from AND e.day_to, 0))))))`;
+
+/** The message of a hidden or marked alert, while it is one. */
+const MESSAGE_CHANGED = `EXISTS (SELECT 1 FROM ledger_message_evidence f WHERE f.transaction_id = t.id
+  AND ((f.decision = 'hidden' AND t.hidden = 1) OR (f.decision = 'duplicate' AND t.duplicate_of IS NOT NULL))
+  AND (t.amount <> f.amount OR t.currency <> f.currency OR t.direction <> f.direction OR t.date <> f.date
+    OR (t.account_identifier IS NOT f.identifier AND (${NAMED_RECORD} IS NULL OR ${NAMED_RECORD} IS NOT f.record))))`;
+
+/**
+ * What a transaction `t` says now no longer fits what was said when the owner decided about it: at a link, an
+ * assignment, a hiding or a duplicate mark, or at the last acceptance of a changed message.
+ */
+export const EVIDENCE_CHANGED = `(${DECIDED_CHANGED} OR ${MESSAGE_CHANGED})`;
 
 /** An active link of a transaction `t`, over `ledger_statement_matches x`. */
 const LINKED = `x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL`;

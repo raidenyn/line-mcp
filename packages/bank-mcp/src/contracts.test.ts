@@ -1014,7 +1014,11 @@ describe('contract: Ledger data model', () => {
       'direction', 'billed_amount', 'original_amount', 'original_currency', 'informational',
     ],
     ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
-    ledger_decided_evidence: ['transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to'],
+    ledger_decided_evidence: [
+      'transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to',
+      'accepted', 'accepted_identifier', 'accepted_record',
+    ],
+    ledger_message_evidence: ['transaction_id', 'decision', 'amount', 'currency', 'direction', 'date', 'identifier', 'record'],
     ledger_refund_pairs: ['purchase', 'credit', 'paired_at'],
     ledger_statement_overlap_reviews: ['one', 'other', 'one_coverage', 'other_coverage', 'reason', 'reviewed_at'],
     ledger_adjustments: ['transaction_id', 'operation', 'actor', 'reason', 'evidence', 'at', 'revision', 'old_values', 'new_values'],

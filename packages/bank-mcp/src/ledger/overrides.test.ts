@@ -8,7 +8,7 @@ import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
-import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues } from './overrides';
+import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues, rememberMessage, forgetMessage, type Evidence, type MessageDecision } from './overrides';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -23,6 +23,7 @@ let prepared: Prepared;
 let source: LedgerSource;
 let account: string;
 let cardA: string;
+let cardB: string;
 let paid: string;
 let added: string;
 
@@ -48,7 +49,7 @@ beforeEach(() => {
   source = store.listSources(ALICE).sources[0];
   account = store.addAccount(ALICE, { source_id: 'c-1', name: 'Bank', identifier: null }, {}).account.id;
   cardA = store.addCard(ALICE, { account_id: account, name: 'A', identifier: 'x1111' }, {}).card.id;
-  store.addCard(ALICE, { account_id: account, name: 'B', identifier: 'x2222' }, {});
+  cardB = store.addCard(ALICE, { account_id: account, name: 'B', identifier: 'x2222' }, {}).card.id;
   paid = pay('m-1', 'x1111', '2026-12-11');
   added = store.addTransactions(ALICE, [{
     account_id: account, card_id: null, date: '2026-12-11', time: null, description: 'Lunch', direction: 'out', amount: 100, currency: 'THB',
@@ -412,5 +413,158 @@ describe('changed evidence in lists', () => {
     expect(row(open)).toMatchObject({ evidence_changed: true, needs_review: true });
     expect(found({ evidence_changed: true })).toEqual([open]);
     expect(found({ evidence_changed: false }).sort()).toEqual([paid, added].sort());
+  });
+});
+
+const ASSIGNED = { amount: null, currency: null, direction: null, date: null, day_from: null, day_to: null };
+
+const change = (values: Record<string, unknown>): void => {
+  for (const [column, value] of Object.entries(values)) {
+    db.prepare(`UPDATE ledger_transactions SET ${column} = ? WHERE id = ?`).run(value, paid);
+  }
+};
+const reported = (): boolean =>
+  db.prepare(`SELECT ${EVIDENCE_CHANGED} FROM ledger_transactions t WHERE t.id = ?`).pluck().get(paid) === 1;
+const rename = (card: string, identifier: string): void => {
+  db.prepare('UPDATE ledger_accounts SET identifier = ? WHERE id = ?').run(identifier, card);
+};
+
+describe('an accepted message beside the evidence', () => {
+  const linked = (accepted: Evidence['accepted']): Evidence =>
+    ({ ...evidenceOf(cardA, read(paid).own, { from: '2026-12-09', to: '2026-12-11' }), accepted });
+
+  it('is read back as it was written, also when it names nothing', () => {
+    for (const accepted of [{ identifier: 'x2222', record: cardB }, { identifier: null, record: null }, null]) {
+      writeOverride(prepared, ALICE, paid, { ...bare, evidence: linked(accepted) });
+      expect(read(paid).override.evidence!.accepted).toEqual(accepted);
+    }
+  });
+
+  it('is kept in the stored form only when there is one', () => {
+    const none: Override = { ...bare, evidence: linked(null) };
+    const before = Object.fromEntries(Object.entries(none.evidence!).filter(([key]) => key !== 'accepted'));
+    const stored = storedOverride(none);
+    expect(stored).toBe(JSON.stringify({ purchase_date: null, purchase_at: null, direct_account: null, evidence: before }));
+    expect(parseOverride(stored).evidence!.accepted).toBeNull();
+    const accepted = { identifier: 'x2222', record: cardB };
+    expect(parseOverride(storedOverride({ ...bare, evidence: linked(accepted) })).evidence!.accepted).toEqual(accepted);
+  });
+});
+
+describe('the remembered message', () => {
+  const rows = (): object[] => db.prepare('SELECT * FROM ledger_message_evidence ORDER BY transaction_id, decision').all() as object[];
+
+  it('is one row for an alert and decision, with the present facts, and none for an added row', () => {
+    rememberMessage(prepared, ALICE, paid, 'hidden');
+    const first = {
+      transaction_id: paid, decision: 'hidden', owner: ALICE, amount: 12000, currency: 'THB', direction: 'out', date: '2026-12-11',
+      identifier: 'x1111', record: cardA,
+    };
+    expect(rows()).toEqual([first]);
+    change({ amount: 1, account_identifier: 'x9999' });
+    rememberMessage(prepared, ALICE, paid, 'hidden');
+    expect(rows()).toEqual([{ ...first, amount: 1, identifier: 'x9999', record: null }]);
+    rememberMessage(prepared, ALICE, added, 'hidden');
+    rememberMessage(prepared, 'u-bob', paid, 'duplicate');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('is forgotten by its decision only', () => {
+    rememberMessage(prepared, ALICE, paid, 'hidden');
+    rememberMessage(prepared, ALICE, paid, 'duplicate');
+    forgetMessage(prepared, 'u-bob', paid, 'hidden');
+    forgetMessage(prepared, ALICE, paid, 'duplicate');
+    expect(rows()).toEqual([expect.objectContaining({ decision: 'hidden' })]);
+  });
+});
+
+describe('changed evidence of a link with an accepted message', () => {
+  const link = (accepted: Evidence['accepted']): void => {
+    const evidence = { ...evidenceOf(cardA, read(paid).own, { from: '2026-12-09', to: '2026-12-11' }), accepted };
+    writeOverride(prepared, ALICE, paid, { ...bare, direct_account: cardA, evidence });
+    change({ account_identifier: accepted?.identifier ?? null });
+  };
+  const onB = (): void => link({ identifier: 'x2222', record: cardB });
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{}, false],
+    [{ account_identifier: 'x1111' }, false],
+    [{ account_identifier: 'x7777' }, true],
+    [{ account_identifier: null }, true],
+    [{ amount: 1 }, true],
+    [{ currency: 'USD' }, true],
+    [{ direction: 'in' }, true],
+    [{ date: '2026-12-09' }, false],
+    [{ date: '2026-12-01' }, true],
+  ])('after %o: %s', (values, changed) => {
+    onB();
+    change(values);
+    expect(reported()).toBe(changed);
+  });
+
+  it.each<[string | null, string | null, boolean]>([
+    ['x7777', 'x7777', false], ['x7777', null, true], [null, null, false], [null, 'x7777', true],
+  ])('accepted %s of no card, then %s: %s', (accepted, identifier, changed) => {
+    link({ identifier: accepted, record: null });
+    change({ account_identifier: identifier });
+    expect(reported()).toBe(changed);
+  });
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{ amount: 1 }, false],
+    [{ account_identifier: 'x2222' }, false],
+    [{ account_identifier: 'x1111' }, false],
+    [{ account_identifier: null }, true],
+  ])('of a row that is only assigned, after %o: %s', (values, changed) => {
+    const evidence = { account: cardA, ...ASSIGNED, accepted: { identifier: 'x2222', record: cardB } };
+    writeOverride(prepared, ALICE, paid, { ...bare, direct_account: cardA, evidence });
+    change({ account_identifier: 'x2222', ...values });
+    expect(reported()).toBe(changed);
+  });
+});
+
+describe.each<[MessageDecision, () => Record<string, unknown>]>([
+  ['hidden', () => ({ hidden: 1 })],
+  ['duplicate', () => ({ duplicate_of: added })],
+])('changed evidence of a %s alert', (decision, taken) => {
+  const decide = (): void => {
+    change(taken());
+    rememberMessage(prepared, ALICE, paid, decision);
+  };
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{}, false],
+    [{ amount: 1 }, true],
+    [{ currency: 'USD' }, true],
+    [{ direction: 'in' }, true],
+    [{ date: '2026-12-12' }, true],
+    [{ account_identifier: 'x2222' }, true],
+    [{ account_identifier: null }, true],
+  ])('after %o: %s', (values, changed) => {
+    decide();
+    change(values);
+    expect(reported()).toBe(changed);
+  });
+
+  it('follows the new identifier of its card', () => {
+    decide();
+    rename(cardA, 'x3333');
+    change({ account_identifier: 'x3333' });
+    expect(reported()).toBe(false);
+  });
+
+  it('keeps an identifier that a card gets later', () => {
+    change({ account_identifier: 'x7777' });
+    decide();
+    rename(cardB, 'x7777');
+    expect(reported()).toBe(false);
+  });
+
+  it('asks nothing once the decision is taken back', () => {
+    decide();
+    change({ amount: 1 });
+    expect(reported()).toBe(true);
+    change(decision === 'hidden' ? { hidden: 0 } : { duplicate_of: null });
+    expect(reported()).toBe(false);
   });
 });
