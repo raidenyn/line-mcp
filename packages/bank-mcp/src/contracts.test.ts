@@ -271,7 +271,7 @@ describe('contract: Tool envelope', () => {
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
     const { properties } = adjustments.items;
     expect(properties.operation.enum).toEqual(expect.arrayContaining(['set_settlement', 'unset_settlement']));
-    expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' } });
+    expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' }, adopt_original: { type: 'boolean' } });
     expect(Object.keys(properties)).not.toContain('billed_amount');
   });
 

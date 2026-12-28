@@ -1,0 +1,79 @@
+/** What the tests of settlements and adoptions through the tools share. */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unnecessary-type-assertion -- tool answers, read as in the tests */
+import { randomUUID } from 'crypto';
+
+import { type Args, TOOL, alert, compare, fetched, line, ofA, ok, sql } from './statement-test-support';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Body = Record<string, any>;
+
+export const ADJUST = 'adjust_transactions';
+export const original = (amount: string, currency = 'USD'): Body => ({ original_amount: amount, original_currency: currency });
+export const abroad = (): Body => line('3495.00', 'Starbucks', original('100.00'));
+
+export const row = async (id: string): Promise<Body> =>
+  ((await ok('list_transactions', { transaction_ids: [id], include_adjustment_history: true })).transactions as Body[])[0];
+
+export const fetchedIds = async (): Promise<string[]> => (await fetched()).map((one) => one.id as string);
+
+/** A purchase of an alert, 100.00 USD unless said otherwise; its id. */
+export async function purchase(amount = '100.00', more: Parameters<typeof alert>[1] = {}): Promise<string> {
+  const before = await fetchedIds();
+  alert(amount, { currency: 'USD', ...more });
+  return (await fetchedIds()).find((id) => !before.includes(id))!;
+}
+
+export const entriesOf = async (statementId: string): Promise<{ token: string; items: Body[] }> => {
+  const answer = await compare(statementId) as Body;
+  return { token: answer.comparison_token as string, items: (answer.items as Body[]).filter((item) => item.entry !== null) };
+};
+
+/** Links the entry of a place to a transaction with the owner's yes; the id of the link. */
+export async function link(statementId: string, transaction: string, place = 0): Promise<string> {
+  const { token, items } = await entriesOf(statementId);
+  const answer = await ok(TOOL, {
+    action: 'link', statement_id: statementId, comparison_token: token, idempotency_key: randomUUID(),
+    links: [{ entry_id: items[place].entry.entry_id as string, transaction_id: transaction, owner_confirmed: true, reason: 'mine' }],
+  }) as Body;
+  return answer.linked[0].link_id as string;
+}
+
+export interface Linked { id: string; linkId: string; statementId: string }
+
+/** A purchase linked to the one entry of a statement. */
+export async function linked(entry: Body = abroad(), transaction?: string): Promise<Linked> {
+  const id = transaction ?? await purchase();
+  const statementId = await ofA(entry);
+  return { id, statementId, linkId: await link(statementId, id) };
+}
+
+export const entryOf = (id: string, operation: string, revision: number, more: Args = {}): Body =>
+  ({ transaction_id: id, expected_revision: revision, operation, reason: 'r', evidence: 'e', ...more });
+
+export const adjustArgs = (...adjustments: Body[]): Args => ({ adjustments, idempotency_key: randomUUID() });
+
+export const lists = (error: Body): string[] => Object.keys(error.details as Body);
+
+export const change = (id: string, set: string): void => {
+  sql((db) => db.prepare(`UPDATE ledger_transactions SET ${set} WHERE id = ?`).run(id));
+};
+
+export const everything = (): unknown[] => sql((db) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ledger%' ORDER BY name")
+  .pluck().all() as string[]).filter((name) => name !== 'ledger_idempotency').map((name) => db.prepare(`SELECT * FROM ${name}`).all()));
+
+export const pendingCorrection = (id: string): void => {
+  sql((db) => db.prepare(`
+    INSERT INTO ledger_corrections (id, owner, transaction_id, proposed_at, amount, currency, direction, date, account_identifier, merchant_code)
+    SELECT 'p-' || id, owner, id, 1, amount, currency, direction, date, account_identifier, merchant_code FROM ledger_transactions WHERE id = ?
+  `).run(id));
+};
+
+/** Deletes a statement; the answer of the first call. */
+export async function removeStatement(statementId: string): Promise<Body> {
+  const plan = await ok(TOOL, { action: 'delete', statement_id: statementId }) as Body;
+  await ok(TOOL, {
+    action: 'delete', statement_id: statementId, confirm_token: plan.confirm_token, expected_revision: plan.current_revision,
+    idempotency_key: randomUUID(),
+  });
+  return plan;
+}

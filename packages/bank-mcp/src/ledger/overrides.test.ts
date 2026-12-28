@@ -8,7 +8,7 @@ import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
 import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
-import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride } from './overrides';
+import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues } from './overrides';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -118,6 +118,15 @@ describe('an adopted original', () => {
     expect(Object.keys(shownValues(row_))).toEqual(['date', 'occurred_at', 'account_id', 'card_id']);
     expect(reverted(row_).settlement).toBeNull();
     expect(assigned(row_, cardA).settlement).toEqual(adoption);
+  });
+
+  it('names amount and currency in history and answers only when an adoption lies on a side of the change', () => {
+    adopt(paid);
+    const row_ = read(paid);
+    expect(Object.keys(moneyOf(row_, 'THB', false))).toEqual(['base_amount', 'rate', 'settled_entry']);
+    expect(Object.keys(settledValues(row_, 'THB', false))).toEqual(['base_amount', 'rate', 'converted', 'settlement']);
+    expect(moneyOf(row_, 'THB', true)).toMatchObject({ amount: '100.00', currency: 'USD' });
+    expect(Object.keys(settledValues(row_, 'THB', true)).slice(0, 2)).toEqual(['amount', 'currency']);
   });
 
   it('keeps the stored form of a plain settlement, and reads it back without one', () => {

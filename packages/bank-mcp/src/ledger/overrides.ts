@@ -216,6 +216,8 @@ export function shownValues(row: DecidedRow): { date: string; occurred_at: numbe
 
 /** The value that a row shows and the entry of its settlement, as a history entry keeps them. */
 export interface MoneyValues {
+  amount?: string;
+  currency?: string;
   base_amount: string | null;
   rate: string | null;
   settled_entry: string | null;
@@ -231,6 +233,9 @@ export interface ShownSettlement {
 
 /** The four fields of an answer, as the row has them. */
 export interface SettledValues {
+  /** The amount and currency that the row shows, named when an adoption lies on one side of the change. */
+  amount?: string;
+  currency?: string;
   base_amount: string | null;
   rate: string | null;
   converted: boolean;
@@ -250,10 +255,23 @@ export function shownSettlement(
   };
 }
 
-export function settledValues({ own, value, override }: Pick<DecidedRow, 'own' | 'value' | 'override'>, base: string): SettledValues {
+type Valued = Pick<DecidedRow, 'value' | 'override' | 'own' | 'shown'>;
+
+/** Whether an adoption lies on one side of a change: only then do its history entry and its answer name amount and currency. */
+export function eitherAdopted(before: Pick<DecidedRow, 'override'>, after: Pick<DecidedRow, 'override'>): boolean {
+  return Boolean(before.override.settlement?.adopted ?? after.override.settlement?.adopted);
+}
+
+const shownMoney = ({ shown: { amount, currency } }: Valued): { amount: string; currency: string } =>
+  ({ amount: formatAmount(amount, minorDigits(currency)), currency });
+
+/** `adopted`: an adoption lies on one side of the change, so amount and currency are named. */
+export function settledValues(row: Valued, base: string, adopted: boolean): SettledValues {
+  const { own, value, override } = row;
   const billed = override.settlement?.amount ?? null;
   const rate = billed === null ? rateOf(value.fx_rate) : null;
   return {
+    ...(adopted ? shownMoney(row) : {}),
     base_amount: baseText(billed ?? value.base_amount, base), rate, converted: rate !== null,
     settlement: shownSettlement(billed, value, base, override.settlement?.adopted ? { amount: own.amount, currency: own.currency } : null),
   };
@@ -264,9 +282,9 @@ export function eitherSettled(before: Pick<DecidedRow, 'override'>, after: Pick<
   return before.override.settlement !== null || after.override.settlement !== null;
 }
 
-export function moneyOf(row: Pick<DecidedRow, 'own' | 'value' | 'override'>, base: string): MoneyValues {
-  const { base_amount, rate } = settledValues(row, base);
-  return { base_amount, rate, settled_entry: row.override.settlement?.entry ?? null };
+export function moneyOf(row: Valued, base: string, adopted: boolean): MoneyValues {
+  const { base_amount, rate } = settledValues(row, base, false);
+  return { ...(adopted ? shownMoney(row) : {}), base_amount, rate, settled_entry: row.override.settlement?.entry ?? null };
 }
 
 export type Printed = Pick<EntryFacts, 'transaction_date' | 'transaction_time' | 'occurred_at'>;

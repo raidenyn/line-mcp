@@ -326,7 +326,7 @@ export class StatementLinks {
   private moneyValues(owner: string, before: DecidedRow, after: DecidedRow): (row: DecidedRow) => Partial<MoneyValues> {
     if (!eitherSettled(before, after)) return () => ({});
     const base = this.host.settings(owner).base_currency;
-    return (row) => moneyOf(row, base);
+    return (row) => moneyOf(row, base, false);
   }
 
   /** The match of a link id whose entry belongs to the statement. */

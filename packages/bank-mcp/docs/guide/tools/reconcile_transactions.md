@@ -279,7 +279,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `correction_pending` | settle | The payment has a proposed correction; the owner accepts or rejects it first. |
 | `original_in_base` | settle | The bill prints the original amount in the base currency; show both amounts and ask whether the billed one is the value. |
 | `original_missing` | settle | The bill prints no original amount; ask whether the billed amount is that of this payment. |
-| `original_unconfirmed` | settle | The message or the payment as entered has only the base currency and the bill prints another one; show both and ask whether the payment is to count with the original of the bill. |
+| `original_unconfirmed` | settle | The message or the payment as entered has only the base currency and the bill prints another one; show both and ask whether the payment is to count with the original of the bill. After the owner's yes, send `set_settlement` with `adopt_original: true` and `owner_confirmed: true`. |
 | `settlement_reversed` | settle | The owner took a settlement of this link back; ask before you settle it again. |
 
 `gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last five codes, each about one pair, are never in it.

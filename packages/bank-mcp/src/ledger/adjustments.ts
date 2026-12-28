@@ -6,7 +6,7 @@ import { LIST_MAX, optionalChoice, requireString } from './validation';
 const OPERATIONS = ['hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement'] as const;
 const TARGETS = ['account_id', 'card_id'] as const;
 const REFUND = ['refund_id', 'refund_revision'] as const;
-const SETTLING = ['link_id', 'owner_confirmed'] as const;
+const SETTLING = ['link_id', 'owner_confirmed', 'adopt_original'] as const;
 const TEXT_MAX = 500;
 
 /** One adjustment of a transaction, checked. */
@@ -23,6 +23,8 @@ export interface Adjustment {
   link_id: string | null;
   /** The owner said yes to this settlement; `false` for every other operation. */
   owner_confirmed: boolean;
+  /** `set_settlement` also lays the original of the entry over the amount and currency; `false` for every other operation. */
+  adopt_original: boolean;
   reason: string;
   evidence: string;
 }
@@ -50,13 +52,14 @@ export const ADJUSTMENTS_SCHEMA = {
     properties: {
       transaction_id: text('The id of a row of list_transactions. "hide" and "restore" take one with origin "manual" or "statement", "assign" one with origin "line".'),
       expected_revision: { type: 'integer', minimum: 1, description: 'The revision of the row that the owner saw.' },
-      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date, the settlement and the assigned account that lie over a row. "pair_refund" ties a purchase to its full refund, the refund_id, so that the two cancel in a period that holds both; "unpair_refund" takes the tie back, by either side. "set_settlement" counts a linked purchase at the amount the bank billed, which the server takes from the entry of link_id; "unset_settlement" takes that back.' },
+      operation: { type: 'string', enum: [...OPERATIONS], description: '"hide" takes an added payment out of lists and totals, "restore" brings it back. "assign" puts a row of a bank message that has no account under one. "revert" takes away the purchase date, the settlement and the assigned account that lie over a row. "pair_refund" ties a purchase to its full refund, the refund_id, so that the two cancel in a period that holds both; "unpair_refund" takes the tie back, by either side. "set_settlement" counts a linked purchase at the amount the bank billed, which the server takes from the entry of link_id; "unset_settlement" takes that back. With adopt_original, "set_settlement" also counts the purchase in the original amount and currency that the bill prints, and "unset_settlement" takes all three back.' },
       account_id: text('For "assign" without a card: an account id of manage_accounts.'),
       card_id: text('For "assign" of a card: a card id of manage_accounts. "assign" needs account_id or card_id, one of the two.'),
       refund_id: text('For "pair_refund": the id of the credit that refunds the purchase named by transaction_id in full.'),
       refund_revision: { type: 'integer', minimum: 1, description: 'For "pair_refund": the revision of the credit that the owner saw.' },
       link_id: text('For "set_settlement": the link_id of the statement_links of the row, the link whose billed amount it takes.'),
-      owner_confirmed: { type: 'boolean', description: 'For "set_settlement": true only when the owner said yes to this settlement, after you showed them why the comparison does not allow it by itself.' },
+      owner_confirmed: { type: 'boolean', description: 'For "set_settlement": true only when the owner said yes to this settlement, after you showed them why the comparison does not allow it by itself. adopt_original needs it.' },
+      adopt_original: { type: 'boolean', description: 'For "set_settlement": true when the payment has only the base currency, the bill prints another original, and the owner said yes to counting it with that original. The server takes the amount, the currency and the billed amount from the entry. Needs owner_confirmed: true.' },
       reason: text('Why, 1 to 500 characters.'),
       evidence: text('What it rests on, such as what the owner said, 1 to 500 characters.'),
     },
@@ -110,22 +113,33 @@ function parseRefund(input: Record<string, unknown>, operation: Adjustment['oper
   };
 }
 
-/** `set_settlement` names its link and may carry the owner's yes; no other operation has either. */
+/** A field that is true or false, absent as `false`. */
+function parseFlag(input: Record<string, unknown>, name: string, place: string): boolean {
+  const value = input[name];
+  if (value !== undefined && typeof value !== 'boolean') {
+    const field = `${place}.${name}`;
+    throw invalidArgument(field, `${field} must be true or false`);
+  }
+  return value === true;
+}
+
+/** `set_settlement` names its link and may carry the owner's yes and the adoption; no other operation has any. */
 function parseSettling(
   input: Record<string, unknown>, operation: Adjustment['operation'], place: string,
-): Pick<Adjustment, 'link_id' | 'owner_confirmed'> {
+): Pick<Adjustment, 'link_id' | 'owner_confirmed' | 'adopt_original'> {
   if (operation !== 'set_settlement') {
     const given = SETTLING.find((name) => input[name] !== undefined);
-    if (given === undefined) return { link_id: null, owner_confirmed: false };
+    if (given === undefined) return { link_id: null, owner_confirmed: false, adopt_original: false };
     const field = `${place}.${given}`;
     throw invalidArgument(field, `${field} is only for the operation set_settlement`);
   }
-  const confirmed = input.owner_confirmed;
-  if (confirmed !== undefined && typeof confirmed !== 'boolean') {
+  const confirmed = parseFlag(input, 'owner_confirmed', place);
+  const adopts = parseFlag(input, 'adopt_original', place);
+  if (adopts && !confirmed) {
     const field = `${place}.owner_confirmed`;
-    throw invalidArgument(field, `${field} must be true or false`);
+    throw invalidArgument(field, `${field} must be true with adopt_original: only the owner says which original the payment has`);
   }
-  return { link_id: requireString(input.link_id, `${place}.link_id`), owner_confirmed: confirmed === true };
+  return { link_id: requireString(input.link_id, `${place}.link_id`), owner_confirmed: confirmed, adopt_original: adopts };
 }
 
 function parseEntry(value: unknown, place: string): Adjustment {
@@ -182,6 +196,9 @@ export interface AdjustmentValues {
   occurred_at?: number | null;
   account_id?: string | null;
   card_id?: string | null;
+  /** The amount and currency that the row shows, when an adoption is involved. */
+  amount?: MoneyValues['amount'];
+  currency?: MoneyValues['currency'];
   /** The value that the row shows, and the entry of its settlement, when a settlement is involved. */
   base_amount?: MoneyValues['base_amount'];
   rate?: MoneyValues['rate'];

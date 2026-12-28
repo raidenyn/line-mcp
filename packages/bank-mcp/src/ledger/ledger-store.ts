@@ -628,6 +628,7 @@ export class LedgerStore {
   /** What the statement store may use of the ledger. */
   private statementHost(): StatementHost {
     return {
+      otherSideOf: (id) => this.refundPairs.otherSide(id),
       prepared: (sql) => this.prepared(sql),
       now: () => this.now(),
       write: (owner, keys, work) => this.write(owner, keys, work),
@@ -1928,7 +1929,7 @@ export class LedgerStore {
   ): void {
     const refused: AdjustmentRefusals = {
       not_added: [], not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
-      paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [],
+      paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
       blocked: [], needs_owner: [],
     };
     const undone = new Set<string>();
@@ -2001,10 +2002,10 @@ export class LedgerStore {
     const base = eitherSettled(row, after) ? this.requireSettings(owner).base_currency : undefined;
     const revision = this.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence,
-      old_values: { ...shownValues(row), ...(base && moneyOf(row, base)) },
-      new_values: { ...values, ...(base && moneyOf(after, base)) },
+      old_values: { ...shownValues(row), ...(base && moneyOf(row, base, false)) },
+      new_values: { ...values, ...(base && moneyOf(after, base, false)) },
     });
-    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base)) };
+    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base, false)) };
   }
 
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */

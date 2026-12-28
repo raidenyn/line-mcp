@@ -104,7 +104,7 @@ export class RefundPairs {
       .get(id, id) as Pair | undefined;
   }
 
-  private otherSide(id: string): string | undefined {
+  otherSide(id: string): string | undefined {
     const pair = this.pairOf(id);
     if (!pair) return undefined;
     return pair.purchase === id ? pair.credit : pair.purchase;

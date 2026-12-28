@@ -1,17 +1,17 @@
 # adjust_transactions
 
-**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, or take that back.
+**When to use:** When the owner says so: to undo a payment or a statement entry that was added with [`add_transactions`](add_transactions.md) or bring a hidden one back; to put a bank transaction that belongs to no account under a card; to take back a purchase date or an assignment; to pair a purchase with its full refund, or undo that. Also to settle a linked purchase at the amount the bank billed, with or without the original amount that the bill prints, or take that back.
 
 | Operation | Rows | What it does |
 |---|---|---|
 | `hide` | `origin: "manual"` or `"statement"` | Takes an added row out of lists, review and totals. |
 | `restore` | `origin: "manual"` or `"statement"` | Shows a hidden row again. |
 | `assign` | `origin: "line"`, `account: null` | Puts the row under an account or card of its own source. |
-| `revert` | any row with `overrides.purchase`, `overrides.assigned: true` or a `settlement` | Takes the purchase date, the settlement and, on a row of a bank message, the assigned account or card away. |
+| `revert` | any row with `overrides.purchase`, `overrides.assigned: true` or a `settlement` | Takes the purchase date, the settlement with an adopted original, and, on a row of a bank message, the assigned account or card away. |
 | `pair_refund` | a purchase (`out`) and its full refund (`in`), from any source | Ties the two, so that neither counts in totals when the period of a question holds both. |
 | `unpair_refund` | either side of a pair | Takes the pair off; both count again. |
-| `set_settlement` | a linked purchase that does not show the billed amount | Counts it at the amount billed by the entry of its link. |
-| `unset_settlement` | any row with a `settlement` | Takes the billed amount off; the row shows the value under it again. |
+| `set_settlement` | a linked purchase that does not show the billed amount, or has only the base currency where the bill prints another original | Counts it at the amount billed by the entry of its link; with `adopt_original`, in the original of the entry too. |
+| `unset_settlement` | any row with a `settlement` | Takes the billed amount, and an adopted original, off; the row shows what lies under them again. |
 
 Every answer is structured: a success carries the result as `structuredContent` (also as text JSON); a failure is `isError` with `structuredContent.error = { code, message, action?, details? }`.
 
@@ -39,6 +39,7 @@ An entry of `adjustments`, the first five fields required:
 | `refund_id`, `refund_revision` | For `pair_refund` both are required: the `id` and `revision` of the refund, with the purchase as `transaction_id`. Other operations refuse both. A transaction is named at most once in a call, as `transaction_id` or as `refund_id`. |
 | `link_id` | For `set_settlement`, required: the `link_id` of the link of the row. Other operations refuse it. |
 | `owner_confirmed` | For `set_settlement` only: `true` when the owner said yes, after you showed them what blocks it. Other operations refuse it. There is no amount field: the server takes the amount from the entry. |
+| `adopt_original` | For `set_settlement` only: `true` also adopts the original amount and currency that the entry prints. It needs `owner_confirmed: true`; `false` is as absent. Other operations refuse it. |
 
 To hide a payment:
 
@@ -104,7 +105,19 @@ To take a pair off, with either side:
 ] }
 ```
 
-The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The amount, currency, category, tags, comment and day stay. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`.
+The call first fetches the new bank messages of the sources of those rows, so a row that changed since you read it is `stale`. The row then has `base_amount` of the bill, `rate: null` and `settlement`, which holds the value under it. The category, tags, comment and day stay, and so do the amount and currency unless an original was adopted. When the entry is blocked, ask the owner about what blocks it, and send `owner_confirmed: true` only after their yes; the message as it is now then becomes the evidence of the decision, except that a message naming another account or card still shows `evidence_changed: true`.
+
+## Adopting the original of the bill
+
+A purchase abroad whose bank message says only the base currency can take the original amount and currency that the bill prints. `compare` offers it as `settle` blocked by `original_unconfirmed`, so it is never done by itself: show the owner the message and the entry, and ask whether the payment is to count with that original. After their yes:
+
+```json
+{ "idempotency_key": "adopt-2026-12", "adjustments": [
+  { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 2, "operation": "set_settlement", "link_id": "d1e2f3a4-5555-4c43-9a55-0f1f7d2f9a10", "adopt_original": true, "owner_confirmed": true, "reason": "paid in dollars", "evidence": "the owner said yes on 2026-12-10" }
+] }
+```
+
+The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount` of the bill, and `settlement.original` with what the message or addition says (3485.00 THB). The server takes all three from the entry; there is no field for them. A payment added from a statement cannot adopt. A payment in a refund pair cannot either: unpair it first. A pair made with the adopted amount stops to fit (`refund_pair.fits: false`) when the adoption is taken back. `unset_settlement` takes all three back at once.
 
 To take a settlement back:
 
@@ -124,7 +137,7 @@ While a row has a link (`statement_links`), `assign` and `revert` are refused: t
 { "adjusted": [{ "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "revision": 2, "hidden": true }] }
 ```
 
-The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now.
+The entries are in the order of the call. For `assign` and `revert` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
 
 ## Refused adjustments
 
@@ -145,14 +158,14 @@ All entries or none. When one does not fit, the call is `conflict` and `details`
 | `not_refund` | `pair_refund` of rows that are no full refund (`because`: `direction`, `currency` or `amount`; `refund_id`). | Do not pair them. The purchase is `transaction_id` and the credit `refund_id`. |
 | `not_paired` | `unpair_refund` of a row without a pair. | Nothing is to be done. |
 
-A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`); `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
+A `set_settlement` is refused by the first of these, whoever confirms: `stale`; `not_linked` (`link_id` is not the active link of the row, also for an id that nobody has); `hidden`; `marked_duplicate`; `no_change` (at the billed amount already, given as `billed_amount`; with `adopt_original`, only when the row shows the adopted original of the entry too); without `adopt_original`, `not_settleable` (`because`: `direction_differs`, `currency_differs` or `amount_differs`: the entry and the message are not the same payment, so do not settle); with it, `not_adoptable` (`because`: `direction_differs`; `added_from_statement`: the row was added from a statement; `payment_foreign`: its message or addition is not in the base currency; `original_not_foreign`: the entry prints no original, or one in the base currency) and `paired` (the row is in a refund pair, given as `refund_pair`: `unpair_refund` first, when the owner wants it); `blocked` (`blocked_by`: `draft`, `overlap` or `correction_pending`: resolve that first). `needs_owner` (`blocked_by`) lists what only the owner's yes lifts: ask, then send `owner_confirmed: true`. An `unset_settlement` is refused with `stale`, or `no_change` without a settlement.
 
 ## Errors
 
 | Code | Typical cause |
 |---|---|
 | `setup_required` | No source exists yet. |
-| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice (as `transaction_id` or `refund_id`). `details.field` names it. A `set_settlement` without `link_id`, or `link_id` or `owner_confirmed` with another operation. |
+| `invalid_argument` | A missing, unknown or wrong field, or a transaction named twice (as `transaction_id` or `refund_id`). `details.field` names it. A `set_settlement` without `link_id`, `link_id`, `owner_confirmed` or `adopt_original` with another operation, or `adopt_original: true` without `owner_confirmed: true`. |
 | `not_found` | A transaction, account or card that this account does not have; another account's looks the same. `details.transaction_id` names the transaction, `details.field` the place of an account, a card or a `refund_id`. |
 | `conflict` | The lists above, a key used with other arguments, or `writes_disabled`: the operator turned these writes off; tell the owner and do not retry. |
 | `internal_error` | An unexpected failure. |
