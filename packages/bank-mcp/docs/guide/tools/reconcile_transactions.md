@@ -19,6 +19,8 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
 | `investigate` | `transaction_id`, `expected_revision`, `reason`, `evidence`, `idempotency_key`; `statement_id`, `entry_id` and `comparison_token` together or not at all; `owner_confirmed` optional | Puts a payment whose amount differs from the bill under investigation. |
 | `resolve` | `investigation_id`, `expected_revision`, `outcome`, `reason`, `evidence`, `idempotency_key` | Ends an investigation with an outcome that the ledger shows. |
+| `defer` | `statement_id`, `comparison_token`, `to`, `transactions`, `reason`, `idempotency_key` | Records that payments are not of this bill. See [Deferring](#deferring-a-payment). |
+| `undefer` | as `defer`, without `to` | Takes deferrals of this statement back. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
@@ -311,6 +313,8 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
 | `evidence_changed` | The message of a linked payment no longer says what it said when it was linked, hidden or marked. Show both, and ask whether the link still holds; `accept_evidence` of `adjust_transactions` ends it when it does. |
 | `under_investigation` | The entry or a transaction that it names has an open investigation of a differing amount. It is last among the reasons, and the entry has no action until the investigation is resolved. |
+| `deferred_here` | Another statement left the payment to this one. |
+| `deferred` | This statement left the payment to another bill. |
 | `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
 A transaction that is linked to another statement, or marked as a duplicate of one that is, is a candidate of an entry only by its amount: the same amount and currency, or an amount (the base amount for a purchase in another currency) within a tenth on the days of the purchase, or a purchase in another currency that has no base amount. Its merchant alone does not make it one. So an amount more than a tenth apart, such as an adjustment of 10.00 posted beside a purchase of 3485.00, is a posting of its own and can be added. A hidden transaction that was added from a statement is a candidate only of an entry of its own card with exactly its amount and currency.
@@ -353,7 +357,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 
 `closure` is `{ closable, unresolved }`. `unresolved` lists every condition that holds, each with `code` and `count`: how many entries or transactions it is about, `null` when it is about the statement or its source as a whole. `closable` is `true` when the list is empty. An item has `resolved: false` when a condition is about it. `closure` changes no `automatic_action`, and it allows and blocks no other action.
 
-A transaction of the bill is one that an entry is linked to, or one of the period that no entry names and no other statement linked. A comparison also lists, whatever their days, the payments that were added from this statement and lost their link, unless they are hidden or marked.
+A transaction of the bill is one that an entry is linked to, or one of the period that no entry names and no other statement linked. A comparison also lists, whatever their days, the payments that were added from this statement and lost their link, unless they are hidden or marked, and those that another statement deferred to this one.
 
 | Code | It holds when | Way out |
 |---|---|---|
@@ -370,7 +374,7 @@ A transaction of the bill is one that an entry is linked to, or one of the perio
 | `duplicate_link` | The payment of an entry is marked as a duplicate. | Take the mark off with `duplicates` of `classify_transactions`, or `unlink` and link the other. |
 | `not_at_billed_amount` | The payment of an entry has no value in the base currency, or another than the billed amount. | `set_settlement` of [`adjust_transactions`](adjust_transactions.md). |
 | `possible_double` | A purchase of the bill and a late alert may be one payment, and one of the two came from a statement. | Ask the owner; when they are one, `duplicates` of `classify_transactions`, else answer the alert there, which makes it `checked`. |
-| `transaction_open` | A transaction of the period has no entry and is neither hidden nor marked. | Ask the owner: `link` it to an entry, hide it, or mark it. |
+| `transaction_open` | A transaction of the period has no entry and is neither hidden, marked nor deferred by this statement. | Ask the owner: `link` it to an entry, hide it, mark it, or `defer` it. |
 | `evidence_changed` | The message of a transaction of the bill changed since a decision about it. | Show both; `accept_evidence` of `adjust_transactions`, or a new link with `owner_confirmed`. |
 | `correction_pending` | A transaction of the bill has a proposed correction. | The owner accepts or rejects it. |
 | `under_investigation` | An entry or a transaction of the bill has an open investigation. | `resolve` it. |
@@ -430,6 +434,33 @@ Only when the owner says so.
 `expected_revision` is the `revision` of the link, from `statement_links` or the item. The payment gets back what it had before, as its message says it now. The pairing is kept as rejected, so only the owner can have it linked again, under the same `link_id`. It answers `statement_id` and the same fields as one pair of `link`. An old revision answers `conflict` with `stale_link`, `current_revision` and `active`.
 
 An `unlink` also takes a settlement of the link away, an adopted original with it: the payment gets back what it had before the link, its value included, and the next link of the pair begins without the memory of a settlement that was taken back.
+
+## Deferring a payment
+
+A `ledger_only` payment that is not on this bill, only at the owner's word. `to` is `next_bill` when it is on a later bill of this account, and `elsewhere` when it is of another card, account or an earlier bill. `transactions` holds 1 to 100 of `transaction_id` and `expected_revision`, none twice.
+
+```json
+{ "action": "defer", "statement_id": "9d2b…", "comparison_token": "…", "to": "next_bill",
+  "transactions": [{ "transaction_id": "a41f…", "expected_revision": 1 }],
+  "reason": "it will be on the next bill", "idempotency_key": "…" }
+```
+
+It answers `statement_id` and `deferred`, each with `transaction_id`, `revision`, `to` and `deferred_at`; `undefer` answers `undeferred` with `transaction_id` and `revision`. Neither fetches. The payment stays in every list and total, and the history of its row keeps both steps. The statement then shows it with the reason `deferred`, and does not ask for it. All are stored or none.
+
+A `next_bill` payment is asked for by the next bill of the account: the saved statement, drafts included, with a known period that ends later and a section that could hold the payment; of several the one with the earliest last day, then the earliest first day, then the first saved. It is worked out at each read, so a bill that is saved later takes it over. That bill lists it with `deferred_here`, whatever its day, until it is linked, hidden, marked or deferred there, or linked elsewhere. An `elsewhere` payment is asked for by no other bill because of that.
+
+A deferral ends with `undefer`, with a link of the payment on this statement, with the deletion of this statement, and when the payment shows another amount, currency, day, direction, account or card than when it was deferred, leaving aside a link and a settlement.
+
+A `defer` is refused with `conflict`: `stale_comparison`, `blocked` with `blocked_by` for a draft or an unconfirmed overlap, else `details.refused` with `field`, `transaction_id` and the first reason of each payment that does not fit. `undefer` works on a draft and has `stale` and `not_deferred`. An id that the owner does not have is `not_found`.
+
+| Reason | Meaning |
+|---|---|
+| `stale` | The revision is another one (`current_revision`). |
+| `under_investigation` | The payment has an open investigation. |
+| `already_deferred` | This statement deferred it already (`to`). |
+| `not_ledger_only` | The comparison does not give it as a transaction without an entry that is `ledger_only` (`result`, `reasons`, when it lists it). |
+| `unassigned` | `next_bill` for a payment of no account; assign it, or use `elsewhere`. |
+| `belongs_here` | `elsewhere` for a payment of a card or account of this bill with a day in its period; defer it to the next bill. |
 
 ## Investigating a differing amount
 
@@ -514,5 +545,5 @@ No file or part of a file, no full card number (the last digits are enough), no 
 | `setup_required` | No source exists yet. |
 | `invalid_argument` | A missing, unknown or wrong field. `details.field` is its path, such as `statement.sections[0].entries[3].billed_amount`. The value is not repeated. |
 | `not_found` | An account, card, statement, version, entry, payment or link that the owner does not have. |
-| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_automatic` (see [Activating](#activating)), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
+| `conflict` | See `details.reason`: `billing_currency` (not the base currency), `statement_exists` (name the draft with `statement_id` and `expected_revision`, or it is another statement's identity), `statement_open`, `stale_token` (preview again and show what differs), `stale_comparison` (compare again and show what differs), `statement_unchanged` (the bill says what the saved statement says; nothing to stage), `statement_draft` (the saved statement is a draft; correct it with `save`), `nothing_staged` (no version is staged, or none of that id; read the statement again), `not_automatic` (see [Activating](#activating)), `not_in_review`, `undecided`, `overlap_unreviewed`, `refused` (see [Activating](#activating)), `stale_link` (the link changed; compare again), `blocked` (nothing of the statement can be linked or deferred), `idempotency_key_reused`, `writes_disabled` (the operator turned these writes off; tell the owner and do not retry). Without a reason, `current_revision` says that `expected_revision` is old. |
 | `internal_error` | An unexpected failure. |

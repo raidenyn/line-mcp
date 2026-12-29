@@ -214,7 +214,7 @@ With `include_adjustment_history`, each row has `adjustment_history`, oldest fir
 
 | Field | Meaning |
 |---|---|
-| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. `investigate` opens an investigation of a differing amount, `resolve` ends it with an `outcome`, and `reopen_investigation` opens it again after a step that takes the outcome back. `add_confirmed` is the addition of an entry at the owner's word. |
+| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. `investigate` opens an investigation of a differing amount, `resolve` ends it with an `outcome`, and `reopen_investigation` opens it again after a step that takes the outcome back. `add_confirmed` is the addition of an entry at the owner's word. `defer` and `undefer` leave a payment to another bill and take that back, with `deferred`, `statement_id` and `to`. |
 | `actor` | Who did it: `owner`, or `agent` for a certain `link`, a settlement made without `owner_confirmed` (also one that `activate` makes by itself), and an `investigate` that the comparison offered and that needed no yes. |
 | `reason` | Why, as given with the adjustment. |
 | `evidence` | What it rests on, as given with the adjustment. |

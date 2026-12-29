@@ -17,6 +17,7 @@ import {
   type StatementResult,
 } from './statement-match';
 import { type ClosureCode, type ClosureFacts, type Finding, judge, resolvedBy } from './statement-closure';
+import { deferredTo, type DeferredTo, ownDeferrals } from './statement-deferrals';
 import { amountChanged, openInvestigations, type OpenInvestigations } from './open-investigations';
 import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
 import { checkStatement, isPosted, type Statement, type StatementEntry } from './statements';
@@ -97,6 +98,9 @@ interface Read {
   open: OpenInvestigations;
   /** The payments that are asked for whatever their day and card. */
   kept: ReadonlySet<string>;
+  /** The payments that this statement deferred, and those that other ones deferred to it. */
+  deferred: ReadonlyMap<string, DeferredTo>;
+  incoming: ReadonlySet<string>;
   texts: Map<string, string | null>;
   corrections: Map<string, string | null>;
   messages: Message[];
@@ -534,6 +538,20 @@ function resultsOf(read: Read, rejected: ReadonlySet<string>): { entries: EntryR
 const under = <T extends { reasons: string[] }>(result: T, held: boolean): T =>
   (held ? { ...result, reasons: [...result.reasons, 'under_investigation'] } : result);
 
+/** The reasons of a deferral: `deferred_here` for what another bill left to this one, `deferred` for what this one left. */
+function markDeferred(read: Read, found: ReturnType<typeof resultsOf>): ReturnType<typeof resultsOf> {
+  const { deferred, incoming } = read;
+  const more = <T extends { reasons: string[] }>(result: T, added: string[]): T =>
+    (added.length === 0 ? result : { ...result, reasons: [...result.reasons, ...added] });
+  return {
+    entries: found.entries.map((result) => more(result,
+      !read.links.has(result.entry_id) && result.rows.some((id) => incoming.has(id)) ? ['deferred_here'] : [])),
+    left: found.left.map((result) => more(result, [
+      ...(incoming.has(result.row) ? ['deferred_here'] : []), ...(deferred.has(result.row) ? ['deferred'] : []),
+    ])),
+  };
+}
+
 /** The reason `under_investigation`, last, for each entry and each transaction left that is or names something under investigation. */
 function markInvestigated(read: Read, found: ReturnType<typeof resultsOf>): ReturnType<typeof resultsOf> {
   const { rows, entries } = read.open;
@@ -667,7 +685,7 @@ export class StatementComparison {
 
   private work(owner: string, statementId: string): Comparison {
     const read = this.gather(owner, statementId);
-    const found = markInvestigated(read, resultsOf(read, this.rejected(owner, read.entries)));
+    const found = markInvestigated(read, markDeferred(read, resultsOf(read, this.rejected(owner, read.entries))));
     const records = this.records(owner, read.current);
     const all = statementBlockers(read, this.host.now());
     const entries = read.entries.map((entry, index) => {
@@ -708,7 +726,7 @@ export class StatementComparison {
     const byEntry = linkedRows(read);
     const posted = read.entries.filter(({ facts }) => !facts.informational).map(({ record, printed }) =>
       ({ entry_id: record.entry_id, billed: printed.billed_amount, row: byEntry.get(record.entry_id) ?? null }));
-    const rows = left.map(({ row }) => ({ row: read.rows.get(row)!, deferred: false }));
+    const rows = left.map(({ row }) => ({ row: read.rows.get(row)!, deferred: read.deferred.has(row) }));
     const linked = posted.flatMap(({ row }) => (row ? [row] : []));
     const alerts = this.alerts(owner, [...linked.flatMap(({ id, late }) => [id, ...late])]);
     const asked = new Set([...linked, ...rows.map(({ row }) => row)].map(({ id }) => id));
@@ -743,7 +761,9 @@ export class StatementComparison {
     const entries = entriesOf(current, { timezone: source.timezone, currency: current.statement.currency, merchantOf });
     const period = periodOf(current.statement);
     const window = windowOf(entries, period);
-    const kept = this.lostPayments(owner, statementId);
+    const sql = (text: string) => this.host.prepared(text);
+    const incoming = deferredTo(sql, owner, statementId);
+    const kept = new Set([...this.lostPayments(owner, statementId), ...incoming]);
     const rows = this.host.prepared(ROWS).all({
       kept: JSON.stringify([...kept]),
       // A day more on each side, so that the alert of a row on the first or last searched day is there.
@@ -752,7 +772,8 @@ export class StatementComparison {
       entries: JSON.stringify(entries.map(({ record }) => record.entry_id)),
     }) as DbRow[];
     return {
-      current, source, period, window, entries, kept,
+      current, source, period, window, entries, kept, incoming,
+      deferred: ownDeferrals(sql, statementId),
       base: this.host.settings(owner).base_currency,
       unreadSince: this.host.prepared('SELECT unread_since FROM ledger_sources WHERE id = ?')
         .pluck().get(current.account.source) as number | null,
