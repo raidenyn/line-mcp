@@ -3,6 +3,7 @@
  * A statement keeps its versions; a version and its entries never change.
  * Saving one touches no transaction and no figure.
  */
+import { StatementClosing } from './statement-closing';
 import { StatementDeferrals } from './statement-deferrals';
 import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
@@ -458,7 +459,7 @@ function requireSavable(plan: Plan, target: SaveTarget): void {
     throw stale(matched.revision);
   }
   if (plan.saveAs === null) {
-    throw new LedgerError('conflict', 'The saved statement is open and this one says something else.', {
+    throw new LedgerError('conflict', 'The saved statement is open or closed and this one says something else.', {
       action: 'Stage the changed statement with action stage, or the owner can delete the saved one and save this one.',
       details: { reason: 'statement_open', statement_id: matched!.id },
     });
@@ -513,6 +514,7 @@ export class StatementStore {
   readonly acceptances: EvidenceAcceptance;
   readonly additions: StatementAdditions;
   readonly deferrals: StatementDeferrals;
+  readonly closing: StatementClosing;
   readonly overlapReviews: StatementOverlaps;
   readonly replacement: StatementReplacement;
 
@@ -523,6 +525,7 @@ export class StatementStore {
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.acceptances = new EvidenceAcceptance(host, this);
     this.deferrals = new StatementDeferrals(host, this, this.comparison);
+    this.closing = new StatementClosing(host, this, this.comparison);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
     this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison, this.investigations);

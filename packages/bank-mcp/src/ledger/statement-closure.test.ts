@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ClosingRow, type ClosureCode, type ClosureFacts, CLOSURE_CODES, judge, resolvedBy } from './statement-closure';
+import { type ClosingRow, type ClosureCode, type ClosureFacts, CLOSURE_CODES, basisOf, judge, resolvedBy } from './statement-closure';
 import type { Check } from './statements';
 
 const row = (id: string, more: Partial<ClosingRow> = {}): ClosingRow => ({
@@ -115,5 +115,24 @@ describe('resolvedBy', () => {
   it('is false for a named entry and for the transaction of an item without one', () => {
     expect([resolved(item(null) as never), resolved({ entry_id: null, transaction_id: 't3' })]).toEqual([false, false]);
     expect([resolved({ entry_id: 'e9', transaction_id: null }), resolved({ entry_id: null, transaction_id: 't9' })]).toEqual([true, true]);
+  });
+});
+
+describe('what a statement is closed as', () => {
+  const facts = {
+    version: 'v1', coverage: '{"account":"a"}', deferred: ['t2', 't1'],
+    linked: [['e2', 't4', 100, 'THB', 'out', '2026-12-11', null, 100, 'a', null], ['e1', 't3', 50, 'THB', 'out', '2026-12-10', null, 50, 'a', 'c']],
+  };
+
+  it('is the same for another order of rows and deferred payments, and holds no text of a row', () => {
+    const basis = basisOf(facts);
+    expect(basisOf({ ...facts, linked: [...facts.linked].reverse(), deferred: ['t1', 't2'] })).toEqual(basis);
+    expect(basis.deferred).toEqual(['t1', 't2']);
+    expect(basis.linked).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('differs with another amount of a row', () => {
+    const [first, second] = facts.linked;
+    expect(basisOf({ ...facts, linked: [[...first.slice(0, 2), 101, ...first.slice(3)], second] }).linked).not.toBe(basisOf(facts).linked);
   });
 });

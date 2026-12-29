@@ -16,7 +16,8 @@ import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
 } from './statement-match';
-import { type ClosureCode, type ClosureFacts, type Finding, judge, resolvedBy } from './statement-closure';
+import { basisOf, type ClosedAs, type ClosureCode, type ClosureFacts, type Finding, judge, resolvedBy } from './statement-closure';
+import { coverageText } from './statement-overlaps';
 import { deferredTo, type DeferredTo, ownDeferrals } from './statement-deferrals';
 import { amountChanged, openInvestigations, type OpenInvestigations } from './open-investigations';
 import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
@@ -71,8 +72,11 @@ export interface Comparison {
   head: Record<string, unknown>;
   token: string;
   items: ComparisonItem[];
-  findings: Finding[];
+  standing: Standing;
 }
+
+/** What keeps the statement from being closed, and what it would be closed as. */
+export interface Standing { findings: Finding[]; basis: ClosedAs }
 
 interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount' | 'decided'> {
   late: string; hidden: number; evidence_changed: number; corrected_amount: number; raw_text: string | null; identifier: string | null;
@@ -505,6 +509,12 @@ function readingCodes(read: Read, rows: ReadonlySet<string>): ClosureCode[] {
   return (['unread_messages', 'failed_read', 'deferred_read'] as const).filter((code) => holds[code]);
 }
 
+function closedAs(read: Read): ClosedAs {
+  const linked = [...linkedRows(read)].map(([entry, row]) =>
+    [entry, row.id, row.amount, row.currency, row.direction, row.date, row.occurred_at, row.base_amount, row.account, row.card]);
+  return basisOf({ version: read.current.versionId, coverage: coverageText(read.current.coverage), linked, deferred: read.deferred.keys() });
+}
+
 /** What holds for the statement and its source, whatever its entries. */
 function heldCodes(read: Read, now: number, rows: ReadonlySet<string>): Set<ClosureCode> {
   const staged: ClosureCode[] = read.current.record.staged === undefined ? [] : ['staged_version'];
@@ -716,7 +726,8 @@ export class StatementComparison {
         unresolved: findings.map(({ code, items: found }) => ({ code, count: found?.length ?? null })),
       },
     };
-    return { head, items, findings, token: this.tokenOf(owner, read.current, head, items) };
+    const standing = { findings, basis: closedAs(read) };
+    return { head, items, standing, token: this.tokenOf(owner, read.current, head, items) };
   }
 
   /** What `judge` needs, from what was read and the items of the comparison. */

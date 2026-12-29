@@ -19,6 +19,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
 | `investigate` | `transaction_id`, `expected_revision`, `reason`, `evidence`, `idempotency_key`; `statement_id`, `entry_id` and `comparison_token` together or not at all; `owner_confirmed` optional | Puts a payment whose amount differs from the bill under investigation. |
 | `resolve` | `investigation_id`, `expected_revision`, `outcome`, `reason`, `evidence`, `idempotency_key` | Ends an investigation with an outcome that the ledger shows. |
+| `close` | `statement_id`, `comparison_token`, `expected_revision`, `idempotency_key` | Marks a statement closed. See [Closing](#closing-a-statement). |
 | `defer` | `statement_id`, `comparison_token`, `to`, `transactions`, `reason`, `idempotency_key` | Records that payments are not of this bill. See [Deferring](#deferring-a-payment). |
 | `undefer` | as `defer`, without `to` | Takes deferrals of this statement back. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
@@ -461,6 +462,18 @@ A `defer` is refused with `conflict`: `stale_comparison`, `blocked` with `blocke
 | `not_ledger_only` | The comparison does not give it as a transaction without an entry that is `ledger_only` (`result`, `reasons`, when it lists it). |
 | `unassigned` | `next_bill` for a payment of no account; assign it, or use `elsewhere`. |
 | `belongs_here` | `elsewhere` for a payment of a card or account of this bill with a day in its period; defer it to the next bill. |
+
+## Closing a statement
+
+When `compare` answers `closure.closable: true`, send `close` with its `comparison_token` and the `revision` of the statement. It fetches first, judges everything again and stores the state `reconciled` with `closed_at`; `list`, `get` and `compare` show it as closed. It answers `statement_id`, `state`, `closed_at` and `revision`. No transaction, link or total changes, and nothing else is confirmed: a condition that fails cannot be passed.
+
+```json
+{ "action": "close", "statement_id": "9d2b…", "comparison_token": "…", "expected_revision": 3, "idempotency_key": "…" }
+```
+
+A `close` is refused with `conflict` by the first of these, and stores nothing: `current_revision` for another revision of the statement; `stale_comparison`; `already_closed` with `closed_at`; `not_closable` with `unresolved`, one object for each [condition](#what-keeps-the-statement-from-being-closed) with `code`, `count` and `items` (`entry_id` and `transaction_id`, at most 100, or `null`), and for `overlap` also `statement_ids`.
+
+A closed statement can still be previewed, staged, discarded, compared, linked and deleted as an open one. `save` of the same content answers `unchanged`, and of another content is refused with `statement_open`.
 
 ## Investigating a differing amount
 

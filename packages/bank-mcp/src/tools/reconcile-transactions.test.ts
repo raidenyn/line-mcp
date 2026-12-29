@@ -630,6 +630,9 @@ describe('saved version scenario 3: refusals', () => {
     action: 'unlink', statement_id: 's', comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r', idempotency_key: 'k', ...more,
   });
 
+  const closing = (more: Args): Args => ({
+    action: 'close', statement_id: 's', comparison_token: 't', expected_revision: 1, idempotency_key: 'k', ...more,
+  });
   const deferring = (more: Args): Args => ({
     action: 'defer', statement_id: 's', comparison_token: 't', to: 'next_bill', reason: 'r', idempotency_key: 'k',
     transactions: [{ transaction_id: 't', expected_revision: 1 }], ...more,
@@ -678,6 +681,13 @@ describe('saved version scenario 3: refusals', () => {
     [unlinking({ comparison_token: undefined }), 'comparison_token'],
     [unlinking({ idempotency_key: undefined }), 'idempotency_key'],
     [unlinking({ links: [] }), 'links'],
+    [closing({ statement_id: undefined }), 'statement_id'],
+    [closing({ comparison_token: undefined }), 'comparison_token'],
+    [closing({ expected_revision: undefined }), 'expected_revision'],
+    [closing({ expected_revision: 0 }), 'expected_revision'],
+    [closing({ idempotency_key: undefined }), 'idempotency_key'],
+    [closing({ owner_confirmed: true }), 'owner_confirmed'],
+    [closing({ reason: 'r' }), 'reason'],
     [deferring({ to: undefined }), 'to'],
     [deferring({ to: 'later' }), 'to'],
     [deferring({ action: 'undefer' }), 'to'],
@@ -704,16 +714,16 @@ describe('saved version scenario 3: refusals', () => {
     expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
   });
 
-  it.each(['close', 'reopen'])('knows no action %s', async (action) => {
+  it.each(['reopen'])('knows no action %s', async (action) => {
     expect(await refused(TOOL, { action })).toMatchObject({ code: 'invalid_argument', details: { field: 'action' } });
   });
 
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"activate"', '"compare"', '"confirm_overlap"', '"defer"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"undefer"', '"unlink"',
+      '"activate"', '"close"', '"compare"', '"confirm_overlap"', '"defer"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"undefer"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve, defer, undefer.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve, close, defer, undefer.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {

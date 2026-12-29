@@ -609,11 +609,11 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect((await rows()).map(({ id }) => id)).not.toContain(dinner.id);
   });
 
-  it('scenario 3: offers no closure', async () => {
+  it('scenario 3: offers no action that opens a bill', async () => {
     const { tools } = await world.owner!.client.listTools();
     const offered = JSON.stringify(tools.filter(({ name }) => ['add_transactions', 'adjust_transactions', TOOL].includes(name)));
-    expect(offered).not.toMatch(/\bclose\b|reconciled/i);
-    for (const action of ['settle', 'close', 'reopen']) {
+    expect(offered).not.toMatch(/\breopen\b/i);
+    for (const action of ['settle', 'reopen']) {
       expect((await send(TOOL, { action, statement_id: world.statement })).error.code).toBe('invalid_argument');
     }
     for (const operation of ['investigate']) {

@@ -2,7 +2,9 @@
  * Whether a statement can be closed. It judges what a comparison read and writes nothing, so that the comparison,
  * `close` and the reopening of a closed statement ask the same question.
  */
+import { createHash } from 'crypto';
 import type { OpenInvestigations } from './open-investigations';
+import { canonicalJson } from './request-hash';
 import type { RowFacts } from './statement-match';
 import type { Check } from './statements';
 
@@ -105,6 +107,23 @@ function findingOf(facts: ClosureFacts, code: ClosureCode): Finding | null {
   if (code === 'extracted_difference') return differs(facts.checks.extracted) ? { code, items: null } : null;
   if (code === 'linked_difference') return differs(facts.checks.linked) ? { code, items: null } : null;
   return facts.held.has(code) ? { code, items: null } : null;
+}
+
+/** What a statement was closed as: `closed_as`. It holds no text of a message or a bill. */
+export interface ClosedAs { version: string; coverage: string; linked: string; deferred: string[] }
+
+export interface BasisFacts {
+  version: string;
+  /** As an overlap review keeps it: canonical JSON. */
+  coverage: string;
+  /** For each linked row: entry, row, amount, currency, direction, date, occurred_at, base_amount, account, card. */
+  linked: ReadonlyArray<ReadonlyArray<string | number | null>>;
+  deferred: Iterable<string>;
+}
+
+export function basisOf({ version, coverage, linked, deferred }: BasisFacts): ClosedAs {
+  const sorted = [...linked].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return { version, coverage, linked: createHash('sha256').update(canonicalJson(sorted)).digest('hex'), deferred: [...deferred].sort() };
 }
 
 export function judge(facts: ClosureFacts): Finding[] {
