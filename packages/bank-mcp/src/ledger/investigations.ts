@@ -240,6 +240,7 @@ export class StatementInvestigations {
   open(owner: string, request: Investigate, keys: WriteKeys): OpenedInvestigation {
     return this.host.write(owner, keys, () => {
       this.host.requireWrites(INVESTIGATING);
+      this.host.settings(owner);
       const about = request.about && this.about(owner, request.about);
       const row = readDecided(this.sql, owner, request.transaction_id);
       if (!row) throw unknown('transaction_id');
@@ -253,6 +254,7 @@ export class StatementInvestigations {
   resolve(owner: string, request: Resolve, keys: WriteKeys): ResolvedInvestigation {
     return this.host.write(owner, keys, () => {
       this.host.requireWrites(INVESTIGATING);
+      this.host.settings(owner);
       const found = this.stored(owner, request.investigation_id);
       if (found.outcome !== null) refuseOutcome(['already_resolved', { outcome: found.outcome, current_revision: found.revision }]);
       if (found.revision !== request.expected_revision) refuseOutcome(['stale', { current_revision: found.revision }]);

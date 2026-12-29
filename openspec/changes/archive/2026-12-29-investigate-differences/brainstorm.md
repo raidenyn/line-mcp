@@ -107,6 +107,8 @@ Source: criteria
 - `investigate` has seven refusals beyond those the task names: `blocked`, `not_posted`, `entry_linked`, `transaction_linked`, `wrong_source`, `wrong_account` and `direction_differs`. One entry has at most one open investigation, and an investigation may open again without its entry.
 - Some cases are tested in `investigations.test.ts` and `confirmed-additions.test.ts`, where the plan named `contracts.test.ts` and `late-alert.test.ts`.
 - Whole-branch review: round 1 of 5 ended with two low findings. The one where the report of a bill could miss an open investigation of a hidden or marked payment was raised to high by its effect, and both are fixed. Round 2 ended clean.
+- Reviewer: claude-opus-5-6 (medium) for head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Head review round 1 ended clean with two low findings, both fixed: `investigate` and `resolve` answer `setup_required` before the first source, and the guide says when the history names `agent`.
 
 ## Open Questions
 

@@ -835,6 +835,8 @@ describe('statements before setup', () => {
     { action: 'delete', statement_id: 's', confirm_token: 't', expected_revision: 1, idempotency_key: 'k' },
     { action: 'preview', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
     { action: 'save', validation_token: 't', idempotency_key: 'k', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
+    { action: 'investigate', transaction_id: 't', expected_revision: 1, reason: 'r', evidence: 'e', owner_confirmed: true, idempotency_key: 'k' },
+    { action: 'resolve', investigation_id: 'i', expected_revision: 1, outcome: 'confirmed', reason: 'r', evidence: 'e', idempotency_key: 'k' },
   ])('answers setup_required for %j', async (args) => {
     expect((await refused(TOOL, args)).code).toBe('setup_required');
   });
