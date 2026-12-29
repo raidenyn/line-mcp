@@ -68,8 +68,8 @@ export interface Comparison {
   items: ComparisonItem[];
 }
 
-interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late'> {
-  late: string; hidden: number; evidence_changed: number; raw_text: string | null; identifier: string | null;
+interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount'> {
+  late: string; hidden: number; evidence_changed: number; corrected_amount: number; raw_text: string | null; identifier: string | null;
   correction_id: string | null; next_date: string; next_amount: number; next_currency: string; next_direction: 'in' | 'out';
   next_merchant_code: string | null; next_identifier: string | null;
 }
@@ -164,14 +164,15 @@ function windowOf(entries: readonly Entry[], period: Days | null): Days | null {
 }
 
 const ROWS = `
-  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, t.date AS own_date, ${SHOWN_AT} AS occurred_at, ${shownAmount('t')} AS amount, ${shownCurrency('t')} AS currency,
+  SELECT t.id, t.seq, ${SHOWN_DATE} AS date, COALESCE(t.corrected_date, t.date) AS own_date, ${SHOWN_AT} AS occurred_at, ${shownAmount('t')} AS amount, ${shownCurrency('t')} AS currency,
     t.amount AS own_amount, t.currency AS own_currency, t.direction, ${SHOWN_BASE} AS base_amount, t.merchant_code, t.origin,
     t.revision, t.hidden, t.duplicate_of, t.account_identifier AS identifier, m.text AS raw_text,
     CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.parent, a.id) END AS account,
     CASE WHEN a.parent IS NULL THEN NULL ELSE a.id END AS card,
     (SELECT x.entry FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active') AS linked_entry,
-    c.id AS correction_id, COALESCE(t.purchase_date, c.date) AS next_date,
-    COALESCE(t.adopted_amount, c.amount) AS next_amount, COALESCE(t.adopted_currency, c.currency) AS next_currency,
+    c.id AS correction_id, COALESCE(t.purchase_date, t.corrected_date, c.date) AS next_date,
+    COALESCE(t.adopted_amount, t.corrected_amount, c.amount) AS next_amount,
+    COALESCE(t.adopted_currency, t.corrected_currency, c.currency) AS next_currency, t.corrected_amount IS NOT NULL AS corrected_amount,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
     ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late
   FROM ledger_transactions t
@@ -179,7 +180,7 @@ const ROWS = `
   LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
   ${ACCOUNT_JOIN}
   WHERE t.owner = @owner AND t.source = @source AND (
-    ${SHOWN_DATE} BETWEEN @from AND @to OR COALESCE(t.purchase_date, c.date) BETWEEN @from AND @to
+    ${SHOWN_DATE} BETWEEN @from AND @to OR COALESCE(t.purchase_date, t.corrected_date, c.date) BETWEEN @from AND @to
     OR t.id IN (SELECT transaction_id FROM ledger_statement_matches WHERE owner = @owner AND entry IN (SELECT value FROM json_each(@entries)))
   )
   ORDER BY t.seq`;
@@ -197,7 +198,7 @@ const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts =
   id: row.id, seq: row.seq, date: row.date, own_date: row.own_date, occurred_at: row.occurred_at, amount: row.amount, currency: row.currency,
   own_amount: row.own_amount, own_currency: row.own_currency, direction: row.direction, base_amount: row.base_amount, merchant_code: row.merchant_code, merchant: merchantOf(row.merchant_code),
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
-  duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), correction: correctionOf(row, merchantOf),
+  duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), corrected_amount: row.corrected_amount === 1, correction: correctionOf(row, merchantOf),
   linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1, late: JSON.parse(row.late) as string[],
 });
 

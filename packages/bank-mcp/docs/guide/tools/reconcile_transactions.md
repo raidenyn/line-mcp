@@ -217,7 +217,7 @@ It fetches new messages first, so a message that changes a linked payment refuse
 
 It answers `statement_id`, `version_id`, `version`, `previous_version_id`, `revision`, `kept`, `moved` (with `old_link_id`, `entry_id`, `transaction_id`, `link_id`, `link_revision`, `revision`, `date`, `occurred_at`, `account_id`, `card_id`), `dropped` (with `link_id`, `transaction_id`, `revision`, `still_counted`) and `overlaps_confirmed`. An item of `moved` or `dropped` whose payment was or is settled also has `base_amount`, `rate`, `converted` and `settlement`, and `amount` and `currency` when an adoption was or is on it: tell the owner which totals changed.
 
-`still_counted: true` marks a payment that was added from the bill and is still in the totals although no entry has it. Ask the owner. When it was never paid, or its card, direction or amount was wrong, hide it with `adjust_transactions` (the `revision` of `dropped`), compare again and add the right entry. The amount here is `original_amount` of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move the link instead; a hidden payment can keep the right entry from being added, so `restore` it and link it with `owner_confirmed`.
+`still_counted: true` marks a payment that was added from the bill and is still in the totals although no entry has it. Ask the owner. When it was never paid, or its card or direction was wrong, hide it with `adjust_transactions` (the `revision` of `dropped`), compare again and add the right entry. A wrong amount or day is corrected instead (`correct` of `adjust_transactions`), and then compared again and linked. The amount here is `original_amount` of a purchase in another currency, else the billed one. When only the day, the text, or the billed amount of a purchase in another currency changed, move the link instead; a hidden payment can keep the right entry from being added, so `restore` it and link it with `owner_confirmed`.
 
 A refused call changes nothing and answers `conflict` with the first of these in `details.reason`:
 
@@ -281,7 +281,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `matched` | One transaction is this entry. | Nothing. |
 | `settlement_difference` | One transaction is this entry, but its value in the base currency is not the billed amount, or it has none. | Show `settlement`; the base amount is not changed. |
 | `description_difference` | Day and amount fit one transaction, the merchant does not. | Ask the owner whether it is the same purchase. |
-| `amount_difference` | One transaction is near, with another amount. | Show both amounts. |
+| `amount_difference` | One transaction is near, with another amount. | Show both amounts. When the bill is right, ask the owner, correct the payment with `adjust_transactions` (`correct`), compare again and link it. |
 | `ambiguous` | Which transaction it is cannot be said. | Show the candidates and the reasons; never pick one by order. |
 | `statement_only` | The ledger has nothing that fits. | See `automatic_action`. |
 | `ledger_only` | A transaction of the period that no entry names. | It may belong to the next bill, or not be on this one. |

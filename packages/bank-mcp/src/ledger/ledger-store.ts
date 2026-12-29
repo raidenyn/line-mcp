@@ -39,9 +39,9 @@ import type { AcceptanceRefusal, LinkedEntries } from './evidence-acceptance';
 import type { Offers, SettlementRefusal } from './statement-settlements';
 import { minorDigits } from './money';
 import {
-  assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, type DecidedRow, type Override,
-  type Original, type Refusal, forgetMessage, rememberMessage,
-} from './overrides';
+  assigned, eitherAdopted, eitherSettled, moneyOf, readDecided, refuseAssign, refuseRevert, reverted, settledValues, shownValues, writeOverride, writeCorrection, withoutTrace, shownCorrection, type Correction, type DecidedRow, type Override,
+  type Original, type Refusal, forgetMessage, rememberMessage, type OwnValues } from './overrides';
+import { type CorrectionRefusal, type PlannedCorrection, plannedCorrection, refuseCorrection } from './payment-correction';
 import type { SourceMessage } from './source-port';
 import { presetPeriod, type Period } from './period';
 import type { RateAnswer, RateKey } from './rates';
@@ -272,14 +272,27 @@ function refusedAdjustment(refused: AdjustmentRefusals): LedgerError | undefined
 
 /** The entries an adjustment call is refused for, each in the first list that fits it. */
 type AdjustmentRefusals = Record<
-  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0] | AcceptanceRefusal[0], Array<Record<string, unknown>>
+  'pointed_to' | Refusal[0] | PairRefusal[0] | SettlementRefusal[0] | AcceptanceRefusal[0] | CorrectionRefusal[0], Array<Record<string, unknown>>
 >;
 type AdjustmentRefusal = [keyof AdjustmentRefusals, Record<string, unknown>];
 /** What a call reads of the statements before it judges and writes its adjustments. */
-interface Judged { offers: Offers; entries: LinkedEntries }
+interface Judged {
+  offers: Offers;
+  entries: LinkedEntries;
+  /** What each `correct` of the call lays over its row, and the values of those that do not fit the ledger. */
+  plans: Map<string, PlannedCorrection>;
+  faults: LedgerError[];
+}
 
 /** The prepared statements a store keeps. */
 const STATEMENTS_MAX = 500;
+
+/** What the message or addition of a row says, only while a correction lies over it. */
+function ownValuesOf({ corrected, own, own_value: value }: DecidedRow): OwnValues | null {
+  if (corrected === null) return null;
+  const { amount, currency, date, occurred_at } = own;
+  return { amount, currency, date, occurred_at, ...value };
+}
 
 /** A payment may be reported for today and, across timezones, for tomorrow. */
 const DAY_AHEAD_MS = 86_400_000;
@@ -331,8 +344,9 @@ export interface StatementLinkRecord {
 /** The columns of a listed row that say what lies over its value. */
 interface SettledColumns {
   settled_amount: number | null;
-  own_base: number | null;
-  own_rate: number | null;
+  /** The value without a settlement: of a corrected amount, else the own one. */
+  under_base: number | null;
+  under_rate: number | null;
   own_amount: number;
   own_currency: string;
   adopted_amount: number | null;
@@ -342,10 +356,28 @@ interface SettledColumns {
 function settlementOf(row: SettledColumns): LedgerTransaction['settlement'] {
   if (row.settled_amount === null) return null;
   return {
-    billed_amount: row.settled_amount, valuation: { base_amount: row.own_base, fx_rate: row.own_rate },
+    billed_amount: row.settled_amount, valuation: { base_amount: row.under_base, fx_rate: row.under_rate },
     original: row.adopted_amount === null ? null : { amount: row.own_amount, currency: row.own_currency },
   };
 }
+
+/** The columns of a listed row that keep what its message or addition says. */
+interface OwnColumns {
+  is_corrected: number;
+  own_amount: number;
+  own_currency: string;
+  own_date: string;
+  own_at: number | null;
+  own_base: number | null;
+  own_rate: number | null;
+}
+
+const correctedOf = (row: OwnColumns): LedgerTransaction['corrected'] => (row.is_corrected === 0 ? null : {
+  original: {
+    amount: row.own_amount, currency: row.own_currency, date: row.own_date, occurred_at: row.own_at,
+    base_amount: row.own_base, fx_rate: row.own_rate,
+  },
+});
 
 /** `date` and `occurred_at` are the shown ones; `overrides.purchase` keeps those of the message or addition. */
 export interface LedgerTransaction extends TransactionFacts {
@@ -354,6 +386,8 @@ export interface LedgerTransaction extends TransactionFacts {
    * the own amount and currency while `amount` and `currency` are the adopted ones.
    */
   settlement: { billed_amount: number; valuation: Valuation; original: Original | null } | null;
+  /** What the message or addition says, on a row whose amount or day the owner corrected. */
+  corrected: { original: OwnValues } | null;
   statement_links: StatementLinkRecord[];
   /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
@@ -1899,6 +1933,8 @@ export class LedgerStore {
       const read = {
         offers: this.bankStatements.settlements.read(owner, adjustments, rows),
         entries: this.bankStatements.acceptances.read(owner, adjustments, rows),
+        plans: new Map<string, PlannedCorrection>(),
+        faults: [],
       };
       this.requireAdjustable(owner, adjustments, rows, targets, refunds, read);
       return { adjusted: adjustments.map((adjustment, index) => this.adjust(owner, adjustment, rows[index], targets[index], read)) };
@@ -1947,18 +1983,42 @@ export class LedgerStore {
       not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
       paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
       blocked: [], needs_owner: [], correction_pending: [], wrong_account: [], direction_differs: [], amount_differs: [],
+      settled: [],
     };
     const undone = new Set<string>();
     adjustments.forEach((adjustment, index) => {
-      const found = isPairing(adjustment)
-        ? this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone)
-        : this.refusalOf(owner, adjustment, rows[index], targets[index], read);
+      let found: AdjustmentRefusal | undefined;
+      if (isPairing(adjustment)) found = this.pairRefusal(owner, adjustment, rows[index], refunds[index], undone);
+      else if (adjustment.operation !== 'correct') found = this.refusalOf(owner, adjustment, rows[index], targets[index], read);
+      else found = this.correctionRefusal(owner, adjustment, rows[index], `adjustments[${index}].correction`, read);
       if (!found) return;
       const [list, more] = found;
       refused[list].push({ field: `adjustments[${index}]`, transaction_id: adjustment.transaction_id, ...more });
     });
-    const error = refusedAdjustment(refused);
+    // A value that does not fit the ledger is answered only once every entry fits.
+    const error = refusedAdjustment(refused) ?? read.faults[0];
     if (error) throw error;
+  }
+
+  private correctionRefusal(
+    owner: string, adjustment: Adjustment, row: DecidedRow, field: string, { plans, faults }: Judged,
+  ): AdjustmentRefusal | undefined {
+    const refusal = refuseCorrection(row, adjustment.expected_revision, () => this.refundPairs.otherSide(row.id));
+    if (refusal) return refusal;
+    const base = this.requireSettings(owner).base_currency;
+    const context = {
+      timezone: this.timezoneOf(row.source), lastDay: this.lastDay(row.source), base,
+      storedRate: (date: string, currency: string) => this.storedRate(owner, date, currency, base),
+    };
+    try {
+      const plan = plannedCorrection(row, adjustment.correction!, context, field);
+      if (plan === 'no_change') return ['no_change', {}];
+      plans.set(row.id, plan);
+    } catch (error) {
+      if (!(error instanceof LedgerError && error.code === 'invalid_argument')) throw error;
+      faults.push(error);
+    }
+    return undefined;
   }
 
   /** The refusal of a pair names the side it is about. */
@@ -1992,13 +2052,17 @@ export class LedgerStore {
   }
 
   private adjust(
-    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers }: Judged,
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers, plans }: Judged,
   ): AdjustResult['adjusted'][number] {
     if (isSettling(adjustment)) return this.bankStatements.settlements.apply(owner, offers, adjustment, row);
     if (adjustment.operation === 'accept_evidence') return this.bankStatements.acceptances.apply(owner, adjustment, row);
     if (isPairing(adjustment)) return this.refundPairs.apply(owner, adjustment);
     if (adjustment.operation === 'assign') return this.layOver(owner, adjustment, row, assigned(row, target!.id));
-    if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row));
+    if (adjustment.operation === 'revert') return this.layOver(owner, adjustment, row, reverted(row), null);
+    if (adjustment.operation === 'correct') {
+      const { override, corrected } = plans.get(row.id)!;
+      return this.layOver(owner, adjustment, row, withoutTrace(row.origin, override), corrected);
+    }
     return this.setHidden(owner, adjustment, adjustment.operation === 'hide');
   }
 
@@ -2013,19 +2077,41 @@ export class LedgerStore {
     return { transaction_id: id, revision, hidden };
   }
 
-  private layOver(owner: string, adjustment: Adjustment, row: DecidedRow, override: Override): AdjustResult['adjusted'][number] {
+  /** `corrected` as `undefined` leaves the correction of a row as it is. */
+  private layOver(
+    owner: string, adjustment: Adjustment, row: DecidedRow, override: Override, corrected?: Correction | null,
+  ): AdjustResult['adjusted'][number] {
     const { transaction_id: id, operation, reason, evidence } = adjustment;
     writeOverride((sql) => this.prepared(sql), owner, id, override);
+    if (corrected !== undefined) writeCorrection((sql) => this.prepared(sql), owner, id, corrected);
     const after = this.decidedRow(owner, id);
     const values = shownValues(after);
-    const base = eitherSettled(row, after) ? this.requireSettings(owner).base_currency : undefined;
-    const adopted = eitherAdopted(row, after);
+    const money = this.changedMoney(owner, operation, row, after);
     const revision = this.adjusted(owner, id, {
       operation, actor: 'owner', reason, evidence,
-      old_values: { ...shownValues(row), ...(base && moneyOf(row, base, adopted)) },
-      new_values: { ...values, ...(base && moneyOf(after, base, adopted)) },
+      old_values: { ...shownValues(row), ...money?.old },
+      new_values: { ...values, ...money?.new },
     });
-    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...(base && settledValues(after, base, adopted)) };
+    return { transaction_id: id, revision, hidden: row.hidden, ...values, ...money?.answer };
+  }
+
+  /** The money values that the history and the answer of a change have; `undefined` when it has none. */
+  private changedMoney(owner: string, operation: Adjustment['operation'], before: DecidedRow, after: DecidedRow): {
+    old: AdjustmentValues; new: AdjustmentValues; answer: Partial<AdjustResult['adjusted'][number]>;
+  } | undefined {
+    const correction = operation === 'correct' || (operation === 'revert' && before.corrected !== null);
+    if (!correction && !eitherSettled(before, after)) return undefined;
+    const base = this.requireSettings(owner).base_currency;
+    const named = correction || eitherAdopted(before, after);
+    const kept = (row: DecidedRow): AdjustmentValues => {
+      const { settled_entry, ...money } = moneyOf(row, base, named);
+      return operation === 'correct' ? money : { ...money, settled_entry };
+    };
+    const answer = settledValues(after, base, named);
+    return {
+      old: kept(before), new: kept(after),
+      answer: correction ? { ...answer, corrected: shownCorrection(ownValuesOf(after), base) } : answer,
+    };
   }
 
   /** Raises the revision of a transaction and keeps the step in its history; returns the new revision. */
@@ -2276,6 +2362,9 @@ export class LedgerStore {
              t.purchase_date IS NOT NULL AS has_purchase, t.origin = 'line' AND t.direct_account IS NOT NULL AS assigned,
              ${EVIDENCE_CHANGED} AS evidence_changed, t.account_identifier, t.merchant_code, t.state, t.reversal, t.refunded,
              ${SHOWN_BASE} AS base_amount, ${SHOWN_RATE} AS fx_rate, t.base_amount AS own_base, t.fx_rate AS own_rate, t.settled_amount,
+             CASE WHEN t.corrected_amount IS NULL THEN t.base_amount ELSE t.corrected_base END AS under_base,
+             CASE WHEN t.corrected_amount IS NULL THEN t.fx_rate ELSE t.corrected_rate END AS under_rate,
+             t.corrected_amount IS NOT NULL OR t.corrected_date IS NOT NULL AS is_corrected,
              t.balance_mismatch, t.duplicate_of, t.comment, t.origin, t.revision, t.hidden,
              ${NEEDS_REVIEW} AS needs_review, ${COUNTS_IN_TOTALS} AS counts_in_totals, ${REFUND_PAIR} AS refund_pair,
              COALESCE(p.id, a.id) AS account_id, COALESCE(p.name, a.name) AS account_name,
@@ -2299,8 +2388,8 @@ export class LedgerStore {
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
-      | 'refund_pair' | 'settlement'
-    > & LaidOver & SettledColumns & { refund_pair: string | null;
+      | 'refund_pair' | 'settlement' | 'corrected'
+    > & LaidOver & SettledColumns & OwnColumns & { refund_pair: string | null;
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
     }>;
@@ -2322,12 +2411,17 @@ export class LedgerStore {
         seq: _seq, account_id: accountId, account_name: accountName, card_id: cardId, own_name: ownName,
         own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned,
         own_base: ownBase, own_rate: ownRate, settled_amount: settled,
-        own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted, ...row
+        own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted,
+        under_base: underBase, under_rate: underRate, is_corrected: isCorrected, ...row
       }) => ({
         ...row,
         settlement: settlementOf({
-          settled_amount: settled, own_base: ownBase, own_rate: ownRate,
+          settled_amount: settled, under_base: underBase, under_rate: underRate,
           own_amount: ownAmount, own_currency: ownCurrency, adopted_amount: adopted,
+        }),
+        corrected: correctedOf({
+          is_corrected: isCorrected, own_amount: ownAmount, own_currency: ownCurrency, own_date: ownDate, own_at: ownAt,
+          own_base: ownBase, own_rate: ownRate,
         }),
         statement_links: linked.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,
@@ -2548,12 +2642,18 @@ export class LedgerStore {
    */
   ratesToAsk(owner: string, sources: readonly SourceRef[], read: readonly RateKey[]): RateKey[] {
     const base = this.requireSettings(owner).base_currency;
-    const unvalued = this.prepared(
-      'SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL',
-    );
+    // Two searches, so that each reads its index: the messages without a value, and the corrected amounts without one.
+    const unvalued = [
+      this.prepared('SELECT date, currency FROM ledger_transactions WHERE owner = ? AND source = ? AND base_amount IS NULL'),
+      this.prepared(`SELECT corrected_value_date AS date, corrected_currency AS currency FROM ledger_transactions
+        WHERE owner = ? AND source = ? AND corrected_amount IS NOT NULL AND corrected_base IS NULL`),
+    ];
     const keys = [
       ...read,
-      ...sources.flatMap((source) => unvalued.all(owner, this.sourceNumber(owner, source)) as RateKey[]),
+      ...sources.flatMap((source) => {
+        const number = this.sourceNumber(owner, source);
+        return unvalued.flatMap((search) => search.all(owner, number) as RateKey[]);
+      }),
     ];
     const find = this.prepared(
       'SELECT rate, asked_at FROM ledger_fx_rates WHERE owner = ? AND date = ? AND from_currency = ? AND to_currency = ?',
@@ -2610,7 +2710,11 @@ export class LedgerStore {
       this.setUnread(owner, unread);
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
-      for (const source of sources) this.valueLate(owner, this.sourceNumber(owner, source), base, now);
+      for (const source of sources) {
+        const number = this.sourceNumber(owner, source);
+        this.valueLate(owner, number, base, now);
+        this.valueCorrectedLate(owner, number, base, now);
+      }
       const rules = this.merchantRules(owner);
       for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, rules, now);
       return found ? this.markFound(owner, found) : 0;
@@ -2674,6 +2778,28 @@ export class LedgerStore {
       this
         .prepared('UPDATE ledger_transactions SET base_amount = @base_amount, fx_rate = @fx_rate, revision = revision + 1 WHERE id = @id')
         .run({ ...value, id });
+      this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
+    }
+  }
+
+  /**
+   * Values the corrected amounts of a source that have a rate by now. The log entry has the corrected amount and
+   * currency and the shown day, so that it says which value arrived.
+   */
+  private valueCorrectedLate(owner: string, sourceNumber: number, base: string, now: number): void {
+    const rows = this.prepared(`
+      SELECT id, corrected_amount AS amount, corrected_currency AS currency, direction, ${SHOWN_DATE} AS date,
+             ${SHOWN_AT} AS occurred_at, account_identifier, merchant_code, state, reversal, corrected_base AS base_amount,
+             corrected_rate AS fx_rate, corrected_value_date AS value_date
+      FROM ledger_transactions t
+      WHERE owner = ? AND source = ? AND corrected_amount IS NOT NULL AND corrected_base IS NULL ORDER BY seq
+    `).all(owner, sourceNumber) as Array<ValuesRow & { id: string; value_date: string }>;
+    for (const row of rows) {
+      const { id, value_date: day, ...before } = fromValuesRow(row);
+      const value = valueOf(before, null, base, this.storedRate(owner, day, before.currency, base));
+      if (value.base_amount === null) continue;
+      this.prepared(`UPDATE ledger_transactions SET corrected_base = @base_amount, corrected_rate = @fx_rate,
+        revision = revision + 1 WHERE id = @id`).run({ ...value, id });
       this.logChange(owner, id, 'valued', now, before, { ...before, ...value });
     }
   }

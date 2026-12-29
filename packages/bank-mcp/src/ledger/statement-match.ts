@@ -18,7 +18,9 @@ export interface EntryFacts {
 }
 
 export interface RowFacts {
-  id: string; seq: number; date: string; own_date: string; occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
+  id: string; seq: number; date: string;
+  own_date: string; // the corrected day, else that of the message
+  occurred_at: number | null; amount: number; currency: string; direction: 'in' | 'out';
   /** Those of the message or addition, which an adopted original lies over. */
   own_amount: number; own_currency: string;
   base_amount: number | null; merchant_code: string | null; merchant: number | null;
@@ -30,6 +32,7 @@ export interface RowFacts {
     merchant: number | null; same_account: boolean;
   } | null;
   linked_entry: string | null; // the entry of its active match, of any statement
+  corrected_amount: boolean; // the owner laid an amount over that of the message
   evidence_changed: boolean; // its message no longer says what it said at a decision of the owner
   late: string[]; // the added rows or the alerts that may be the same payment
 }

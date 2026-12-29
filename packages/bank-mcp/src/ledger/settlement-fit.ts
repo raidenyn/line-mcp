@@ -25,7 +25,7 @@ export function settlementFit(entry: EntryFacts, row: Pick<RowFacts, 'amount' | 
 
 export type AdoptionFit =
   | { fits: true }
-  | { fits: false; because: 'direction_differs' | 'added_from_statement' | 'payment_foreign' | 'original_not_foreign' };
+  | { fits: false; because: 'direction_differs' | 'added_from_statement' | 'corrected_amount' | 'payment_foreign' | 'original_not_foreign' };
 
 type NoAdoption = Extract<AdoptionFit, { fits: false }>['because'];
 
@@ -34,11 +34,14 @@ type NoAdoption = Extract<AdoptionFit, { fits: false }>['because'];
  * the owner says that the two are one payment, and has said so for the link before.
  */
 export function adoptionFit(
-  entry: EntryFacts, row: { direction: 'in' | 'out'; origin: RowFacts['origin']; own_currency: string }, base: string,
+  entry: EntryFacts, row: {
+    direction: 'in' | 'out'; origin: RowFacts['origin']; own_currency: string; corrected_amount: boolean;
+  }, base: string,
 ): AdoptionFit {
   const reasons: Array<[NoAdoption, boolean]> = [
     ['direction_differs', row.direction !== entry.direction],
     ['added_from_statement', row.origin === 'statement'],
+    ['corrected_amount', row.corrected_amount],
     ['payment_foreign', row.own_currency !== base],
     ['original_not_foreign', !entry.original_printed || entry.currency === base],
   ];

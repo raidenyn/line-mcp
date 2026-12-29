@@ -2,3 +2,5 @@
 0e8bc25e076ffbd8f32aec517f06dd45d6c0a912:packages/bank-mcp/docs/guide/tools/add_transactions.md:generic-api-key:51
 # Made-up example idempotency_key in a tool guide, not a secret (owner approved, PR #284).
 2030de19dbee0f48022c89d676cccf5148f9432e:packages/bank-mcp/docs/guide/tools/adjust_transactions.md:generic-api-key:112
+# Made-up example idempotency_key in a tool guide, not a secret (owner approved, PR #292).
+eda417ae58009e2f6936f696007ab05d4f0dfb80:packages/bank-mcp/docs/guide/tools/adjust_transactions.md:generic-api-key:108

@@ -6,9 +6,9 @@ import Database from 'better-sqlite3';
 
 import { EVIDENCE_CHANGED, HAS_OVERRIDE } from './filter-sql';
 import type { TransactionFilter } from './filter';
-import { type LedgerSource, LedgerStore, type TransactionQuery } from './ledger-store';
+import { type LedgerSource, LedgerStore, RATE_RETRY_MS, type TransactionQuery } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
-import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues, rememberMessage, forgetMessage, type Evidence, type MessageDecision } from './overrides';
+import { type DecidedRow, type Override, type Prepared, evidenceOf, parseOverride, purchaseOf, readDecided, refuseRevert, reverted, assigned, shownValues, storedOverride, withoutTrace, writeOverride, moneyOf, settledValues, rememberMessage, forgetMessage, writeCorrection, renewMessages, type Correction, type Evidence, type MessageDecision } from './overrides';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
 const ALICE = 'u-alice';
@@ -566,5 +566,193 @@ describe.each<[MessageDecision, () => Record<string, unknown>]>([
     expect(reported()).toBe(true);
     change(decision === 'hidden' ? { hidden: 0 } : { duplicate_of: null });
     expect(reported()).toBe(false);
+  });
+});
+
+type Money = NonNullable<Correction['money']>;
+const dollars: Money = { amount: 500, currency: 'USD', value_date: '2026-12-09', base_amount: 17500, fx_rate: 35 };
+const unvalued: Money = { ...dollars, base_amount: null, fx_rate: null };
+const otherDay = { date: '2026-12-09', occurred_at: null };
+const correct = (id: string, corrected: Correction | null): void => writeCorrection(prepared, ALICE, id, corrected);
+const remembered = (id: string): unknown[] =>
+  db.prepare('SELECT decision FROM ledger_message_evidence WHERE transaction_id = ? ORDER BY decision').pluck().all(id);
+
+describe('a correction', () => {
+  it.each<[string, Correction | null]>([
+    ['both parts', { money: dollars, day: { date: '2026-12-09', occurred_at: at('2026-12-09', '10:00:00') } }],
+    ['the money alone', { money: dollars, day: null }],
+    ['the day alone, without an instant', { money: null, day: otherDay }],
+    ['an amount without a value', { money: unvalued, day: null }],
+    ['nothing', null],
+  ])('reads back %s', (_name, corrected) => {
+    correct(paid, { money: dollars, day: otherDay });
+    correct(paid, corrected);
+    expect(read(paid).corrected).toEqual(corrected);
+  });
+
+  it('leaves the stored form of what a link replaced as it was', () => {
+    const stored = storedOverride(read(paid).override);
+    correct(paid, { money: dollars, day: otherDay });
+    expect(storedOverride(read(paid).override)).toBe(stored);
+  });
+
+  const DECEMBER_9 = { date: '2026-12-09', occurred_at: null };
+  it.each<[string, string | null, Correction['day'], string]>([
+    ['purchase date', '2026-12-08', DECEMBER_9, '2026-12-08'],
+    ['corrected day', null, DECEMBER_9, '2026-12-09'],
+    ['own day', null, null, '2026-12-11'],
+  ])('shows the %s first', (_name, purchase, day, date) => {
+    correct(paid, { money: dollars, day });
+    if (purchase) lay(paid, purchase);
+    expect(read(paid).shown.date).toBe(date);
+    expect(read(paid).own.date).toBe('2026-12-11');
+  });
+
+  const adoption = { amount: 349500, entry: 'e-1', adopted: { amount: 10000, currency: 'USD' } };
+  it.each<[string, boolean, Money | null, number, string]>([
+    ['adopted', true, dollars, 10000, 'USD'],
+    ['corrected', false, dollars, 500, 'USD'],
+    ['own', false, null, 12000, 'THB'],
+  ])('shows the %s amount first', (_name, adopted, money, amount, currency) => {
+    correct(paid, { money, day: otherDay });
+    if (adopted) writeOverride(prepared, ALICE, paid, { ...read(paid).override, settlement: adoption });
+    expect(read(paid).shown).toMatchObject({ amount, currency });
+    expect(read(paid).own).toMatchObject({ amount: 12000, currency: 'THB' });
+  });
+
+  it('has the value of the corrected amount, also when it has none, and keeps that of the message', () => {
+    const own = read(paid).value;
+    expect(own.base_amount).toBe(12000);
+    correct(paid, { money: dollars, day: null });
+    expect(read(paid)).toMatchObject({ value: { base_amount: 17500, fx_rate: 35 }, own_value: own });
+    correct(paid, { money: unvalued, day: null });
+    expect(read(paid)).toMatchObject({ value: { base_amount: null, fx_rate: null }, own_value: own });
+    correct(paid, { money: null, day: otherDay });
+    expect(read(paid)).toMatchObject({ value: own, own_value: own });
+  });
+
+  it('keeps what the message of an alert says, and forgets that one only', () => {
+    rememberMessage(prepared, ALICE, paid, 'hidden');
+    correct(paid, { money: dollars, day: null });
+    expect(remembered(paid)).toEqual(['corrected', 'hidden']);
+    correct(paid, null);
+    expect(remembered(paid)).toEqual(['hidden']);
+    correct(added, { money: dollars, day: null });
+    expect(remembered(added)).toEqual([]);
+  });
+});
+
+describe('changed evidence of a corrected alert', () => {
+  const changed = (): number => db.prepare(`SELECT ${EVIDENCE_CHANGED} FROM ledger_transactions t WHERE t.id = ?`).pluck().get(paid) as number;
+
+  it.each<[string, unknown]>([
+    ['amount', 1], ['currency', 'USD'], ['direction', 'in'], ['date', '2026-12-12'], ['account_identifier', 'x2222'],
+  ])('is there once %s is %j, until the message is taken again', (column, value) => {
+    correct(paid, { money: dollars, day: otherDay });
+    expect(changed()).toBe(0);
+    set(paid, `${column} = '${value}'`);
+    expect(changed()).toBe(1);
+    renewMessages(prepared, ALICE, paid);
+    expect(changed()).toBe(0);
+  });
+
+  it('is gone once all seven columns are empty', () => {
+    correct(paid, { money: dollars, day: otherDay });
+    set(paid, 'amount = 1');
+    set(paid, ['amount', 'currency', 'value_date', 'base', 'rate', 'date', 'at'].map((column) => `corrected_${column} = NULL`).join(', '));
+    expect(changed()).toBe(0);
+  });
+});
+
+describe('lists of a corrected payment', () => {
+  /** 120.00 THB of December, corrected to 5.00 USD of 30 November, worth 175.00. */
+  const corrected = (money: Money = dollars): string => {
+    correct(paid, { money, day: { date: '2026-11-30', occurred_at: null } });
+    return paid;
+  };
+
+  it('has the corrected values, and keeps the message ones beside them', () => {
+    const before = row(paid);
+    expect(before.corrected).toBeNull();
+    corrected();
+    expect(row(paid)).toMatchObject({
+      date: '2026-11-30', occurred_at: null, amount: 500, currency: 'USD', base_amount: 17500, fx_rate: 35,
+      corrected: { original: {
+        amount: 12000, currency: 'THB', date: '2026-12-11', occurred_at: at('2026-12-11', '00:20:00'), base_amount: 12000,
+        fx_rate: before.fx_rate,
+      } },
+    });
+  });
+
+  it('has all six values of the message when only the day is corrected', () => {
+    correct(paid, { money: null, day: otherDay });
+    expect(row(paid)).toMatchObject({ amount: 12000, base_amount: 12000, date: '2026-12-09' });
+    expect(Object.keys(row(paid).corrected!.original)).toEqual(['amount', 'currency', 'date', 'occurred_at', 'base_amount', 'fx_rate']);
+  });
+
+  it('orders, filters and counts by them', () => {
+    corrected();
+    expect(found()).toEqual([paid, added]);
+    expect(found({ currency: 'USD' })).toEqual([paid]);
+    expect(found({ currency: 'THB' })).toEqual([added]);
+    expect(found({ amount_min: '5', amount_max: '5', currency: 'USD' })).toEqual([paid]);
+    expect(found(NOVEMBER)).toEqual([paid]);
+    expect(found({ has_override: true })).toEqual([paid]);
+    expect(store.firstDay(ALICE, { resolved: store.resolveFilter(ALICE, {}) })).toBe('2026-11-30');
+    const figures = store.figures(ALICE, { resolved: store.resolveFilter(ALICE, NOVEMBER) }, ['day']);
+    expect(figures).toMatchObject([{ values: [{ id: '2026-11-30' }], outcome: 17500n }]);
+  });
+
+  it('counts an amount without a value as unvalued', () => {
+    corrected(unvalued);
+    expect(store.unvalued(ALICE, { resolved: store.resolveFilter(ALICE, {}) })).toEqual([{ currency: 'USD', count: 1, in: 0n, out: 500n }]);
+  });
+
+  it('has the value of the corrected amount under a settlement', () => {
+    corrected();
+    set(paid, "settled_amount = 18000, settled_entry = 'e'");
+    expect(row(paid)).toMatchObject({
+      base_amount: 18000, fx_rate: null,
+      settlement: { billed_amount: 18000, valuation: { base_amount: 17500, fx_rate: 35 } },
+      corrected: { original: { amount: 12000, base_amount: 12000 } },
+    });
+  });
+});
+
+describe('the rate of a corrected amount', () => {
+  const eur: Money = { ...unvalued, currency: 'EUR' };
+  const due = (): unknown[] => store.ratesToAsk(ALICE, [source], []);
+
+  it('asks for its value day and currency, once beside a message that needs the same', () => {
+    correct(paid, { money: unvalued, day: null });
+    expect(due()).toEqual([{ date: '2026-12-09', currency: 'USD' }]);
+    correct(added, { money: unvalued, day: null });
+    expect(due()).toEqual([{ date: '2026-12-09', currency: 'USD' }]);
+    correct(added, { money: eur, day: null });
+    expect(due()).toHaveLength(2);
+  });
+
+  it('asks none for the base currency or a value that is there', () => {
+    correct(paid, { money: { ...dollars, currency: 'THB', base_amount: 500, fx_rate: null }, day: null });
+    correct(added, { money: dollars, day: null });
+    expect(due()).toEqual([]);
+  });
+
+  it('does not ask again soon, nor for another owner', () => {
+    correct(paid, { money: unvalued, day: null });
+    store.publishRefresh(ALICE, [], [], [], [{ date: '2026-12-09', currency: 'USD', rate: null }], [source]);
+    expect(due()).toEqual([]);
+    expect(RATE_RETRY_MS).toBeGreaterThan(0);
+  });
+
+  it('stores the value once the rate is there, and logs one entry', () => {
+    correct(paid, { money: unvalued, day: null });
+    const before = row(paid).revision;
+    store.publishRefresh(ALICE, [], [], [], [{ date: '2026-12-09', currency: 'USD', rate: 35 }], [source]);
+    expect(row(paid)).toMatchObject({ base_amount: 17500, fx_rate: 35, revision: before + 1, corrected: { original: { base_amount: 12000 } } });
+    const entry = row(paid).changes.at(-1)!;
+    expect(entry).toMatchObject({ kind: 'valued', new_values: { amount: 500, currency: 'USD', base_amount: 17500 } });
+    store.publishRefresh(ALICE, [], [], [], [], [source]);
+    expect(row(paid).revision).toBe(before + 1);
   });
 });

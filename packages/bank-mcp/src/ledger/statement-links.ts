@@ -10,7 +10,7 @@ import {
   eitherAdopted, eitherSettled, evidenceOf, moneyOf, parseOverride, purchaseOf, readDecided, sameOriginal, shownValues, stillAccepted, storedOverride, withoutTrace,
   writeOverride, type DecidedRow, type Named,
   type MoneyValues, type Override,
-  type Prepared as SqlOf,
+  type Prepared as SqlOf, renewCorrection,
 } from './overrides';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { pairDays, relationOf, type EntryFacts } from './statement-match';
@@ -293,6 +293,7 @@ export class StatementLinks {
     const id = row.id;
     if (prepared.entry.informational) return this.refer(owner, prepared);
     writeOverride(this.sql, owner, id, laidOver(prepared));
+    renewCorrection(this.sql, owner, row);
     const match = writeMatch(this.host, owner, pair.entry_id, id, row.override);
     const after = this.row(owner, id)!;
     const revision = this.history(owner, 'link', {

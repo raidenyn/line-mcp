@@ -133,18 +133,32 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
+  /** Takes the columns and the indexes of step 24 out of a ledger. */
+  const WITHOUT_STEP_24 = `
+      DROP INDEX ledger_transactions_corrected_day;
+      DROP INDEX ledger_transactions_corrected_unvalued;
+      DROP INDEX ledger_transactions_added_corrected;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_at;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_date;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_rate;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_base;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_value_date;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_currency;
+      ALTER TABLE ledger_transactions DROP COLUMN corrected_amount;
+      DELETE FROM ledger_schema_steps WHERE step = 24;
+  `;
   /** Takes the columns and the table of step 23 out of a ledger. */
-  const WITHOUT_STEP_23 = `
+  const WITHOUT_STEP_23 = `${WITHOUT_STEP_24}
       ALTER TABLE ledger_decided_evidence DROP COLUMN accepted_record;
       ALTER TABLE ledger_decided_evidence DROP COLUMN accepted_identifier;
       ALTER TABLE ledger_decided_evidence DROP COLUMN accepted;
       DROP TABLE ledger_message_evidence;
       DELETE FROM ledger_schema_steps WHERE step = 23;
   `;
-  /** Takes steps 14 to 23 out of a ledger, which gives the file that the release before this one left. */
-  const removeSteps14To23 = (file: string): void => {
+  /** Takes steps 14 to 24 out of a ledger, which gives the file that the release before this one left. */
+  const removeSteps14To24 = (file: string): void => {
     const db = new Database(file);
-    db.exec(`
+    db.exec(`${WITHOUT_STEP_24}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
       ALTER TABLE ledger_transactions DROP COLUMN adopted_amount;
       ALTER TABLE ledger_transactions DROP COLUMN settled_entry;
@@ -168,12 +182,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       ALTER TABLE ledger_transactions DROP COLUMN revision;
       ALTER TABLE ledger_transactions DROP COLUMN direct_account;
       ALTER TABLE ledger_transactions DROP COLUMN origin;
-      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19, 20, 21, 22, 23);
+      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24);
     `);
     db.close();
   };
-  /** Takes steps 20 to 23 out of a new ledger, which gives the file that the release before settlements left. */
-  const removeSteps20To23 = (file: string): void => {
+  /** Takes steps 20 to 24 out of a new ledger, which gives the file that the release before settlements left. */
+  const removeSteps20To24 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
@@ -188,8 +202,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
-  /** Takes steps 21 to 23 out of a new ledger, which gives the file that the release before adoptions left. */
-  const removeSteps21To23 = (file: string): void => {
+  /** Takes steps 21 to 24 out of a new ledger, which gives the file that the release before adoptions left. */
+  const removeSteps21To24 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
@@ -200,8 +214,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
-  /** Takes steps 22 and 23 out of a new ledger, which gives the file that the release before newer bills left. */
-  const removeSteps22And23 = (file: string): void => {
+  /** Takes steps 22 to 24 out of a new ledger, which gives the file that the release before newer bills left. */
+  const removeSteps22To24 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_adjustments DROP COLUMN order_basis;
@@ -254,7 +268,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { transactions } = await call!('list_transactions');
     expect(transactions).toMatchObject([{ amount: '100.00' }]);
     await stop();
-    removeSteps14To23(paths!.bankDbPath);
+    removeSteps14To24(paths!.bankDbPath);
     const old = oldRows(paths!.bankDbPath);
     expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
 
@@ -544,7 +558,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { id, linkId } = await linkedForeignPurchase(first.call);
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps20To23(first.bankDbPath);
+    removeSteps20To24(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-20`)).toBe(true);
@@ -593,7 +607,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     await adjust(first.call, id, 'set_settlement', 'settle', { link_id: linkId });
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps21To23(first.bankDbPath);
+    removeSteps21To24(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-21`)).toBe(true);
@@ -676,7 +690,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { id, statementId } = await billedAnew(first.call, '3505.00');
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps22And23(first.bankDbPath);
+    removeSteps22To24(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-22`)).toBe(true);
@@ -693,7 +707,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { statementId, account } = await billedAnew(first.call, '3505.00');
     await first.call('reconcile_transactions', accepting(await reviewOf(first.call, statementId), 'accept'));
     await stopServer();
-    removeSteps22And23(first.bankDbPath);
+    removeSteps22To24(first.bankDbPath);
 
     const { call } = await restart();
     await stageBill(call, statementId, account, '3495.00', 'again');
@@ -731,8 +745,14 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
   });
 
 
-  /** Takes step 23 out of a ledger, which gives the file that the release before hidden alerts left. */
-  const removeStep23 = (file: string): void => {
+  const removeStep24 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(WITHOUT_STEP_24);
+    db.close();
+  };
+
+  /** Takes steps 23 and 24 out of a ledger, which gives the file that the release before hidden alerts left. */
+  const removeSteps23And24 = (file: string): void => {
     const db = new Database(file);
     db.exec(WITHOUT_STEP_23);
     db.close();
@@ -753,7 +773,9 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
    * A LINE chat with two alerts of one payment, of which the second is marked, one linked to the entry of a bill,
    * and one more alert, each as the given messages say.
    */
-  async function lineLedger(): Promise<{ call: Call; bankDbPath: string; ids: string[]; linkId: string }> {
+  async function lineLedger(
+    beforeLink: (call: Call, ids: string[]) => Promise<unknown> = async () => {}, billed = '50.00',
+  ): Promise<{ call: Call; bankDbPath: string; ids: string[]; linkId: string }> {
     const first = await restart();
     const { call, bankDbPath } = first;
     const texts = [
@@ -773,11 +795,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     await call('list_transactions');
     const ids = lineIds(bankDbPath);
     await call('classify_transactions', { duplicates: [{ transaction_id: ids[1], duplicate_of: ids[0] }] });
-    const entry = { page: 1, transaction_date: '2026-06-01', posting_date: '2026-06-02', description: 'Shop', direction: 'debit', billed_amount: '50.00' };
+    await beforeLink(call, ids);
+    const entry = { page: 1, transaction_date: '2026-06-01', posting_date: '2026-06-02', description: 'Shop', direction: 'debit', billed_amount: billed };
     const statement = {
       account_id: account.id, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-30',
-      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '50.00',
-      sections: [{ opening_balance: '0.00', closing_balance: '50.00', entries: [entry] }],
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: billed,
+      sections: [{ opening_balance: '0.00', closing_balance: billed, entries: [entry] }],
     };
     const { validation_token } = await call('reconcile_transactions', { action: 'preview', statement });
     const { statement_id } = await call('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'bill' });
@@ -811,7 +834,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { call, bankDbPath, ids } = await lineLedger();
     const before = await everyRow(call, ids);
     await stopServer();
-    removeStep23(bankDbPath);
+    removeSteps23And24(bankDbPath);
 
     const after = await restart();
     expect(fs.existsSync(`${bankDbPath}.before-step-23`)).toBe(true);
@@ -819,6 +842,17 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(await changedOf(after.call, ids)).toEqual([false, false, false, false]);
     await writeTemplate(after.call, LAST_AMOUNT);
     expect(await changedOf(after.call, ids)).toEqual([false, true, false, false]);
+  });
+
+  it('upgrades a ledger of before corrections and changes nothing of its rows', async () => {
+    const { call, bankDbPath, ids } = await lineLedger();
+    const before = await everyRow(call, ids);
+    await stopServer();
+    removeStep24(bankDbPath);
+
+    const after = await restart();
+    expect(fs.existsSync(`${bankDbPath}.before-step-24`)).toBe(true);
+    expect(await everyRow(after.call, ids)).toEqual(before);
   });
 
   /** The same ledger with the second alert marked, the third linked with an accepted day, and the fourth hidden. */
@@ -861,6 +895,72 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     db.prepare('UPDATE ledger_transactions SET duplicate_of = NULL, amount = 100 WHERE id = ?').run(marked);
     db.close();
     expect(await changedOf((await restart()).call, [marked])).toEqual([false]);
+  });
+
+  const correct = (call: Call, id: string, key: string, correction: Answer): Promise<Answer> =>
+    adjust(call, id, 'correct', key, { correction });
+
+  /** The ledger of `lineLedger` with a corrected linked alert, a corrected alert and a corrected added payment. */
+  async function correctedLedger(): Promise<Awaited<ReturnType<typeof lineLedger>> & { added: string }> {
+    const made = await lineLedger((call, ids) => correct(call, ids[2], 'linked', { amount: '51.00' }), '51.00');
+    await correct(made.call, made.ids[3], 'alert', { amount: '10.00', date: '2026-06-03' });
+    const { account } = await made.call('manage_accounts', {
+      action: 'add_account', provider: 'standalone', name: 'Cash', base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const [{ id }] = (await made.call('add_transactions', {
+      transactions: [{ account_id: account.id, date: '2026-06-01', description: 'Cab', direction: 'out', amount: '20.00', currency: 'THB' }],
+      idempotency_key: 'cab',
+    })).transactions as Answer[];
+    await correct(made.call, id as string, 'added', { amount: '25.00' });
+    return { ...made, added: id as string, ids: [...made.ids, id as string] };
+  }
+
+  const storedCorrections = (file: string): unknown => read(file, (db) => ({
+    rows: db.prepare(`
+      SELECT id, amount, date, base_amount, corrected_amount, corrected_currency, corrected_value_date, corrected_base,
+        corrected_rate, corrected_date, corrected_at FROM ledger_transactions ORDER BY seq
+    `).all(),
+    messages: db.prepare('SELECT * FROM ledger_message_evidence ORDER BY transaction_id, decision').all(),
+  }));
+
+  it('keeps corrections while v0.2.0 uses the root, with the facts of the messages under them', async () => {
+    const { call, bankDbPath, ids, added } = await correctedLedger();
+    const before = await everyRow(call, ids);
+    await stopServer();
+    const stored = storedCorrections(bankDbPath);
+    expect(stored).toMatchObject({ rows: expect.arrayContaining([
+      expect.objectContaining({ id: ids[3], amount: 900, date: '2026-06-01', corrected_amount: 1000, corrected_date: '2026-06-03' }),
+      expect.objectContaining({ id: added, amount: 2000, base_amount: 2000, corrected_amount: 2500, corrected_base: 2500 }),
+      expect.objectContaining({ id: ids[2], amount: 5000, base_amount: 5000, corrected_amount: 5100 }),
+    ]) });
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    sqlOn(bankDbPath, 'INSERT INTO categories (name, pattern) VALUES (?, ?)', 'Rent', 'Landlord');
+    expect(storedCorrections(bankDbPath)).toEqual(stored);
+    expect(await everyRow((await restart()).call, ids)).toEqual(before);
+  });
+
+  it('refuses a correction and a revert with the writes off, and reads the corrected values', async () => {
+    const { call, bankDbPath, ids } = await correctedLedger();
+    const [, , , alert] = ids;
+    const repeat = {
+      adjustments: [{ transaction_id: alert, expected_revision: 1, operation: 'correct', reason: 'r', evidence: 'e', correction: { amount: '10.00', date: '2026-06-03' } }],
+      idempotency_key: 'alert',
+    };
+    const stored = await call('adjust_transactions', repeat);
+    expect(stored.adjusted).toMatchObject([{ amount: '10.00' }]);
+    const before = await everyRow(call, ids);
+    await stopServer();
+    const rows = storedCorrections(bankDbPath);
+
+    const off = await restart(false);
+    for (const [operation, more] of [['correct', { correction: { amount: '11.00' } }], ['revert', {}]] as const) {
+      expect((await adjust(off.call, alert, operation, `${operation}-off`, more)).error)
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await off.call('adjust_transactions', repeat)).toEqual(stored);
+    expect(await everyRow(off.call, ids)).toEqual(before);
+    expect(storedCorrections(off.bankDbPath)).toEqual(rows);
   });
 
   it('refuses a hide, a restore and an acceptance with the writes off, and reads as before', async () => {

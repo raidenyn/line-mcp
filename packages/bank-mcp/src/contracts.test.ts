@@ -271,7 +271,7 @@ describe('contract: Tool envelope', () => {
     const { adjustments } = tool.inputSchema.properties as Record<string, { items: { properties: Record<string, Body> } }>;
     const { properties } = adjustments.items;
     expect(properties.operation.enum).toEqual([
-      'hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement', 'accept_evidence',
+      'hide', 'restore', 'assign', 'revert', 'pair_refund', 'unpair_refund', 'set_settlement', 'unset_settlement', 'accept_evidence', 'correct',
     ]);
     expect(properties).toMatchObject({ link_id: { type: 'string' }, owner_confirmed: { type: 'boolean' }, adopt_original: { type: 'boolean' } });
     expect(Object.keys(properties)).not.toContain('billed_amount');
@@ -971,6 +971,8 @@ describe('contract: Ledger data model', () => {
     const fields = Object.keys(row as Body);
     expect(fields[fields.indexOf('converted') + 1]).toBe('settlement');
     expect((row as Body).settlement).toBeNull();
+    expect(fields[fields.indexOf('settlement') + 1]).toBe('corrected');
+    expect((row as Body).corrected).toBeNull();
   });
 
   it('gives the billed amount of a settled row with the valuation under it', () => {
@@ -1001,6 +1003,7 @@ describe('contract: Ledger data model', () => {
       'id', 'source', 'seq', 'first_seen_at', 'amount', 'currency', 'direction', 'date', 'account_identifier', 'merchant_code',
       'base_amount', 'fx_rate', 'state', 'merchant_id', 'category_id', 'reversal', 'refunded', 'duplicate_of', 'comment',
       'origin', 'direct_account', 'revision', 'hidden', 'purchase_date', 'purchase_at',
+      'corrected_amount', 'corrected_currency', 'corrected_value_date', 'corrected_base', 'corrected_rate', 'corrected_date', 'corrected_at',
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
@@ -1224,9 +1227,54 @@ describe('contract: accepted evidence', () => {
     expect(result.structuredContent).toMatchObject({ error: { code: 'invalid_argument', details: { field: `adjustments[0].${field}` } } });
   });
 
-  it('has no operation correct yet', async () => {
-    const result = await adjust(entry('t', { operation: 'correct' }), 'k');
+  it('has no operation investigate', async () => {
+    const result = await adjust(entry('t', { operation: 'investigate' }), 'k');
     expect(result.structuredContent).toMatchObject({ error: { code: 'invalid_argument', details: { field: 'adjustments[0].operation' } } });
+  });
+});
+
+describe('contract: correction of a payment', () => {
+  newLedgerForEach();
+
+  const entry = (id: string, more: Args = {}): Args =>
+    ({ transaction_id: id, expected_revision: 1, operation: 'correct', reason: 'r', evidence: 'e', correction: { amount: '1.00' }, ...more });
+  const keys = (value: unknown): string[] => Object.keys(value as Body).sort();
+
+  async function firstRow(): Promise<string> {
+    await setUp();
+    return ((await ok('list_transactions')).transactions as Body[])[0].id as string;
+  }
+
+  it('answers with exactly these fields, and the history with these', async () => {
+    const id = await firstRow();
+    const answer = await ok('adjust_transactions', { adjustments: [entry(id)], idempotency_key: 'c' });
+    expect(keys((answer.adjusted as Body[])[0])).toEqual([
+      'account_id', 'amount', 'base_amount', 'card_id', 'converted', 'corrected', 'currency', 'date', 'hidden', 'occurred_at', 'rate',
+      'revision', 'settlement', 'transaction_id',
+    ]);
+    await ok('adjust_transactions', { adjustments: [entry(id, { operation: 'revert', correction: undefined, expected_revision: 2 })], idempotency_key: 'r' });
+    const [row] = (await ok('list_transactions', { transaction_ids: [id], include_adjustment_history: true })).transactions as Body[];
+    const values = ['account_id', 'amount', 'base_amount', 'card_id', 'currency', 'date', 'occurred_at', 'rate'];
+    const [corrected, reverted] = row.adjustment_history as Body[];
+    expect(keys(corrected.old_values)).toEqual(values);
+    expect(keys(reverted.new_values)).toEqual([...values, 'settled_entry'].sort());
+  });
+
+  it('gives the details of a refusal', async () => {
+    const id = await firstRow();
+    const result = await call('adjust_transactions', { adjustments: [entry(id, { expected_revision: 7 })], idempotency_key: 's' });
+    expect(result.structuredContent).toMatchObject({
+      error: { code: 'conflict', details: { stale: [{ field: 'adjustments[0]', transaction_id: id, current_revision: 1 }] } },
+    });
+  });
+
+  it.each<[string, Args, string]>([
+    ['a correct without correction', { correction: undefined }, 'correction'],
+    ['correction with hide', { operation: 'hide' }, 'correction'],
+    ['a currency without an amount', { correction: { currency: 'USD' } }, 'correction.currency'],
+  ])('names the field of %s', async (_name, more, field) => {
+    const result = await call('adjust_transactions', { adjustments: [entry('t', more)], idempotency_key: 'f' });
+    expect(result.structuredContent).toMatchObject({ error: { code: 'invalid_argument', details: { field: `adjustments[0].${field}` } } });
   });
 });
 

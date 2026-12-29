@@ -70,6 +70,7 @@ All are optional. Without any, the answer totals every transaction but the marke
 - With `tag`, a transaction is in the group of each of its tags. The groups may overlap and add up to more than `total`; `other` holds each transaction of the unnamed tags once, also one that a named tag has too. When the filter has `tags`, only these tags have a group.
 - `left_out` holds what is no income or spending and in no other figure, by reason: `hidden`, `duplicate`, `reversal`, `refunded`, `refund_pair`, `internal_transfer`. `refund_pair` is a purchase and its full refund that [`adjust_transactions`](adjust_transactions.md) paired, both inside the period; with one side inside, that one counts as any other. `hidden` is a transaction that was hidden with `adjust_transactions`, such as an added payment taken back or an alert that is no payment; it is here only when the filter returns hidden rows, such as with `hidden: true`, and no other figure has it.
 - A transaction without a base amount is in its `count` and in no amount. `unvalued` has those amounts, the left-out ones included.
+- A payment whose amount or day was corrected counts with the corrected values.
 - `period`, `sources` and `incomplete` are those of `list_transactions`. So an account without LINE can be named in `filter.sources`, and it is in neither of the two.
 
 ## Beside the period before

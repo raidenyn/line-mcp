@@ -2,7 +2,7 @@
 
 **When to use:** When the owner tells you about a payment that no bank message reports, such as cash, or says that a payment they had recorded is wrong, was recorded twice or has now arrived from the bank.
 
-The owner reports the payment. You add it as they said it, and you undo it only when they say so. There is no editor: a wrong added payment is hidden and added again.
+The owner reports the payment. You add it as they said it, and you change it only when they say so: a wrong amount, day or time is corrected, and another wrong fact is hidden and added again.
 
 ## Order of work
 
@@ -81,7 +81,16 @@ Only when the owner says so. Take the `revision` that the list shows for the row
 A hidden payment is in no list, review or total. To bring it back, send the same call with the operation `restore` and its current `revision`.
 
 - Hide a row of a bank message only when the owner says that it is no payment, see `line://skills/save-statement`.
-- A wrong amount, day or account: hide the added row with this reason, and add a new one with the right facts, see [Add it](#add-it). Give the new row the category, the comment, the tags and the refunded mark that the old one has.
+- A wrong amount, day or time: correct the added row with this reason, and hide nothing. Then say what the payment counts now.
+
+```json adjust_transactions
+{
+  "adjustments": [{ "transaction_id": "<added transaction id>", "expected_revision": "<revision>", "operation": "correct", "correction": { "amount": "<corrected amount>" }, "reason": "<reason>", "evidence": "<evidence>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+- A wrong account, direction or description: hide the added row with this reason, and add a new one with the right facts, see [Add it](#add-it). Give the new row the category, the comment, the tags and the refunded mark that the old one has.
 - When the answer is `conflict` because the revision changed, read the row again, show what differs, and ask again only when that matters to the owner.
 
 ## The bank reports it too

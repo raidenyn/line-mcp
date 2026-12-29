@@ -3,7 +3,7 @@
  * undoing. A settlement adds nothing to the facts of a transaction; its value stays stored under it.
  */
 import type { Adjustment, AdjustResult } from './adjustments';
-import { eitherAdopted, evidenceOf, moneyOf, readDecided, settledValues, withoutTrace, writeOverride, type DecidedRow } from './overrides';
+import { eitherAdopted, evidenceOf, moneyOf, readDecided, renewCorrection, settledValues, withoutTrace, writeOverride, type DecidedRow } from './overrides';
 import { formatAmount, minorDigits } from './money';
 import { adoptionFit, settlementFit, showsOriginal } from './settlement-fit';
 import { entryFactsOf, type BlockCode, type ComparisonItem, type StatementComparison } from './statement-comparison';
@@ -59,7 +59,9 @@ const OF_AN_ADOPTION: readonly Check[] = [
     return !!adopted && showsOriginal(facts, adopted) && shownValue(row) === facts.billed && unchanged(facts.billed, base);
   },
   ({ row, facts, base }) => {
-    const fit = adoptionFit(facts, { direction: row.own.direction, origin: row.origin, own_currency: row.own.currency }, base);
+    const fit = adoptionFit(facts, {
+      direction: row.own.direction, origin: row.origin, own_currency: row.own.currency, corrected_amount: row.corrected?.money != null,
+    }, base);
     return !fit.fits && ['not_adoptable', { because: fit.because }];
   },
   ({ otherSide }) => {
@@ -156,6 +158,7 @@ export class StatementSettlements {
       },
       evidence: confirmed ? evidenceOf(account, row.own, pairDays(facts), row.override.evidence?.accepted ?? null) : row.override.evidence,
     });
+    if (confirmed) renewCorrection(this.sql, owner, row);
     this.remember(owner, row, false);
   }
 

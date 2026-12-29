@@ -143,6 +143,7 @@ async function placeholders(ask: Ask): Promise<Record<string, unknown>> {
     'account id': cash.account.id,
     'added transaction id': added.id,
     revision: added.revision,
+    'corrected amount': '90.00',
     'alert id': added.id,
     'alert revision': added.revision,
     day: '2026-06-04',
@@ -508,9 +509,11 @@ describe('skills', () => {
         'missing entry id': missing?.entry.entry_id,
       });
     };
-    // The calls that accept a newer bill need a bill with a purchase abroad; a test of their own runs them.
+    // The calls that accept a newer bill or correct an amount need a ledger of their own; tests of their own run them.
     const skill = await read('line://skills/save-statement');
-    const calls = [...skill.replace(partOf(skill, 'Accept a newer bill'), '').matchAll(FENCE)]
+    const apart = ['Accept a newer bill', 'Correct a wrong amount or day'];
+    const walked = apart.reduce((text, heading) => text.replace(partOf(skill, heading), ''), skill);
+    const calls = [...walked.matchAll(FENCE)]
       .filter(([, info]) => /^json (reconcile|add)_transactions$/.test(info.trim()));
     const actions: string[] = [];
     for (const [index, [, info, body]] of calls.entries()) {
@@ -917,6 +920,43 @@ describe('skills', () => {
     expect(await unmatched()).toHaveLength(1);
   });
 
+  it('runs the calls that correct an amount and link the payment', async () => {
+    const { ask, account, card } = await chatLedger('u-skill-correct', 'c-skill-correct');
+    const entry: Entry = { transaction_date: '2026-06-03', description: 'SHOP A', direction: 'debit', billed_amount: '125.00' };
+    const statement_id = await saveBill(ask, bill(account, card, [entry]));
+    const spent = async (): Promise<string> => (
+      await ask('analyze_transactions', { filter: { date_from: '2026-06-01', date_to: '2026-06-30' } })).total.outcome;
+    const before = await ask('reconcile_transactions', { action: 'compare', statement_id });
+    const [payment] = before.items[0].transactions;
+    expect(await spent()).toBe('120.00');
+
+    const calls = callsUnder(await read('line://skills/save-statement'), 'Correct a wrong amount or day');
+    expect(calls.map(({ tool }) => tool)).toEqual(['adjust_transactions', 'reconcile_transactions', 'reconcile_transactions']);
+    const values: Record<string, unknown> = {
+      'transaction id': payment.id, 'transaction revision': payment.revision, 'corrected amount': '125.00', 'statement id': statement_id,
+      'entry id': before.items[0].entry.entry_id, reason: 'The bill is right', evidence: 'The owner said so',
+    };
+    const [, compared] = await runCalls(ask, calls.slice(0, 2), values, 'correct');
+    values['comparison token'] = compared.comparison_token;
+    await runCalls(ask, calls.slice(2), values, 'link');
+    const after = await ask('reconcile_transactions', { action: 'compare', statement_id });
+    expect(after.items).toMatchObject([{ reasons: ['linked'] }]);
+    expect(await spent()).toBe('125.00');
+  });
+
+  it('runs the call that corrects a recorded payment', async () => {
+    const { ask } = await reviewer('u-skill-record-correct');
+    const { account } = await accountAndCard(ask);
+    const payment = { account_id: account, date: '2026-06-05', description: 'Lunch', direction: 'out', amount: '350.00', currency: 'THB' };
+    const { transactions: [added] } = await ask('add_transactions', { transactions: [payment], idempotency_key: 'record-payment' });
+    const calls = callsUnder(await read('line://skills/record-payment'), 'Undo').filter(({ body }) => body.includes('"correct"'));
+    expect(calls).toHaveLength(1);
+    const [answer] = await runCalls(ask, calls, {
+      'added transaction id': added.id, revision: added.revision, 'corrected amount': '530.00', reason: 'The amount', evidence: 'The owner said so',
+    }, 'record');
+    expect(answer.adjusted).toMatchObject([{ amount: '530.00' }]);
+  });
+
   it('runs the call that accepts a changed message', async () => {
     const first = '<(?<account>\\S+)> PAID (?<original_amount>\\S+) (?<original_currency>\\S+) at (?<merchant>.+?) on (?<date>\\S+) now \\S+';
     const chat = 'c-skill-moved';
@@ -961,6 +1001,27 @@ describe('skills', () => {
     const record = await read('line://skills/record-payment');
     expect(record).not.toContain('A payment that a bank message reports cannot be hidden');
     expect(record).toContain('Hide a row of a bank message only when the owner says that it is no payment, see `line://skills/save-statement`.');
+  });
+
+  it('tells the agent when to correct a payment and what that changes', async () => {
+    const save = await read('line://skills/save-statement');
+    const correct = partOf(save, 'Correct a wrong amount or day');
+    for (const words of [/bank message and the entry/, /both amounts/, /owner says that the bill is right/, /does not know/, /`unlink`/, /`revert`/]) {
+      expect(correct).toMatch(words);
+    }
+    const report = partOf(save, 'Report what is left');
+    expect(report).toMatch(/investigation of an amount/);
+    expect(report).not.toMatch(/adding it again/);
+    expect(partOf(save, 'Delete')).toMatch(/`corrected`.*`revert` ends the correction too/s);
+    const daily = await read('line://skills/daily-report');
+    const decision = partOf(daily, 'A decision that no longer fits');
+    for (const words of [/`corrected`/, /`corrected\.original`/, /yes to all of it/, /`revert` takes the correction away too/, /`accept_evidence`/]) {
+      expect(decision).toMatch(words);
+    }
+    expect(daily).toMatch(/`correct` of `adjust_transactions` and its `revert` move a total too/);
+    const record = await read('line://skills/record-payment');
+    expect(record).toMatch(/A wrong account, direction or description: hide/);
+    expect(record).not.toContain('There is no editor');
   });
 
   it('leads an owner\'s bill to save-statement', async () => {

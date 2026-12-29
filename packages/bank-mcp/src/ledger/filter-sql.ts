@@ -23,18 +23,24 @@ const FOUND = `EXISTS (
 export const HAS_CORRECTION = `EXISTS (
   SELECT 1 FROM ledger_corrections k WHERE k.transaction_id = t.id AND k.decision = 'pending')`;
 /** The day and instant that lie over a transaction `t`, or else those of its message or addition. */
-export const shownDate = (alias: string): string => `COALESCE(${alias}.purchase_date, ${alias}.date)`;
-export const shownAt = (alias: string): string =>
-  `CASE WHEN ${alias}.purchase_date IS NULL THEN ${alias}.occurred_at ELSE ${alias}.purchase_at END`;
+export const shownDate = (alias: string): string => `COALESCE(${alias}.purchase_date, ${alias}.corrected_date, ${alias}.date)`;
+export const shownAt = (alias: string): string => `CASE WHEN ${alias}.purchase_date IS NOT NULL THEN ${alias}.purchase_at
+  WHEN ${alias}.corrected_date IS NOT NULL THEN ${alias}.corrected_at ELSE ${alias}.occurred_at END`;
 export const SHOWN_DATE = shownDate('t');
 export const SHOWN_AT = shownAt('t');
-/** The base amount of a transaction: the billed one of a settlement that lies over it, or else its own; a rate only with its own. */
-export const shownBase = (alias: string): string => `COALESCE(${alias}.settled_amount, ${alias}.base_amount)`;
+/**
+ * The base amount of a transaction: the billed one of a settlement, else that of a corrected amount (also when it has
+ * none), else its own. A rate goes with the value of the corrected or own amount only.
+ */
+export const shownBase = (alias: string): string => `(CASE WHEN ${alias}.settled_amount IS NOT NULL THEN ${alias}.settled_amount
+  WHEN ${alias}.corrected_amount IS NOT NULL THEN ${alias}.corrected_base ELSE ${alias}.base_amount END)`;
 export const SHOWN_BASE = shownBase('t');
-/** The amount and currency of a transaction: the adopted original that lies over them, or else its own. */
-export const shownAmount = (alias: string): string => `COALESCE(${alias}.adopted_amount, ${alias}.amount)`;
-export const shownCurrency = (alias: string): string => `COALESCE(${alias}.adopted_currency, ${alias}.currency)`;
-export const SHOWN_RATE = 'CASE WHEN t.settled_amount IS NULL THEN t.fx_rate END';
+/** The amount and currency of a transaction: the adopted original, else the corrected ones, else its own. */
+export const shownAmount = (alias: string): string => `COALESCE(${alias}.adopted_amount, ${alias}.corrected_amount, ${alias}.amount)`;
+export const shownCurrency = (alias: string): string =>
+  `COALESCE(${alias}.adopted_currency, ${alias}.corrected_currency, ${alias}.currency)`;
+export const SHOWN_RATE = `CASE WHEN t.settled_amount IS NULL THEN
+  CASE WHEN t.corrected_amount IS NOT NULL THEN t.corrected_rate ELSE t.fx_rate END END`;
 
 /** The record of the source of a transaction `t` that holds its account identifier, compared exactly. */
 export const NAMED_RECORD = '(SELECT i.id FROM ledger_accounts i WHERE i.source = t.source AND i.identifier = t.account_identifier)';
@@ -54,9 +60,10 @@ const DECIDED_CHANGED = `EXISTS (SELECT 1 FROM ledger_decided_evidence e WHERE e
   OR (e.amount IS NOT NULL AND (t.amount <> e.amount OR t.currency <> e.currency OR t.direction <> e.direction
     OR (t.date <> e.date AND NOT COALESCE(t.date BETWEEN e.day_from AND e.day_to, 0))))))`;
 
-/** The message of a hidden or marked alert, while it is one. */
+/** The message of a hidden, marked or corrected alert, while it is one. */
 const MESSAGE_CHANGED = `EXISTS (SELECT 1 FROM ledger_message_evidence f WHERE f.transaction_id = t.id
-  AND ((f.decision = 'hidden' AND t.hidden = 1) OR (f.decision = 'duplicate' AND t.duplicate_of IS NOT NULL))
+  AND ((f.decision = 'hidden' AND t.hidden = 1) OR (f.decision = 'duplicate' AND t.duplicate_of IS NOT NULL)
+    OR (f.decision = 'corrected' AND (t.corrected_amount IS NOT NULL OR t.corrected_date IS NOT NULL)))
   AND (t.amount <> f.amount OR t.currency <> f.currency OR t.direction <> f.direction OR t.date <> f.date
     OR (t.account_identifier IS NOT f.identifier AND (${NAMED_RECORD} IS NULL OR ${NAMED_RECORD} IS NOT f.record))))`;
 
@@ -97,7 +104,7 @@ const provenTwo = (a: string, l: string): string => `COALESCE((${linkedNow(a)} A
 
 /** An alert `l` with these facts has the money of the added row `a`, or nearly its value at the same merchant. */
 const agrees = (a: string, l: string, currency: string, amount: string, value: string): string => `(
-  ${currency} = ${a}.currency AND ${amount} = ${a}.amount
+  ${currency} = ${shownCurrency(a)} AND ${amount} = ${shownAmount(a)}
   OR (${l}.merchant_id IS NULL OR ${a}.merchant_id IS NULL OR ${l}.merchant_id = ${a}.merchant_id)
     AND (${value} IS NULL OR ABS(${value} - ${shownBase(a)}) * 10 <= ${shownBase(a)}))`;
 
@@ -120,19 +127,24 @@ const isLateAlert = (a: string, l: string): string => `(
 const around = (day: string, from: string): string =>
   `o.owner = t.owner AND o.source = t.source AND ${day} BETWEEN date(${from}, '-1 day') AND date(${from}, '+1 day')`;
 
-/** The alerts around an added row `t`. */
-const ALERTS_AROUND = around('o.date', SHOWN_DATE);
+/**
+ * The alerts around an added row `t`, by their corrected or else own day. They are two searches, so that each reads an
+ * index: the one of the own day, and the one of the corrected day.
+ */
+const ALERTS_AROUND = [`o.corrected_date IS NULL AND ${around('o.date', SHOWN_DATE)}`, around('o.corrected_date', SHOWN_DATE)];
 
 /**
  * The added rows around an alert `t`. `o.origin` is written out, so that the index of the added rows by their shown
  * day serves the search, which in a ledger without any reads nothing.
  */
-const ADDED_AROUND = `t.origin = 'line' AND o.origin = 'statement' AND ${around(shownDate('o'), 't.date')}`;
+const ADDED_AROUND =
+  `t.origin = 'line' AND o.origin = 'statement' AND ${around(shownDate('o'), 'COALESCE(t.corrected_date, t.date)')}`;
 
 /** The other sides of the late alerts of a transaction `t`, as a JSON list of ids. */
 export const LATE_ALERTS = `(
   SELECT json_group_array(id ORDER BY seq) FROM (
-    SELECT o.id, o.seq FROM ledger_transactions o WHERE t.origin = 'statement' AND ${ALERTS_AROUND} AND ${isLateAlert('t', 'o')}
+    ${ALERTS_AROUND.map((days) => `SELECT o.id, o.seq FROM ledger_transactions o
+      WHERE t.origin = 'statement' AND ${days} AND ${isLateAlert('t', 'o')}`).join(' UNION ALL ')}
     UNION ALL
     SELECT o.id, o.seq FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
 
@@ -174,9 +186,9 @@ export const LEFT_OUT_REASON = `CASE
   WHEN ${CANCELLED} THEN 'refund_pair'
   ELSE 'internal_transfer' END`;
 
-/** A purchase date or a settlement lies over a transaction `t`, or an account over one of a bank message. */
-export const HAS_OVERRIDE =
-  `(t.purchase_date IS NOT NULL OR t.settled_amount IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
+/** A correction, a purchase date or a settlement lies over a transaction `t`, or an account over one of a bank message. */
+export const HAS_OVERRIDE = `(t.corrected_amount IS NOT NULL OR t.corrected_date IS NOT NULL OR t.purchase_date IS NOT NULL
+  OR t.settled_amount IS NOT NULL OR (t.origin = 'line' AND t.direct_account IS NOT NULL))`;
 
 /**
  * Ties a transaction `t` to its record `a`: the one an added row names itself,

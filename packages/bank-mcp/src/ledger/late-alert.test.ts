@@ -8,6 +8,7 @@ import { type LedgerSource, LedgerStore } from './ledger-store';
 import { FINISHED_SCHEMA } from './schema-test-support';
 import type { TransactionFilter } from './filter';
 import type { ComparisonItem } from './statement-comparison';
+import { writeCorrection } from './overrides';
 import type { Statement, StatementEntry, StatementSection } from './statements';
 
 const NOW = Date.parse('2027-01-10T05:00:00Z');
@@ -366,6 +367,59 @@ describe('needs review', () => {
     expect(review(true)).toEqual([alert]);
     hide(added);
     expect(review(true)).toEqual([]);
+  });
+});
+
+const correct = (id: string, money: number | null, date: string | null = null): void => writeCorrection((sql) => db.prepare(sql), ALICE, id, {
+  money: money === null ? null : { amount: money, currency: 'THB', value_date: '2026-12-10', base_amount: money, fx_rate: 1 },
+  day: date === null ? null : { date, occurred_at: null },
+});
+const revert = (id: string): void => writeCorrection((sql) => db.prepare(sql), ALICE, id, null);
+
+describe('names a late alert by its corrected values', () => {
+  beforeEach(merchants);
+
+  it('corrected to the amount and day of the purchase, until the correction is taken back', () => {
+    const { row: added } = imported(line(12500));
+    const alert = pay(20000, { date: '2026-12-08' });
+    apart(added, alert);
+    correct(alert, 12500, '2026-12-10');
+    named2(added, alert);
+    revert(alert);
+    apart(added, alert);
+  });
+
+  it('not once its amount is corrected away', () => {
+    const { row: added } = imported(line(12500));
+    const alert = pay(12500);
+    named2(added, alert);
+    correct(alert, 20000);
+    apart(added, alert);
+  });
+
+  it('not once its day is corrected away', () => {
+    const { row: added } = imported(line(12500));
+    const alert = pay(12500);
+    correct(alert, null, '2026-12-06');
+    apart(added, alert);
+  });
+
+  it('when the added purchase is corrected to it', () => {
+    const { row: added } = imported(line(20000));
+    const alert = pay(12500);
+    apart(added, alert);
+    correct(added, 12500);
+    named2(added, alert);
+  });
+
+  it('and the unanswered alert has needs_review', () => {
+    setSource("review_from = '2026-12-31'");
+    const { row: added } = imported(line(12500));
+    const alert = pay(20000);
+    expect(row(alert).needs_review).toBe(false);
+    correct(alert, 12500);
+    expect(row(alert).needs_review).toBe(true);
+    named2(added, alert);
   });
 });
 

@@ -76,7 +76,7 @@ export function exactAmount(value: string, digits: number): number | null {
   return minor !== null && minor > 0n && minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
 }
 
-function parseAmount(value: unknown, field: string, currency: string): number {
+export function parseAmount(value: unknown, field: string, currency: string): number {
   if (typeof value !== 'string') throw invalidArgument(field, `${field} must be a decimal sent as a text, such as "350.00"`);
   const digits = minorDigits(currency);
   const amount = exactAmount(value, digits);
@@ -97,7 +97,7 @@ function parseDescription(value: unknown, field: string): string {
   return description;
 }
 
-function parseTime(value: unknown, field: string): string | null {
+export function parseTime(value: unknown, field: string): string | null {
   if (value === undefined) return null;
   const time = requireString(value, field);
   if (!TIME.test(time)) throw invalidArgument(field, `${field} must be written HH:MM or HH:MM:SS`);
