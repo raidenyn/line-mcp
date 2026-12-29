@@ -15,7 +15,7 @@
 
 ## 2. Skills, smoke and documents
 
-- [ ] 2.1 Teach `packages/bank-mcp/docs/skills/save-statement.md` to close a bill, to name what is open with its way out, to defer a payment after a yes and take that back, and to speak of a bill that was opened again; the paragraph that leaves closing for later goes. Tests: `packages/server/src/skills.test.ts` runs the new calls, and its cases that ask for a closing left for later ask for the closing (spec `agent-skills`, all requirements of the delta).
+- [x] 2.1 Teach `packages/bank-mcp/docs/skills/save-statement.md` to close a bill, to name what is open with its way out, to defer a payment after a yes and take that back, and to speak of a bill that was opened again; the paragraph that leaves closing for later goes. Tests: `packages/server/src/skills.test.ts` runs the new calls, and its cases that ask for a closing left for later ask for the closing (spec `agent-skills`, all requirements of the delta). (evidence: `./verify task-end` at 5e52bf0)
   Verify: `./verify && grep -q '"action": "close"' packages/bank-mcp/docs/skills/save-statement.md && grep -q '"action": "defer"' packages/bank-mcp/docs/skills/save-statement.md && grep -q '"action": "undefer"' packages/bank-mcp/docs/skills/save-statement.md`
 - [ ] 2.2 Close on the compiled server: a case in `tests/smoke/statement-reconciliation.test.ts` that defers a payment, closes a bill, restarts, sees the bill closed, restores a hidden payment, sees the bill open with its reason, and closes it again (`./verify` runs no smoke test).
   Verify: `./verify && grep -q "closes a balanced bill" tests/smoke/statement-reconciliation.test.ts && pnpm exec vitest run tests/smoke/statement-reconciliation.test.ts`
