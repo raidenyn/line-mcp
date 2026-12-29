@@ -14,6 +14,7 @@ import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
 import type { Valuation } from './valuation';
 import { StatementAdditions } from './statement-additions';
+import { StatementInvestigations } from './investigations';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
 import { EvidenceAcceptance } from './evidence-acceptance';
@@ -488,6 +489,7 @@ function statementOf(accountId: string, row: VersionRow, sections: readonly Sect
 export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
+  readonly investigations: StatementInvestigations;
   readonly settlements: StatementSettlements;
   readonly acceptances: EvidenceAcceptance;
   readonly additions: StatementAdditions;
@@ -497,11 +499,12 @@ export class StatementStore {
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
+    this.investigations = new StatementInvestigations(host, this, this.comparison);
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.acceptances = new EvidenceAcceptance(host, this);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
-    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison);
+    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison, this.investigations);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -830,6 +833,7 @@ export class StatementStore {
         });
       }
       const size = this.sizeOf(owner, row.id);
+      this.investigations.release(owner, row.id);
       this.links.release(owner, row.id);
       this.remove(owner, row.id);
       return { deleted: row.id, ...size, links: links.length, warnings: deletionWarnings(links) };

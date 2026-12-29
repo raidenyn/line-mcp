@@ -636,12 +636,16 @@ describe('saved version scenario 3: refusals', () => {
     expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
   });
 
+  it.each(['close', 'reopen'])('knows no action %s', async (action) => {
+    expect(await refused(TOOL, { action })).toMatchObject({ code: 'invalid_argument', details: { field: 'action' } });
+  });
+
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"link"', '"list"', '"preview"', '"save"', '"stage"', '"unlink"',
+      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {
@@ -831,6 +835,8 @@ describe('statements before setup', () => {
     { action: 'delete', statement_id: 's', confirm_token: 't', expected_revision: 1, idempotency_key: 'k' },
     { action: 'preview', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
     { action: 'save', validation_token: 't', idempotency_key: 'k', statement: { account_id: 'a', statement_date: '2027-01-05', currency: 'THB', page_count: 1, pages: [1], sections: [{ entries: [] }] } },
+    { action: 'investigate', transaction_id: 't', expected_revision: 1, reason: 'r', evidence: 'e', owner_confirmed: true, idempotency_key: 'k' },
+    { action: 'resolve', investigation_id: 'i', expected_revision: 1, outcome: 'confirmed', reason: 'r', evidence: 'e', idempotency_key: 'k' },
   ])('answers setup_required for %j', async (args) => {
     expect((await refused(TOOL, args)).code).toBe('setup_required');
   });

@@ -79,6 +79,8 @@ An entry of `answers`:
 - Use an `idempotency_key`: a repeated call without one is a `conflict`, because its rows are checked by now.
 - A token of `period: "today"` still means that day after midnight. A token works only for the owner who read the page, and the server stores none.
 
+Taking a duplicate mark off a row opens its investigation again when it was resolved as `duplicate`; the answer does not change. See [`reconcile_transactions`](reconcile_transactions.md#opening-again).
+
 ## Corrections
 
 A checked row whose bank message now gives other facts carries them as its `correction` in `list_transactions`. An entry of `corrections`:
@@ -97,6 +99,7 @@ A checked row whose bank message now gives other facts carries them as its `corr
 
 - `accept` stores `new_values` as the facts of the transaction. Its base amount is its own amount in the base currency, else the one the message states, else a conversion at the stored rate. Without any of these the row is `unvalued`, and a later refresh fills the amount in when it finds the rate.
 - A decision does not end `evidence_changed: true` of a row: that says that its message no longer fits a link, an assignment, a hiding, a duplicate mark or a correction, and neither an answer nor an `ack_token` ends it. It ends when the owner accepts the message with `accept_evidence` of `adjust_transactions`, when the message fits again, or when a hidden row is restored, a mark is taken off, the link is taken back with `unlink` of `reconcile_transactions` or the assignment or a correction with `revert` of `adjust_transactions`, or when the owner confirms a settlement of the linked payment, which takes the message of now as the evidence (another account or card stays reported). A settled row (`settlement`) keeps the billed amount as `base_amount`, and an adopted original as `amount` and `currency`, through new reads and decisions; `accept` changes what lies under them.
+- A row with an open `investigation` is also on the `needs_review` list, whatever its date. No answer and no `ack_token` ends an investigation.
 - `reject` keeps the stored facts. The same facts are not proposed again for this transaction until another correction of it is accepted.
 - Both take the row off the review list. Category, merchant, marks, tags and the state `checked` stay, also when the merchant code changed: send another answer when the owner wants another category.
 - Any number of decisions fits in one call, up to about 1,000 in one request, for example all that a repaired template proposed. Decide only what the owner saw: neither a token nor a filter accepts a correction.
@@ -136,6 +139,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 - The row that stays must not be marked itself or hidden (see [`adjust_transactions`](adjust_transactions.md)), and a row that others point to cannot be marked. The entries of a call are judged together, so one call can turn a group around: unmark the new one that stays, and point all others to it.
 - Otherwise the whole call is refused with `conflict`. `details.marked` names each entry whose `duplicate_of` is marked itself, with the row that one points to; `details.pointed_to` names each entry whose `transaction_id` has duplicates of its own, and lists them in `duplicates`; `details.hidden`, only when there are any, names each entry whose `duplicate_of` is hidden: a hidden row is no payment that stays.
 - About 700 entries fit into one request.
+
+Taking a duplicate mark off a row also opens its investigation again when it was resolved as `duplicate`; the answer does not change. See [`reconcile_transactions`](reconcile_transactions.md#opening-again).
 
 ## Tags
 

@@ -18,7 +18,7 @@ const row = (change: Partial<RowFacts> = {}): RowFacts => ({
   id: 't1', seq: Number((change.id ?? 't1').slice(1)), date: '2026-12-10', occurred_at: null, amount: 12000, currency: 'THB',
   own_amount: change.amount ?? 12000, own_currency: change.currency ?? 'THB', direction: 'out', base_amount: change.amount ?? 12000, merchant_code: 'Starbucks', merchant: null, account: 'bank',
   card: 'card-a', origin: 'line', revision: 1, hidden: false, duplicate_of: null, hold: false, correction: null,
-  linked_entry: null, evidence_changed: false, late: [], ...change,
+  linked_entry: null, evidence_changed: false, late: [], decided: null, ...change,
 });
 
 const e = (id: string, change: Partial<EntryFacts> = {}): EntryFacts => entry({ entry_id: id, ...change });

@@ -1,3 +1,4 @@
+import type { Outcome } from './open-investigations';
 import { parseAmount, parseTime } from './additions';
 import { invalidArgument } from './errors';
 import { exactMinor } from './money';
@@ -55,6 +56,8 @@ export interface AdjustResult {
     corrected?: ShownCorrection | null;
     /** The other side of a pair that was made or undone. */
     refund?: { transaction_id: string; revision: number };
+    /** The investigation that a restore, correction or revert opened again. */
+    investigation?: { investigation_id: string; revision: number };
   } & Partial<SettledValues>>;
 }
 
@@ -281,6 +284,10 @@ export interface AdjustmentValues {
   base_amount?: MoneyValues['base_amount'];
   rate?: MoneyValues['rate'];
   settled_entry?: MoneyValues['settled_entry'];
+  under_investigation?: boolean;
+  investigation_id?: string;
+  entry_id?: string | null;
+  outcome?: Outcome;
 }
 
 /** One stored adjustment of a transaction, as `list_transactions` shows it. */

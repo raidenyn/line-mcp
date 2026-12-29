@@ -1,6 +1,7 @@
+import { parseProof } from './adjustments';
 import { invalidArgument } from './errors';
 import { holdsCardNumber } from './standalone';
-import { LIST_MAX, normalizeCurrency, optionalChoice, parseDay, requireString } from './validation';
+import { LIST_MAX, normalizeCurrency, optionalBoolean, optionalChoice, parseDay, requireString } from './validation';
 import { exactMinor, minorDigits } from './money';
 import type { AddedEntry } from './statement-additions';
 import type { Target } from './statement-links';
@@ -63,6 +64,8 @@ export const ENTRIES_SCHEMA = {
     properties: {
       entry_id: text('An entry_id of the current version of the statement, as compare shows it.'),
       date: text('The purchase day the owner gives, YYYY-MM-DD, only for an entry that prints none.'),
+      owner_confirmed: { type: 'boolean', description: 'true: the owner says that no payment in the ledger is this posting, after they saw the candidates and the counts of gaps.' },
+      reason: { type: 'string', description: 'With owner_confirmed only: why, in their words. 1 to 500 characters and no full card number.' },
     },
   },
 };
@@ -140,7 +143,11 @@ function fieldsOf(value: unknown, place: string, properties: object): Record<str
 
 function parseAddedEntry(value: unknown, place: string): AddedEntry {
   const input = fieldsOf(value, place, ENTRIES_SCHEMA.items.properties);
+  const confirmed = optionalBoolean(input.owner_confirmed, `${place}.owner_confirmed`) ?? false;
+  if (!confirmed && input.reason !== undefined) throw invalidArgument(`${place}.reason`, 'a reason needs owner_confirmed: true');
   return {
+    owner_confirmed: confirmed,
+    reason: confirmed ? parseProof(input.reason, `${place}.reason`) : null,
     entry_id: requireString(input.entry_id, `${place}.entry_id`),
     date: input.date === undefined ? null : parseDay(input.date, `${place}.date`),
   };

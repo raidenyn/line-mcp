@@ -684,4 +684,61 @@ describe('composed server — ledger owner isolation', () => {
       .toMatchObject([{ id: fee.id, hidden: false, revision: fee.revision }]);
     expect((await call(bobClient, 'analyze_transactions')).total).toEqual(before.total);
   });
+
+  it('keeps the investigations of one owner from the other', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, args: Record<string, unknown>, name = 'reconcile_transactions'): Promise<any> =>
+      (await client.callTool({ name, arguments: args })).structuredContent;
+    const why = { reason: 'Billed another amount.', evidence: 'The bill.' };
+    /** A payment of 120.00 and a bill of 125.00 for it. */
+    const prepare = async (client: Client, currency: string) => {
+      const account = (await call(client, { action: 'add_account', provider: 'standalone', name: 'Investigated card' }, 'manage_accounts'))
+        .account.id as string;
+      const [{ id, revision }] = (await call(client, {
+        transactions: [{ account_id: account, date: '2026-04-20', description: 'Hotel', direction: 'out', amount: '120.00', currency }],
+        idempotency_key: 'investigated-hotel',
+      }, 'add_transactions')).transactions;
+      const statement = {
+        account_id: account, statement_date: '2026-04-30', currency, period_from: '2026-04-01', period_to: '2026-04-30',
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '125.00',
+        sections: [{
+          opening_balance: '0.00', closing_balance: '125.00',
+          entries: [{ page: 1, transaction_date: '2026-04-20', description: 'Hotel', direction: 'debit', billed_amount: '125.00' }],
+        }],
+      };
+      const { validation_token } = await call(client, { action: 'preview', statement });
+      const { statement_id } = await call(client, { action: 'save', statement, validation_token, idempotency_key: 'investigated-bill' });
+      const compared = await call(client, { action: 'compare', statement_id });
+      const entry_id = compared.items[0].entry.entry_id as string;
+      return {
+        id: id as string,
+        investigate: {
+          action: 'investigate', statement_id, comparison_token: compared.comparison_token, entry_id, transaction_id: id,
+          expected_revision: revision, idempotency_key: 'foreign-investigate', ...why,
+        },
+        add: {
+          statement_id, comparison_token: compared.comparison_token, idempotency_key: 'foreign-confirmed',
+          entries: [{ entry_id, owner_confirmed: true, reason: 'mine' }],
+        },
+      };
+    };
+    const hers = await prepare(aliceClient, 'THB');
+    const his = await prepare(bobClient, 'USD');
+    const { investigation } = await call(aliceClient, { ...hers.investigate, idempotency_key: 'investigated' });
+    const read = async (client: Client, id: string): Promise<unknown> =>
+      (await call(client, { transaction_ids: [id], include_adjustment_history: true }, 'list_transactions')).transactions;
+    const before = [await read(aliceClient, hers.id), await read(bobClient, his.id)];
+    for (const [args, name] of [
+      [hers.investigate, 'reconcile_transactions'],
+      [{ ...his.investigate, transaction_id: hers.id }, 'reconcile_transactions'],
+      [{
+        action: 'resolve', investigation_id: investigation.investigation_id, expected_revision: investigation.revision,
+        outcome: 'confirmed', idempotency_key: 'foreign-resolve', ...why,
+      }, 'reconcile_transactions'],
+      [hers.add, 'add_transactions'],
+    ] as const) {
+      expect((await call(bobClient, args, name)).error.code, JSON.stringify(args)).toBe('not_found');
+    }
+    expect([await read(aliceClient, hers.id), await read(bobClient, his.id)]).toEqual(before);
+  });
 });

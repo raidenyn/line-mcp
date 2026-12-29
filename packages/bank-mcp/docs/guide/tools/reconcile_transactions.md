@@ -17,6 +17,8 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `compare` | `statement_id`; `include_raw_text`, `limit`, `cursor` optional | Compares a saved statement with the ledger and changes nothing. |
 | `link` | `statement_id`, `comparison_token`, `links`, `idempotency_key` | Ties entries to payments that are there. |
 | `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
+| `investigate` | `transaction_id`, `expected_revision`, `reason`, `evidence`, `idempotency_key`; `statement_id`, `entry_id` and `comparison_token` together or not at all; `owner_confirmed` optional | Puts a payment whose amount differs from the bill under investigation. |
+| `resolve` | `investigation_id`, `expected_revision`, `outcome`, `reason`, `evidence`, `idempotency_key` | Ends an investigation with an outcome that the ledger shows. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
@@ -200,6 +202,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `marked_duplicate` | It is marked as a duplicate. | Ask the owner. |
 | `settlement_reversed` | The owner took its settlement back. | Ask the owner. |
 | `original_differs` | It does not show the original amount and currency of its entry. | Review with the owner. |
+| `under_investigation` | The payment or the entry of a changed purchase has an open investigation. | Resolve it first. |
 
 The reasons of a link hold only for a purchase that is billed anew, but for `evidence_changed`. A reference gives no reason.
 
@@ -233,7 +236,7 @@ A refused call changes nothing and answers `conflict` with the first of these in
 | `not_in_review` | A decision names a kept link. | Leave it out. |
 | `undecided` | `link_ids` have no decision. | Ask the owner about each. |
 | `overlap_unreviewed` | `statement_ids` overlap and are not confirmed. | Ask whether they are other bills, then send `overlap_ids`. |
-| `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`. | Drop the link, or settle the payment first. |
+| `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`, or `under_investigation` with its `investigation_id`, which goes before the others. | Drop the link, or settle the payment first. A pair under investigation waits until it is resolved. |
 
 ### Accepting a newer bill
 
@@ -281,7 +284,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `matched` | One transaction is this entry. | Nothing. |
 | `settlement_difference` | One transaction is this entry, but its value in the base currency is not the billed amount, or it has none. | Show `settlement`; the base amount is not changed. |
 | `description_difference` | Day and amount fit one transaction, the merchant does not. | Ask the owner whether it is the same purchase. |
-| `amount_difference` | One transaction is near, with another amount. | Show both amounts. When the bill is right, ask the owner, correct the payment with `adjust_transactions` (`correct`), compare again and link it. |
+| `amount_difference` | One transaction is near, with another amount. | Show both amounts and the bank message. See the action `investigate` of `automatic_action`. |
 | `ambiguous` | Which transaction it is cannot be said. | Show the candidates and the reasons; never pick one by order. |
 | `statement_only` | The ledger has nothing that fits. | See `automatic_action`. |
 | `ledger_only` | A transaction of the period that no entry names. | It may belong to the next bill, or not be on this one. |
@@ -302,15 +305,18 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `date_incomplete` | The entry has no complete date. |
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
 | `evidence_changed` | The message of a linked payment no longer says what it said when it was linked, hidden or marked. Show both, and ask whether the link still holds; `accept_evidence` of `adjust_transactions` ends it when it does. |
+| `under_investigation` | The entry or a transaction that it names has an open investigation of a differing amount. It is last among the reasons, and the entry has no action until the investigation is resolved. |
 | `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
 A transaction that is linked to another statement, or marked as a duplicate of one that is, is a candidate of an entry only by its amount: the same amount and currency, or an amount (the base amount for a purchase in another currency) within a tenth on the days of the purchase, or a purchase in another currency that has no base amount. Its merchant alone does not make it one. So an amount more than a tenth apart, such as an adjustment of 10.00 posted beside a purchase of 3485.00, is a posting of its own and can be added. A hidden transaction that was added from a statement is a candidate only of an entry of its own card with exactly its amount and currency.
 
 ### What could be done with an entry
 
-`automatic_action` has `action` (`link`, `add`, `settle` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
+`automatic_action` has `action` (`link`, `add`, `settle`, `investigate` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why; an entry that is not in the ledger at all can be added [at the owner's word](add_transactions.md#at-the-owners-word). An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
 
 `settle` is the action of a posted entry with a link whose payment does not show the billed amount, a payment without a value included: the billed amount can then lie over its value, by `set_settlement` of [`adjust_transactions`](adjust_transactions.md) with the `link_id` of the item. It is offered when the direction is the same and the amounts fit: the printed original in another currency than the base one is the amount of the message, and else a payment in the base currency has the printed original, or without one the billed amount. A third offer adopts the original of the bill: the message or the payment as entered has only the base currency, the entry prints another one, and the payment does not show it yet. The amounts need not agree, and the value may be the billed amount already, so `settlement.difference` may be `"0.00"`. It is never allowed by itself (`original_unconfirmed`), and the owner's yes goes with `adopt_original` of `set_settlement`. A payment added from a statement gets none. A hidden or marked payment gets no `settle`, and after a settlement nothing is offered, but for an adopted payment whose next entry has another billed amount. A `settle` that is not allowed changes nothing.
+
+`investigate` is offered where the bill and the bank message disagree about the original amount, and puts the payment under investigation without changing any figure. There are two cases: an entry that is `amount_difference`, with its one candidate; and an entry linked to a payment, neither hidden nor marked, whose message now says another amount than at the link, in the currency of the entry, that is not the amount of the entry. The second goes before `settle`. An entry that is or names something under investigation has no action, and its result and the counts stay as they are.
 
 | Code | Blocks | What to do |
 |---|---|---|
@@ -318,10 +324,10 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `overlap` | all | Show the overlapping statements; when they are two bills, `confirm_overlap`. |
 | `refresh_failed` | all | The fetch failed; see `ledger_status` and compare again. |
 | `not_caught_up` | all | The last fetch is older than the statement's days; compare again. |
-| `unread_messages` | link, add, settle | The refresh did not reach all messages; compare again. |
-| `failed_read` | link, add, settle | A message could not be read; show it and check the templates. |
-| `deferred_read` | link, add, settle | A message waits to be read again; compare again. |
-| `near_cutoff` | link, settle | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` the day is that of the message, not the printed one that the link laid over it. |
+| `unread_messages` | link, add, settle, investigate | The refresh did not reach all messages; compare again. |
+| `failed_read` | link, add, settle, investigate | A message could not be read; show it and check the templates. |
+| `deferred_read` | link, add, settle, investigate | A message waits to be read again; compare again. |
+| `near_cutoff` | link, settle, investigate | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` and for `investigate` of a linked payment the day is that of the message, not the printed one that the link laid over it. |
 | `evidence_changed` | link, settle | The message changed since a decision about this payment; show it, and link or settle with `owner_confirmed`, or accept it with `accept_evidence` of `adjust_transactions`, when the owner says so. |
 | `unparsed_message` | add | No template reads a message with the amount or the merchant; show it. |
 | `card_unidentified` | add | Give the card or account its identifier with `manage_accounts`. |
@@ -332,7 +338,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `original_unconfirmed` | settle | The message or the payment as entered has only the base currency and the bill prints another one; show both and ask whether the payment is to count with the original of the bill. After the owner's yes, send `set_settlement` with `adopt_original: true` and `owner_confirmed: true`. |
 | `settlement_reversed` | settle | The owner took a settlement of this link back; ask before you settle it again. |
 
-`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last five codes, each about one pair, are never in it.
+`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` or `investigate` is offered, and the codes of its payment alone only then, and the last five codes, each about one pair, are never in it.
 
 ### Arithmetic
 
@@ -365,6 +371,7 @@ A refused pair makes the answer `conflict`, and `details.refused` has its place,
 
 | `reason` | Meaning | What to do |
 |---|---|---|
+| `under_investigation` | The entry or the payment has an open investigation (`investigation_id`), also with `owner_confirmed`. | Resolve it first; `unlink` still works. |
 | `entry_linked` | The entry has a link. | `unlink` it first, when the owner says it is wrong. |
 | `transaction_linked` | The payment has a link; `link_id` and `statement_id` name it. | Show the owner the other statement. |
 | `wrong_source` | The payment is of another chat or source. | Do not link; it is not this bill's payment. |
@@ -390,6 +397,72 @@ Only when the owner says so.
 `expected_revision` is the `revision` of the link, from `statement_links` or the item. The payment gets back what it had before, as its message says it now. The pairing is kept as rejected, so only the owner can have it linked again, under the same `link_id`. It answers `statement_id` and the same fields as one pair of `link`. An old revision answers `conflict` with `stale_link`, `current_revision` and `active`.
 
 An `unlink` also takes a settlement of the link away, an adopted original with it: the payment gets back what it had before the link, its value included, and the next link of the pair begins without the memory of a settlement that was taken back.
+
+## Investigating a differing amount
+
+`investigate` keeps the reason and the evidence of a difference between a bill and a bank message and changes no figure. The row then has `investigation` in `list_transactions` and is on the `needs_review` list until the investigation is resolved.
+
+```json
+{ "action": "investigate", "statement_id": "…", "entry_id": "…", "comparison_token": "…", "transaction_id": "…",
+  "expected_revision": 1, "reason": "The bill says 125.00, the alert 120.00.", "evidence": "Statement of January, page 1",
+  "idempotency_key": "…" }
+```
+
+`expected_revision` is the `revision` of the transaction. With an entry the server fetches new messages first and judges the `comparison_token` as `link` does. A call takes one pair and makes the token stale: compare again before the next one. There are two ways to open one:
+
+- A pair that the comparison offers with the action `investigate` and `allowed: true`, and only for the one transaction of the item, needs no yes. The history names the actor `agent`.
+- Any other pair, and a payment that no bill has (without `statement_id`, `entry_id` and `comparison_token`), needs `owner_confirmed: true` after the owner said so. The actor is `owner`.
+
+The answer is `transaction_id`, the new `revision` and `investigation` with `investigation_id`, `revision`, `statement_id`, `entry_id`, `reason`, `evidence`, `message_id`, `opened_at` and `opened_by`.
+
+A call that does not fit is `conflict`, stores nothing and has in `details.reason` the first of these that holds. Only `needs_owner` ends with `owner_confirmed: true`.
+
+| `details.reason` | Meaning | More in `details` |
+|---|---|---|
+| `stale_comparison` | The comparison has changed since it was read. | |
+| `blocked` | The statement is a draft or overlaps another. | `blocked_by` |
+| `stale` | The transaction has another revision. | `current_revision` |
+| `under_investigation` | The transaction or the entry has an open investigation. | `investigation_id` |
+| `hidden` | The transaction is hidden. | |
+| `marked_duplicate` | It is marked as a duplicate. | `duplicate_of` |
+| `not_posted` | The entry is informational. | |
+| `entry_linked` | The entry is linked to another transaction. | `link_id` |
+| `transaction_linked` | The transaction is linked to another entry. | `link_id`, `statement_id` |
+| `wrong_source`, `wrong_account`, `direction_differs` | As for `link`: the two can never be one pair. | |
+| `currency_differs` | The amount of the payment and that of the entry are in other currencies. | |
+| `no_difference` | The payment shows the amount of the entry, and no linked message says another. | |
+| `needs_owner` | No `owner_confirmed`, and the pair is not offered. | with an entry `result`, `reasons`, `blocked_by` |
+
+### Resolving
+
+`resolve` ends an investigation. Take the step of the outcome first; `resolve` checks that the ledger shows it, changes no figure and hides nothing, and asks no source.
+
+```json
+{ "action": "resolve", "investigation_id": "…", "expected_revision": 1, "outcome": "corrected",
+  "reason": "The bank billed 125.00.", "evidence": "The owner said so.", "idempotency_key": "…" }
+```
+
+`expected_revision` is the `revision` of the `investigation` of the row.
+
+| `outcome` | What it says | Step first | `missing` |
+|---|---|---|---|
+| `corrected` | The message was wrong. | `correct` of `adjust_transactions`; with an entry, to its amount and currency | `correction`, `amount` |
+| `hidden` | The alert is no payment. | `hide` | `hidden` |
+| `duplicate` | It is another row once more. | `duplicates` of `classify_transactions` | `duplicate_mark` |
+| `different_payments` | The entry is another payment. It is then kept apart from the row, as after an unlink. | `unlink`, when they are linked | `entry`, `unlink` |
+| `confirmed` | The amounts stand. | none; with an entry the row shows its amount and currency, and it is neither hidden nor marked | `restore`, `unmark`, `amount` |
+
+A call that does not fit is `conflict` and stores nothing, with `details.reason`: `already_resolved` (`outcome`, `current_revision`), `stale` (`current_revision`) or `not_resolved` (`outcome`, `missing`, `shown` and, with an entry, `entry`, each `amount` and `currency`). An unknown `investigation_id` is `not_found`. An entry of a version that is no longer in force counts as none.
+
+The answer is `transaction_id`, the new `revision`, `investigation_id`, `investigation_revision`, `outcome`, `resolved_at`, `statement_id` and `entry_id`.
+
+### Opening again
+
+A step of the owner that takes back what an outcome rests on opens the investigation again, with its reason, evidence and opening: `restore` after `hidden`, a mark taken off after `duplicate`, and a `correct` or `revert` that changes the amount or currency after `corrected` or `confirmed`. A `corrected` without an entry also opens when the correction ends. Nothing opens while the payment has another open investigation. It opens without the entry when that entry has another payment or another investigation by now.
+
+### Over a replacement and a deletion
+
+A newer version of the bill carries each investigation, open or resolved, to the entry in the place of its entry; an automatic activation has one for every entry. Where there is none, and after the deletion of the statement, it stays on the payment with `statement_id: null` and `entry_id: null` and is resolved by the rules without an entry: `confirmed` can be accepted, `different_payments` misses `entry`. Both raise the `revision` of the investigation and add nothing to the history of the transaction.
 
 ## Deleting
 

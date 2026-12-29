@@ -137,3 +137,27 @@ export async function adjust(id: string, operation: string, more: Args = {}): Pr
 
 /** Lays `correction` over a transaction at its present revision; its element of `adjusted`. */
 export const correct = (id: string, correction: Args): Promise<Body> => adjust(id, 'correct', { correction });
+
+export const WHY = { reason: 'The bill says another amount.', evidence: 'Statement of January.' };
+
+/** The arguments of `investigate` of the first entry of the comparison with this row, as the agent sends them. */
+export const investigateArgs = async (statementId: string, transaction: string, more: Args = {}): Promise<Args> => {
+  const { token, items } = await entriesOf(statementId);
+  return {
+    action: 'investigate', statement_id: statementId, comparison_token: token, entry_id: items[0].entry.entry_id as string,
+    transaction_id: transaction, expected_revision: (await row(transaction)).revision as number, idempotency_key: randomUUID(), ...WHY, ...more,
+  };
+};
+
+export const investigate = async (statementId: string, transaction: string, more: Args = {}): Promise<Body> =>
+  ok(TOOL, await investigateArgs(statementId, transaction, more)) as Promise<Body>;
+
+/** The arguments of `resolve` of an investigation of a row or an answer. */
+export const resolveArgs = (investigation: Body, outcome: string, more: Args = {}): Args => ({
+  action: 'resolve', investigation_id: investigation.investigation_id as string, expected_revision: investigation.revision as number, outcome,
+  idempotency_key: randomUUID(), reason: 'Settled with the owner.', evidence: 'The owner said so.', ...more,
+});
+
+/** Resolves the investigation that the row shows. */
+export const resolve = async (id: string, outcome: string, more: Args = {}): Promise<Body> =>
+  ok(TOOL, resolveArgs((await row(id)).investigation as Body, outcome, more)) as Promise<Body>;

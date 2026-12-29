@@ -35,6 +35,8 @@ export interface RowFacts {
   corrected_amount: boolean; // the owner laid an amount over that of the message
   evidence_changed: boolean; // its message no longer says what it said at a decision of the owner
   late: string[]; // the added rows or the alerts that may be the same payment
+  /** The amount and currency of the evidence of its link, `null` without one. */
+  decided: { amount: number; currency: string } | null;
 }
 
 export type StatementResult = 'matched' | 'settlement_difference' | 'description_difference' | 'amount_difference'

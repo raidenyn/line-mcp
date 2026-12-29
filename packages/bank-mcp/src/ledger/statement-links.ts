@@ -12,6 +12,7 @@ import {
   type MoneyValues, type Override,
   type Prepared as SqlOf, renewCorrection,
 } from './overrides';
+import { openInvestigations } from './open-investigations';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { pairDays, relationOf, type EntryFacts } from './statement-match';
 import type { CurrentStatement, StatementHost } from './statement-store';
@@ -28,7 +29,8 @@ export interface LinkAnswer { statement_id: string; linked: LinkedPair[] }
 export type UnlinkAnswer = { statement_id: string } & LinkedPair;
 
 export type PairRefusal = 'entry_linked' | 'transaction_linked' | 'wrong_source' | 'wrong_account' | 'hidden'
-  | 'marked_duplicate' | 'correction_pending' | 'direction_differs' | 'amount_differs' | 'not_compared' | 'not_certain';
+  | 'marked_duplicate' | 'correction_pending' | 'direction_differs' | 'amount_differs' | 'not_compared' | 'not_certain'
+  | 'under_investigation';
 
 /** `active`: a link. `reference`: an informational entry that names a transaction and changes nothing of it. */
 export type MatchState = 'active' | 'reference';
@@ -53,6 +55,8 @@ interface Prepared extends Facing {
   source: number;
   /** An item of the comparison names the transaction. */
   compared: boolean;
+  /** The open investigation of the entry or the transaction. */
+  investigation: string | undefined;
 }
 
 type Check = (prepared: Prepared) => [PairRefusal, Record<string, unknown>?] | false;
@@ -89,6 +93,7 @@ export const FACT_CHECKS: readonly FactCheck[] = [
 
 /** In the order in which a pair is refused: the first that holds is its reason. */
 const CHECKS: readonly Check[] = [
+  ({ investigation }) => investigation !== undefined && ['under_investigation', { investigation_id: investigation }],
   ({ item }) => item.link !== null && ['entry_linked', { link_id: item.link.link_id }],
   ({ row, entry }) => !entry.informational && row.link !== null && ['transaction_linked', { link_id: row.link.link_id, statement_id: row.link.statement_id }],
   ({ row, source }) => row.source !== source && ['wrong_source'],
@@ -151,18 +156,18 @@ const unknown = (field: string): LedgerError =>
 /** Makes the pair of an entry and a transaction active; `replaced` is what an unlink of a link puts back. */
 export function writeMatch(
   host: Pick<StatementHost, 'prepared' | 'now'>, owner: string, entry: string, id: string, replaced: Override | null,
-  state: MatchState = 'active', reversed = false,
+  { state = 'active', reversed = false, added = false }: { state?: MatchState; reversed?: boolean; added?: boolean } = {},
 ): { link_id: string; revision: number } {
   return host.prepared(`
-    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
-    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced, @reversed)
+    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed, added)
+    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced, @reversed, @added)
     ON CONFLICT (entry, transaction_id) DO UPDATE SET state = excluded.state, link_id = COALESCE(link_id, excluded.link_id),
       revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at,
-      settlement_reversed = excluded.settlement_reversed
+      settlement_reversed = excluded.settlement_reversed, added = MAX(added, excluded.added)
     RETURNING link_id, revision
   `).get({
     owner, entry, id, state, now: host.now(), link_id: randomUUID(), replaced: replaced === null ? null : storedOverride(replaced),
-    reversed: reversed ? 1 : 0,
+    reversed: reversed ? 1 : 0, added: added ? 1 : 0,
   }) as { link_id: string; revision: number };
 }
 
@@ -276,6 +281,7 @@ export class StatementLinks {
     const entries = new Map(facts.map((entry) => [entry.entry_id, entry]));
     const items = new Map(comparison.items.flatMap((item) => (item.entry ? [[item.entry.entry_id, item] as const] : [])));
     const compared = new Set(comparison.items.flatMap((item) => item.transactions.map(({ id }) => id)));
+    const open = openInvestigations(this.sql, owner);
     return pairs.map((pair, index) => {
       const entry = entries.get(pair.entry_id);
       if (!entry) throw unknown(`links[${index}].entry_id`);
@@ -284,6 +290,7 @@ export class StatementLinks {
       return {
         pair, entry, row, item: items.get(pair.entry_id)!, compared: compared.has(row.id),
         account: current.account.id, source: current.account.source,
+        investigation: open.rows.get(row.id) ?? open.entries.get(entry.entry_id),
       };
     });
   }
@@ -307,7 +314,7 @@ export class StatementLinks {
 
   /** A match with the state reference, which lays nothing over the transaction. */
   private refer(owner: string, { pair, row }: Prepared): LinkedPair {
-    const match = writeMatch(this.host, owner, pair.entry_id, row.id, null, 'reference');
+    const match = writeMatch(this.host, owner, pair.entry_id, row.id, null, { state: 'reference' });
     return {
       entry_id: pair.entry_id, transaction_id: row.id, link_id: match.link_id, link_revision: match.revision,
       revision: row.revision, ...shownValues(row),

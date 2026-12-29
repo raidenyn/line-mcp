@@ -69,3 +69,14 @@ describe('fingerprint of a corrected row', () => {
     expect(new Set([...all, 'b30056ea45dcd6ec']).size).toBe(changes.length + 1);
   });
 });
+
+describe('fingerprint of a row under investigation', () => {
+  const investigation = (revision: number, id = 'i1') => ({ investigation_id: id, revision }) as LedgerTransaction['investigation'];
+
+  it('keeps the token of a row without one and changes with it and its revision', () => {
+    expect(fingerprint([{ ...row, investigation: null }])).toBe('b30056ea45dcd6ec');
+    const all = [null, investigation(1), investigation(2), investigation(1, 'i2')]
+      .map((value) => fingerprint([{ ...row, investigation: value }]));
+    expect(new Set(all).size).toBe(4);
+  });
+});

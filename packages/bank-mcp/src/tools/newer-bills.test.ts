@@ -275,6 +275,15 @@ const REASONS: Array<[string, () => Promise<Made>, string[]]> = [
     await billedAnew(made);
     return made;
   }, ['original_differs']],
+  ['a payment under investigation', async () => {
+    const made = await base();
+    await ok(TOOL, {
+      action: 'investigate', transaction_id: made.bought, expected_revision: (await row(made.bought)).revision as number,
+      owner_confirmed: true, idempotency_key: randomUUID(), reason: 'r', evidence: 'e',
+    });
+    await billedAnew(made);
+    return made;
+  }, ['under_investigation']],
   ['a source that cannot be read', async () => {
     const made = await base();
     await billedAnew(made);
@@ -665,6 +674,20 @@ describe('an automatic activation', () => {
     state.lineDown = false;
     expect((await row(made.bought)).base_amount).toBe('3485.00');
     await accept(await review(made.statementId));
+  });
+
+  it('covers the investigations of the bill in its token, and no other', async () => {
+    const made = await base();
+    const elsewhere = await purchase('7.00', { merchant: 'Else' });
+    const investigateRow = async (id: string): Promise<unknown> => ok(TOOL, {
+      action: 'investigate', transaction_id: id, expected_revision: (await row(id)).revision as number,
+      owner_confirmed: true, idempotency_key: randomUUID(), reason: 'r', evidence: 'e',
+    });
+    const found = await billedAnew(made);
+    await investigateRow(elsewhere);
+    expect((await review(made.statementId)).confirm_token).toBe(found.confirm_token);
+    await investigateRow(made.boughtTea);
+    expect(await refusedAccept(found)).toMatchObject({ details: { reason: 'stale_token' } });
   });
 
   it('refuses a token or a revision that no longer holds', async () => {

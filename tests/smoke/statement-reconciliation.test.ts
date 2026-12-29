@@ -609,17 +609,77 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect((await rows()).map(({ id }) => id)).not.toContain(dinner.id);
   });
 
-  it('scenario 3: offers no investigation or closure', async () => {
+  it('scenario 3: offers no closure', async () => {
     const { tools } = await world.owner!.client.listTools();
     const offered = JSON.stringify(tools.filter(({ name }) => ['add_transactions', 'adjust_transactions', TOOL].includes(name)));
-    expect(offered).not.toMatch(/investigat|"?resolve"?|\bclose\b|reconciled/i);
-    for (const action of ['settle', 'investigate', 'resolve', 'close', 'reopen']) {
+    expect(offered).not.toMatch(/\bclose\b|reconciled/i);
+    for (const action of ['settle', 'close', 'reopen']) {
       expect((await send(TOOL, { action, statement_id: world.statement })).error.code).toBe('invalid_argument');
     }
     for (const operation of ['investigate']) {
       const adjustments = [adjustment(await row(world.cash.id), operation)];
       expect((await send('adjust_transactions', { adjustments, idempotency_key: operation })).error.code).toBe('invalid_argument');
     }
+  });
+
+  it('scenario 3: investigates a differing amount', async () => {
+    const [{ id }] = (await ok('add_transactions', {
+      transactions: [{
+        account_id: world.bank, card_id: world.visa, date: '2026-06-10', description: 'Gallery', direction: 'out', amount: '120.00', currency: 'THB',
+      }],
+      idempotency_key: 'gallery',
+    })).transactions as Answer[];
+    const june = {
+      account_id: world.bank, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-30',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '125.00',
+      sections: [{
+        card_id: world.visa, opening_balance: '0.00', closing_balance: '125.00', entries: [entry('2026-06-10', 'Gallery', '125.00')],
+      }],
+    };
+    const { validation_token } = await reconcile('preview', { statement: june });
+    const { statement_id } = await reconcile('save', { statement: june, validation_token, idempotency_key: 'june' });
+    const juneNow = (): Promise<Answer> => reconcile('compare', { statement_id });
+    const why = { reason: OWNER_SAID, evidence: OWNER_SAID };
+    const compared = await juneNow();
+    const at = { statement_id, comparison_token: compared.comparison_token };
+    const entry_id = compared.items[0].entry.entry_id as string;
+    const { investigation } = await reconcile('investigate', {
+      ...at, ...why, entry_id, transaction_id: id, expected_revision: (await row(id)).revision, idempotency_key: 'investigate',
+    });
+    const linking = async (key: string): Promise<Args> => ({
+      action: 'link', statement_id, comparison_token: (await juneNow()).comparison_token, idempotency_key: key,
+      links: [{ entry_id, transaction_id: id, owner_confirmed: true, reason: OWNER_SAID }],
+    });
+    expect((await send(TOOL, await linking('refused'))).error.details.refused).toMatchObject([{ reason: 'under_investigation' }]);
+    const shown = async (): Promise<unknown[]> => [(await row(id)).investigation, (await juneNow()).items];
+    const before = await shown();
+    await stop();
+    await start();
+    expect(await shown()).toEqual(before);
+    expect(before[0]).toEqual(investigation);
+
+    await ok('adjust_transactions', {
+      adjustments: [adjustment(await row(id), 'correct', { correction: { amount: '125.00' } })], idempotency_key: 'gallery-right',
+    });
+    await reconcile('resolve', {
+      ...why, investigation_id: investigation.investigation_id, expected_revision: investigation.revision, outcome: 'corrected',
+      idempotency_key: 'resolve',
+    });
+    await ok(TOOL, await linking('gallery-link'));
+    expect((await juneNow()).items).toMatchObject([{ reasons: ['linked'] }]);
+    expect(await row(id)).toMatchObject({ amount: '125.00', investigation: null });
+
+    const plan = await reconcile('delete', { statement_id });
+    await reconcile('delete', {
+      statement_id, confirm_token: plan.confirm_token, expected_revision: plan.current_revision, idempotency_key: 'delete-june',
+    });
+    await ok('adjust_transactions', { adjustments: [adjustment(await row(id), 'revert')], idempotency_key: 'gallery-revert' });
+    const again = (await row(id)).investigation;
+    expect(again).toMatchObject({ investigation_id: investigation.investigation_id, entry_id: null });
+    await reconcile('resolve', {
+      ...why, investigation_id: again.investigation_id, expected_revision: again.revision, outcome: 'confirmed', idempotency_key: 'confirm',
+    });
+    expect(await row(id)).toMatchObject({ amount: '120.00', investigation: null });
   });
 
   it('scenario 3: corrects a payment and takes it back', async () => {
@@ -750,7 +810,7 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     const refused = await send(TOOL, { action: 'preview', statement });
     expect(refused.error.code).toBe('invalid_argument');
     expect(JSON.stringify(refused)).not.toContain(FULL_CARD);
-    await saysNothingOf([FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Juice Stand', 'Gym', 'Lunch', 'Museum', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']);
+    await saysNothingOf([FULL_CARD, 'Grocer', 'Bookshop', 'Lamp Studio', 'Kiosk', 'Tea House', 'Night Bus', 'Juice Bar', 'Juice Stand', 'Gym', 'Lunch', 'Museum', 'Gallery', 'REF-7788', 'REF-9900', COMMENT, OWNER_SAID, 'x1111']);
   });
 });
 

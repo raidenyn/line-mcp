@@ -327,7 +327,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap'],
+      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve'],
     },
   };
 
@@ -623,6 +623,8 @@ describe('contract: Filter set', () => {
       'hidden',
       // Links of statement entries
       'has_statement_link', 'statements', 'evidence_changed', 'has_override',
+      // Investigations
+      'under_investigation',
     ]));
     const figures = (await client.listTools()).tools.find(({ name }) => name === 'analyze_transactions')!;
     expect((figures.inputSchema.properties as Record<string, { properties: unknown }>).filter.properties).toEqual(filter.properties);
@@ -704,7 +706,7 @@ describe('contract: Filter set', () => {
       changed_since: '2026-06-05', merchants: ['FOOD SHOP'], tags: ['food TAG'], currency: 'THB', direction: 'out',
       amount_min: 99, amount_max: '100.00', counts_in_totals: true, marked_duplicate: false,
       has_account: true, has_card: true, has_merchant: true, has_tag: true, has_comment: true, hidden: false,
-      has_statement_link: false, evidence_changed: false, has_override: false, report_period: { from: '2026-01-01', to: null },
+      has_statement_link: false, evidence_changed: false, has_override: false, under_investigation: false, report_period: { from: '2026-01-01', to: null },
     };
     /** Another value of each field, that the lunch does not have. */
     const others: Args = {
@@ -712,7 +714,7 @@ describe('contract: Filter set', () => {
       needs_review: false, changed_since: '2026-06-06', merchants: ['Books shop'], tags: ['Books tag'], currency: 'USD', direction: 'in',
       amount_max: 99.99, counts_in_totals: false, marked_duplicate: true,
       has_account: false, has_card: false, has_merchant: false, has_tag: false, has_comment: false, hidden: true,
-      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true,
+      has_statement_link: true, statements: [statementId], evidence_changed: true, has_override: true, under_investigation: true,
     };
     return { found, dated, all: { ...dated, period: 'this_week' }, others };
   }
@@ -818,6 +820,7 @@ describe('contract: Analytics', () => {
     db.close();
     statement = await savedStatement(account);
     layOver(ids.lunch, ids.book);
+    investigated(ids.lunch);
     unfiltered = (await ok('list_transactions')).transactions.length as number;
   });
 
@@ -838,6 +841,15 @@ describe('contract: Analytics', () => {
     db.close();
   }
 
+  function investigated(id: string): void {
+    const db = new Database(join(root, 'bank.db'));
+    db.prepare(`
+      INSERT INTO ledger_investigations (id, owner, transaction_id, reason, evidence, opened_at, opened_by)
+      SELECT 'i-1', owner, id, 'r', 'e', 1, 'agent' FROM ledger_transactions WHERE id = ?
+    `).run(id);
+    db.close();
+  }
+
   /** One value of each field that finds some transactions and not all. `counts_in_totals: false` is the case Nothing counts, tested by itself. */
   const FILTERS: Record<string, () => Args> = {
     period: () => ({ period: 'this_month' }), date_from: () => ({ date_from: '2026-05-29' }), date_to: () => ({ date_to: '2026-06-02' }),
@@ -851,6 +863,7 @@ describe('contract: Analytics', () => {
     hidden: () => ({ hidden: false }),
     has_statement_link: () => ({ has_statement_link: true }), statements: () => ({ statements: [statement] }),
     evidence_changed: () => ({ evidence_changed: true }), has_override: () => ({ has_override: true }),
+    under_investigation: () => ({ under_investigation: true }),
     report_period: () => ({ report_period: { from: '2026-05-01', to: null } }),
   };
 
@@ -973,6 +986,8 @@ describe('contract: Ledger data model', () => {
     expect((row as Body).settlement).toBeNull();
     expect(fields[fields.indexOf('settlement') + 1]).toBe('corrected');
     expect((row as Body).corrected).toBeNull();
+    expect(fields[fields.indexOf('corrected') + 1]).toBe('investigation');
+    expect((row as Body).investigation).toBeNull();
   });
 
   it('gives the billed amount of a settled row with the valuation under it', () => {
@@ -1018,7 +1033,12 @@ describe('contract: Ledger data model', () => {
       'seq', 'id', 'version', 'section', 'position', 'page', 'transaction_date', 'transaction_time', 'posting_date', 'description',
       'direction', 'billed_amount', 'original_amount', 'original_currency', 'informational',
     ],
-    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced'],
+    ledger_statement_matches: ['entry', 'transaction_id', 'state', 'created_at', 'updated_at', 'link_id', 'revision', 'replaced', 'added'],
+    ledger_investigations: [
+      'id', 'transaction_id', 'entry', 'revision', 'reason', 'evidence', 'message_id', 'opened_at', 'opened_by', 'outcome', 'resolved_at',
+      'resolved_amount', 'resolved_currency',
+    ],
+    ledger_distinct_payments: ['added', 'other'],
     ledger_decided_evidence: [
       'transaction_id', 'account', 'amount', 'currency', 'direction', 'date', 'day_from', 'day_to',
       'accepted', 'accepted_identifier', 'accepted_record',
@@ -1538,7 +1558,7 @@ describe('contract: entries of a statement', () => {
     const { tools } = await client.listTools();
     const schema = tools.find((tool) => tool.name === 'add_transactions')!.inputSchema.properties as Body;
     expect(Object.keys(schema.transactions.items.properties)).not.toContain('entry_id');
-    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date']);
+    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date', 'owner_confirmed', 'reason']);
   });
 });
 

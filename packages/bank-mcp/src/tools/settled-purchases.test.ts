@@ -7,6 +7,7 @@ import {
 } from './statement-test-support';
 import {
   ADJUST, original, abroad, row, fetchedIds, purchase, entriesOf, link, linked, type Linked, entryOf, adjustArgs, lists, change, everything, pendingCorrection, removeStatement, type Body, corrected, activate, lastEntry,
+  SECOND, correct, retemplate,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -600,5 +601,20 @@ describe('a settlement after a deletion', () => {
       expect(Object.keys({ ...entry.old_values, ...entry.new_values }).sort())
         .toEqual(['account_id', 'card_id', 'date', 'linked', 'occurred_at']);
     }
+  });
+});
+
+describe('a settlement beside an offer to investigate', () => {
+  it('still needs the owner when the message of a corrected purchase says another amount', async () => {
+    const before = await fetchedIds();
+    alert('95.00', { currency: 'USD', after: ' shop Starbucks acct x1111 day 2026-12-10 now 90.00' });
+    const id = (await fetchedIds()).find((one) => !before.includes(one))!;
+    await correct(id, { amount: '100.00', currency: 'USD' });
+    const made = await linked(abroad(), id);
+    await retemplate(SECOND);
+    expect((await action(made.statementId)).action).toBe('investigate');
+    const error = await refusedSettle(made);
+    expect(error.details.needs_owner[0].blocked_by).toContain('evidence_changed');
+    await settle(made, { owner_confirmed: true });
   });
 });

@@ -33,6 +33,7 @@ Put everything into one message:
   - a row without a category. When its state is `suggested`, offer its `suggested_categories`; the owner may name any other. When it is `unidentified`, see [Merchants first](#merchants-first). For a `reversal` ask instead which charge the bank cancelled;
   - a row with a `correction`: show what differs between `old_values` and `new_values`, and ask whether to take the new facts;
   - a row with `possible_duplicates`: show all of them, read with `transaction_ids` those that are not on the list, and ask whether they are one payment and which one stays. When one of them was added from a statement (`origin` `statement`) and the other is a later bank alert, the added row stays, since it has the value of the bill, and the alert is its duplicate; when they are two payments, nothing is marked;
+  - a row with an `investigation`: show its `reason`, `evidence` and amount, and ask what happened. See [A row under investigation](#a-row-under-investigation);
   - a row with `evidence_changed: true` that is `hidden: true`, has a `duplicate_of` or has a `corrected`: see [A decision that no longer fits](#a-decision-that-no-longer-fits);
   - a row with `evidence_changed: true` otherwise: say that its bank message no longer fits the bill or account that it was tied to, show what the row and its message say (`overrides.purchase`, `correction` and the message text), and ask whether the tie is still right. See [A tie that no longer fits](#a-tie-that-no-longer-fits).
 
@@ -66,6 +67,10 @@ A hidden, marked or corrected row with `evidence_changed: true` has a message th
   - The correction is right and the assignment or the day of a deleted statement is wrong: say that `revert` takes the correction away too. Undo first a link, a hiding, a mark or a pair, `revert`, send `correct` again with the same values, and offer to bring back what is still right.
 
 Send these after the one write of the report and before the final list, with the current `revision` of the row: read it again when the write changed it, such as by an accepted `correction`.
+
+### A row under investigation
+
+An `investigation` says that the amount of the row is in doubt. After the one write of the report and before the final list, go on as the section "Investigate a differing amount" of `line://skills/save-statement` says when a bill is involved (`entry_id` is set, or the owner has the bill), and otherwise take the step of the outcome and send `resolve` of `reconcile_transactions`. Without an answer, send nothing for it: the row stays on the review list.
 
 ## Pair a refund
 
