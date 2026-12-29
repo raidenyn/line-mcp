@@ -6,7 +6,7 @@ import {
 import {
   change, closeBill, closedBill, closingArgs, everything, link, purchase, removeStatement, row, statementOf, type Body,
 } from './settlement-test-support';
-import { defer, leftOver, resolvedBill } from './deferred-test-support';
+import { defer, deferringArgs, leftOver, resolvedBill, undeferringArgs } from './deferred-test-support';
 
 beforeAll(startRegex);
 afterAll(stopRegex);
@@ -215,5 +215,63 @@ describe('a closing that is repeated or interrupted', () => {
   it('keeps the row of the linked payment as it was', async () => {
     const { id } = await closedBill();
     expect((await row(id)).adjustment_history.map((one: Body) => one.operation)).toEqual(['link']);
+  });
+});
+
+describe('closings and deferrals with the guard off', () => {
+  it('ask no source, and a new alert still opens a closed bill', async () => {
+    const { statementId } = await resolvedBill();
+    const free = await leftOver(statementId);
+    await defer(statementId, [free]);
+    const args = [
+      await deferringArgs(statementId, [free]), await undeferringArgs(statementId, [free]), await closingArgs(statementId),
+    ];
+    await closeBill(statementId);
+    await closeStore();
+    await open({ reconciliationWrites: false });
+    state.asked.length = 0;
+    for (const one of args) expect((await refusal(one)).details).toMatchObject({ reason: 'writes_disabled' });
+    expect(state.asked).toEqual([]);
+    alert('12.00', { merchant: 'Tops' });
+    await ok('list_transactions', {});
+    expect((await statementOf(statementId)).reopened.reasons).toEqual(['transaction_open']);
+  });
+});
+
+describe('the keys and the log of closings and deferrals', () => {
+  const historyOf = async (id: string): Promise<string[]> => (await row(id)).adjustment_history.map((one: Body) => one.operation);
+
+  it('answer a repeated key with the stored answer and one history entry, and refuse it with other arguments', async () => {
+    const { statementId } = await resolvedBill();
+    const free = await leftOver(statementId);
+    const twice = async (args: Record<string, unknown>, other: Record<string, unknown>): Promise<void> => {
+      const first = await ok(TOOL, args);
+      expect(await ok(TOOL, args)).toEqual(first);
+      expect((await refusal({ ...args, ...other })).details).toMatchObject({ reason: 'idempotency_key_reused' });
+    };
+    await twice(await deferringArgs(statementId, [free]), { reason: 'Another.' });
+    await twice(await undeferringArgs(statementId, [free]), { reason: 'Another.' });
+    expect(await historyOf(free)).toEqual(['defer', 'undefer']);
+    await defer(statementId, [free]);
+    await twice(await closingArgs(statementId), { expected_revision: 99 });
+  });
+
+  it('write no merchant, amount or reason to the log', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const { statementId, id } = await resolvedBill('4321.00');
+    const free = await leftOver(statementId, '8765.00', { merchant: 'Secretshop' });
+    await refusal(await closingArgs(statementId));
+    await refusal(await deferringArgs(statementId, [free], { reason: 'Hidden motive 4111 1111 1111 1111' }));
+    await defer(statementId, [free], { reason: 'Private slip.' });
+    await closeBill(statementId);
+    await ok('adjust_transactions', {
+      adjustments: [{
+        transaction_id: id, expected_revision: (await row(id)).revision, operation: 'hide', reason: 'Quiet cause.', evidence: 'e',
+      }],
+      idempotency_key: randomUUID(),
+    });
+    expect((await statementOf(statementId)).state).toBe('open');
+    expect(logged.mock.calls.map((one) => String(one[0])).join(''))
+      .not.toMatch(/motive|Private|Quiet|4111|4321|432100|8765|876500|Secretshop/);
   });
 });

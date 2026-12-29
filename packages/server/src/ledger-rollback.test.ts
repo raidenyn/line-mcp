@@ -1170,4 +1170,145 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     await off.call('classify_transactions', { duplicates: [{ transaction_id: kiosk, duplicate_of: null }] });
     expect((await shown(off.call, kiosk)).row.investigation).toMatchObject({ reason: WHY.reason });
   });
+
+  const removeStep26 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(WITHOUT_STEP_26);
+    db.close();
+  };
+
+  const closureOf = async (call: Call): Promise<unknown[]> => ((await call('reconcile_transactions', { action: 'list' })).statements as Answer[])
+    .map(({ statement_id, state, closed_at, reopened }) => ({ statement_id, state, closed_at, reopened }))
+    .sort((a, b) => String(a.statement_id).localeCompare(String(b.statement_id)));
+
+  it('upgrades a ledger of before closings and changes nothing of it', async () => {
+    const { call, bankDbPath, all } = await investigatedLedger('different_payments');
+    const before = await investigatedReads(call, all);
+    await stopServer();
+    const stored = storedInvestigations(bankDbPath);
+    removeStep26(bankDbPath);
+
+    const after = await restart();
+    expect(fs.existsSync(`${bankDbPath}.before-step-26`)).toBe(true);
+    expect(storedInvestigations(bankDbPath)).toEqual(stored);
+    expect(await investigatedReads(after.call, all)).toEqual(before);
+    expect(await closureOf(after.call)).toMatchObject([{ state: 'open', closed_at: null, reopened: null }]);
+  });
+
+  interface MarchBill { statementId: string; paid: string; extra: string; copy: string; linkId: string; closeArgs: Answer; closed: Answer }
+
+  /** A closed bill of March of a new account: one linked payment, one deferred to the next bill, one marked as a duplicate. */
+  async function marchBill(call: Call, name: string): Promise<MarchBill> {
+    const { account } = await call('manage_accounts', {
+      action: 'add_account', provider: 'standalone', name, base_currency: 'THB', owner_timezone: 'Asia/Bangkok',
+    });
+    const cash = (date: string, amount: string): Answer =>
+      ({ account_id: account.id, date, description: 'Cab', direction: 'out', amount, currency: 'THB' });
+    const [paid, extra, copy] = ((await call('add_transactions', {
+      transactions: [cash('2026-03-20', '3495.00'), cash('2026-03-25', '10.00'), cash('2026-03-20', '3495.00')],
+      idempotency_key: `${name}-cash`,
+    })).transactions as Answer[]).map(({ id }) => id as string);
+    await call('classify_transactions', { duplicates: [{ transaction_id: copy, duplicate_of: paid }] });
+    const statement = {
+      account_id: account.id, statement_date: '2026-03-31', currency: 'THB', period_from: '2026-03-01', period_to: '2026-03-31',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '3495.00',
+      sections: [{
+        opening_balance: '0.00', closing_balance: '3495.00',
+        entries: [{ page: 1, transaction_date: '2026-03-20', description: 'Cab', direction: 'debit', billed_amount: '3495.00' }],
+      }],
+    };
+    const { validation_token } = await call('reconcile_transactions', { action: 'preview', statement });
+    const { statement_id: statementId } = await call('reconcile_transactions', {
+      action: 'save', statement, validation_token, idempotency_key: `${name}-bill`,
+    });
+    const compare = (): Promise<Answer> => call('reconcile_transactions', { action: 'compare', statement_id: statementId });
+    let compared = await compare();
+    const { linked } = await call('reconcile_transactions', {
+      action: 'link', statement_id: statementId, comparison_token: compared.comparison_token, idempotency_key: `${name}-link`,
+      links: [{ entry_id: compared.items[0].entry.entry_id, transaction_id: paid, owner_confirmed: true, reason: 'the same' }],
+    });
+    compared = await compare();
+    const { row } = await shown(call, extra);
+    await call('reconcile_transactions', {
+      action: 'defer', statement_id: statementId, comparison_token: compared.comparison_token, to: 'next_bill',
+      transactions: [{ transaction_id: extra, expected_revision: row.revision }], reason: 'Of April.', idempotency_key: `${name}-defer`,
+    });
+    compared = await compare();
+    const closeArgs = {
+      action: 'close', statement_id: statementId, comparison_token: compared.comparison_token,
+      expected_revision: compared.statement.revision, idempotency_key: `${name}-close`,
+    };
+    const closed = await call('reconcile_transactions', closeArgs);
+    expect(closed).toMatchObject({ state: 'reconciled' });
+    return { statementId, paid, extra, copy, linkId: linked[0].link_id as string, closeArgs, closed };
+  }
+
+  const marchReads = async (call: Call, { paid, extra, copy }: MarchBill): Promise<unknown[]> =>
+    [...await everyRow(call, [paid, extra, copy]), await closureOf(call)];
+
+  const stateOf = async (call: Call, { statementId }: MarchBill): Promise<Answer> =>
+    ((await closureOf(call)) as Answer[]).find(({ statement_id }) => statement_id === statementId)!;
+
+  it('keeps closed bills, one opened again and their deferrals while the previous version uses the root', async () => {
+    const first = await restart();
+    const closed = await marchBill(first.call, 'First');
+    const opened = await marchBill(first.call, 'Second');
+    const { comparison_token } = await first.call('reconcile_transactions', { action: 'compare', statement_id: opened.statementId });
+    await first.call('reconcile_transactions', {
+      action: 'unlink', statement_id: opened.statementId, comparison_token, link_id: opened.linkId, expected_revision: 1, reason: 'not it',
+      idempotency_key: 'unlink',
+    });
+    expect(await stateOf(first.call, opened)).toMatchObject({ state: 'open', reopened: { reasons: expect.arrayContaining(['entry_open']) } });
+    const before = [await marchReads(first.call, closed), await marchReads(first.call, opened)];
+    await stopServer();
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    sqlOn(first.bankDbPath, 'INSERT INTO categories (name, pattern) VALUES (?, ?)', 'Rent', 'Landlord');
+
+    const { call } = await restart();
+    expect([await marchReads(call, closed), await marchReads(call, opened)]).toEqual(before);
+  });
+
+  it('opens a bill and ends a deferral that the previous version broke', async () => {
+    const first = await restart();
+    const unlinked = await marchBill(first.call, 'First');
+    const corrected = await marchBill(first.call, 'Second');
+    await stopServer();
+    // The unlink of the previous version rejects the pairing and raises both revisions.
+    sqlOn(first.bankDbPath, "UPDATE ledger_statement_matches SET state = 'rejected' WHERE link_id = ?", unlinked.linkId);
+    sqlOn(first.bankDbPath, 'UPDATE ledger_transactions SET revision = revision + 1 WHERE id = ?', unlinked.paid);
+    sqlOn(first.bankDbPath, 'UPDATE ledger_statements SET revision = revision + 1 WHERE id = ?', unlinked.statementId);
+    // Its correction writes the corrected columns.
+    sqlOn(first.bankDbPath, `UPDATE ledger_transactions SET corrected_amount = 1200, corrected_currency = currency, corrected_base = 1200,
+      corrected_date = date, corrected_value_date = date, corrected_at = 1, revision = revision + 1 WHERE id = ?`, corrected.extra);
+
+    const { call } = await restart();
+    expect(await stateOf(call, unlinked)).toMatchObject({ state: 'open', closed_at: null });
+    expect((await shown(call, corrected.extra)).row.deferrals).toEqual([]);
+    expect(await stateOf(call, corrected)).toMatchObject({
+      state: 'open', reopened: { reasons: ['deferral_ended', 'transaction_open'] },
+    });
+  });
+
+  it('closes and defers nothing with the writes off, and opens a bill when a mark is taken off', async () => {
+    const first = await restart();
+    const made = await marchBill(first.call, 'First');
+    const before = await marchReads(first.call, made);
+
+    const { call } = await restart(false);
+    const moving = { statement_id: made.statementId, comparison_token: made.closeArgs.comparison_token, reason: 'r' };
+    const transactions = [{ transaction_id: made.extra, expected_revision: 1 }];
+    for (const args of [
+      { ...made.closeArgs, idempotency_key: 'off-close' },
+      { ...moving, action: 'defer', to: 'next_bill', transactions, idempotency_key: 'off-defer' },
+      { ...moving, action: 'undefer', transactions, idempotency_key: 'off-undefer' },
+    ]) {
+      expect((await call('reconcile_transactions', args)).error, JSON.stringify(args))
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await call('reconcile_transactions', made.closeArgs)).toEqual(made.closed);
+    expect(await marchReads(call, made)).toEqual(before);
+
+    await call('classify_transactions', { duplicates: [{ transaction_id: made.copy, duplicate_of: null }] });
+    expect(await stateOf(call, made)).toMatchObject({ state: 'open', reopened: { reasons: ['transaction_open'] } });
+  });
 });

@@ -741,4 +741,57 @@ describe('composed server — ledger owner isolation', () => {
     }
     expect([await read(aliceClient, hers.id), await read(bobClient, his.id)]).toEqual(before);
   });
+
+  it('keeps the closings and deferrals of one owner from the other', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const call = async (client: Client, args: Record<string, unknown>, name = 'reconcile_transactions'): Promise<any> =>
+      (await client.callTool({ name, arguments: args })).structuredContent;
+    /** A statement of May and a payment that it does not have. */
+    const prepare = async (client: Client, currency: string) => {
+      const account = (await call(client, { action: 'add_account', provider: 'standalone', name: 'Closed card' }, 'manage_accounts'))
+        .account.id as string;
+      const [{ id, revision }] = (await call(client, {
+        transactions: [{ account_id: account, date: '2026-05-20', description: 'Cab', direction: 'out', amount: '10.00', currency }],
+        idempotency_key: 'closed-cab',
+      }, 'add_transactions')).transactions;
+      const statement = {
+        account_id: account, statement_date: '2026-05-31', currency, period_from: '2026-05-01', period_to: '2026-05-31',
+        period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '5.00',
+        sections: [{
+          opening_balance: '0.00', closing_balance: '5.00',
+          entries: [{ page: 1, transaction_date: '2026-05-21', description: 'Fee', direction: 'debit', billed_amount: '5.00' }],
+        }],
+      };
+      const { validation_token } = await call(client, { action: 'preview', statement });
+      const { statement_id } = await call(client, { action: 'save', statement, validation_token, idempotency_key: 'closed-bill' });
+      const compared = await call(client, { action: 'compare', statement_id });
+      const moving = {
+        statement_id: statement_id as string, comparison_token: compared.comparison_token as string, reason: 'r',
+        transactions: [{ transaction_id: id as string, expected_revision: revision as number }],
+      };
+      return {
+        id: id as string,
+        close: {
+          action: 'close', statement_id, comparison_token: compared.comparison_token, expected_revision: compared.statement.revision,
+          idempotency_key: 'foreign-close',
+        },
+        defer: { ...moving, action: 'defer', to: 'next_bill', idempotency_key: 'foreign-defer' },
+        undefer: { ...moving, action: 'undefer', idempotency_key: 'foreign-undefer' },
+      };
+    };
+    const hers = await prepare(aliceClient, 'THB');
+    const his = await prepare(bobClient, 'USD');
+    const read = async (client: Client, id: string): Promise<unknown> => [
+      (await call(client, { transaction_ids: [id], include_adjustment_history: true }, 'list_transactions')).transactions,
+      (await call(client, { action: 'list' })).statements,
+    ];
+    const before = [await read(aliceClient, hers.id), await read(bobClient, his.id)];
+    for (const args of [
+      hers.close, hers.defer, hers.undefer,
+      { ...his.defer, transactions: hers.defer.transactions }, { ...his.undefer, transactions: hers.undefer.transactions },
+    ]) {
+      expect((await call(bobClient, args)).error.code, JSON.stringify(args)).toBe('not_found');
+    }
+    expect([await read(aliceClient, hers.id), await read(bobClient, his.id)]).toEqual(before);
+  });
 });
