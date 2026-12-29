@@ -1,5 +1,6 @@
-import { exactAmount, parseAmount, parseTime } from './additions';
+import { parseAmount, parseTime } from './additions';
 import { invalidArgument } from './errors';
+import { exactMinor } from './money';
 import type { MoneyValues, SettledValues, ShownCorrection } from './overrides';
 import { holdsCardNumber } from './standalone';
 import { LIST_MAX, normalizeCurrency, optionalChoice, parseDay, requireString } from './validation';
@@ -175,10 +176,13 @@ function parseSettling(
 const optionally = <T>(value: unknown, field: string, read: (value: unknown, field: string) => T): T | null =>
   (value === undefined ? null : read(value, field));
 
-/** A decimal text above zero; with a named currency, with at most its digits. */
+/**
+ * A decimal text above zero; with a named currency, with at most its digits and no larger than a row holds. Without one, the currency
+ * that the row shows decides both later.
+ */
 function checkedAmount(value: unknown, field: string, currency: string | null): string {
   if (currency !== null) parseAmount(value, field, currency);
-  else if (typeof value !== 'string' || exactAmount(value, DIGITS_MAX) === null) {
+  else if (typeof value !== 'string' || (exactMinor(value, DIGITS_MAX) ?? 0n) === 0n) {
     throw invalidArgument(field, `${field} must be a decimal above zero sent as a text, such as "125.00"`);
   }
   return value as string;

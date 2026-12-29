@@ -1,9 +1,8 @@
 /** What a `correct` lays over a payment, and why one is refused; needs no store. */
 import type { CorrectionInput } from './adjustments';
-import { FIRST_ADDED_DAY, exactAmount } from './additions';
+import { FIRST_ADDED_DAY, parseAmount } from './additions';
 import { instantAt } from './dates';
 import { invalidArgument } from './errors';
-import { minorDigits } from './money';
 import type { Correction, DecidedRow, Override } from './overrides';
 import { valueOf } from './valuation';
 
@@ -74,11 +73,7 @@ function valued(amount: number, currency: string, day: string, context: Correcti
 function namedMoney(row: DecidedRow, input: CorrectionInput, field: string): { amount: number; currency: string } | undefined {
   if (input.amount === null) return undefined;
   const currency = input.currency ?? row.shown.currency;
-  const digits = minorDigits(currency);
-  const amount = exactAmount(input.amount, digits);
-  if (amount === null) {
-    throw invalidArgument(`${field}.amount`, `${field}.amount must have at most ${digits} digits after the point for ${currency}`);
-  }
+  const amount = parseAmount(input.amount, `${field}.amount`, currency);
   return { amount, currency };
 }
 

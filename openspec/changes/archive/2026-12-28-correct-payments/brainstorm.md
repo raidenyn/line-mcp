@@ -109,6 +109,8 @@ Source: criteria
 - Apply review, not fixed (low): the case where both rates arrive after a revert is only half tested; `daily_average` of a corrected month is only checked to exist; the `list_transactions` tool description of `evidence_changed` and three code comments do not name a correction.
 - A test file that had failed was changed (`ledger-store.test.ts`, task 1.1); an independent reader accepted the change, since it adds the row of schema step 24 and loosens nothing.
 
+- Head review: round 1 of 5 ended clean; its one low finding (a very large amount without `currency` was refused as malformed) is fixed.
+
 ## Open Questions
 
 None.

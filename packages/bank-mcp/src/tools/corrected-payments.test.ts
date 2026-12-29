@@ -189,6 +189,14 @@ describe('fields of a correction', () => {
   });
 });
 
+describe('size of a corrected amount', () => {
+  it('is limited by the digits of the shown currency, not by four', async () => {
+    const id = await one('100', { currency: 'JPY' });
+    await correct(id, { amount: '1000000000000' });
+    expect(await row(id)).toMatchObject({ amount: '1000000000000', currency: 'JPY' });
+  });
+});
+
 describe('value of a corrected amount', () => {
   it('is converted at the stored rate of the shown day, and stays through another day', async () => {
     const id = await one();
@@ -297,6 +305,7 @@ describe('invalid corrections', () => {
     ['an amount of zero', { amount: '0' }, 'correction.amount'],
     ['too many digits', { amount: '1.00001' }, 'correction.amount'],
     ['too many digits for the shown currency', { amount: '1.001' }, 'correction.amount'],
+    ['an amount too large for the shown currency', { amount: '1000000000000000' }, 'correction.amount'],
     ['a wrong currency', { amount: '1', currency: 'XXXX' }, 'correction.currency'],
     ['a wrong day', { date: '2026-13-01' }, 'correction.date'],
     ['a wrong time', { date: '2026-12-10', time: '25:00' }, 'correction.time'],
