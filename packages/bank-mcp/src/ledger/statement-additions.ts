@@ -7,15 +7,20 @@ import { LedgerError } from './errors';
 import type { AddedTransactions, WriteKeys } from './ledger-store';
 import { openInvestigations, type OpenInvestigations } from './open-investigations';
 import { readDecided } from './overrides';
-import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
+import {
+  entryFactsOf, type BlockCode, type Comparison, type ComparisonItem, type StatementComparison,
+} from './statement-comparison';
 import { searchDays, type EntryFacts } from './statement-match';
 import { writeMatch, type StatementLinks, type Target } from './statement-links';
 import type { CurrentStatement, NewStatementRow, StatementHost } from './statement-store';
 
-/** One entry of a call, with the purchase day the owner gives for one that prints none. */
-export interface AddedEntry { entry_id: string; date: string | null }
+/**
+ * One entry of a call, with the purchase day the owner gives for one that prints none, and with their reason when they
+ * say that no payment in the ledger is this posting.
+ */
+export interface AddedEntry { entry_id: string; date: string | null; owner_confirmed: boolean; reason: string | null }
 
-export type EntryRefusal = 'under_investigation' | 'entry_linked' | 'not_addable' | 'date_missing' | 'date_printed' | 'date_outside';
+export type EntryRefusal = 'under_investigation' | 'entry_linked' | 'added_before' | 'not_addable' | 'date_missing' | 'date_printed' | 'date_outside';
 
 /** One entry of a call with all that says whether it can be added, as the ledger is before the call. */
 interface Prepared {
@@ -26,7 +31,16 @@ interface Prepared {
   lastDay: string;
   /** The open investigation of the entry or of a transaction that its item names. */
   investigation: string | undefined;
+  confirmed: boolean;
+  reason: string | null;
+  /** The payment that an addition stored for this entry, while it counts and has no link. */
+  addedBefore: string | undefined;
+  /** The codes of `add`, whatever the result. */
+  blocks: readonly BlockCode[];
 }
+
+/** What the owner's word lifts. */
+const LIFTED: readonly BlockCode[] = ['outside_period', 'unparsed_message', 'failed_read', 'deferred_read'];
 
 type Check = (prepared: Prepared) => [EntryRefusal, Record<string, unknown>?] | false;
 
@@ -45,9 +59,13 @@ function outsideDays(prepared: Prepared): ReturnType<Check> {
   return (prepared.date < from || prepared.date > to) && ['date_outside', { from, to }];
 }
 
-function notAddable({ item }: Prepared): ReturnType<Check> {
+function notAddable({ item, entry, confirmed, blocks }: Prepared): ReturnType<Check> {
   const { action, allowed, blocked_by } = item.automatic_action!;
-  return !(action === 'add' && allowed) && ['not_addable', { result: item.result, reasons: item.reasons, blocked_by }];
+  const refused = (codes: readonly BlockCode[]): ReturnType<Check> =>
+    ['not_addable', { result: item.result, reasons: item.reasons, blocked_by: codes }];
+  if (!confirmed) return !(action === 'add' && allowed) && refused(blocked_by);
+  const kept = blocks.filter((code) => !LIFTED.includes(code));
+  return (entry.informational || kept.length > 0) && refused(kept);
 }
 
 /** In the order in which an entry is refused: the first that holds is its reason. */
@@ -55,6 +73,7 @@ const CHECKS: readonly Check[] = [
   ({ investigation }) => investigation !== undefined && ['under_investigation', { investigation_id: investigation }],
   // A reference is no link: an informational entry is refused as not addable.
   ({ item, entry }) => !entry.informational && item.link !== null && ['entry_linked', { link_id: item.link.link_id, transaction_id: item.transactions[0]?.id }],
+  ({ confirmed, addedBefore }) => confirmed && addedBefore !== undefined && ['added_before', { transaction_id: addedBefore }],
   notAddable,
   ({ entry, date }) => entry.transaction_date === null && date === null && ['date_missing'],
   ({ entry, date }) => entry.transaction_date !== null && date !== null && ['date_printed'],
@@ -132,9 +151,14 @@ export class StatementAdditions {
     const items = new Map(comparison.items.flatMap((item) => (item.entry ? [[item.entry.entry_id, item] as const] : [])));
     const lastDay = this.host.lastDay(current.account.source);
     const open = openInvestigations(this.sql, owner);
-    return entries.map(({ entry_id, date }) => {
+    const asked = new Set(entries.filter(({ owner_confirmed: yes }) => yes).map(({ entry_id }) => entry_id));
+    const blocks = asked.size > 0 ? this.comparison.addingBlocks(owner, current.record.statement_id, asked) : new Map<string, BlockCode[]>();
+    return entries.map(({ entry_id, date, owner_confirmed: confirmed, reason }) => {
       const item = items.get(entry_id)!;
-      return { date, entry: byId.get(entry_id)!, item, lastDay, investigation: investigationOf(open, entry_id, item) };
+      return {
+        date, entry: byId.get(entry_id)!, item, lastDay, confirmed, reason, investigation: investigationOf(open, entry_id, item),
+        addedBefore: this.unlinkedAddition(owner, entry_id), blocks: blocks.get(entry_id) ?? [],
+      };
     });
   }
 
@@ -142,10 +166,41 @@ export class StatementAdditions {
   private store(owner: string, current: CurrentStatement, entries: readonly Prepared[]): string[] {
     const rows = entries.map((prepared) => rowOf(current, prepared));
     const ids = this.host.store(owner, rows);
-    ids.forEach((id, index) => writeMatch(this.host, owner, entries[index].entry.entry_id, id, {
-      purchase_date: null, purchase_at: null, direct_account: rows[index].account, evidence: null, settlement: null,
-    }));
+    ids.forEach((id, index) => {
+      writeMatch(this.host, owner, entries[index].entry.entry_id, id, {
+        purchase_date: null, purchase_at: null, direct_account: rows[index].account, evidence: null, settlement: null,
+      }, { added: true });
+      if (entries[index].confirmed) this.keepApart(owner, id, entries[index]);
+    });
     return ids;
+  }
+
+  private unlinkedAddition(owner: string, entry: string): string | undefined {
+    return this.host.prepared(`
+      SELECT m.transaction_id FROM ledger_statement_matches m
+      JOIN ledger_transactions t ON t.id = m.transaction_id
+      WHERE m.owner = ? AND m.entry = ? AND m.added = 1 AND t.hidden = 0 AND t.duplicate_of IS NULL AND NOT EXISTS (
+        SELECT 1 FROM ledger_statement_matches x WHERE x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL)
+      ORDER BY m.transaction_id LIMIT 1
+    `).pluck().get(owner, entry) as string | undefined;
+  }
+
+  /** Remembers every transaction that the entry names as another payment than the added one, and the owner's word. */
+  private keepApart(owner: string, id: string, { entry: { entry_id: entry }, item, reason }: Prepared): void {
+    const reject = this.host.prepared(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at)
+      VALUES (?, ?, ?, 'rejected', ?, ?) ON CONFLICT DO NOTHING
+    `);
+    const apart = this.host.prepared('INSERT INTO ledger_distinct_payments (added, other, owner) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+    const now = this.host.now();
+    for (const { id: other } of item.transactions) {
+      reject.run(owner, entry, other, now, now);
+      apart.run(id, other, owner);
+    }
+    this.host.adjusted(owner, id, {
+      operation: 'add_confirmed', actor: 'owner', reason: reason!, evidence: `Statement entry ${entry}`,
+      old_values: { linked: false }, new_values: { linked: true },
+    });
   }
 
   private readonly sql = (text: string) => this.host.prepared(text);

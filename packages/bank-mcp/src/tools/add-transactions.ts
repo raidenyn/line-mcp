@@ -26,6 +26,7 @@ const DESCRIPTION =
   'To add the entries of a saved statement that the ledger does not have, send statement_id, comparison_token of a comparison of now ' +
   'and entries in place of transactions: only an entry whose automatic_action is an allowed add is added, with the facts of the bill. ' +
   'An entry that prints no purchase day needs date, the day the owner gives. ' +
+  'owner_confirmed: true with a reason adds any other posted entry without a link: only when the owner said that no payment in the ledger is this posting, after you showed them the candidates and the counts of gaps. ' +
   'When the server has turned these writes off, it answers conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 

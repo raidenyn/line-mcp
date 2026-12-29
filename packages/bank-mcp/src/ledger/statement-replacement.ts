@@ -274,13 +274,13 @@ function requireAutomatic({ allowed, blocked_by }: Automatic): void {
 /** A match of the version in force as it was before the switch. */
 interface OldMatch {
   entry: string; transaction_id: string; state: 'active' | 'reference'; created_at: number; updated_at: number;
-  link_id: string; replaced: string | null; settlement_reversed: number;
+  link_id: string; replaced: string | null; settlement_reversed: number; added: number;
 }
 
 interface Rejected { entry: string; transaction_id: string }
 
 const OLD_MATCHES = `
-  SELECT entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed FROM ledger_statement_matches
+  SELECT entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed, added FROM ledger_statement_matches
   WHERE owner = ? AND state IN ('active', 'reference') AND entry IN (SELECT value FROM json_each(?))`;
 
 /**
@@ -300,10 +300,14 @@ function otherOriginal({ row, entry }: Facing): boolean {
   return !entry.original_printed || entry.amount !== row.shown.amount || entry.currency !== row.shown.currency;
 }
 
+type Reject = (entry: string, id: string, added?: number) => unknown;
+
 /** One switch: the writes of an activation in their order, inside its write. */
 class Switch {
   private readonly old: Map<string, OldMatch>;
   private readonly rejected: Rejected[];
+  /** The rejected pairs that an addition made, as `entry transaction`. */
+  private readonly additions: ReadonlySet<string>;
   private readonly account: string;
   private readonly facts: Map<string, EntryFacts>;
   private readonly open: OpenInvestigations;
@@ -323,6 +327,10 @@ class Switch {
     const ids = JSON.stringify(found.staged.active.entries.map(({ entry_id }) => entry_id));
     this.old = new Map((this.sql(OLD_MATCHES).all(owner, ids) as OldMatch[]).map((match) => [match.link_id, match]));
     this.rejected = this.sql(REJECTED).all(owner, ids) as Rejected[];
+    this.additions = new Set(this.sql(`
+      SELECT entry || ' ' || transaction_id FROM ledger_statement_matches
+      WHERE owner = ? AND state = 'rejected' AND added = 1 AND entry IN (SELECT value FROM json_each(?))
+    `).pluck().all(owner, ids) as string[]);
     const { statement } = found.staged.next;
     this.account = found.staged.accountId;
     const { source } = this.host.account(owner, 'account', this.account, 'account_id');
@@ -446,8 +454,9 @@ class Switch {
   /** A new match of the partner with a new link id; what it replaced and its times stay. */
   private keep(kept: readonly ReviewedMatch[]): Map<string, string> {
     const insert = this.sql(`
-      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
-      VALUES (@owner, @entry, @transaction_id, @state, @created_at, @updated_at, @link_id, @replaced, @settlement_reversed)
+      INSERT INTO ledger_statement_matches (
+        owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed, added)
+      VALUES (@owner, @entry, @transaction_id, @state, @created_at, @updated_at, @link_id, @replaced, @settlement_reversed, @added)
     `);
     return new Map(kept.map((match) => {
       const old = this.old.get(match.link_id)!;
@@ -502,7 +511,9 @@ class Switch {
       });
       renewCorrection(this.sql, this.owner, before);
     }
-    const made = writeMatch(this.host, this.owner, entry, id, replaced, state, old.settlement_reversed === 1);
+    const made = writeMatch(this.host, this.owner, entry, id, replaced, {
+      state, reversed: old.settlement_reversed === 1, added: old.added === 1,
+    });
     const after = this.row(id);
     const revision = state === 'reference' ? after.revision : this.links.history(this.owner, 'relink', {
       id, link_id: made.link_id, entry_id: entry, reason: this.reason,
@@ -531,27 +542,48 @@ class Switch {
     };
   }
 
-  /** The rejected pairings, and each dropped link, over to the entries of the version that is now in force. */
+  /**
+   * The rejected pairings, and each dropped link, over to the entries of the version that is now in force. Whether an
+   * addition made a pair goes to the entry in its place only, also when that pair is there already.
+   */
   private carryRejected(dropped: readonly Decided[], bare: ReadonlyMap<string, DecidedRow>): void {
     const insert = this.sql(`
-      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at)
-      VALUES (?, ?, ?, 'rejected', ?, ?) ON CONFLICT DO NOTHING
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, added)
+      VALUES (?, ?, ?, 'rejected', ?, ?, ?) ON CONFLICT (entry, transaction_id) DO UPDATE SET added = MAX(added, excluded.added)
     `);
-    const reject = (entry: string, id: string) => insert.run(this.owner, entry, id, this.host.now(), this.host.now());
+    const reject = (entry: string, id: string, added = 0) =>
+      insert.run(this.owner, entry, id, this.host.now(), this.host.now(), added);
+    this.carryPairings(reject, bare);
+    this.carryDropped(reject, dropped, bare);
+  }
+
+  private carryPairings(reject: Reject, bare: ReadonlyMap<string, DecidedRow>): void {
     const { partner, added } = this.found.correspondence;
-    // Each payment is read once: a switch can drop 500 links, and each is held against every new entry.
-    const now = new Map([...bare.keys()].map((id) => [id, this.row(id)]));
-    const could = (entry: string, id: string): boolean => [bare, now]
-      .some((rows) => couldPair(this.facts.get(entry)!, rows.get(id)!, this.account));
+    const could = this.couldWith(bare);
     for (const { entry, transaction_id: id } of this.rejected) {
       const same = partner.get(entry);
-      if (same !== undefined) reject(same, id);
+      if (same !== undefined) reject(same, id, this.additions.has(`${entry} ${id}`) ? 1 : 0);
       else if (this.found.before.get(entry)!.informational !== true) added.filter((one) => could(one, id)).forEach((one) => reject(one, id));
     }
+  }
+
+  private carryDropped(reject: Reject, dropped: readonly Decided[], bare: ReadonlyMap<string, DecidedRow>): void {
+    const { partner, added } = this.found.correspondence;
+    const could = this.couldWith(bare);
     for (const { match } of dropped.filter((one) => one.match.kind === 'link')) {
-      const entries = [...partner.has(match.entry_id) ? [partner.get(match.entry_id)!] : [], ...added];
-      for (const entry of entries.filter((one) => could(one, match.transaction_id))) reject(entry, match.transaction_id);
+      const { entry_id: entry, transaction_id: id } = match;
+      const same = partner.get(entry);
+      const made = this.old.get(match.link_id)!.added;
+      if (same !== undefined && (made === 1 || could(same, id))) reject(same, id, made);
+      added.filter((one) => could(one, id)).forEach((one) => reject(one, id));
     }
+  }
+
+  /** Whether an entry of the new version could be the payment, as it is bare or as it is now. */
+  private couldWith(bare: ReadonlyMap<string, DecidedRow>): (entry: string, id: string) => boolean {
+    // Each payment is read once: a switch can drop 500 links, and each is held against every new entry.
+    const now = new Map([...bare.keys()].map((id) => [id, this.row(id)]));
+    return (entry, id) => [bare, now].some((rows) => couldPair(this.facts.get(entry)!, rows.get(id)!, this.account));
   }
 }
 

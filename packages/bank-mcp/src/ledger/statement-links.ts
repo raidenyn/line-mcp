@@ -156,18 +156,18 @@ const unknown = (field: string): LedgerError =>
 /** Makes the pair of an entry and a transaction active; `replaced` is what an unlink of a link puts back. */
 export function writeMatch(
   host: Pick<StatementHost, 'prepared' | 'now'>, owner: string, entry: string, id: string, replaced: Override | null,
-  state: MatchState = 'active', reversed = false,
+  { state = 'active', reversed = false, added = false }: { state?: MatchState; reversed?: boolean; added?: boolean } = {},
 ): { link_id: string; revision: number } {
   return host.prepared(`
-    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed)
-    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced, @reversed)
+    INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at, link_id, replaced, settlement_reversed, added)
+    VALUES (@owner, @entry, @id, @state, @now, @now, @link_id, @replaced, @reversed, @added)
     ON CONFLICT (entry, transaction_id) DO UPDATE SET state = excluded.state, link_id = COALESCE(link_id, excluded.link_id),
       revision = revision + 1, replaced = excluded.replaced, updated_at = excluded.updated_at,
-      settlement_reversed = excluded.settlement_reversed
+      settlement_reversed = excluded.settlement_reversed, added = MAX(added, excluded.added)
     RETURNING link_id, revision
   `).get({
     owner, entry, id, state, now: host.now(), link_id: randomUUID(), replaced: replaced === null ? null : storedOverride(replaced),
-    reversed: reversed ? 1 : 0,
+    reversed: reversed ? 1 : 0, added: added ? 1 : 0,
   }) as { link_id: string; revision: number };
 }
 
@@ -314,7 +314,7 @@ export class StatementLinks {
 
   /** A match with the state reference, which lays nothing over the transaction. */
   private refer(owner: string, { pair, row }: Prepared): LinkedPair {
-    const match = writeMatch(this.host, owner, pair.entry_id, row.id, null, 'reference');
+    const match = writeMatch(this.host, owner, pair.entry_id, row.id, null, { state: 'reference' });
     return {
       entry_id: pair.entry_id, transaction_id: row.id, link_id: match.link_id, link_revision: match.revision,
       revision: row.revision, ...shownValues(row),

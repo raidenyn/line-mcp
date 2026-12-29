@@ -1558,7 +1558,7 @@ describe('contract: entries of a statement', () => {
     const { tools } = await client.listTools();
     const schema = tools.find((tool) => tool.name === 'add_transactions')!.inputSchema.properties as Body;
     expect(Object.keys(schema.transactions.items.properties)).not.toContain('entry_id');
-    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date']);
+    expect(Object.keys(schema.entries.items.properties)).toEqual(['entry_id', 'date', 'owner_confirmed', 'reason']);
   });
 });
 

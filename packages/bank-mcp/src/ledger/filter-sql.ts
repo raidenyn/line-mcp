@@ -120,7 +120,8 @@ const isLateAlert = (a: string, l: string): string => `(
   AND ${sameRecord(a, l)}
   AND (${agrees(a, l, shownCurrency(l), shownAmount(l), shownBase(l))}
     OR ${l}.adopted_amount IS NOT NULL AND ${agrees(a, l, `${l}.currency`, `${l}.amount`, `${l}.base_amount`)})
-  AND NOT ${provenTwo(a, l)})`;
+  AND NOT ${provenTwo(a, l)}
+  AND NOT EXISTS (SELECT 1 FROM ledger_distinct_payments z WHERE z.added = ${a}.id AND z.other = ${l}.id))`;
 
 /**
  * A message of a purchase is at most one day from its day. For an added row that is the day it shows, which a link

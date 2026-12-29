@@ -40,12 +40,14 @@ Ask the owner for what is missing. Never guess an amount, a day or an account.
 
 ## Entries of a statement
 
-Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`: 1 to 100 objects with the `entry_id` of the current version of the statement. Only an entry whose `automatic_action` is an allowed `add` can be added, also not at the owner's word otherwise. Balances and totals of the bill have no `entry_id` and are never added. An informational entry, a line that the bill prints and does not post, is never added either: it is refused as `not_addable`. The tool fetches new messages first; rates are not asked for.
+Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`: 1 to 100 objects with the `entry_id` of the current version of the statement. Without the owner only an entry whose `automatic_action` is an allowed `add` can be added; [at the owner's word](#at-the-owners-word) others can. Balances and totals of the bill have no `entry_id` and are never added. An informational entry, a line that the bill prints and does not post, is never added either: it is refused as `not_addable`. The tool fetches new messages first; rates are not asked for.
 
 | Field of an entry | Meaning |
 |---|---|
 | `entry_id` | **Required.** As `compare` shows it. |
 | `date` | Only for an entry that prints no purchase day: the day the owner gives, `YYYY-MM-DD`. Never take the posting day for it. It has to be within the days that the comparison searched, not before 2000-01-01 and not after tomorrow. |
+| `owner_confirmed` | `true` when the owner says that no payment in the ledger is this posting, see [At the owner's word](#at-the-owners-word). |
+| `reason` | With `owner_confirmed` only, and then required: why, in their words. 1 to 500 characters and no full card number. |
 
 ```json
 { "idempotency_key": "bill-2027-01-add-1", "statement_id": "5e0d0c1e-0b7d-4a0f-9e59-1d6f1b9f4b10", "comparison_token": "000000000000", "entries": [
@@ -54,7 +56,7 @@ Send `statement_id`, the `comparison_token` of a `compare` of now, and `entries`
 ] }
 ```
 
-The row of an entry has `origin: "statement"`, `revision: 1`, the card of its section or the account of a section without one, the description of the bill as `merchant_code`, the original amount and currency when the bill prints them, else the billed ones, and the billed amount as `base_amount` with no rate. Its day is the printed purchase day, with the time when the bill prints one, or the `date` you sent. It is linked to its entry: `statement_links` names it, and the next `compare` shows it as `prior_decision` with `linked`.
+The row of an entry has `origin: "statement"`, `revision: 1` (`2` after a yes), the card of its section or the account of a section without one, the description of the bill as `merchant_code`, the original amount and currency when the bill prints them, else the billed ones, and the billed amount as `base_amount` with no rate. Its day is the printed purchase day, with the time when the bill prints one, or the `date` you sent. It is linked to its entry: `statement_links` names it, and the next `compare` shows it as `prior_decision` with `linked`.
 
 A call with an entry that cannot be added is `conflict` and stores nothing. `details.refused` names each with `field`, `entry_id` and the first `reason` that holds:
 
@@ -62,6 +64,7 @@ A call with an entry that cannot be added is `conflict` and stores nothing. `det
 |---|---|---|
 | `under_investigation` | The entry, or a payment that its item names, has an open investigation (`investigation_id`). | Resolve it first. |
 | `entry_linked` | It is linked already (`link_id`, `transaction_id`). | Do not add it. |
+| `added_before` | With a yes only: the payment that an addition stored for this entry (`transaction_id`) still counts and has no link. | Link it again, or hide it when the owner says it is wrong. |
 | `not_addable` | Its `automatic_action` is not an allowed `add` (`result`, `reasons`, `blocked_by`). | Show the owner why; resolve what blocks it and compare again. |
 | `date_missing` | The bill prints no purchase day. | Ask the owner for the day. |
 | `date_printed` | The bill prints a purchase day. | Send the entry without `date`. |
@@ -70,6 +73,14 @@ A call with an entry that cannot be added is `conflict` and stores nothing. `det
 `conflict` with `details.reason: "stale_comparison"` means that the ledger changed since the comparison, for example by a new message: compare again. A call whose entries were all added before returns their rows as they are now and stores nothing, whatever the key, token, `date` or time since. A call that mixes such entries with others is refused.
 
 Deleting the statement keeps the added rows with their descriptions and totals; undo one with `hide` of [`adjust_transactions`](adjust_transactions.md). An unlink keeps the row too, and the rejected pairing keeps the entry from being added again.
+
+### At the owner's word
+
+When the entry has candidates that are other payments, or the evidence has a gap, and the owner says that no payment in the ledger is this posting, send `owner_confirmed: true` with their `reason`. Ask only after you showed them the candidates, and the counts of `unparsed_message`, `failed_read` and `deferred_read` in `gaps` for an entry that lists no messages (`sample_messages` shows them).
+
+The yes passes every result, and `outside_period`, `unparsed_message`, `failed_read` and `deferred_read`. It passes nothing for an entry that is linked or informational, and no `draft`, `overlap`, `refresh_failed`, `not_caught_up`, `unread_messages` or `card_unidentified`: they stay `not_addable` with their codes in `blocked_by`.
+
+The added payment starts with `revision: 2` and `add_confirmed` in its history. Every payment that the item names, those beyond the ten shown included, is then kept apart from it: the pairing is rejected, and neither names the other in `possible_duplicates`, also after an unlink, a replacement or the deletion of the statement. A later alert that was no candidate is named as before.
 
 ## Result
 

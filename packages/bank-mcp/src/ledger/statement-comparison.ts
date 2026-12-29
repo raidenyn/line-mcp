@@ -603,6 +603,18 @@ export class StatementComparison {
     });
   }
 
+  /** The codes of `add` for entries of any result, those of the statement and the source first. */
+  addingBlocks(owner: string, statementId: string, entryIds: ReadonlySet<string>): Map<string, BlockCode[]> {
+    return this.host.read(() => {
+      const read = this.gather(owner, statementId);
+      const records = this.records(owner, read.current);
+      const all = statementBlockers(read, this.host.now());
+      const offer: Offer = { action: 'add', row: null, asks: {}, day: null };
+      return new Map(read.entries.filter((entry) => entryIds.has(entry.record.entry_id)).map((entry) =>
+        [entry.record.entry_id, blockedFor('add', all, blockersOf(read, records, entry, offer)).codes]));
+    });
+  }
+
   /** For each linked entry that a settlement is open for: all that blocks it, also when the item offers something else. */
   settleCodes(owner: string, statementId: string): Map<string, BlockCode[]> {
     return this.host.read(() => {
