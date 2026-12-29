@@ -839,3 +839,14 @@ describe('the guard, the keys and the logs', () => {
     expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toMatch(/motive|Private|4111|120\.00|12000|125\.00|12500|Starbucks/);
   });
 });
+
+describe('the list of what a report names', () => {
+  it('has a hidden payment with an open investigation only with needs_review', async () => {
+    const { statementId, id } = await differing();
+    await investigate(statementId, id);
+    await adjust(id, 'hide');
+    const listed = async (filter: Body): Promise<unknown> => (await ok('list_transactions', { filter })).transactions;
+    expect(await listed({ under_investigation: true })).toEqual([]);
+    expect(await listed({ under_investigation: true, needs_review: true })).toMatchObject([{ id }]);
+  });
+});

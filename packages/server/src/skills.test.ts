@@ -1049,6 +1049,9 @@ describe('skills', () => {
     ]) expect(investigate).toMatch(words);
     const report = partOf(save, 'Report what is left');
     expect(report).toMatch(/[Oo]pen investigation/);
+    // Without `needs_review` the filter leaves out a hidden row and a marked duplicate, whose investigation is open all the same.
+    expect(report).toContain('{ "under_investigation": true, "needs_review": true }');
+    expect(investigate).toMatch(/one pair in a call, with a new comparison before each/);
     expect(report).toMatch(/left for later[^.]*closing/);
     expect(report).not.toMatch(/investigation of an amount/);
     expect(report).not.toMatch(/adding it again/);

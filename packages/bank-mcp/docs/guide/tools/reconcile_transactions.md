@@ -408,7 +408,7 @@ An `unlink` also takes a settlement of the link away, an adopted original with i
   "idempotency_key": "…" }
 ```
 
-`expected_revision` is the `revision` of the transaction. With an entry the server fetches new messages first and judges the `comparison_token` as `link` does. There are two ways to open one:
+`expected_revision` is the `revision` of the transaction. With an entry the server fetches new messages first and judges the `comparison_token` as `link` does. A call takes one pair and makes the token stale: compare again before the next one. There are two ways to open one:
 
 - A pair that the comparison offers with the action `investigate` and `allowed: true`, and only for the one transaction of the item, needs no yes. The history names the actor `agent`.
 - Any other pair, and a payment that no bill has (without `statement_id`, `entry_id` and `comparison_token`), needs `owner_confirmed: true` after the owner said so. The actor is `owner`.

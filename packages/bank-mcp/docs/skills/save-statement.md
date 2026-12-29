@@ -230,7 +230,7 @@ The link stays. When the call is refused with `wrong_account`, `direction_differ
 
 An `amount_difference` of one currency is another amount, and the server does not say which one is right. An investigation records that: it changes no figure, and until it has an outcome the pair is not linked, settled or added. Change nothing of this pair by yourself besides opening it: no link, addition, hiding or correction.
 
-When the `automatic_action` of the item is `investigate` with `allowed: true`, open it without asking, with a `reason` and an `evidence` that name both amounts. For any other, say why from `blocked_by`, `result` and `reasons`, name the gap such as `failed_read`, and open it only after the owner's yes, with `owner_confirmed: true`. When the owner doubts the amount of an alert that no bill names, leave out `statement_id`, `comparison_token` and `entry_id`, and send `owner_confirmed: true`. A bill and a message in different currencies are no investigation: show both and ask.
+When the `automatic_action` of the item is `investigate` with `allowed: true`, open it without asking, with a `reason` and an `evidence` that name both amounts: one pair in a call, with a new comparison before each, since a call makes the `comparison_token` stale. For any other, say why from `blocked_by`, `result` and `reasons`, name the gap such as `failed_read`, and open it only after the owner's yes, with `owner_confirmed: true`. When the owner doubts the amount of an alert that no bill names, leave out `statement_id`, `comparison_token` and `entry_id`, and send `owner_confirmed: true`. A bill and a message in different currencies are no investigation: show both and ask.
 
 ```json reconcile_transactions
 {
@@ -478,7 +478,7 @@ End every review with this report, from all pages of the last comparison:
 - **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name each alert that was hidden in this review. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
 - **Other values:** every `settlement` that is left and whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`, with why it is not settled. The ledger keeps its own value. Name also every `settle` that is left for `original_unconfirmed`, with its original and what the owner said.
 
-- **Open investigations:** each one of the bill, and of an alert of its period, with its reason, both amounts, and that the pair waits for the owner. `list_transactions` with `filter: { "under_investigation": true }` lists them.
+- **Open investigations:** each one of the bill, and of an alert of its period, with its reason, both amounts, and that the pair waits for the owner. `list_transactions` with `filter: { "under_investigation": true, "needs_review": true }` lists them, also those of a hidden payment or a marked duplicate.
 
 One thing is left for later, because the server cannot do it yet: closing a statement. Say so, and offer no way round it.
 
