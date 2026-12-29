@@ -121,8 +121,11 @@ export interface BasisFacts {
   deferred: Iterable<string>;
 }
 
+/** By code units, not by locale: the digest is compared with one that an earlier process stored. */
+const byEntry = (a: BasisFacts['linked'][number], b: BasisFacts['linked'][number]): number => (String(a[0]) < String(b[0]) ? -1 : 1);
+
 export function basisOf({ version, coverage, linked, deferred }: BasisFacts): ClosedAs {
-  const sorted = [...linked].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const sorted = [...linked].sort(byEntry);
   return { version, coverage, linked: createHash('sha256').update(canonicalJson(sorted)).digest('hex'), deferred: [...deferred].sort() };
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type ClosingRow, type ClosureCode, type ClosureFacts, CLOSURE_CODES, basisOf, judge, resolvedBy, changedSince, reasonsToOpen, type Standing } from './statement-closure';
 import type { Check } from './statements';
 
@@ -163,5 +163,20 @@ describe('why a closed statement is opened again', () => {
 
   it('names what changed before the conditions', () => {
     expect(reasonsToOpen(basis, nowAs({ linked: 'i' }, ['draft', 'hidden_link']))).toEqual(['linked_row_changed', 'draft', 'hidden_link']);
+  });
+});
+
+describe('basisOf', () => {
+  it('digests the linked rows in the same order in every locale', () => {
+    const basis = (): string => basisOf({ version: 'v1', coverage: '{}', linked: [['aa11', 't1'], ['zz22', 't2']], deferred: [] }).linked;
+    const here = basis();
+    const reversed = vi.spyOn(String.prototype, 'localeCompare').mockImplementation(function (this: string, other: string) {
+      return this < other ? 1 : -1;
+    });
+    try {
+      expect(basis()).toBe(here);
+    } finally {
+      reversed.mockRestore();
+    }
   });
 });
