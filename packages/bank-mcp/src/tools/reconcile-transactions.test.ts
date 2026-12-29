@@ -636,12 +636,16 @@ describe('saved version scenario 3: refusals', () => {
     expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
   });
 
+  it.each(['close', 'reopen'])('knows no action %s', async (action) => {
+    expect(await refused(TOOL, { action })).toMatchObject({ code: 'invalid_argument', details: { field: 'action' } });
+  });
+
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"save"', '"stage"', '"unlink"',
+      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {

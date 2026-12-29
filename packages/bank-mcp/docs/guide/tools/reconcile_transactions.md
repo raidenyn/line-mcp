@@ -18,6 +18,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `link` | `statement_id`, `comparison_token`, `links`, `idempotency_key` | Ties entries to payments that are there. |
 | `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
 | `investigate` | `transaction_id`, `expected_revision`, `reason`, `evidence`, `idempotency_key`; `statement_id`, `entry_id` and `comparison_token` together or not at all; `owner_confirmed` optional | Puts a payment whose amount differs from the bill under investigation. |
+| `resolve` | `investigation_id`, `expected_revision`, `outcome`, `reason`, `evidence`, `idempotency_key` | Ends an investigation with an outcome that the ledger shows. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
@@ -431,6 +432,33 @@ A call that does not fit is `conflict`, stores nothing and has in `details.reaso
 | `currency_differs` | The amount of the payment and that of the entry are in other currencies. | |
 | `no_difference` | The payment shows the amount of the entry, and no linked message says another. | |
 | `needs_owner` | No `owner_confirmed`, and the pair is not offered. | with an entry `result`, `reasons`, `blocked_by` |
+
+### Resolving
+
+`resolve` ends an investigation. Take the step of the outcome first; `resolve` checks that the ledger shows it, changes no figure and hides nothing, and asks no source.
+
+```json
+{ "action": "resolve", "investigation_id": "…", "expected_revision": 1, "outcome": "corrected",
+  "reason": "The bank billed 125.00.", "evidence": "The owner said so.", "idempotency_key": "…" }
+```
+
+`expected_revision` is the `revision` of the `investigation` of the row.
+
+| `outcome` | What it says | Step first | `missing` |
+|---|---|---|---|
+| `corrected` | The message was wrong. | `correct` of `adjust_transactions`; with an entry, to its amount and currency | `correction`, `amount` |
+| `hidden` | The alert is no payment. | `hide` | `hidden` |
+| `duplicate` | It is another row once more. | `duplicates` of `classify_transactions` | `duplicate_mark` |
+| `different_payments` | The entry is another payment. It is then kept apart from the row, as after an unlink. | `unlink`, when they are linked | `entry`, `unlink` |
+| `confirmed` | The amounts stand. | none; with an entry the row shows its amount and currency, and it is neither hidden nor marked | `restore`, `unmark`, `amount` |
+
+A call that does not fit is `conflict` and stores nothing, with `details.reason`: `already_resolved` (`outcome`, `current_revision`), `stale` (`current_revision`) or `not_resolved` (`outcome`, `missing`, `shown` and, with an entry, `entry`, each `amount` and `currency`). An unknown `investigation_id` is `not_found`. An entry of a version that is no longer in force counts as none.
+
+The answer is `transaction_id`, the new `revision`, `investigation_id`, `investigation_revision`, `outcome`, `resolved_at`, `statement_id` and `entry_id`.
+
+### Opening again
+
+A step of the owner that takes back what an outcome rests on opens the investigation again, with its reason, evidence and opening: `restore` after `hidden`, a mark taken off after `duplicate`, and a `correct` or `revert` that changes the amount or currency after `corrected` or `confirmed`. A `corrected` without an entry also opens when the correction ends. Nothing opens while the payment has another open investigation. It opens without the entry when that entry has another payment or another investigation by now.
 
 ## Deleting
 

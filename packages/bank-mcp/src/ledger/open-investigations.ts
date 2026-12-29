@@ -4,7 +4,8 @@
  */
 import type { Prepared } from './overrides';
 
-export type Outcome = 'corrected' | 'hidden' | 'duplicate' | 'different_payments' | 'confirmed';
+export const OUTCOMES = ['corrected', 'hidden', 'duplicate', 'different_payments', 'confirmed'] as const;
+export type Outcome = typeof OUTCOMES[number];
 
 /** `investigation` of a row and of an answer, in the order of the answer. */
 export interface InvestigationRecord {

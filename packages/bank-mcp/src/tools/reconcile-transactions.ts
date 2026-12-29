@@ -7,7 +7,8 @@ import { invalidArgument } from '../ledger/errors';
 import type { WriteKeys } from '../ledger/ledger-store';
 import { requestHash } from '../ledger/request-hash';
 import type { Comparison, ComparisonItem } from '../ledger/statement-comparison';
-import { INVESTIGATING, type Investigate } from '../ledger/investigations';
+import { INVESTIGATING, type Investigate, type Resolve } from '../ledger/investigations';
+import { OUTCOMES, type Outcome } from '../ledger/open-investigations';
 import { LINK_WRITES, type LinkPair, type Target } from '../ledger/statement-links';
 import { STATEMENT_SCHEMA, parseStatement } from '../ledger/statements';
 import type { Decision, OrderBasis, ReviewItem } from '../ledger/statement-replacement';
@@ -41,10 +42,11 @@ const DESCRIPTION =
   '"link" fetches new messages and ties entries to payments that are there, with the comparison_token of "compare": each gets the printed day of purchase and, on a row of no account, the card of the bill; nothing is added or removed. ' +
   '"unlink" takes such a tie back, when the owner says so, and puts back what the payment had. ' +
   '"investigate" puts a payment whose amount differs from the bill under investigation: it changes no figure and keeps the reason and evidence. Without owner_confirmed: true only a pair that the comparison offers with the action investigate is taken; ask the owner for every other one. ' +
+  '"resolve" ends an investigation with the outcome corrected, hidden, duplicate, different_payments or confirmed, when the ledger shows it: take that step first. It changes no figure and hides nothing. ' +
   '"list" and "get" return saved statements. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink, investigate, delete, stage, discard, confirm_overlap and the confirming call of activate answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, investigate, resolve, delete, stage, discard, confirm_overlap and the confirming call of activate answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
@@ -81,10 +83,10 @@ const DECISIONS_SCHEMA = {
 };
 
 const INPUT = {
-  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
   statement_id: field('A saved statement: for compare, investigate, link, unlink, get, delete, stage, activate, discard and confirm_overlap, and for preview and save of a statement that changed.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link. For investigate: the revision of the transaction.', 'integer'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link. For investigate: the revision of the transaction. For resolve: the revision of the investigation.', 'integer'),
   version_id: field('For get: an earlier or a staged version; the current one without it. For discard: the staged version.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
   validation_token: field('For save: the validation_token of the preview. For stage: replacement.validation_token of the preview.', 'string'),
@@ -93,7 +95,9 @@ const INPUT = {
   comparison_token: field('For link, unlink, confirm_overlap and investigate with an entry: the comparison_token of compare.', 'string'),
   transaction_id: field('For investigate: the payment.', 'string'),
   entry_id: field('For investigate: the statement entry that the difference is about, with statement_id and comparison_token; all three or none.', 'string'),
-  evidence: field('For investigate: what shows the difference. 1 to 500 characters and no full card number.', 'string'),
+  investigation_id: field('For resolve: the investigation_id of the row.', 'string'),
+  outcome: field('For resolve: corrected, hidden, duplicate, different_payments or confirmed.', 'string'),
+  evidence: field('For investigate and resolve: what shows the difference or the outcome. 1 to 500 characters and no full card number.', 'string'),
   owner_confirmed: field('For investigate: true when the owner says so. Needed for every pair that the comparison does not offer.', 'boolean'),
   links: z.unknown().optional().meta({ ...LINKS_SCHEMA, description: 'For link: the pairs, 1 to 500, no entry and no transaction twice.' }),
   overlap_ids: z.unknown().optional().meta({
@@ -104,12 +108,12 @@ const INPUT = {
   automatic: field('For the confirming activate, only true: put a newer bill in force that the review says is automatic.allowed, without a decision; not with decisions or overlap_ids.', 'boolean'),
   order_basis: field('With automatic: true. printed when the bill shows that it is the newer one, owner when the owner said so.', 'string'),
   link_id: field('For unlink: the link_id of the link.', 'string'),
-  reason: field('For investigate, unlink, confirm_overlap and the confirming activate: why, in the words of the owner; for an automatic activate, why you accept the bill. 1 to 500 characters and no full card number.', 'string'),
-  idempotency_key: field('For save, link, unlink, investigate, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  reason: field('For investigate, resolve, unlink, confirm_overlap and the confirming activate: why, in the words of the owner; for an automatic activate, why you accept the bill. 1 to 500 characters and no full card number.', 'string'),
+  idempotency_key: field('For save, link, unlink, investigate, resolve, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -130,6 +134,10 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   investigate: {
     allowed: ['transaction_id', 'expected_revision', 'reason', 'evidence', 'idempotency_key', 'statement_id', 'entry_id', 'comparison_token', 'owner_confirmed'],
     required: ['transaction_id', 'expected_revision', 'reason', 'evidence', 'idempotency_key'],
+  },
+  resolve: {
+    allowed: ['investigation_id', 'expected_revision', 'outcome', 'reason', 'evidence', 'idempotency_key'],
+    required: ['investigation_id', 'expected_revision', 'outcome', 'reason', 'evidence', 'idempotency_key'],
   },
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
@@ -292,6 +300,23 @@ async function investigate<P extends Principal>({ owner, input, deps }: Call<P>)
   const statements = deps.ledger.bankStatements;
   if (request.about) await deps.refresher.refresh(owner, [statements.comparison.source(owner, request.about.statementId)]);
   return { ...statements.investigations.open(owner, request, keys) };
+}
+
+function parseOutcome(value: unknown): Outcome {
+  const found = OUTCOMES.find((outcome) => outcome === value);
+  if (found === undefined) throw invalidArgument('outcome', `outcome must be one of ${OUTCOMES.join(', ')}`);
+  return found;
+}
+
+function resolve<P extends Principal>({ owner, input, deps }: Call<P>): Record<string, unknown> {
+  const request: Resolve = {
+    investigation_id: requireString(input.investigation_id, 'investigation_id'),
+    expected_revision: optionalRevision(input.expected_revision)!,
+    outcome: parseOutcome(input.outcome),
+    reason: parseProof(input.reason, 'reason'),
+    evidence: parseProof(input.evidence, 'evidence'),
+  };
+  return { ...deps.ledger.bankStatements.investigations.resolve(owner, request, keysOf(input)) };
 }
 
 /** The most transactions and messages that an item of a comparison lists. */
@@ -494,7 +519,7 @@ async function activate<P extends Principal>(call: Call<P>): Promise<Record<stri
   return switchStatement(call, statementId);
 }
 
-const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, activate, discard, confirm_overlap: confirmOverlap, investigate };
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, activate, discard, confirm_overlap: confirmOverlap, investigate, resolve };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {

@@ -151,3 +151,13 @@ export const investigateArgs = async (statementId: string, transaction: string, 
 
 export const investigate = async (statementId: string, transaction: string, more: Args = {}): Promise<Body> =>
   ok(TOOL, await investigateArgs(statementId, transaction, more)) as Promise<Body>;
+
+/** The arguments of `resolve` of an investigation of a row or an answer. */
+export const resolveArgs = (investigation: Body, outcome: string, more: Args = {}): Args => ({
+  action: 'resolve', investigation_id: investigation.investigation_id as string, expected_revision: investigation.revision as number, outcome,
+  idempotency_key: randomUUID(), reason: 'Settled with the owner.', evidence: 'The owner said so.', ...more,
+});
+
+/** Resolves the investigation that the row shows. */
+export const resolve = async (id: string, outcome: string, more: Args = {}): Promise<Body> =>
+  ok(TOOL, resolveArgs((await row(id)).investigation as Body, outcome, more)) as Promise<Body>;

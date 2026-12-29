@@ -7,7 +7,7 @@ import {
 } from './statement-test-support';
 import {
   ADJUST, WHY, abroad, adjust, adjustArgs, change, corrected, correct, entriesOf, entryOf, everything, investigate, investigateArgs, link,
-  lastEntry, linkItem, linked, removeStatement, row, type Body,
+  lastEntry, linkItem, linked, purchase, removeStatement, resolve, resolveArgs, row, type Body,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -397,5 +397,300 @@ describe("leaves the owner's steps", () => {
       reason: 'corrected', idempotency_key: randomUUID(), decisions: [{ link_id: made.linkId, drop: true }],
     });
     expect(await held(made.id)).toBe(investigation);
+  });
+});
+
+type Step = (id: string) => Promise<unknown>;
+
+const nothing: Step = async () => undefined;
+const hide: Step = (id) => adjust(id, 'hide');
+const corrects = (amount: string): Step => (id) => correct(id, { amount });
+
+async function mark(id: string, of?: string): Promise<void> {
+  const other = of ?? await anotherRow();
+  await ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: other }] });
+}
+
+/** A row of 120.00 THB under investigation, with the entry of 125.00 THB or without an entry. */
+async function held(withEntry = true): Promise<{ statementId: string; id: string }> {
+  const made = await differing();
+  if (withEntry) await investigate(made.statementId, made.id);
+  else await ok(TOOL, await alone(made.id, { owner_confirmed: true }));
+  return made;
+}
+
+const investigationOf = async (id: string): Promise<Body | null> => (await row(id)).investigation as Body | null;
+
+const OUTCOMES: Array<[name: string, outcome: string, step: Step, withEntry: boolean, missing: string | null]> = [
+  ['nothing corrected', 'corrected', nothing, true, 'correction'],
+  ['a third amount', 'corrected', corrects('121.00'), true, 'amount'],
+  ['the amount of the entry', 'corrected', corrects('125.00'), true, null],
+  ['nothing corrected', 'corrected', nothing, false, 'correction'],
+  ['any amount', 'corrected', corrects('121.00'), false, null],
+  ['a row in sight', 'hidden', nothing, true, 'hidden'],
+  ['a hidden row', 'hidden', hide, true, null],
+  ['a hidden row', 'hidden', hide, false, null],
+  ['no mark', 'duplicate', nothing, true, 'duplicate_mark'],
+  ['a marked row', 'duplicate', mark, true, null],
+  ['a marked row', 'duplicate', mark, false, null],
+  ['an unlinked entry', 'different_payments', nothing, true, null],
+  ['no entry', 'different_payments', nothing, false, 'entry'],
+  ['amounts that differ', 'confirmed', nothing, true, 'amount'],
+  ['the corrected amount', 'confirmed', corrects('125.00'), true, null],
+  ['nothing to compare', 'confirmed', nothing, false, null],
+  ['a hidden row', 'confirmed', hide, true, 'restore'],
+  ['a marked row', 'confirmed', mark, false, 'unmark'],
+];
+
+describe('resolving an investigation', () => {
+  it.each(OUTCOMES)('judges %s for %s (with an entry: %#)', async (_name, outcome, step, withEntry, missing) => {
+    const { id } = await held(withEntry);
+    await step(id);
+    const before = await row(id);
+    const args = resolveArgs(before.investigation as Body, outcome);
+    state.asked.length = 0;
+    if (missing === null) {
+      const answer = await ok(TOOL, args);
+      expect(state.asked).toEqual([]);
+      expect(Object.keys(answer)).toEqual([
+        'transaction_id', 'revision', 'investigation_id', 'investigation_revision', 'outcome', 'resolved_at', 'statement_id', 'entry_id',
+      ]);
+      expect(answer).toMatchObject({ transaction_id: id, revision: (before.revision as number) + 1, investigation_revision: 2, outcome });
+      const after = await row(id);
+      expect([after.investigation, after.amount, after.hidden]).toEqual([null, before.amount, before.hidden]);
+    } else {
+      const details = await refusedUntouched(TOOL, args);
+      expect(details).toEqual({
+        reason: 'not_resolved', outcome, missing, shown: { amount: before.amount, currency: 'THB' },
+        ...(withEntry ? { entry: { amount: '125.00', currency: 'THB' } } : {}),
+      });
+      expect(state.asked).toEqual([]);
+    }
+  });
+
+  it('keeps the history', async () => {
+    const { id } = await held();
+    await hide(id);
+    await resolve(id, 'hidden');
+    expect(await lastEntry(id)).toMatchObject({
+      operation: 'resolve', actor: 'owner', reason: 'Settled with the owner.', evidence: 'The owner said so.',
+      old_values: { under_investigation: true }, new_values: { under_investigation: false, outcome: 'hidden' },
+    });
+  });
+
+  it('refuses a stale revision, a second outcome and an unknown id', async () => {
+    const { id } = await held(false);
+    const investigation = (await investigationOf(id))!;
+    expect(await refusedUntouched(TOOL, resolveArgs(investigation, 'confirmed', { expected_revision: 2 })))
+      .toEqual({ reason: 'stale', current_revision: 1 });
+    expect((await refused(TOOL, resolveArgs({ ...investigation, investigation_id: 'none' }, 'confirmed'))).code).toBe('not_found');
+    await resolve(id, 'confirmed');
+    expect(await refusedUntouched(TOOL, resolveArgs(investigation, 'hidden')))
+      .toEqual({ reason: 'already_resolved', outcome: 'confirmed', current_revision: 2 });
+  });
+
+  it('answers a repeat after the reopening with the stored answer and leaves it open', async () => {
+    const { id } = await held();
+    await hide(id);
+    const args = resolveArgs((await investigationOf(id))!, 'hidden');
+    const first = await ok(TOOL, args);
+    await adjust(id, 'restore');
+    expect(await ok(TOOL, args)).toEqual(first);
+    expect(await investigationOf(id)).not.toBeNull();
+  });
+
+  it('keeps different payments apart', async () => {
+    const { statementId, id } = await held();
+    await resolve(id, 'different_payments');
+    const [item] = (await compare(statementId)).items as Body[];
+    expect(item.reasons).toContain('pairing_rejected');
+  });
+
+  it('leaves a pair that was rejected before as it is', async () => {
+    const { statementId, id } = await differing();
+    await investigate(statementId, id);
+    sql((db) => db.prepare(`
+      INSERT INTO ledger_statement_matches (owner, entry, transaction_id, state, created_at, updated_at)
+      SELECT owner, entry, transaction_id, 'rejected', 1, 1 FROM ledger_investigations
+    `).run());
+    const matches = (): unknown => sql((db) => db.prepare('SELECT * FROM ledger_statement_matches').all());
+    const before = matches();
+    await resolve(id, 'different_payments');
+    expect(matches()).toEqual(before);
+  });
+
+  it('wants the link taken back before different payments', async () => {
+    const made = await investigatedLink();
+    expect(await refusedUntouched(TOOL, resolveArgs((await investigationOf(made.id))!, 'different_payments')))
+      .toMatchObject({ missing: 'entry' });
+    const entry = (await entriesOf(made.statementId)).items[0].entry.entry_id as string;
+    sql((db) => db.prepare('UPDATE ledger_investigations SET entry = ?').run(entry));
+    expect(await refusedUntouched(TOOL, resolveArgs((await investigationOf(made.id))!, 'different_payments')))
+      .toMatchObject({ missing: 'unlink' });
+  });
+
+  it('resolves a difference that the message itself took back', async () => {
+    const { id } = await held();
+    change(id, 'amount = 12500');
+    await resolve(id, 'confirmed');
+    expect(await investigationOf(id)).toBeNull();
+  });
+
+  it('judges a purchase abroad by its original', async () => {
+    const id = await purchase('90.00');
+    const statementId = await ofA(abroad());
+    await investigate(statementId, id, { owner_confirmed: true });
+    expect(await refusedUntouched(TOOL, resolveArgs((await investigationOf(id))!, 'confirmed')))
+      .toMatchObject({ missing: 'amount', shown: { amount: '90.00', currency: 'USD' }, entry: { amount: '100.00', currency: 'USD' } });
+    await correct(id, { amount: '100.00' });
+    await resolve(id, 'corrected');
+    expect(await investigationOf(id)).toBeNull();
+  });
+
+  it('judges an entry of a superseded version as none', async () => {
+    const { statementId, id } = await held();
+    const old = (await investigationOf(id))!.entry_id as string;
+    const found = await corrected(statementId, line('126.00', 'Starbucks'));
+    await ok(TOOL, {
+      action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+      reason: 'corrected', idempotency_key: randomUUID(),
+    });
+    sql((db) => db.prepare('UPDATE ledger_investigations SET entry = ?').run(old));
+    expect(await refusedUntouched(TOOL, resolveArgs((await investigationOf(id))!, 'different_payments')))
+      .toMatchObject({ missing: 'entry' });
+    await resolve(id, 'confirmed');
+  });
+
+  it.each([
+    ['investigation_id', { investigation_id: undefined }],
+    ['expected_revision', { expected_revision: 0 }],
+    ['outcome', { outcome: 'ignored' }],
+    ['reason', { reason: 'card 4111 1111 1111 1111' }],
+    ['evidence', { evidence: '' }],
+    ['statement_id', { statement_id: 'x' }],
+  ])('refuses the argument %s', async (field, more) => {
+    const error = await refused(TOOL, resolveArgs({ investigation_id: 'i', revision: 1 }, 'confirmed', more));
+    expect(error).toMatchObject({ code: 'invalid_argument', details: { field } });
+    expect(JSON.stringify(error)).not.toContain('4111');
+  });
+});
+
+/** A row under investigation that was resolved with this outcome after `step`; its id and that of the investigation. */
+async function resolved(outcome: string, step: Step, withEntry = true): Promise<{ statementId: string; id: string; first: string }> {
+  const made = await held(withEntry);
+  const first = (await investigationOf(made.id))!.investigation_id as string;
+  await step(made.id);
+  await resolve(made.id, outcome);
+  return { ...made, first };
+}
+
+const REOPENED: Array<[name: string, outcome: string, before: Step, withEntry: boolean, after: Step, opens: boolean]> = [
+  ['a restore', 'hidden', hide, true, (id) => adjust(id, 'restore'), true],
+  ['a mark taken off', 'duplicate', mark, true, (id) => ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: null }] }), true],
+  ['a revert', 'corrected', corrects('125.00'), true, (id) => adjust(id, 'revert'), true],
+  ['another amount', 'corrected', corrects('125.00'), true, corrects('126.00'), true],
+  ['the kept amount', 'corrected', corrects('125.00'), true, (id) => correct(id, { amount: '125.00', date: '2026-12-09' }), false],
+  ['another day', 'confirmed', nothing, false, (id) => correct(id, { date: '2026-12-09' }), false],
+  ['another amount', 'confirmed', nothing, false, corrects('126.00'), true],
+  ['the end of a correction of the day', 'corrected', (id) => correct(id, { date: '2026-12-09' }), false, (id) => adjust(id, 'revert'), true],
+];
+
+describe('opening an investigation again', () => {
+  it.each(REOPENED)('judges %s after %s', async (_name, outcome, before, withEntry, after, opens) => {
+    const { id, first } = await resolved(outcome, before, withEntry);
+    await after(id);
+    const found = await investigationOf(id);
+    expect(found && { investigation_id: found.investigation_id, revision: found.revision, reason: found.reason })
+      .toEqual(opens ? { investigation_id: first, revision: 3, reason: WHY.reason } : null);
+  });
+
+  it('answers the revision after the reopening, and no field when nothing is opened', async () => {
+    const { id, first } = await resolved('hidden', hide);
+    const answer = await adjust(id, 'restore');
+    expect(answer).toMatchObject({ revision: (await row(id)).revision, investigation: { investigation_id: first, revision: 3 } });
+    expect(await adjust(id, 'hide')).not.toHaveProperty('investigation');
+  });
+
+  it('has each step in the history, in order', async () => {
+    const { id } = await resolved('hidden', hide);
+    await adjust(id, 'restore');
+    const history = (await row(id)).adjustment_history as Body[];
+    expect(history.map(({ operation }) => operation as string)).toEqual(['investigate', 'hide', 'resolve', 'restore', 'reopen_investigation']);
+    expect(history.at(-1)).toMatchObject({
+      actor: 'owner', reason: 'Restored.',
+      old_values: { under_investigation: false, outcome: 'hidden' }, new_values: { under_investigation: true },
+    });
+  });
+
+  it('judges only the latest of two outcomes', async () => {
+    const { id } = await resolved('confirmed', nothing, false);
+    await ok(TOOL, await alone(id, { owner_confirmed: true }));
+    const second = (await investigationOf(id))!.investigation_id as string;
+    await resolve(id, 'confirmed');
+    await correct(id, { amount: '126.00' });
+    expect((await investigationOf(id))!.investigation_id).toBe(second);
+  });
+
+  it('opens none while another one is open', async () => {
+    const { id } = await resolved('hidden', hide);
+    change(id, 'hidden = 0');
+    await ok(TOOL, await alone(id, { owner_confirmed: true }));
+    const second = await investigationOf(id);
+    await adjust(id, 'hide');
+    await adjust(id, 'restore');
+    expect((await investigationOf(id))!.investigation_id).toBe(second!.investigation_id);
+  });
+
+  it.each([
+    ['is linked to another payment', '125.00', async (statementId: string, other: string) => { await link(statementId, other); }],
+    ['is in another investigation', '124.00', async (statementId: string, other: string) => {
+      await investigate(statementId, other, { owner_confirmed: true });
+    }],
+  ])('opens without the entry that %s', async (_name, amount, take) => {
+    const { statementId, id } = await resolved('hidden', hide);
+    const other = await anotherRow(amount);
+    await take(statementId, other);
+    await adjust(id, 'restore');
+    expect(await investigationOf(id)).toMatchObject({ statement_id: null, entry_id: null });
+  });
+
+  it('opens only what lost its mark', async () => {
+    const kept = await anotherRow('1.00');
+    const { id } = await resolved('duplicate', mark);
+    alert('3.00', { merchant: 'Third' });
+    const third = await newestId();
+    await ok(TOOL, await alone(third, { owner_confirmed: true }));
+    await mark(third, kept);
+    await resolve(third, 'duplicate');
+    await ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: null }] });
+    expect(await investigationOf(id)).not.toBeNull();
+    expect(await investigationOf(third)).toBeNull();
+  });
+});
+
+describe('the way of a changed message', () => {
+  const offered = async (statementId: string): Promise<unknown> => (await entriesOf(statementId)).items[0].automatic_action.action;
+
+  it('goes from the offer to a new link', async () => {
+    const made = await linked(line('125.00', 'Starbucks'), await anotherRow('125.00'));
+    change(made.id, 'amount = 13000');
+    await investigate(made.statementId, made.id);
+    await ok(TOOL, {
+      action: 'unlink', statement_id: made.statementId, comparison_token: (await entriesOf(made.statementId)).token, link_id: made.linkId,
+      expected_revision: 1, reason: 'first', idempotency_key: randomUUID(),
+    });
+    await correct(made.id, { amount: '125.00' });
+    await resolve(made.id, 'corrected');
+    await link(made.statementId, made.id);
+  });
+
+  it('ends the offer with an acceptance', async () => {
+    const id = await anotherRow('120.00');
+    await correct(id, { amount: '125.00' });
+    const made = await linked(line('125.00', 'Starbucks'), id);
+    change(id, 'amount = 13000');
+    expect(await offered(made.statementId)).toBe('investigate');
+    await adjust(id, 'accept_evidence');
+    expect(await offered(made.statementId)).not.toBe('investigate');
   });
 });

@@ -56,6 +56,8 @@ export interface AdjustResult {
     corrected?: ShownCorrection | null;
     /** The other side of a pair that was made or undone. */
     refund?: { transaction_id: string; revision: number };
+    /** The investigation that a restore, correction or revert opened again. */
+    investigation?: { investigation_id: string; revision: number };
   } & Partial<SettledValues>>;
 }
 

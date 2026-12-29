@@ -1593,6 +1593,9 @@ export class LedgerStore {
     for (const { transaction_id: id, duplicate_of: of } of marks) {
       const message = of === null ? forgetMessage : rememberMessage;
       message((sql) => this.prepared(sql), owner, id, 'duplicate');
+      if (of !== null) continue;
+      const row = this.decidedRow(owner, id);
+      this.bankStatements.investigations.reopen(owner, row, row, 'unmark');
     }
   }
 
@@ -2054,7 +2057,18 @@ export class LedgerStore {
     return duplicates.length > 0 ? ['pointed_to', { duplicates }] : undefined;
   }
 
+  /** A restore, correction or revert that takes back what an outcome rests on opens its investigation again. */
   private adjust(
+    owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, judged: Judged,
+  ): AdjustResult['adjusted'][number] {
+    const answer = this.carryOut(owner, adjustment, row, target, judged);
+    const { operation } = adjustment;
+    if (operation !== 'restore' && operation !== 'correct' && operation !== 'revert') return answer;
+    const found = this.bankStatements.investigations.reopen(owner, row, this.decidedRow(owner, row.id), operation);
+    return found ? { ...answer, ...found } : answer;
+  }
+
+  private carryOut(
     owner: string, adjustment: Adjustment, row: DecidedRow, target: AccountRow | null, { offers, plans }: Judged,
   ): AdjustResult['adjusted'][number] {
     if (isSettling(adjustment)) return this.bankStatements.settlements.apply(owner, offers, adjustment, row);

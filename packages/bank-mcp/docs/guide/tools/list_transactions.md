@@ -213,7 +213,7 @@ With `include_adjustment_history`, each row has `adjustment_history`, oldest fir
 
 | Field | Meaning |
 |---|---|
-| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. `investigate` opens an investigation of a differing amount. |
+| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. `investigate` opens an investigation of a differing amount, `resolve` ends it with an `outcome`, and `reopen_investigation` opens it again after a step that takes the outcome back. |
 | `actor` | Who did it: `owner`, or `agent` for an `investigate` that the comparison offered and that needed no yes. |
 | `reason` | Why, as given with the adjustment. |
 | `evidence` | What it rests on, as given with the adjustment. |

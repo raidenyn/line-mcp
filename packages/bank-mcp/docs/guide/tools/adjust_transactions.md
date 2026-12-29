@@ -170,6 +170,10 @@ The row then has `amount` and `currency` of the entry (100.00 USD), `base_amount
 
 The entries are in the order of the call. For `assign`, `revert` and `correct` an entry also has `date`, `occurred_at`, `account_id` and `card_id`, as the row shows them now. An entry of `correct`, and of a `revert` of a corrected row, also has `amount`, `currency`, `base_amount`, `rate`, `converted`, `settlement` and `corrected` (`null` after the `revert`). A hidden row keeps its category, tags, comment and duplicate mark, and gets them back with `restore`. An entry of `pair_refund` or `unpair_refund` has `refund: { "transaction_id", "revision" }`, the other side, whose revision rose too. A hidden side of a pair does not take the other one out of totals. An entry of `accept_evidence` has `evidence_changed: false`. An entry of `set_settlement` or `unset_settlement`, and of a `revert` of a settled row, also has `base_amount`, `rate`, `converted` and `settlement`, as the row has them now, and `amount` and `currency` when an adoption lies on either side of the change.
 
+A `restore`, `correct` or `revert` can take back what the outcome of an investigation rests on. The same write then opens the investigation again, and the entry of `adjusted` has `investigation: { "investigation_id", "revision" }` and the last `revision` of the row; without a reopening it has no such field. See [`reconcile_transactions`](reconcile_transactions.md#opening-again).
+
+After an outcome `confirmed` on a linked, corrected row, `accept_evidence` ends the offer to investigate the same difference again.
+
 ## Refused adjustments
 
 All entries or none. When one does not fit, the call is `conflict` and `details` has these lists, each entry with its `field` and `transaction_id`, and only the lists that have entries. An entry is in the first list that fits:

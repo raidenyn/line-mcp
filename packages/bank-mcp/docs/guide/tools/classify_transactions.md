@@ -79,6 +79,8 @@ An entry of `answers`:
 - Use an `idempotency_key`: a repeated call without one is a `conflict`, because its rows are checked by now.
 - A token of `period: "today"` still means that day after midnight. A token works only for the owner who read the page, and the server stores none.
 
+Taking a duplicate mark off a row opens its investigation again when it was resolved as `duplicate`; the answer does not change. See [`reconcile_transactions`](reconcile_transactions.md#opening-again).
+
 ## Corrections
 
 A checked row whose bank message now gives other facts carries them as its `correction` in `list_transactions`. An entry of `corrections`:
@@ -137,6 +139,8 @@ One payment can be in the ledger twice, for example after a chat export was impo
 - The row that stays must not be marked itself or hidden (see [`adjust_transactions`](adjust_transactions.md)), and a row that others point to cannot be marked. The entries of a call are judged together, so one call can turn a group around: unmark the new one that stays, and point all others to it.
 - Otherwise the whole call is refused with `conflict`. `details.marked` names each entry whose `duplicate_of` is marked itself, with the row that one points to; `details.pointed_to` names each entry whose `transaction_id` has duplicates of its own, and lists them in `duplicates`; `details.hidden`, only when there are any, names each entry whose `duplicate_of` is hidden: a hidden row is no payment that stays.
 - About 700 entries fit into one request.
+
+Taking a duplicate mark off a row also opens its investigation again when it was resolved as `duplicate`; the answer does not change. See [`reconcile_transactions`](reconcile_transactions.md#opening-again).
 
 ## Tags
 
