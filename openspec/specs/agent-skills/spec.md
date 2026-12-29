@@ -255,14 +255,14 @@ The skill `daily-report` SHALL tell the agent to read every page of what needs r
 - **THEN** the agent says so, and writes nothing
 
 ### Requirement: Questions of the review
-The skill `daily-report` SHALL tell the agent to ask only about the rows without a category, the proposed corrections with their old and new values, the possible duplicates, and the rows with changed evidence, and to ask for one yes to all other rows.
+The skill `daily-report` SHALL tell the agent to ask only about the rows without a category, the proposed corrections with their old and new values, the possible duplicates, the rows with changed evidence and the rows under investigation, and to ask for one yes to all other rows.
 
 #### Scenario: List with open rows
 - **WHEN** the list has rows with a category, one without and a proposed correction
 - **THEN** the agent asks about the row without a category, about the correction, and with one question about all other rows
 
 #### Scenario: Every row has a category
-- **WHEN** every row that needs review has a category and none has a correction, a possible duplicate or changed evidence
+- **WHEN** every row that needs review has a category and none has a correction, a possible duplicate, changed evidence or an investigation
 - **THEN** the agent shows the list and the summary and asks for one yes, and nothing else
 
 #### Scenario: Possible duplicate
@@ -296,6 +296,10 @@ The skill `daily-report` SHALL tell the agent to ask only about the rows without
 #### Scenario: Wrong assignment under a right correction
 - **WHEN** the owner says that the correction of such a row is right and its assignment or day of a deleted statement is wrong
 - **THEN** the agent says that `revert` takes the correction away too, undoes first a link, a hiding, a mark or a pair, reverts, sends `correct` again with the same values, and offers to bring back what is still right
+
+#### Scenario: Row under investigation
+- **WHEN** a row has an `investigation`
+- **THEN** the agent shows its reason, evidence and amount, asks what happened, and goes on as `save-statement` says after the one write of the report and before the final list; without an answer the row stays on the review list
 
 ### Requirement: One write for the report
 The skill `daily-report` SHALL tell the agent to store the answers, the decisions on corrections, the duplicates, the comments and the token of each page that the owner accepted in one call of `classify_transactions`, with an idempotency key, and only after the owner answered. A cancelled charge, a tag and a refund without a credit in the ledger that the owner mentions SHALL go into the same call.
@@ -704,7 +708,7 @@ The skill `save-statement` SHALL tell the agent how to show the owner what the l
 - **THEN** the agent says that new messages could not be fetched and that alerts may be missing for this reason
 
 ### Requirement: Limits of a comparison
-The skill `save-statement` SHALL say that a comparison changes nothing, that only entries whose `add` is allowed are added from the bill, and that an entry that is not clear is never settled by guessing.
+The skill `save-statement` SHALL say that a comparison changes nothing, that only entries whose `add` is allowed are added from the bill without the yes of the owner, and that an entry that is not clear is never settled by guessing.
 
 #### Scenario: Missing purchase
 - **WHEN** the comparison has one entry `statement_only` and the owner asks what is missing
@@ -737,11 +741,11 @@ The skill `save-statement` SHALL tell the agent to unlink only when the owner sa
 - **THEN** the agent says that `revert` ends the correction too, and after a yes reverts and, when the correction is still right, corrects the payment again
 
 ### Requirement: Adding missing postings
-The skill `save-statement` SHALL tell the agent to link first, compare again, and then add every entry whose `add` is allowed without asking, at most 100 in a call and with a new comparison before each call; to add no other entry from the bill; and to say what was added, with day, description and amount, and which rows still need a category. It SHALL show an executable call of `add_transactions` with entries.
+The skill `save-statement` SHALL tell the agent to link first, compare again, and then add every entry whose `add` is allowed without asking, at most 100 in a call and with a new comparison before each call; to add another only as "Adding an entry at the word of the owner" says; and to say what was added, with day, description and amount, and which rows still need a category. It SHALL show an executable call of `add_transactions` with entries.
 
 #### Scenario: Certain and uncertain entries
 - **WHEN** a comparison has two entries with an allowed `add`, one blocked by `overlap` and one `ambiguous`
-- **THEN** the agent adds the two in one call, and tells the owner about the other two with the reason and adds neither
+- **THEN** the agent adds the two in one call, and tells the owner about the other two with the reason and adds neither without a yes
 
 #### Scenario: Entry without a purchase day
 - **WHEN** an entry with an allowed `add` prints only a posting day
@@ -859,11 +863,11 @@ The skill `save-statement` SHALL tell the agent that `compare` fetches the messa
 - **THEN** the agent compares without asking for a chat and does not say that alerts are missing
 
 ### Requirement: Evidence of an amount conflict
-The skill `save-statement` SHALL tell the agent to compare with `include_raw_text`, to show the original bank message beside the entry of the bill with both amounts for every `amount_difference`, to ask the owner, and to link, add, hide or correct nothing of this pair by itself. What the owner decides SHALL be done as "Correcting an amount conflict" says.
+The skill `save-statement` SHALL tell the agent to compare with `include_raw_text`, to show the original bank message beside the entry of the bill with both amounts for every `amount_difference`, to ask the owner, and to link, add, hide or correct nothing of this pair by itself; it opens only the investigation. What the owner decides SHALL be done as "Outcomes of an investigation in a conversation" says.
 
 #### Scenario: Other original amount
 - **WHEN** the bank message says 120.00 and the bill 125.00 for one purchase
-- **THEN** the agent shows the text of the message and the entry, asks, and changes neither
+- **THEN** the agent shows the text of the message and the entry, asks, and changes the amount of neither
 
 ### Requirement: Settling payments added from a bill
 The skill `save-statement` SHALL tell the agent to show each payment that it added with its category, to ask about those without one, to store the answers by the ids of the added rows, also when they are older than the review start, and then to compare again. It SHALL show an executable call of `classify_transactions` with an added id and one of `compare` after it.
@@ -894,14 +898,18 @@ The skill `save-statement` SHALL tell the agent to pair a purchase and its full 
 - **THEN** the agent pairs the two, and says what November, December and both together show
 
 ### Requirement: Report of what is left
-The skill `save-statement` SHALL tell the agent to end a review with a report from the last comparison: the statement with its revision, the `counts`, the difference between the bill and the linked payments for each card and the whole, each open entry or payment with its reason, each linked entry whose payment is hidden, each alert that was hidden in this review, and each difference of a value that is left, also one of a linked entry, with the reason why it is not settled.
+The skill `save-statement` SHALL tell the agent to end a review with a report from the last comparison: the statement with its revision, the `counts`, the difference between the bill and the linked payments for each card and the whole, each open entry or payment with its reason, each open investigation, each linked entry whose payment is hidden, each alert hidden in this review, and each difference of a value that is left, also one of a linked entry, with the reason why it is not settled.
 
 #### Scenario: Blocked addition
 - **WHEN** the last comparison has one entry whose `add` is blocked by `unparsed_message`
 - **THEN** the report names its day, description and amount with this reason, and the difference that it leaves
 
+#### Scenario: Open investigation
+- **WHEN** an investigation of the bill, or one of an alert of its period, is open at the end
+- **THEN** the report names it with its reason, both amounts and that the pair waits for the owner
+
 ### Requirement: Work left for later
-The skill `save-statement` SHALL tell the agent to report an amount to investigate as left for later, to offer no other way round it, and never to call a statement closed or reconciled.
+The skill `save-statement` SHALL tell the agent that only closing a statement is left for later, to offer no other way round it, and never to call a statement closed or reconciled.
 
 #### Scenario: Everything is linked
 - **WHEN** all entries are linked and every difference is zero
@@ -1051,16 +1059,81 @@ The skills `save-statement` and `daily-report` SHALL tell the agent to show, for
 - **THEN** the agent asks about the correction first, and says that after its acceptance the row still needs one of `accept_evidence`, `restore` or taking the mark off
 
 ### Requirement: Correcting an amount conflict
-The skill `save-statement` SHALL tell the agent, when the owner says after seeing both records that the amount or day of a payment is wrong and the bill is right, to correct it with `correct`, then to compare again, link the pair, and tell the total before and after. Without a yes it SHALL correct nothing. It SHALL say that a linked payment is unlinked first and how a correction is taken back, and SHALL show executable calls of `correct`, `compare` and `link`.
+The skill `save-statement` SHALL tell the agent, when the owner says after seeing both records that the amount or day of a payment is wrong and the bill is right, to correct it with `correct`, then to resolve an open investigation, compare again, link the pair, and tell the total before and after. Without a yes it SHALL correct nothing. It SHALL say that a linked payment is unlinked first and how a correction is taken back, and SHALL show executable calls of `correct`, `compare` and `link`.
 
 #### Scenario: Bill is right
 - **WHEN** the message says 120.00, the bill 125.00, and the owner says that 125.00 was paid
-- **THEN** the agent corrects the payment to 125.00, compares, links the pair, and says that the period now counts 5.00 more
+- **THEN** the agent corrects the payment to 125.00, resolves the investigation as `corrected`, compares, links the pair, and says that the period now counts 5.00 more
 
 #### Scenario: Owner does not know
 - **WHEN** the owner cannot say which amount is right
-- **THEN** the agent corrects and links nothing, and reports the amount to investigate as left for later
+- **THEN** the agent corrects and links nothing, and reports the investigation as open
 
 #### Scenario: Taken back
 - **WHEN** the owner says later that the correction was wrong
-- **THEN** the agent reverts it, after an unlink when the payment is linked
+- **THEN** the agent reverts it, after an unlink when the payment is linked, and says that the investigation is open again
+
+### Requirement: Investigating a differing amount in a conversation
+The skill `save-statement` SHALL tell the agent to open an investigation, without asking, for each entry whose `automatic_action` is an allowed `investigate`, with a reason and evidence that name both amounts, and to ask the owner first for any other. It SHALL then show both records and ask what happened. It SHALL say that the pair cannot be linked, settled or added until the outcome, and SHALL show executable calls of `investigate` and `resolve`.
+
+#### Scenario: Bill and message differ
+- **WHEN** a comparison has an entry `amount_difference` with an allowed `investigate`
+- **THEN** the agent opens the investigation, shows the message and the entry with both amounts, and asks
+
+#### Scenario: Offer is blocked
+- **WHEN** the offer is blocked by `failed_read`
+- **THEN** the agent names the gap, and opens the investigation only after the yes of the owner
+
+#### Scenario: Alert that no bill has
+- **WHEN** the owner doubts the amount of an alert that no bill names
+- **THEN** the agent opens an investigation without an entry with `owner_confirmed: true`
+
+#### Scenario: Other currencies
+- **WHEN** the bill and the message have different currencies
+- **THEN** the agent opens no investigation, shows both and asks the owner
+
+### Requirement: Outcomes of an investigation in a conversation
+The skill `save-statement` SHALL name for each outcome the step that comes first: `corrected` after `correct`, `hidden` after `hide`, `duplicate` after the duplicate mark, `different_payments` after an unlink where there is a link, and `confirmed` when the payment stands as it is shown. It SHALL tell the agent to resolve only with what the owner said, then to compare again and link the pair or add the entry, and on `not_resolved` to say what is missing.
+
+#### Scenario: Bill is right
+- **WHEN** the owner says that the amount of the bill was paid
+- **THEN** the agent corrects the payment, resolves as `corrected`, compares and links the pair
+
+#### Scenario: Message is right
+- **WHEN** the owner says that the amount of the message was paid and the bill is wrong
+- **THEN** the agent does not resolve as `confirmed`, says that the bank has to correct its bill, and leaves the investigation open
+
+#### Scenario: Two payments
+- **WHEN** the owner says that the entry and the message are two payments
+- **THEN** the agent resolves as `different_payments`, and offers to add the entry at the word of the owner
+
+#### Scenario: Owner does not know
+- **WHEN** the owner cannot say what happened
+- **THEN** the agent resolves nothing and reports the open investigation
+
+#### Scenario: Step taken back
+- **WHEN** a restore, a revert or a mark taken off opens an investigation again
+- **THEN** the agent says so and asks for the outcome anew
+
+#### Scenario: Message changed after the link
+- **WHEN** the owner confirms the corrected amount of a linked payment whose message says another amount
+- **THEN** the agent resolves as `confirmed`, and sends `accept_evidence` so that no new investigation is offered
+
+### Requirement: Adding an entry at the word of the owner
+The skill `save-statement` SHALL tell the agent, for an entry that is not added by itself, to show its candidates and the counts of unparsed, failed and deferred messages in `gaps`, to ask whether none of the payments in the ledger is this posting, and only after a yes to send the entry with `owner_confirmed: true` and the reason of the owner. It SHALL name what no yes passes, and SHALL show an executable call.
+
+#### Scenario: Ambiguous entry
+- **WHEN** an entry is `ambiguous` with two alerts, and the owner says that it is neither
+- **THEN** the agent adds it with the reason, and says that the period now counts it beside the two
+
+#### Scenario: Unsure owner
+- **WHEN** the owner is not sure
+- **THEN** the agent adds nothing and reports the entry as open
+
+#### Scenario: Added before
+- **WHEN** the answer is `added_before`
+- **THEN** the agent shows the named payment, and links or hides it as the owner says, and sends the addition only after a hiding
+
+#### Scenario: Messages are unread
+- **WHEN** the answer is `not_addable` with `unread_messages`
+- **THEN** the agent fetches the rest and compares again, and does not repeat the call as it is
