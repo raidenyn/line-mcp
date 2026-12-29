@@ -6,7 +6,8 @@ import {
   startRegex, state, stop, stopRegex,
 } from './statement-test-support';
 import {
-  WHY, abroad, change, everything, investigate, investigateArgs, link, lastEntry, row, type Body,
+  ADJUST, WHY, abroad, adjust, adjustArgs, change, corrected, correct, entriesOf, entryOf, everything, investigate, investigateArgs, link,
+  lastEntry, linkItem, linked, removeStatement, row, type Body,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -247,5 +248,154 @@ describe('a refused investigation', () => {
     expect(error).toMatchObject({ code: 'invalid_argument', details: { field } });
     expect(JSON.stringify(error)).not.toContain('4111');
     expect(state.asked).toEqual([]);
+  });
+});
+
+/** A statement of 125.00, 121.00 and an informational entry, a row of 120.00 investigated with the first, and another row. */
+async function investigated(): Promise<{ statementId: string; id: string; other: string; held: string; entries: string[] }> {
+  const other = await anotherRow();
+  alert('120.00');
+  const id = await newestId();
+  const statementId = await ofA(line('125.00', 'Starbucks'), line('121.00', 'Starbucks'), line('99.00', 'Note', { informational: true }));
+  const { investigation } = await investigate(statementId, id, { owner_confirmed: true });
+  const entries = (await entriesOf(statementId)).items.map((item) => item.entry.entry_id as string);
+  return { statementId, id, other, held: investigation.investigation_id as string, entries };
+}
+
+type Investigated = Awaited<ReturnType<typeof investigated>>;
+
+const linkArgs = async ({ statementId }: { statementId: string }, entry: string, id: string, confirmed: boolean): Promise<Body> => ({
+  action: 'link', statement_id: statementId, comparison_token: (await entriesOf(statementId)).token, idempotency_key: randomUUID(),
+  links: [{ entry_id: entry, transaction_id: id, owner_confirmed: confirmed, ...(confirmed ? { reason: 'mine' } : {}) }],
+});
+
+const PAIRS: Array<[string, (made: Investigated) => [number, string]]> = [
+  ['the row with its entry', (made) => [0, made.id]],
+  ['the row with another entry', (made) => [1, made.id]],
+  ['the entry with another row', (made) => [0, made.other]],
+  ['an informational entry with the row', (made) => [2, made.id]],
+];
+
+/** An investigation without an entry of a linked row. */
+async function investigatedLink(): Promise<{ id: string; linkId: string; statementId: string; held: string }> {
+  const made = await linked(abroad());
+  const answer = await ok(TOOL, await alone(made.id, { owner_confirmed: true }));
+  return { ...made, held: (answer.investigation as Body).investigation_id as string };
+}
+
+/** Moves the link of a review to an entry. */
+const move = (found: Body, entryId: string): Body => ({
+  action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+  reason: 'corrected', idempotency_key: randomUUID(), decisions: [{ link_id: linkItem(found).link_id as string, entry_id: entryId }],
+});
+
+const newestEntry = (): string => sql((db) => db.prepare('SELECT id FROM ledger_statement_entries ORDER BY rowid DESC LIMIT 1').pluck().get()) as string;
+
+/** Calls that must be refused, and change nothing. */
+async function refusedUntouched(tool: string, args: Body): Promise<Body> {
+  const before = everything();
+  const error = await refused(tool, args);
+  expect(error.code).toBe('conflict');
+  expect(everything()).toEqual(before);
+  return error.details as Body;
+}
+
+describe('leaves the pair alone', () => {
+  it.each(PAIRS.flatMap(([name, pair]) => [[name, false, pair], [name, true, pair]] as const))(
+    'refuses to link %s (owner_confirmed %s)', async (_name, confirmed, pair) => {
+      const made = await investigated();
+      const [place, id] = pair(made);
+      const details = await refusedUntouched(TOOL, await linkArgs(made, made.entries[place], id, confirmed));
+      expect(details.refused).toEqual([{
+        field: 'links[0]', entry_id: made.entries[place], transaction_id: id, reason: 'under_investigation', investigation_id: made.held,
+      }]);
+    });
+
+  it.each([['the entry', 0], ['another entry that names the row', 1]])('refuses to add %s', async (_name, place) => {
+    const made = await investigated();
+    const details = await refusedUntouched('add_transactions', {
+      statement_id: made.statementId, comparison_token: (await entriesOf(made.statementId)).token,
+      entries: [{ entry_id: made.entries[place] }], idempotency_key: randomUUID(),
+    });
+    expect(details.refused).toEqual([{
+      field: 'entries[0]', entry_id: made.entries[place], reason: 'under_investigation', investigation_id: made.held,
+    }]);
+  });
+
+  it.each([[false, false], [true, false], [true, true]])(
+    'refuses a settlement (owner_confirmed %s, adopt_original %s)', async (confirmed, adopts) => {
+      const { id, linkId, held } = await investigatedLink();
+      for (const link_id of [linkId, 'not-this-link']) {
+        const details = await refusedUntouched(ADJUST, adjustArgs(entryOf(id, 'set_settlement', (await row(id)).revision as number, {
+          link_id, owner_confirmed: confirmed, ...(adopts ? { adopt_original: true } : {}),
+        })));
+        expect(details).toEqual({ under_investigation: [{ field: 'adjustments[0]', transaction_id: id, investigation_id: held }] });
+      }
+    });
+
+  it('refuses to move the link of the row', async () => {
+    const { id, statementId, held } = await investigatedLink();
+    const found = await corrected(statementId, line('3496.00', 'Starbucks', { original_amount: '100.00', original_currency: 'USD' }));
+    const entry = newestEntry();
+    const details = await refusedUntouched(TOOL, move(found, entry));
+    expect(details.refused).toEqual([expect.objectContaining({ reason: 'under_investigation', investigation_id: held, transaction_id: id })]);
+  });
+
+  it('refuses to move another payment to the entry under investigation', async () => {
+    alert('120.00');
+    const id = await newestId();
+    alert('50.00', { merchant: 'Tea' });
+    const other = await newestId();
+    const statementId = await ofA(line('125.00', 'Starbucks'), line('50.00', 'Tea'));
+    await link(statementId, other, 1);
+    const { investigation } = await investigate(statementId, id);
+    const found = await corrected(statementId, line('125.00', 'Starbucks'));
+    const details = await refusedUntouched(TOOL, move(found, newestEntry()));
+    expect(details.refused).toEqual([expect.objectContaining({
+      reason: 'under_investigation', investigation_id: investigation.investigation_id, transaction_id: other,
+    })]);
+  });
+});
+
+describe("leaves the owner's steps", () => {
+  const held = async (id: string): Promise<unknown> => ((await row(id)).investigation as Body | null)?.investigation_id;
+
+  it('stores each and keeps the investigation open', async () => {
+    const { id, statementId, linkId, held: investigation } = await investigatedLink();
+    const other = await anotherRow();
+    const steps: Array<() => Promise<unknown>> = [
+      () => adjust(id, 'set_settlement', { link_id: linkId }).catch(() => undefined),
+      async () => ok(TOOL, {
+        action: 'unlink', statement_id: statementId, comparison_token: (await entriesOf(statementId)).token, link_id: linkId,
+        reason: 'not this one', idempotency_key: randomUUID(), expected_revision: 1,
+      }),
+      () => correct(id, { amount: '99.00' }),
+      () => adjust(id, 'revert'),
+      () => adjust(id, 'hide'),
+      () => adjust(id, 'restore'),
+      () => ok('classify_transactions', { answers: [{ transaction_id: id, category: 'internal transfer' }] }),
+      () => ok('classify_transactions', { comments: [{ transaction_id: id, text: 'kept' }] }),
+      async () => ok('classify_transactions', { duplicates: [{ transaction_id: id, duplicate_of: other }] }),
+      () => removeStatement(statementId),
+    ];
+    for (const step of steps) {
+      await step();
+      expect(await held(id)).toBe(investigation);
+    }
+  });
+
+  it('drops a link and unsets a settlement', async () => {
+    const made = await linked(abroad());
+    await adjust(made.id, 'set_settlement', { link_id: made.linkId });
+    const answer = await ok(TOOL, await alone(made.id, { owner_confirmed: true }));
+    const investigation = (answer.investigation as Body).investigation_id as string;
+    await adjust(made.id, 'unset_settlement');
+    expect(await held(made.id)).toBe(investigation);
+    const found = await corrected(made.statementId, line('1.00', 'Other'));
+    await ok(TOOL, {
+      action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+      reason: 'corrected', idempotency_key: randomUUID(), decisions: [{ link_id: made.linkId, drop: true }],
+    });
+    expect(await held(made.id)).toBe(investigation);
   });
 });

@@ -11,6 +11,7 @@ import {
   eitherAdopted, eitherSettled, moneyOf, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
   renewCorrection, type SettledValues, stillAccepted } from './overrides';
 import { canonicalJson } from './request-hash';
+import { openInvestigations, type OpenInvestigations } from './open-investigations';
 import { automaticOf, type Automatic } from './statement-automatic';
 import { entryFactsOf, type StatementComparison } from './statement-comparison';
 import { FACT_CHECKS, laidOver, withoutLink, writeMatch, type Facing, type StatementLinks } from './statement-links';
@@ -304,6 +305,9 @@ class Switch {
   private readonly rejected: Rejected[];
   private readonly account: string;
   private readonly facts: Map<string, EntryFacts>;
+  private readonly open: OpenInvestigations;
+  /** The entries of the newer version that are the partners of investigated ones. */
+  private readonly held: ReadonlyMap<string, string>;
   private readonly sql = (text: string) => this.host.prepared(text);
 
   constructor(
@@ -324,6 +328,12 @@ class Switch {
       timezone: this.host.source(source).timezone, currency: statement.currency, merchantOf: this.host.merchantOf(owner),
     });
     this.facts = new Map(facts.map((entry) => [entry.entry_id, entry]));
+    this.open = openInvestigations(this.sql, owner);
+    const { partner } = found.correspondence;
+    this.held = new Map([...this.open.entries].flatMap(([entry, id]): Array<[string, string]> => {
+      const next = partner.get(entry);
+      return next === undefined ? [] : [[next, id]];
+    }));
   }
 
   run(
@@ -418,6 +428,8 @@ class Switch {
   }
 
   private reasonAgainst(match: ReviewedMatch, entry: EntryFacts, taken: ReadonlySet<string>): Record<string, unknown> | undefined {
+    const investigation = this.open.rows.get(match.transaction_id) ?? this.held.get(entry.entry_id);
+    if (investigation !== undefined) return { reason: 'under_investigation', investigation_id: investigation };
     if (taken.has(entry.entry_id)) return { reason: 'entry_linked' };
     if ((match.kind === 'reference') !== entry.informational) return { reason: 'other_kind' };
     const pair: Facing = { entry, row: this.row(match.transaction_id), account: this.account };
@@ -639,7 +651,8 @@ export class StatementReplacement {
     const changed = new Set(rows.filter(({ state, entry_id }) => state === 'active' && newer.changed.has(entry_id))
       .map(({ entry_id }) => entry_id));
     const blocks = this.comparison.settlingBlocks(owner, staged.record.statement_id, changed);
-    return { ...compared(staged, rows), newer, automatic: automaticOf(staged, newer, rows, blocks) };
+    const open = openInvestigations((text) => this.host.prepared(text), owner);
+    return { ...compared(staged, rows), newer, automatic: automaticOf(staged, newer, rows, blocks, open) };
   }
 
   private headOf({ staged, correspondence, matches, automatic }: Compared, toReview: number, blockedBy: Review['blocked_by']) {
@@ -659,7 +672,19 @@ export class StatementReplacement {
     };
   }
 
-  private tokenOf(owner: string, { staged, rows }: Compared, rejected: unknown[]): string {
+  /** The open investigations of the entries in force and of their linked rows. */
+  private investigationsIn(owner: string, { staged, rows }: Compared): string[] {
+    const open = openInvestigations((text) => this.host.prepared(text), owner);
+    const found = [
+      ...staged.active.entries.map(({ entry_id }) => open.entries.get(entry_id)),
+      ...rows.map(({ transaction_id }) => open.rows.get(transaction_id)),
+    ];
+    return [...new Set(found.filter((id) => id !== undefined))].sort();
+  }
+
+  private tokenOf(owner: string, found: Compared, rejected: unknown[]): string {
+    const { staged, rows } = found;
+    const investigations = this.investigationsIn(owner, found);
     const { record, next, overlaps } = staged;
     const about = [
       'activation', owner, record.statement_id, record.revision, next.version_id,
@@ -670,6 +695,8 @@ export class StatementReplacement {
       ]).sort(),
       rejected,
       overlaps.map(({ shown, revision }) => [shown.statement_id, revision, shown.reviewed === true]).sort(),
+      // Only when there is one, so that other tokens stay.
+      ...investigations.length > 0 ? [investigations] : [],
     ];
     return createHash('sha256').update(canonicalJson(about)).digest('hex');
   }

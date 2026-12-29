@@ -60,6 +60,7 @@ A call with an entry that cannot be added is `conflict` and stores nothing. `det
 
 | `reason` | Why | What to do |
 |---|---|---|
+| `under_investigation` | The entry, or a payment that its item names, has an open investigation (`investigation_id`). | Resolve it first. |
 | `entry_linked` | It is linked already (`link_id`, `transaction_id`). | Do not add it. |
 | `not_addable` | Its `automatic_action` is not an allowed `add` (`result`, `reasons`, `blocked_by`). | Show the owner why; resolve what blocks it and compare again. |
 | `date_missing` | The bill prints no purchase day. | Ask the owner for the day. |

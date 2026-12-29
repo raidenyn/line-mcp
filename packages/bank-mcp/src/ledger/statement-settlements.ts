@@ -5,6 +5,7 @@
 import type { Adjustment, AdjustResult } from './adjustments';
 import { eitherAdopted, evidenceOf, moneyOf, readDecided, renewCorrection, settledValues, withoutTrace, writeOverride, type DecidedRow } from './overrides';
 import { formatAmount, minorDigits } from './money';
+import { openInvestigations, type OpenInvestigations } from './open-investigations';
 import { adoptionFit, settlementFit, showsOriginal } from './settlement-fit';
 import { entryFactsOf, type BlockCode, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { pairDays, type EntryFacts } from './statement-match';
@@ -12,7 +13,7 @@ import type { CurrentStatement, StatementHost } from './statement-store';
 
 export type SettlementRefusal = [
   list:
-    | 'stale' | 'not_linked' | 'hidden' | 'marked_duplicate' | 'no_change' | 'not_adoptable' | 'paired' | 'not_settleable' | 'blocked'
+    | 'stale' | 'under_investigation' | 'not_linked' | 'hidden' | 'marked_duplicate' | 'no_change' | 'not_adoptable' | 'paired' | 'not_settleable' | 'blocked'
     | 'needs_owner',
   more: Record<string, unknown>,
 ];
@@ -20,7 +21,7 @@ export type SettlementRefusal = [
 interface Offer { item: ComparisonItem; facts: EntryFacts; blocked: BlockCode[] }
 
 /** The linked entries of a call as the ledger is before it. */
-export interface Offers { base: string; entries: Map<string, Offer> }
+export interface Offers { base: string; entries: Map<string, Offer>; open: OpenInvestigations }
 
 /** What no yes of the owner lifts. */
 const FOR_EVERYONE: readonly BlockCode[] = ['draft', 'overlap', 'correction_pending'];
@@ -100,7 +101,7 @@ export class StatementSettlements {
       return operation === 'set_settlement' && link ? [link.statement_id] : [];
     }));
     const entries = new Map([...statements].flatMap((id) => this.offersOf(owner, id)));
-    return { base: this.host.settings(owner).base_currency, entries };
+    return { base: this.host.settings(owner).base_currency, entries, open: openInvestigations(this.sql, owner) };
   }
 
   private offersOf(owner: string, statementId: string): Array<[string, Offer]> {
@@ -119,6 +120,8 @@ export class StatementSettlements {
   refusalOf(offers: Offers, adjustment: Adjustment, row: DecidedRow): SettlementRefusal | undefined {
     if (row.revision !== adjustment.expected_revision) return ['stale', { current_revision: row.revision }];
     if (adjustment.operation === 'unset_settlement') return refusedUndoing(row);
+    const investigation = offers.open.rows.get(row.id);
+    if (investigation !== undefined) return ['under_investigation', { investigation_id: investigation }];
     // One answer for every link that is not the row's own, so that it says nothing about the others.
     if (row.link === null || row.link.link_id !== adjustment.link_id) return ['not_linked', {}];
     const offer = offers.entries.get(row.link.entry_id)!;

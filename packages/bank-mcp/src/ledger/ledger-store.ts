@@ -1983,7 +1983,7 @@ export class LedgerStore {
     refunds: ReadonlyArray<DecidedRow | null>, read: Judged,
   ): void {
     const refused: AdjustmentRefusals = {
-      not_line: [], stale: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
+      not_line: [], stale: [], under_investigation: [], linked: [], has_account: [], wrong_source: [], no_change: [], pointed_to: [],
       paired: [], left_out: [], not_refund: [], not_paired: [], not_linked: [], hidden: [], marked_duplicate: [], not_settleable: [], not_adoptable: [],
       blocked: [], needs_owner: [], correction_pending: [], wrong_account: [], direction_differs: [], amount_differs: [],
       settled: [],

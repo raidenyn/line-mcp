@@ -5,6 +5,7 @@
 import { FIRST_ADDED_DAY, ADDING } from './additions';
 import { LedgerError } from './errors';
 import type { AddedTransactions, WriteKeys } from './ledger-store';
+import { openInvestigations, type OpenInvestigations } from './open-investigations';
 import { readDecided } from './overrides';
 import { entryFactsOf, type Comparison, type ComparisonItem, type StatementComparison } from './statement-comparison';
 import { searchDays, type EntryFacts } from './statement-match';
@@ -14,7 +15,7 @@ import type { CurrentStatement, NewStatementRow, StatementHost } from './stateme
 /** One entry of a call, with the purchase day the owner gives for one that prints none. */
 export interface AddedEntry { entry_id: string; date: string | null }
 
-export type EntryRefusal = 'entry_linked' | 'not_addable' | 'date_missing' | 'date_printed' | 'date_outside';
+export type EntryRefusal = 'under_investigation' | 'entry_linked' | 'not_addable' | 'date_missing' | 'date_printed' | 'date_outside';
 
 /** One entry of a call with all that says whether it can be added, as the ledger is before the call. */
 interface Prepared {
@@ -23,6 +24,8 @@ interface Prepared {
   item: ComparisonItem;
   /** The last day a payment of the source can have. */
   lastDay: string;
+  /** The open investigation of the entry or of a transaction that its item names. */
+  investigation: string | undefined;
 }
 
 type Check = (prepared: Prepared) => [EntryRefusal, Record<string, unknown>?] | false;
@@ -49,6 +52,7 @@ function notAddable({ item }: Prepared): ReturnType<Check> {
 
 /** In the order in which an entry is refused: the first that holds is its reason. */
 const CHECKS: readonly Check[] = [
+  ({ investigation }) => investigation !== undefined && ['under_investigation', { investigation_id: investigation }],
   // A reference is no link: an informational entry is refused as not addable.
   ({ item, entry }) => !entry.informational && item.link !== null && ['entry_linked', { link_id: item.link.link_id, transaction_id: item.transactions[0]?.id }],
   notAddable,
@@ -56,6 +60,9 @@ const CHECKS: readonly Check[] = [
   ({ entry, date }) => entry.transaction_date !== null && date !== null && ['date_printed'],
   outsideDays,
 ];
+
+const investigationOf = (open: OpenInvestigations, entryId: string, item: ComparisonItem): string | undefined =>
+  open.entries.get(entryId) ?? item.transactions.map(({ id }) => open.rows.get(id)).find((found) => found !== undefined);
 
 function refusalOf(prepared: Prepared, index: number): Record<string, unknown> | undefined {
   for (const check of CHECKS) {
@@ -124,7 +131,11 @@ export class StatementAdditions {
     const byId = new Map(facts.map((entry) => [entry.entry_id, entry]));
     const items = new Map(comparison.items.flatMap((item) => (item.entry ? [[item.entry.entry_id, item] as const] : [])));
     const lastDay = this.host.lastDay(current.account.source);
-    return entries.map(({ entry_id, date }) => ({ date, entry: byId.get(entry_id)!, item: items.get(entry_id)!, lastDay }));
+    const open = openInvestigations(this.sql, owner);
+    return entries.map(({ entry_id, date }) => {
+      const item = items.get(entry_id)!;
+      return { date, entry: byId.get(entry_id)!, item, lastDay, investigation: investigationOf(open, entry_id, item) };
+    });
   }
 
   /** One row and one active match for each entry, in the order of the call. */

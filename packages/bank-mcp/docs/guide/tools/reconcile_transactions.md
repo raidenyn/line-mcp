@@ -201,6 +201,7 @@ An entry is unchanged when card, dates, time, description, direction, amounts an
 | `marked_duplicate` | It is marked as a duplicate. | Ask the owner. |
 | `settlement_reversed` | The owner took its settlement back. | Ask the owner. |
 | `original_differs` | It does not show the original amount and currency of its entry. | Review with the owner. |
+| `under_investigation` | The payment or the entry of a changed purchase has an open investigation. | Resolve it first. |
 
 The reasons of a link hold only for a purchase that is billed anew, but for `evidence_changed`. A reference gives no reason.
 
@@ -234,7 +235,7 @@ A refused call changes nothing and answers `conflict` with the first of these in
 | `not_in_review` | A decision names a kept link. | Leave it out. |
 | `undecided` | `link_ids` have no decision. | Ask the owner about each. |
 | `overlap_unreviewed` | `statement_ids` overlap and are not confirmed. | Ask whether they are other bills, then send `overlap_ids`. |
-| `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`. | Drop the link, or settle the payment first. |
+| `refused` | `details.refused` names each move that does not fit, with `reason` `entry_linked`, `other_kind` (a link moves to a posted entry, a reference to an informational one), `wrong_account`, `hidden`, `marked_duplicate`, `correction_pending`, `direction_differs` or `amount_differs`, or `under_investigation` with its `investigation_id`, which goes before the others. | Drop the link, or settle the payment first. A pair under investigation waits until it is resolved. |
 
 ### Accepting a newer bill
 
@@ -369,6 +370,7 @@ A refused pair makes the answer `conflict`, and `details.refused` has its place,
 
 | `reason` | Meaning | What to do |
 |---|---|---|
+| `under_investigation` | The entry or the payment has an open investigation (`investigation_id`), also with `owner_confirmed`. | Resolve it first; `unlink` still works. |
 | `entry_linked` | The entry has a link. | `unlink` it first, when the owner says it is wrong. |
 | `transaction_linked` | The payment has a link; `link_id` and `statement_id` name it. | Show the owner the other statement. |
 | `wrong_source` | The payment is of another chat or source. | Do not link; it is not this bill's payment. |
