@@ -514,7 +514,10 @@ describe('skills', () => {
     };
     // The calls that accept a newer bill or correct an amount need a ledger of their own; tests of their own run them.
     const skill = await read('line://skills/save-statement');
-    const apart = ['Accept a newer bill', 'Investigate a differing amount', 'Correct a wrong amount or day', 'Add an entry at the owner\'s word'];
+    const apart = [
+      'Accept a newer bill', 'Investigate a differing amount', 'Correct a wrong amount or day', 'Add an entry at the owner\'s word',
+      'Leave a payment to another bill', 'Close the bill',
+    ];
     const walked = apart.reduce((text, heading) => text.replace(partOf(skill, heading), ''), skill);
     const calls = [...walked.matchAll(FENCE)]
       .filter(([, info]) => /^json (reconcile|add)_transactions$/.test(info.trim()));
@@ -713,6 +716,58 @@ describe('skills', () => {
     expect(await ask('reconcile_transactions', { action: 'compare', statement_id })).toMatchObject({ sources: [], gaps: [] });
   });
 
+  it('runs the calls that defer a payment, close the bill and take the deferral back', async () => {
+    const { ask, account, card } = await chatLedger('u-skill-close', 'c-skill-close');
+    const payment = { account_id: account, card_id: card, date: '2026-06-05', description: 'BOOKSHOP', direction: 'out', amount: '50.00', currency: 'THB' };
+    const { transactions: [added] } = await ask('add_transactions', { transactions: [payment], idempotency_key: 'close-payment' });
+    const statement_id = await saveBill(ask, bill(account, card, [
+      { transaction_date: '2026-06-05', description: 'BOOKSHOP', direction: 'debit', billed_amount: '50.00' },
+    ]));
+    const compare = async (): Promise<Awaited<ReturnType<Ask>>> => ask('reconcile_transactions', { action: 'compare', statement_id });
+    const before = await compare();
+    await ask('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: before.comparison_token, idempotency_key: 'close-link',
+      links: [{ entry_id: before.items[0].entry.entry_id, transaction_id: added.id }],
+    });
+    const found = await compare();
+    const left = found.items.find((item: { entry: unknown }) => item.entry === null).transactions[0];
+    const text = await read('line://skills/save-statement');
+    const [defer, undefer] = callsUnder(text, 'Leave a payment to another bill');
+    const [close] = callsUnder(text, 'Close the bill');
+    const values: Record<string, unknown> = {
+      'statement id': statement_id, 'comparison token': found.comparison_token, 'transaction id': left.id,
+      'transaction revision': left.revision, reason: 'It is on the next bill',
+    };
+    const [deferred] = await runCalls(ask, [defer], values, 'defer');
+    const now = await compare();
+    expect(now.closure).toEqual({ closable: true, unresolved: [] });
+    Object.assign(values, {
+      'comparison token': now.comparison_token, 'statement revision': now.statement.revision,
+      'transaction revision': deferred.deferred[0].revision,
+    });
+    const [closed] = await runCalls(ask, [close], values, 'close');
+    expect(closed).toMatchObject({ state: 'reconciled' });
+    values['comparison token'] = (await compare()).comparison_token;
+    await runCalls(ask, [undefer], values, 'undefer');
+    expect((await compare()).statement).toMatchObject({ state: 'open', reopened: { reasons: ['deferral_ended', 'transaction_open'] } });
+  });
+
+  it('tells the agent when to close a bill, when to defer a payment and what to do with a bill opened again', async () => {
+    const text = await read('line://skills/save-statement');
+    const closing = partOf(text, 'Close the bill');
+    for (const words of [/`closure\.closable` is `true`/, /without asking/, /`stale_comparison`/, /`not_closable`/, /changes no figure/, /no way round/]) {
+      expect(closing).toMatch(words);
+    }
+    const codes = (part: string): string[] => [...part.matchAll(/^\| `([a-z_]+)` \|/gm)].map((found) => found[1]);
+    const guide = partOf(await read('line://guide/tools/reconcile_transactions'), 'What keeps the statement from being closed');
+    expect(codes(closing)).toEqual(codes(guide));
+    expect(codes(closing)).toHaveLength(19);
+    const deferring = partOf(text, 'Leave a payment to another bill');
+    for (const words of [/ask about each one/, /`next_bill`/, /`elsewhere`/, /stays counted/, /`undefer`/]) expect(deferring).toMatch(words);
+    expect(partOf(text, 'Go on later')).toMatch(/`reopened`/);
+    expect(partOf(text, 'Compare')).toMatch(/`deferred_here`/);
+  });
+
   /** The calls of the review, section by section. */
   const REVIEW: Array<[heading: string, tools: string[]]> = [
     ['Check', ['reconcile_transactions']],
@@ -849,7 +904,8 @@ describe('skills', () => {
     const report = partOf(text, 'Report what is left');
     for (const word of ['`counts`', '`revision`', '`arithmetic`', '`settlement`', '`unvalued`', '`hidden: true`']) expect(report).toContain(word);
     expect(report).toMatch(/never say .*(closed|reconciled)/i);
-    expect(report).toMatch(/left for later/);
+    for (const word of [/`closure\.unresolved`/, /with its `count`/, /each payment that this bill deferred/]) expect(report).toMatch(word);
+    expect(report).not.toMatch(/left for later|`open` is the last state/);
     expect(report).not.toMatch(/bank message shows only the base currency/);
     expect(report).toMatch(/`difference` is not zero/);
     expect(report).toMatch(/added payment without a category/);
@@ -1052,7 +1108,7 @@ describe('skills', () => {
     // Without `needs_review` the filter leaves out a hidden row and a marked duplicate, whose investigation is open all the same.
     expect(report).toContain('{ "under_investigation": true, "needs_review": true }');
     expect(investigate).toMatch(/one pair in a call, with a new comparison before each/);
-    expect(report).toMatch(/left for later[^.]*closing/);
+    expect(report).not.toMatch(/left for later/);
     expect(report).not.toMatch(/investigation of an amount/);
     expect(report).not.toMatch(/adding it again/);
     expect(partOf(save, 'Delete')).toMatch(/`corrected`.*`revert` ends the correction too/s);

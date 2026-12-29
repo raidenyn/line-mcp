@@ -17,7 +17,8 @@ You read the file; the ledger gets only what you write down as structured data. 
 9. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
 10. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
 11. Settle the credits, see [Credits of the bill](#credits-of-the-bill).
-12. Say what is left, see [Report what is left](#report-what-is-left).
+12. Leave what belongs to another bill, see [Leave a payment to another bill](#leave-a-payment-to-another-bill), and close the bill when nothing is open, see [Close the bill](#close-the-bill).
+13. Say what is left, see [Report what is left](#report-what-is-left).
 
 To go on with a statement, see [Go on later](#go-on-later). To correct a saved open one, see [Replace a saved bill](#replace-a-saved-bill). A newer bill that differs only in what purchases abroad were billed at needs no decision of the owner, see [Accept a newer bill](#accept-a-newer-bill). To undo a link or an addition, or to remove a statement, see [Unlink, hide or delete](#unlink-hide-or-delete).
 
@@ -134,7 +135,7 @@ Tell the owner in plain words, with the day, description and amount of each:
 
 - **What fits:** `matched` and `settlement_difference`; for the latter also what differs.
 - **What is missing:** `statement_only`. Spending does not have it. An addition that is blocked is said with its reason.
-- **What the ledger has besides:** `ledger_only`. It may belong to the next bill. For an alert that was no payment, see [Hide an alert that is no payment](#hide-an-alert-that-is-no-payment).
+- **What the ledger has besides:** `ledger_only`. It may belong to the next bill, most of all with `near_cutoff` and no entry, see [Leave a payment to another bill](#leave-a-payment-to-another-bill). With `deferred_here` an earlier bill left it to this one: say so, and link, add nothing for it or ask as for every other payment. For an alert that was no payment, see [Hide an alert that is no payment](#hide-an-alert-that-is-no-payment).
 - **What is not clear, and why:** `ambiguous`, `description_difference` and `amount_difference`, with the candidates and the `reasons`. Show equal purchases with all their candidates, and do not say which belongs to which. For an `amount_difference` show the bank message (`raw_text`) beside the description, day and amount of the entry.
 - **What was decided before:** `prior_decision`.
 - **The gaps** of the evidence from `gaps`. With `refresh_failed`, say that new messages could not be fetched and that alerts may be missing for this reason.
@@ -162,6 +163,37 @@ Then compare again, and say that the alert is in no total and that it can be bro
   "idempotency_key": "<new key>"
 }
 ```
+
+### Leave a payment to another bill
+
+A `ledger_only` payment may be of the next bill, or of another card, account or an earlier bill. Show each with its day, amount and `raw_text`, and ask about each one before you defer it: a yes to one is no yes to another. Defer only after a yes, with the owner's reason. `to` is `next_bill` when a later bill of this account is to have it, else `elsewhere`; an `elsewhere` payment is not one of a card or account of the bill with a day in its period. The payment stays counted in every total, and the next bill will ask for it.
+
+```json reconcile_transactions
+{
+  "action": "defer",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "to": "next_bill",
+  "transactions": [{ "transaction_id": "<transaction id>", "expected_revision": "<transaction revision>" }],
+  "reason": "<reason>",
+  "idempotency_key": "<new key>"
+}
+```
+
+To take it back, send `undefer` with a new comparison and the new `revision` of the payment:
+
+```json reconcile_transactions
+{
+  "action": "undefer",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "transactions": [{ "transaction_id": "<transaction id>", "expected_revision": "<transaction revision>" }],
+  "reason": "<reason>",
+  "idempotency_key": "<new key>"
+}
+```
+
+An alert dated the first day of the period may be a purchase of the last day of the earlier bill, whose message was sent a day late. Never defer it `elsewhere`: offer to `correct` its day when the owner agrees, see [Correct a wrong amount or day](#correct-a-wrong-amount-or-day), or to save the earlier bill and link it there.
 
 ### Two bills that overlap
 
@@ -468,11 +500,46 @@ To confirm a full refund, take the `id` and `revision` of both rows from `list_t
 
 Then say what reports show. With a purchase in November and its refund in December, a report of November alone has the purchase as spending, a report of December alone has the refund as income, and a report of both has neither. The period that the owner asks for decides, not the period of the bill. Both entries stay linked, and both bills still add up. To undo a pair, see `line://skills/daily-report`.
 
+## Close the bill
+
+Compare again after the last step. When `closure.closable` is `true`, send `close` without asking, with the `comparison_token` and the `revision` of the statement:
+
+```json reconcile_transactions
+{ "action": "close", "statement_id": "<statement id>", "comparison_token": "<comparison token>", "expected_revision": "<statement revision>", "idempotency_key": "<new key>" }
+```
+
+Then say that the bill is closed: every entry and payment is resolved and both sums are exact. Closing changes no figure. On `stale_comparison`, something changed in between: compare again, and close only when it is `closable` still. On `not_closable`, `unresolved` says why. There is no way round a condition: do not call a bill closed, settled or reconciled that `close` has not closed, also when every difference is zero.
+
+Otherwise each code of `closure.unresolved` says what is open:
+
+| Code | What it means, and what the owner can do |
+| --- | --- |
+| `draft` | The statement is incomplete: complete the draft. |
+| `overlap` | Another statement shares days and a card: confirm the overlap or delete one. |
+| `staged_version` | A new version waits: activate or discard it. |
+| `refresh_failed` | New messages could not be fetched: see `ledger_status`, compare later. |
+| `not_caught_up` | The last fetch is older than the bill: compare again. |
+| `unread_messages` | Messages are not read yet: compare again. |
+| `failed_read` | A message could not be read: show it and check the templates. |
+| `deferred_read` | A message waits to be read again: compare again. |
+| `entry_open` | An entry has no payment: link it, or add it. |
+| `hidden_link` | The payment of an entry is hidden: `restore` it, or unlink it and link another. |
+| `duplicate_link` | The payment of an entry is marked as a duplicate: take the mark off, or unlink it. |
+| `not_at_billed_amount` | A payment does not count at the billed amount: settle it. |
+| `possible_double` | A purchase of the bill and a later alert may be one: ask; mark one as a duplicate, or answer the alert. |
+| `transaction_open` | A payment has no entry: link, hide, mark or defer it; assign an unassigned one to its card first. |
+| `evidence_changed` | A message says something else now: accept it, or link anew. |
+| `correction_pending` | A proposed correction waits: the owner answers it. |
+| `under_investigation` | An investigation is open: resolve it. |
+| `extracted_difference` | The statement as read does not add up: correct the statement. |
+| `linked_difference` | The linked payments do not add up: settle the other conditions first. |
+
 ## Report what is left
 
 End every review with this report, from all pages of the last comparison:
 
-- **The statement:** its date and cards, its `version` and `revision`, and whether it is open or a draft.
+- **The statement:** its date and cards, its `version` and `revision`, and whether it is closed, open or a draft. When it is closed, say so; when it is not, name every code of `closure.unresolved` with its `count` and what the owner can do.
+- **What was deferred:** always name each payment that this bill deferred, and whether to the next bill or elsewhere.
 - **The numbers:** `counts` in plain words, and how many of the `entries` of `arithmetic` are linked (`linked_entries`).
 - **The differences:** `difference` of `linked` in `arithmetic`, for each card and for the whole. It is what the linked payments do not explain. Name it as it is, never explain it away, and never set two differences off against each other. Payments without a value are left out of it: `unvalued` counts them.
 - **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name each alert that was hidden in this review. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
@@ -480,9 +547,7 @@ End every review with this report, from all pages of the last comparison:
 
 - **Open investigations:** each one of the bill, and of an alert of its period, with its reason, both amounts, and that the pair waits for the owner. `list_transactions` with `filter: { "under_investigation": true, "needs_review": true }` lists them, also those of a hidden payment or a marked duplicate.
 
-One thing is left for later, because the server cannot do it yet: closing a statement. Say so, and offer no way round it.
-
-Never say that a statement is closed, settled or reconciled, also when nothing is open and every difference is zero: `open` is the last state of a saved statement. Say instead that every entry is linked and that no difference is left.
+Never say that a statement is closed that `close` has not closed. Say instead what of it is open, or that nothing is and it can be closed.
 
 ## Go on later
 
@@ -495,6 +560,8 @@ Find the statement, then read it:
 ```json reconcile_transactions
 { "action": "get", "statement_id": "<statement id>" }
 ```
+
+When `list`, `get` or `compare` shows `reopened`, tell the owner that the bill was closed, when, and why it was opened again in plain words from its `reasons`, such as a payment that turned up since. Then compare it, resolve what is open, and close it again when it is `closable`.
 
 A draft is completed by sending the whole statement again, with all pages: preview it with its `statement_id`, and save it with `statement_id` and `expected_revision`, which makes its next version. An open statement that is wrong is corrected as [Replace a saved bill](#replace-a-saved-bill) says, not deleted.
 
