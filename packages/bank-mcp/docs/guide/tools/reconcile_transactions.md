@@ -278,9 +278,9 @@ Tell the owner the old and new amounts and which totals changed. `unset_settleme
 { "action": "compare", "statement_id": "9d2b…", "limit": 50 }
 ```
 
-It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`, `scope`, `counts`, `gaps`, `arithmetic`, `items`, `next_cursor`, and on the first page `sources` and, when a fetch failed, `incomplete`. `scope` names the account, the cards and the days that were searched.
+It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`, `scope`, `counts`, `gaps`, `arithmetic`, `closure`, `items`, `next_cursor`, and on the first page `sources` and, when a fetch failed, `incomplete`. `scope` names the account, the cards and the days that were searched.
 
-`items` are the entries in the order of saving, then the transactions in the period that no entry names. An item has `result`, `reasons`, `entry` (`null` for a transaction without one), at most 10 `transactions` with `transactions_total`, `settlement`, at most 5 blocking `messages` with `messages_total`, and `automatic_action`. Message text of transactions comes only with `include_raw_text`, shortened; a blocking message always shows its text.
+`items` are the entries in the order of saving, then the transactions in the period that no entry names. An item has `result`, `reasons`, `entry` (`null` for a transaction without one), at most 10 `transactions` with `transactions_total`, `settlement`, at most 5 blocking `messages` with `messages_total`, `automatic_action` and `resolved`. Message text of transactions comes only with `include_raw_text`, shortened; a blocking message always shows its text.
 
 ### Results
 
@@ -348,6 +348,34 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 ### Arithmetic
 
 `arithmetic.extracted` is the arithmetic of the statement as read. `arithmetic.linked` is the same over the same balances with the linked transactions in place of the entries, by their base amounts. `entries`, `linked_entries` and `unvalued` (linked without a base amount, left out) say how much of it is linked. Proposed pairs are not in it.
+
+### What keeps the statement from being closed
+
+`closure` is `{ closable, unresolved }`. `unresolved` lists every condition that holds, each with `code` and `count`: how many entries or transactions it is about, `null` when it is about the statement or its source as a whole. `closable` is `true` when the list is empty. An item has `resolved: false` when a condition is about it. `closure` changes no `automatic_action`, and it allows and blocks no other action.
+
+A transaction of the bill is one that an entry is linked to, or one of the period that no entry names and no other statement linked. A comparison also lists, whatever their days, the payments that were added from this statement and lost their link, unless they are hidden or marked.
+
+| Code | It holds when | Way out |
+|---|---|---|
+| `draft` | The statement is a draft. | Correct the draft. |
+| `overlap` | Another statement overlaps and the two are not confirmed as two bills. | Show both; `confirm_overlap` when they are. |
+| `staged_version` | A new version of the statement waits for a decision. | Show it; `activate` or `discard`. It passes once the version is decided. |
+| `refresh_failed` | The fetch of the chat failed. | See `ledger_status` and compare again. |
+| `not_caught_up` | The last fetch is older than the statement's days. | Compare again. |
+| `unread_messages` | Messages of the searched days are not read yet. | Compare again; it passes once the chat is read. |
+| `failed_read` | A message of those days, or of a transaction of the bill, could not be read. | Show it and check the templates. |
+| `deferred_read` | Such a message waits to be read again. | Compare again; it passes once it is read. |
+| `entry_open` | A posted entry has no link. | `link` it, or [add](add_transactions.md) the purchase. |
+| `hidden_link` | The payment of an entry is hidden. | `restore` of [`adjust_transactions`](adjust_transactions.md), or `unlink` and link another. |
+| `duplicate_link` | The payment of an entry is marked as a duplicate. | Take the mark off with `duplicates` of `classify_transactions`, or `unlink` and link the other. |
+| `not_at_billed_amount` | The payment of an entry has no value in the base currency, or another than the billed amount. | `set_settlement` of [`adjust_transactions`](adjust_transactions.md). |
+| `possible_double` | A purchase of the bill and a late alert may be one payment, and one of the two came from a statement. | Ask the owner; when they are one, `duplicates` of `classify_transactions`, else answer the alert there, which makes it `checked`. |
+| `transaction_open` | A transaction of the period has no entry and is neither hidden nor marked. | Ask the owner: `link` it to an entry, hide it, or mark it. |
+| `evidence_changed` | The message of a transaction of the bill changed since a decision about it. | Show both; `accept_evidence` of `adjust_transactions`, or a new link with `owner_confirmed`. |
+| `correction_pending` | A transaction of the bill has a proposed correction. | The owner accepts or rejects it. |
+| `under_investigation` | An entry or a transaction of the bill has an open investigation. | `resolve` it. |
+| `extracted_difference` | The statement as read does not add up to its closing balance, or cannot be checked. | Correct the statement. |
+| `linked_difference` | The linked payments do not add up to the closing balance, or an entry's payment has no value. | Settle the other conditions; a difference that stays means the bill and the ledger disagree. |
 
 ### Token and pages
 

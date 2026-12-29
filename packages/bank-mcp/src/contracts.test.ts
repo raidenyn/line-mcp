@@ -1450,13 +1450,13 @@ describe('contract: comparison', () => {
     const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'c' });
     const answer = await ok('reconcile_transactions', { action: 'compare', statement_id });
     expect(keys(answer)).toEqual([
-      'arithmetic', 'automatic_actions', 'base_currency', 'comparison_token', 'counts', 'gaps', 'items', 'next_cursor', 'scope', 'sources',
+      'arithmetic', 'automatic_actions', 'base_currency', 'closure', 'comparison_token', 'counts', 'gaps', 'items', 'next_cursor', 'scope', 'sources',
       'statement',
     ]);
     const items = answer.items as Body[];
     const [own] = items.filter((item) => item.entry !== null);
     const itemKeys = [
-      'automatic_action', 'entry', 'link', 'messages', 'messages_total', 'reasons', 'result', 'settlement', 'transactions',
+      'automatic_action', 'entry', 'link', 'messages', 'messages_total', 'reasons', 'resolved', 'result', 'settlement', 'transactions',
       'transactions_total',
     ];
     expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);

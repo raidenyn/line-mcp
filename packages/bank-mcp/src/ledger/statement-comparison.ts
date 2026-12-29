@@ -16,6 +16,7 @@ import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
 } from './statement-match';
+import { type ClosureCode, type ClosureFacts, type Finding, judge, resolvedBy } from './statement-closure';
 import { amountChanged, openInvestigations, type OpenInvestigations } from './open-investigations';
 import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
 import { checkStatement, isPosted, type Statement, type StatementEntry } from './statements';
@@ -60,6 +61,8 @@ export interface ComparisonItem {
   messages: ComparisonMessage[];
   messages_total: number;
   automatic_action: { action: Action | null; allowed: boolean; blocked_by: BlockCode[] } | null;
+  /** Whether no condition of the closure is about it. */
+  resolved: boolean;
 }
 
 export interface Comparison {
@@ -67,6 +70,7 @@ export interface Comparison {
   head: Record<string, unknown>;
   token: string;
   items: ComparisonItem[];
+  findings: Finding[];
 }
 
 interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount' | 'decided'> {
@@ -91,6 +95,8 @@ interface Read {
   entries: Entry[];
   rows: Map<string, RowFacts>;
   open: OpenInvestigations;
+  /** The payments that are asked for whatever their day and card. */
+  kept: ReadonlySet<string>;
   texts: Map<string, string | null>;
   corrections: Map<string, string | null>;
   messages: Message[];
@@ -185,6 +191,7 @@ const ROWS = `
   WHERE t.owner = @owner AND t.source = @source AND (
     ${SHOWN_DATE} BETWEEN @from AND @to OR COALESCE(t.purchase_date, t.corrected_date, c.date) BETWEEN @from AND @to
     OR t.id IN (SELECT transaction_id FROM ledger_statement_matches WHERE owner = @owner AND entry IN (SELECT value FROM json_each(@entries)))
+    OR t.id IN (SELECT value FROM json_each(@kept))
   )
   ORDER BY t.seq`;
 
@@ -451,7 +458,9 @@ function settlementOf(read: Read, { printed }: Entry, outcome: EntryResult): Com
   };
 }
 
-function entryItem(read: Read, all: readonly BlockCode[], entry: Entry, outcome: EntryResult, own: EntryBlockers): ComparisonItem {
+function entryItem(
+  read: Read, all: readonly BlockCode[], entry: Entry, outcome: EntryResult, own: EntryBlockers, resolved: boolean,
+): ComparisonItem {
   const { action } = own;
   const blocked = action === null ? { codes: [], messages: [] } : blockedFor(action, all, own);
   return {
@@ -462,6 +471,7 @@ function entryItem(read: Read, all: readonly BlockCode[], entry: Entry, outcome:
     messages: blocked.messages.map(({ message_id, sent_at, read: how, raw_text }) => ({ message_id, sent_at, read: how, raw_text })),
     messages_total: blocked.messages.length,
     automatic_action: { action, allowed: action !== null && blocked.codes.length === 0, blocked_by: blocked.codes },
+    resolved,
   };
 }
 
@@ -478,6 +488,29 @@ function linkedEntry(printed: StatementEntry, row: RowFacts): StatementEntry {
   return { ...printed, billed_amount: row.base_amount!, direction: row.direction === 'out' ? 'debit' : 'credit' };
 }
 
+/** `unread_messages`, `failed_read` and `deferred_read` of the closure, by the searched days and the bill's transactions. */
+function readingCodes(read: Read, rows: ReadonlySet<string>): ClosureCode[] {
+  const unread = read.unreadSince !== null && (read.window === null || read.unreadSince < endOf(read.source.timezone, read.window.to));
+  const asked = read.messages.filter(({ date, transaction_id }) =>
+    inDays(date, read.window) || (transaction_id !== null && rows.has(transaction_id)));
+  const holds: Partial<Record<ClosureCode, boolean>> = {
+    unread_messages: unread,
+    failed_read: asked.some((message) => message.read === 'failed'),
+    deferred_read: asked.some((message) => message.read === 'deferred'),
+  };
+  return (['unread_messages', 'failed_read', 'deferred_read'] as const).filter((code) => holds[code]);
+}
+
+/** What holds for the statement and its source, whatever its entries. */
+function heldCodes(read: Read, now: number, rows: ReadonlySet<string>): Set<ClosureCode> {
+  const staged: ClosureCode[] = read.current.record.staged === undefined ? [] : ['staged_version'];
+  return new Set([...read.current.blocked, ...staged, ...sourceBlockers(read, now) as ClosureCode[], ...readingCodes(read, rows)]);
+}
+
+/** The transaction of the active link of each entry. */
+const linkedRows = (read: Read): Map<string, RowFacts> =>
+  new Map([...read.rows.values()].filter((row) => row.linked_entry !== null).map((row) => [row.linked_entry!, row]));
+
 /** The result of every entry, in the order of saving: the posted ones by matching, the others by their amounts. */
 function resultsOf(read: Read, rejected: ReadonlySet<string>): { entries: EntryResult[]; left: MatchResult['left'] } {
   const account = read.current.account.id;
@@ -490,6 +523,8 @@ function resultsOf(read: Read, rejected: ReadonlySet<string>): { entries: EntryR
     entries: facts.filter((entry) => !entry.informational),
     rows,
     rejected,
+    window: read.window,
+    kept: read.kept,
   });
   const restated = referenceResults(account, facts.filter((entry) => entry.informational), rows, read.referred);
   const byEntry = new Map([...found.entries, ...restated].map((result) => [result.entry_id, result]));
@@ -510,7 +545,7 @@ function markInvestigated(read: Read, found: ReturnType<typeof resultsOf>): Retu
 
 /** The same balances with the linked transactions in place of the entries. */
 function arithmeticOf(read: Read) {
-  const byEntry = new Map([...read.rows.values()].filter((row) => row.linked_entry !== null).map((row) => [row.linked_entry, row]));
+  const byEntry = linkedRows(read);
   const linked = read.entries.flatMap((entry) => {
     const row = byEntry.get(entry.record.entry_id);
     return row ? [{ entry, row }] : [];
@@ -639,11 +674,15 @@ export class StatementComparison {
       const outcome = found.entries[index];
       return { entry, outcome, own: entry.facts.informational ? UNBLOCKED : blockersOf(read, records, entry, offerOf(read, entry, outcome)) };
     });
+    const arithmetic = arithmeticOf(read);
+    const findings = judge(this.closureFacts(owner, read, found.left, arithmetic));
+    const resolved = resolvedBy(findings);
     const items = [
-      ...entries.map(({ entry, outcome, own }) => entryItem(read, all, entry, outcome, own)),
+      ...entries.map(({ entry, outcome, own }) =>
+        entryItem(read, all, entry, outcome, own, resolved({ entry_id: entry.record.entry_id, transaction_id: null }))),
       ...found.left.map(({ row, result, reasons }): ComparisonItem => ({
         result, reasons, entry: null, transactions: [rowOf(read, row)], transactions_total: 1, link: null, settlement: null, messages: [],
-        messages_total: 0, automatic_action: null,
+        messages_total: 0, automatic_action: null, resolved: resolved({ entry_id: null, transaction_id: row }),
       })),
     ];
     const head = {
@@ -653,9 +692,41 @@ export class StatementComparison {
       scope: scopeOf(read),
       counts: countsOf(items),
       gaps: gapsOf(read, all, entries),
-      arithmetic: arithmeticOf(read),
+      arithmetic,
+      closure: {
+        closable: findings.length === 0,
+        unresolved: findings.map(({ code, items: found }) => ({ code, count: found?.length ?? null })),
+      },
     };
-    return { head, items, token: this.tokenOf(owner, read.current, head, items) };
+    return { head, items, findings, token: this.tokenOf(owner, read.current, head, items) };
+  }
+
+  /** What `judge` needs, from what was read and the items of the comparison. */
+  private closureFacts(
+    owner: string, read: Read, left: MatchResult['left'], arithmetic: ReturnType<typeof arithmeticOf>,
+  ): ClosureFacts {
+    const byEntry = linkedRows(read);
+    const posted = read.entries.filter(({ facts }) => !facts.informational).map(({ record, printed }) =>
+      ({ entry_id: record.entry_id, billed: printed.billed_amount, row: byEntry.get(record.entry_id) ?? null }));
+    const rows = left.map(({ row }) => ({ row: read.rows.get(row)!, deferred: false }));
+    const linked = posted.flatMap(({ row }) => (row ? [row] : []));
+    const alerts = this.alerts(owner, [...linked.flatMap(({ id, late }) => [id, ...late])]);
+    const asked = new Set([...linked, ...rows.map(({ row }) => row)].map(({ id }) => id));
+    return {
+      held: heldCodes(read, this.host.now(), asked), posted, left: rows, ...alerts, open: read.open,
+      entries: new Set(read.entries.map(({ record }) => record.entry_id)), checks: arithmetic,
+    };
+  }
+
+  /** The origin of each of these transactions, and which of them the owner has checked. */
+  private alerts(owner: string, ids: readonly string[]): Pick<ClosureFacts, 'origins' | 'checked'> {
+    const found = this.host.prepared(`
+      SELECT id, origin, state = 'checked' AS checked FROM ledger_transactions WHERE owner = ? AND id IN (SELECT value FROM json_each(?))
+    `).all(owner, JSON.stringify(ids)) as Array<{ id: string; origin: RowFacts['origin']; checked: number }>;
+    return {
+      origins: new Map(found.map(({ id, origin }) => [id, origin])),
+      checked: new Set(found.filter(({ checked }) => checked === 1).map(({ id }) => id)),
+    };
   }
 
   private tokenOf(owner: string, current: CurrentStatement, head: object, items: readonly ComparisonItem[]): string {
@@ -672,14 +743,16 @@ export class StatementComparison {
     const entries = entriesOf(current, { timezone: source.timezone, currency: current.statement.currency, merchantOf });
     const period = periodOf(current.statement);
     const window = windowOf(entries, period);
+    const kept = this.lostPayments(owner, statementId);
     const rows = this.host.prepared(ROWS).all({
+      kept: JSON.stringify([...kept]),
       // A day more on each side, so that the alert of a row on the first or last searched day is there.
       owner, source: current.account.source,
       from: window && addDays(window.from, -1), to: window && addDays(window.to, 1),
       entries: JSON.stringify(entries.map(({ record }) => record.entry_id)),
     }) as DbRow[];
     return {
-      current, source, period, window, entries,
+      current, source, period, window, entries, kept,
       base: this.host.settings(owner).base_currency,
       unreadSince: this.host.prepared('SELECT unread_since FROM ledger_sources WHERE id = ?')
         .pluck().get(current.account.source) as number | null,
@@ -691,6 +764,21 @@ export class StatementComparison {
       ...this.decided(owner, entries),
       answered: new Map(),
     };
+  }
+
+  /**
+   * The payments that were added from an entry of any version of the statement and that have no link now, but count: the
+   * bill has to ask for them whatever their day.
+   */
+  private lostPayments(owner: string, statementId: string): Set<string> {
+    return new Set(this.host.prepared(`
+      SELECT m.transaction_id FROM ledger_statement_matches m
+      JOIN ledger_statement_entries n ON n.id = m.entry AND n.owner = m.owner
+      JOIN ledger_statement_versions v ON v.id = n.version AND v.statement = ?
+      JOIN ledger_transactions t ON t.id = m.transaction_id AND t.hidden = 0 AND t.duplicate_of IS NULL
+      WHERE m.owner = ? AND m.added = 1
+        AND NOT EXISTS (SELECT 1 FROM ledger_statement_matches a WHERE a.transaction_id = m.transaction_id AND a.state = 'active')
+    `).pluck().all(statementId, owner) as string[]);
   }
 
   /** The links and references of the entries. */
