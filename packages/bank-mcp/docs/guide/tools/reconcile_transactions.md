@@ -281,7 +281,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `matched` | One transaction is this entry. | Nothing. |
 | `settlement_difference` | One transaction is this entry, but its value in the base currency is not the billed amount, or it has none. | Show `settlement`; the base amount is not changed. |
 | `description_difference` | Day and amount fit one transaction, the merchant does not. | Ask the owner whether it is the same purchase. |
-| `amount_difference` | One transaction is near, with another amount. | Show both amounts. When the bill is right, ask the owner, correct the payment with `adjust_transactions` (`correct`), compare again and link it. |
+| `amount_difference` | One transaction is near, with another amount. | Show both amounts and the bank message. See the action `investigate` of `automatic_action`. |
 | `ambiguous` | Which transaction it is cannot be said. | Show the candidates and the reasons; never pick one by order. |
 | `statement_only` | The ledger has nothing that fits. | See `automatic_action`. |
 | `ledger_only` | A transaction of the period that no entry names. | It may belong to the next bill, or not be on this one. |
@@ -302,15 +302,18 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `date_incomplete` | The entry has no complete date. |
 | `near_cutoff` | A transaction without an entry near the end of the period: it may be on the next bill. |
 | `evidence_changed` | The message of a linked payment no longer says what it said when it was linked, hidden or marked. Show both, and ask whether the link still holds; `accept_evidence` of `adjust_transactions` ends it when it does. |
+| `under_investigation` | The entry or a transaction that it names has an open investigation of a differing amount. It is last among the reasons, and the entry has no action until the investigation is resolved. |
 | `possible_double` | A late alert and a purchase added from a statement may be one payment (`possible_duplicates` of the transaction names the other). Ask the owner, and mark the alert with `duplicates` of `classify_transactions` when they are one. |
 
 A transaction that is linked to another statement, or marked as a duplicate of one that is, is a candidate of an entry only by its amount: the same amount and currency, or an amount (the base amount for a purchase in another currency) within a tenth on the days of the purchase, or a purchase in another currency that has no base amount. Its merchant alone does not make it one. So an amount more than a tenth apart, such as an adjustment of 10.00 posted beside a purchase of 3485.00, is a posting of its own and can be added. A hidden transaction that was added from a statement is a candidate only of an entry of its own card with exactly its amount and currency.
 
 ### What could be done with an entry
 
-`automatic_action` has `action` (`link`, `add`, `settle` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
+`automatic_action` has `action` (`link`, `add`, `settle`, `investigate` or `null`), `allowed` and `blocked_by`. `link` carries out `link`; [`add_transactions`](add_transactions.md) carries out `add`, with the `statement_id`, the `comparison_token` and the `entry_id` of each entry. For an entry that is not allowed, show the owner why. An item of an entry with a link has `link` with its `link_id` and `revision`, else `null`. `automatic_actions` of the answer lists what blocks the whole statement.
 
 `settle` is the action of a posted entry with a link whose payment does not show the billed amount, a payment without a value included: the billed amount can then lie over its value, by `set_settlement` of [`adjust_transactions`](adjust_transactions.md) with the `link_id` of the item. It is offered when the direction is the same and the amounts fit: the printed original in another currency than the base one is the amount of the message, and else a payment in the base currency has the printed original, or without one the billed amount. A third offer adopts the original of the bill: the message or the payment as entered has only the base currency, the entry prints another one, and the payment does not show it yet. The amounts need not agree, and the value may be the billed amount already, so `settlement.difference` may be `"0.00"`. It is never allowed by itself (`original_unconfirmed`), and the owner's yes goes with `adopt_original` of `set_settlement`. A payment added from a statement gets none. A hidden or marked payment gets no `settle`, and after a settlement nothing is offered, but for an adopted payment whose next entry has another billed amount. A `settle` that is not allowed changes nothing.
+
+`investigate` is offered where the bill and the bank message disagree about the original amount, and puts the payment under investigation without changing any figure. There are two cases: an entry that is `amount_difference`, with its one candidate; and an entry linked to a payment, neither hidden nor marked, whose message now says another amount than at the link, in the currency of the entry, that is not the amount of the entry. The second goes before `settle`. An entry that is or names something under investigation has no action, and its result and the counts stay as they are.
 
 | Code | Blocks | What to do |
 |---|---|---|
@@ -318,10 +321,10 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `overlap` | all | Show the overlapping statements; when they are two bills, `confirm_overlap`. |
 | `refresh_failed` | all | The fetch failed; see `ledger_status` and compare again. |
 | `not_caught_up` | all | The last fetch is older than the statement's days; compare again. |
-| `unread_messages` | link, add, settle | The refresh did not reach all messages; compare again. |
-| `failed_read` | link, add, settle | A message could not be read; show it and check the templates. |
-| `deferred_read` | link, add, settle | A message waits to be read again; compare again. |
-| `near_cutoff` | link, settle | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` the day is that of the message, not the printed one that the link laid over it. |
+| `unread_messages` | link, add, settle, investigate | The refresh did not reach all messages; compare again. |
+| `failed_read` | link, add, settle, investigate | A message could not be read; show it and check the templates. |
+| `deferred_read` | link, add, settle, investigate | A message waits to be read again; compare again. |
+| `near_cutoff` | link, settle, investigate | The alert may be of a posting on the next or the last bill; ask the owner. For `settle` and for `investigate` of a linked payment the day is that of the message, not the printed one that the link laid over it. |
 | `evidence_changed` | link, settle | The message changed since a decision about this payment; show it, and link or settle with `owner_confirmed`, or accept it with `accept_evidence` of `adjust_transactions`, when the owner says so. |
 | `unparsed_message` | add | No template reads a message with the amount or the merchant; show it. |
 | `card_unidentified` | add | Give the card or account its identifier with `manage_accounts`. |
@@ -332,7 +335,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 | `original_unconfirmed` | settle | The message or the payment as entered has only the base currency and the bill prints another one; show both and ask whether the payment is to count with the original of the bill. After the owner's yes, send `set_settlement` with `adopt_original: true` and `owner_confirmed: true`. |
 | `settlement_reversed` | settle | The owner took a settlement of this link back; ask before you settle it again. |
 
-`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` is offered, and the last five codes, each about one pair, are never in it.
+`gaps` lists every such condition that holds for any entry, whatever its result, with `messages` (a count), `since` or `card_id` where they apply. `near_cutoff` and `evidence_changed` of a linked entry are in it only while its `settle` or `investigate` is offered, and the codes of its payment alone only then, and the last five codes, each about one pair, are never in it.
 
 ### Arithmetic
 

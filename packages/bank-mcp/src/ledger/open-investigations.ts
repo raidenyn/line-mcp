@@ -19,6 +19,17 @@ export interface InvestigationRecord {
   opened_by: 'agent' | 'owner';
 }
 
+export interface Money {
+  amount: number;
+  currency: string;
+}
+
+/** Whether the message of a linked row says another amount than at the link, in the currency of the entry, that is not the entry's. */
+export function amountChanged(entry: Money, own: Money, decided: Money | null): boolean {
+  return decided !== null && own.currency === decided.currency && own.currency === entry.currency
+    && own.amount !== decided.amount && own.amount !== entry.amount;
+}
+
 /** The ids of the open investigations, by transaction and by entry. */
 export interface OpenInvestigations {
   rows: ReadonlyMap<string, string>;

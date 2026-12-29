@@ -17,7 +17,7 @@ export type SettlementRefusal = [
   more: Record<string, unknown>,
 ];
 
-interface Offer { item: ComparisonItem; facts: EntryFacts }
+interface Offer { item: ComparisonItem; facts: EntryFacts; blocked: BlockCode[] }
 
 /** The linked entries of a call as the ledger is before it. */
 export interface Offers { base: string; entries: Map<string, Offer> }
@@ -108,9 +108,12 @@ export class StatementSettlements {
     const { timezone } = this.host.source(current.account.source);
     const facts = entryFactsOf(current, { timezone, currency: current.statement.currency, merchantOf: this.host.merchantOf(owner) });
     const byId = new Map(facts.map((entry) => [entry.entry_id, entry]));
-    return this.comparison.compare(owner, statementId).items.flatMap((item): Array<[string, Offer]> => (
-      item.entry ? [[item.entry.entry_id, { item, facts: byId.get(item.entry.entry_id)! }]] : []
-    ));
+    const codes = this.comparison.settleCodes(owner, statementId);
+    return this.comparison.compare(owner, statementId).items.flatMap((item): Array<[string, Offer]> => {
+      if (!item.entry) return [];
+      const { entry_id: id } = item.entry;
+      return [[id, { item, facts: byId.get(id)!, blocked: codes.get(id) ?? [] }]];
+    });
   }
 
   refusalOf(offers: Offers, adjustment: Adjustment, row: DecidedRow): SettlementRefusal | undefined {
@@ -120,7 +123,7 @@ export class StatementSettlements {
     if (row.link === null || row.link.link_id !== adjustment.link_id) return ['not_linked', {}];
     const offer = offers.entries.get(row.link.entry_id)!;
     const judged = {
-      ...offer, adjustment, row, base: offers.base, blocked: offer.item.automatic_action!.blocked_by,
+      ...offer, adjustment, row, base: offers.base,
       otherSide: () => this.host.otherSideOf(row.id),
     };
     for (const check of checksOf(adjustment)) {

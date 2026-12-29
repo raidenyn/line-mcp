@@ -813,7 +813,7 @@ describe('skills', () => {
     expect(item).toMatchObject({
       result: 'amount_difference', entry: { billed_amount: '125.00' },
       transactions: [{ amount: '120.00', raw_text: '<x1111> PAID 120.00 THB at Shop A' }],
-      automatic_action: { action: null, allowed: false },
+      automatic_action: { action: 'investigate', allowed: true },
     });
     expect(partOf(text, 'Link')).toMatch(/amount_difference.*do not link it/);
   });

@@ -5,6 +5,7 @@ import {
   state,
   startRegex, stopRegex,
 } from './statement-test-support';
+import { SECOND, linked, retemplate } from './settlement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Body = Record<string, any>;
@@ -281,5 +282,133 @@ describe('comparison: texts and owners', () => {
     expect(items.map((item) => [item.result, item.transactions_total])).toEqual([['statement_only', 0]]);
     const output = logged.mock.calls.map(([chunk]) => String(chunk)).join('');
     for (const text of ['Starbucks', 'Tops', '120.00']) expect(output).not.toContain(text);
+  });
+});
+
+/** An open investigation, as the tool that opens one will write it. */
+const investigated = (transaction: string, entry: string | null = null): void => change(`
+  INSERT INTO ledger_investigations (id, owner, transaction_id, entry, reason, evidence, opened_at, opened_by)
+  VALUES (?, ?, ?, ?, 'r', 'e', 1, 'agent')`, `i-${transaction}`, state.principal.subject, transaction, entry);
+
+const txn = async (): Promise<string> => (await fetched()).at(-1)!.id as string;
+
+/** An alert of 125.00 THB and a bill of 130.00 THB at the same merchant. */
+async function differing(): Promise<{ statementId: string; id: string; entry: string }> {
+  alert('125.00');
+  const id = await txn();
+  const statementId = await ofA(line('130.00', 'Starbucks'));
+  return { statementId, id, entry: (await itemsOf(statementId))[0].entry.entry_id as string };
+}
+
+/** A linked alert of 125.00 THB whose message is then read as 130.00 THB, unless `later` says otherwise. */
+async function changedLink(later = '130.00', day = '2026-12-10', sentAt?: number): Promise<{ statementId: string; id: string }> {
+  alert('125.00', { after: ` shop Starbucks acct x1111 day ${day} now ${later}`, sentAt });
+  const made = await linked(line('125.00', 'Starbucks'), await txn());
+  await retemplate(SECOND);
+  return made;
+}
+
+/** The next read of the alerts at Starbucks fails, after a template changed. */
+function failReread(): void {
+  const real = state.regex.exec.bind(state.regex);
+  vi.spyOn(state.regex, 'exec').mockImplementation((pattern, flags, subject) => (subject.includes('Starbucks')
+    ? Promise.reject(new RegexExecutionError('timeout', 'ledger', 'pay', 'slow')) : real(pattern, flags, subject)));
+  state.templates.upsert(BANK, { ...TEMPLATE, name: 'other' });
+}
+
+const entryItem = async (statementId: string): Promise<Body> => (await itemsOf(statementId)).find((item) => item.entry !== null)!;
+
+describe('comparison scenario 5: an investigation is offered', () => {
+  const ALLOWED = { action: 'investigate', allowed: true, blocked_by: [] };
+
+  it('offers it for an amount difference', async () => {
+    const { statementId } = await differing();
+    expect(await entryItem(statementId)).toMatchObject({ result: 'amount_difference', automatic_action: ALLOWED });
+  });
+
+  it('offers it for a linked message that now says another amount', async () => {
+    const { statementId } = await changedLink();
+    expect(await entryItem(statementId)).toMatchObject({ reasons: ['linked', 'evidence_changed'], automatic_action: ALLOWED });
+  });
+
+  it('blocks it when the message of the candidate could not be read again', async () => {
+    const { statementId } = await differing();
+    failReread();
+    expect((await entryItem(statementId)).automatic_action).toEqual({ action: 'investigate', allowed: false, blocked_by: ['failed_read'] });
+  });
+
+  it.each([['another day', '125.00', '2026-12-20'], ['the amount of the entry', '125.00', '2026-12-10']])(
+    'does not offer it when the message now says %s', async (_case, amount, day) => {
+      const { statementId } = await changedLink(amount, day);
+      expect((await entryItem(statementId)).automatic_action.action).not.toBe('investigate');
+    });
+
+  it.each(['hidden', 'duplicate_of'])('offers nothing for a linked row that is %s', async (column) => {
+    const { statementId, id } = await changedLink();
+    change(`UPDATE ledger_transactions SET ${column} = ${column === 'hidden' ? '1' : 'id'} WHERE id = ?`, id);
+    expect((await entryItem(statementId)).automatic_action.action).toBeNull();
+  });
+
+  it('is blocked beside a draft', async () => {
+    const { statementId } = await differing();
+    change("UPDATE ledger_statements SET state = 'draft'");
+    expect((await entryItem(statementId)).automatic_action).toEqual({ action: 'investigate', allowed: false, blocked_by: ['draft'] });
+  });
+
+  it('is blocked beside an overlap', async () => {
+    const { statementId } = await differing();
+    await saved([[state.cardA, [line('1.00', 'Other')]]], { statement_date: '2027-01-04' });
+    expect((await entryItem(statementId)).automatic_action).toEqual({ action: 'investigate', allowed: false, blocked_by: ['overlap'] });
+  });
+
+  it('is blocked near the cutoff', async () => {
+    alert('125.00', { date: '2027-01-04' });
+    const statementId = await ofA(line('130.00', 'Starbucks', { transaction_date: '2027-01-03', posting_date: '2027-01-05' }));
+    expect((await entryItem(statementId)).automatic_action).toEqual({ action: 'investigate', allowed: false, blocked_by: ['near_cutoff'] });
+  });
+
+  it('judges near_cutoff of a linked row by the day under the link', async () => {
+    alert('125.00', { date: '2027-01-04', after: ' shop Starbucks acct x1111 day 2027-01-04 now 130.00' });
+    const made = await linked(line('125.00', 'Starbucks'), await txn());
+    await retemplate(SECOND);
+    expect((await entryItem(made.statementId)).automatic_action).toEqual({ action: 'investigate', allowed: false, blocked_by: ['near_cutoff'] });
+  });
+
+  it('keeps the gaps of a linked row while it is offered and drops them under investigation', async () => {
+    // Sent long before the searched days, so that it stands in the way only as the message of the linked row.
+    const { statementId, id } = await changedLink('130.00', '2026-12-10', Date.parse('2026-08-01T05:00:00Z'));
+    await compare(statementId);
+    failReread();
+    change('UPDATE ledger_messages SET reread_failed_at = 1 WHERE transaction_id = ?', id);
+    const gapsOf = async (): Promise<string[]> => ((await compare(statementId)).gaps as Body[]).map(({ code }) => code as string);
+    expect(await gapsOf()).toContain('failed_read');
+    investigated(id);
+    expect(await gapsOf()).not.toContain('failed_read');
+  });
+
+  it.each(['the entry', 'a candidate', 'a linked row'])('offers nothing for %s under investigation', async (what) => {
+    alert('7.00', { merchant: 'Else' });
+    const other = await txn();
+    const made = what === 'a linked row' ? await changedLink() : await differing();
+    const before = await compare(made.statementId);
+    const entry = (await entryItem(made.statementId)).entry.entry_id as string;
+    if (what === 'the entry') {
+      investigated(other, entry);
+    } else investigated(made.id);
+    const after = await compare(made.statementId);
+    const item = (after.items as Body[]).find((one) => one.entry !== null)!;
+    expect(item.automatic_action).toEqual({ action: null, allowed: false, blocked_by: [] });
+    expect(item.reasons.at(-1)).toBe('under_investigation');
+    expect(after.counts).toEqual(before.counts);
+    expect(after.comparison_token).not.toBe(before.comparison_token);
+  });
+
+  it('names an investigated alert that no entry names last', async () => {
+    alert('300.00', { date: '2027-01-04', merchant: 'Other' });
+    const id = await txn();
+    const statementId = await ofA(line('1.00', 'Kiosk'));
+    investigated(id);
+    const item = (await itemsOf(statementId)).find((one) => one.entry === null)!;
+    expect(item.reasons.at(-1)).toBe('under_investigation');
   });
 });

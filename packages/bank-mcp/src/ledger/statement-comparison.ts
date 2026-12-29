@@ -16,6 +16,7 @@ import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
 } from './statement-match';
+import { amountChanged, openInvestigations, type OpenInvestigations } from './open-investigations';
 import type { CurrentStatement, StatementEntryRecord, StatementHost } from './statement-store';
 import { checkStatement, isPosted, type Statement, type StatementEntry } from './statements';
 import { isDay } from './validation';
@@ -27,7 +28,7 @@ const CODES = [
   'original_missing', 'original_unconfirmed', 'settlement_reversed',
 ] as const;
 export type BlockCode = typeof CODES[number];
-type Action = 'link' | 'add' | 'settle';
+type Action = 'link' | 'add' | 'settle' | 'investigate';
 /** The codes about one pair and its settlement, which no gap lists. */
 const OF_ONE_PAIR: readonly BlockCode[] = [
   'correction_pending', 'original_in_base', 'original_missing', 'original_unconfirmed', 'settlement_reversed',
@@ -68,10 +69,10 @@ export interface Comparison {
   items: ComparisonItem[];
 }
 
-interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount'> {
+interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount' | 'decided'> {
   late: string; hidden: number; evidence_changed: number; corrected_amount: number; raw_text: string | null; identifier: string | null;
   correction_id: string | null; next_date: string; next_amount: number; next_currency: string; next_direction: 'in' | 'out';
-  next_merchant_code: string | null; next_identifier: string | null;
+  next_merchant_code: string | null; next_identifier: string | null; decided_amount: number | null; decided_currency: string | null;
 }
 
 interface Message extends ComparisonMessage { transaction_id: string | null; date: string }
@@ -89,6 +90,7 @@ interface Read {
   unreadSince: number | null;
   entries: Entry[];
   rows: Map<string, RowFacts>;
+  open: OpenInvestigations;
   texts: Map<string, string | null>;
   corrections: Map<string, string | null>;
   messages: Message[];
@@ -174,8 +176,9 @@ const ROWS = `
     COALESCE(t.adopted_amount, t.corrected_amount, c.amount) AS next_amount,
     COALESCE(t.adopted_currency, t.corrected_currency, c.currency) AS next_currency, t.corrected_amount IS NOT NULL AS corrected_amount,
     c.direction AS next_direction, c.merchant_code AS next_merchant_code, c.account_identifier AS next_identifier,
-    ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late
+    ${EVIDENCE_CHANGED} AS evidence_changed, ${LATE_ALERTS} AS late, d.amount AS decided_amount, d.currency AS decided_currency
   FROM ledger_transactions t
+  LEFT JOIN ledger_decided_evidence d ON d.transaction_id = t.id
   LEFT JOIN ledger_messages m ON m.transaction_id = t.id
   LEFT JOIN ledger_corrections c ON c.transaction_id = t.id AND c.decision = 'pending'
   ${ACCOUNT_JOIN}
@@ -200,6 +203,7 @@ const rowFacts = (row: DbRow, merchantOf: ReadContext['merchantOf']): RowFacts =
   account: row.account, card: row.card, origin: row.origin, revision: row.revision, hidden: row.hidden === 1,
   duplicate_of: row.duplicate_of, hold: row.raw_text !== null && isHold(row.raw_text), corrected_amount: row.corrected_amount === 1, correction: correctionOf(row, merchantOf),
   linked_entry: row.linked_entry, evidence_changed: row.evidence_changed === 1, late: JSON.parse(row.late) as string[],
+  decided: row.decided_amount === null ? null : { amount: row.decided_amount, currency: row.decided_currency! },
 });
 
 const MESSAGE = `
@@ -301,11 +305,31 @@ function settlementOffer(read: Read, entry: Entry, outcome: EntryResult): Offer 
   return fit.fits ? settleOffer(read, entry, row, fit.asks) : null;
 }
 
-function offerOf(read: Read, entry: Entry, outcome: EntryResult): Offer {
-  const settle = settlementOffer(read, entry, outcome);
-  if (settle) return settle;
+/** Nothing to do, since the entry or a transaction that it names is under investigation. */
+const NO_OFFER: Offer = { action: null, row: null, asks: {}, day: null };
+
+/** The linked row whose message now says another amount, neither hidden nor marked. */
+function changedOffer(read: Read, { facts }: Entry, outcome: EntryResult): Offer | null {
+  if (facts.informational || !outcome.reasons.includes('linked')) return null;
+  const row = read.rows.get(outcome.rows[0])!;
+  if (row.hidden || row.duplicate_of !== null) return null;
+  const own = { amount: row.own_amount, currency: row.own_currency };
+  return amountChanged(facts, own, row.decided) ? { action: 'investigate', row, asks: {}, day: row.own_date } : null;
+}
+
+/** A settlement difference of amounts, else the link or the addition of the result. */
+function resultOffer(read: Read, outcome: EntryResult): Offer {
+  if (outcome.result === 'amount_difference') {
+    const row = read.rows.get(outcome.rows[0])!;
+    return { action: 'investigate', row, asks: {}, day: row.date };
+  }
   const row = pairRow(read, outcome);
   return { action: ACTIONS[outcome.result] ?? null, row, asks: {}, day: row?.date ?? null };
+}
+
+function offerOf(read: Read, entry: Entry, outcome: EntryResult): Offer {
+  if (outcome.reasons.includes('under_investigation')) return NO_OFFER;
+  return changedOffer(read, entry, outcome) ?? settlementOffer(read, entry, outcome) ?? resultOffer(read, outcome);
 }
 
 function unreadMessages(read: Read, { facts }: Entry): boolean {
@@ -345,6 +369,7 @@ const UNBLOCKED: EntryBlockers = { action: null, holds: [], messages: { failed_r
 const APPLIES: Record<Action, readonly BlockCode[]> = {
   link: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed'],
   add: ['unread_messages', 'failed_read', 'deferred_read', 'unparsed_message', 'card_unidentified', 'outside_period'],
+  investigate: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff'],
   settle: ['unread_messages', 'failed_read', 'deferred_read', 'near_cutoff', 'evidence_changed', ...OF_ONE_PAIR],
 };
 
@@ -471,6 +496,18 @@ function resultsOf(read: Read, rejected: ReadonlySet<string>): { entries: EntryR
   return { entries: facts.map(({ entry_id }) => byEntry.get(entry_id)!), left: found.left };
 }
 
+const under = <T extends { reasons: string[] }>(result: T, held: boolean): T =>
+  (held ? { ...result, reasons: [...result.reasons, 'under_investigation'] } : result);
+
+/** The reason `under_investigation`, last, for each entry and each transaction left that is or names something under investigation. */
+function markInvestigated(read: Read, found: ReturnType<typeof resultsOf>): ReturnType<typeof resultsOf> {
+  const { rows, entries } = read.open;
+  return {
+    entries: found.entries.map((result) => under(result, entries.has(result.entry_id) || result.rows.some((id) => rows.has(id)))),
+    left: found.left.map((result) => under(result, rows.has(result.row))),
+  };
+}
+
 /** The same balances with the linked transactions in place of the entries. */
 function arithmeticOf(read: Read) {
   const byEntry = new Map([...read.rows.values()].filter((row) => row.linked_entry !== null).map((row) => [row.linked_entry, row]));
@@ -566,9 +603,24 @@ export class StatementComparison {
     });
   }
 
+  /** For each linked entry that a settlement is open for: all that blocks it, also when the item offers something else. */
+  settleCodes(owner: string, statementId: string): Map<string, BlockCode[]> {
+    return this.host.read(() => {
+      const read = this.gather(owner, statementId);
+      const found = resultsOf(read, this.rejected(owner, read.entries));
+      const records = this.records(owner, read.current);
+      const all = statementBlockers(read, this.host.now());
+      return new Map(read.entries.flatMap((entry, index): Array<[string, BlockCode[]]> => {
+        const offer = settlementOffer(read, entry, found.entries[index]);
+        if (!offer) return [];
+        return [[entry.record.entry_id, blockedFor('settle', all, blockersOf(read, records, entry, offer)).codes]];
+      }));
+    });
+  }
+
   private work(owner: string, statementId: string): Comparison {
     const read = this.gather(owner, statementId);
-    const found = resultsOf(read, this.rejected(owner, read.entries));
+    const found = markInvestigated(read, resultsOf(read, this.rejected(owner, read.entries)));
     const records = this.records(owner, read.current);
     const all = statementBlockers(read, this.host.now());
     const entries = read.entries.map((entry, index) => {
@@ -620,6 +672,7 @@ export class StatementComparison {
       unreadSince: this.host.prepared('SELECT unread_since FROM ledger_sources WHERE id = ?')
         .pluck().get(current.account.source) as number | null,
       rows: new Map(rows.map((row) => [row.id, rowFacts(row, merchantOf)])),
+      open: openInvestigations((sql) => this.host.prepared(sql), owner),
       texts: new Map(rows.map((row) => [row.id, row.raw_text])),
       corrections: new Map(rows.map((row) => [row.id, row.correction_id])),
       messages: this.messages(current.account.source, source.timezone, window, rows),
