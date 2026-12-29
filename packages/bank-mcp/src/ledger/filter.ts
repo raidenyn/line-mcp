@@ -50,6 +50,7 @@ export interface TransactionFilter {
   statements?: string[];
   evidence_changed?: boolean;
   has_override?: boolean;
+  under_investigation?: boolean;
   /** The days by which refund pairs are judged in place of the period. It selects nothing. */
   report_period?: { from: string | null; to: string | null };
 }
@@ -70,7 +71,7 @@ export const FILTER_SCHEMA = {
     cards: texts('Card ids of manage_accounts list_cards.'),
     categories: texts(`Category names of manage_categories, in any case. "${UNCATEGORISED}" selects transactions without a category.`),
     state: { type: 'string', enum: [...STATES], description: '"open" is every state but "checked".' },
-    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true, whatever its date; or an unanswered alert that may be the message of a purchase added from a statement. A hidden one only with a proposed correction or evidence_changed: true. false: the others.' },
+    needs_review: { type: 'boolean', description: 'true: open, dated on or after the review_from of its source or found by request_range, and not a marked duplicate; or checked with a proposed correction, or with evidence_changed: true or an open investigation, whatever its date; or an unanswered alert that may be the message of a purchase added from a statement. A hidden one only with a proposed correction, evidence_changed: true or an open investigation. false: the others.' },
     changed_since: { type: 'string', description: 'YYYY-MM-DD in the owner timezone: rows stored or changed on or after this day, whatever their transaction date.' },
     merchants: texts('Merchant names of manage_merchants, in any case. Checked transactions are included.'),
     tags: texts('Tag names of manage_categories, in any case. A transaction with any of them matches.'),
@@ -79,8 +80,8 @@ export const FILTER_SCHEMA = {
     amount_min: decimal('Smallest amount, included, in the currency of each transaction, such as "99.50".'),
     amount_max: decimal('Largest amount, included, in the currency of each transaction.'),
     counts_in_totals: { type: 'boolean', description: 'false selects transactions left out of income and spending, such as internal transfers, reversals, refunded ones and refund pairs inside the period; add marked_duplicate: true for marked duplicates, or hidden: true for hidden ones.' },
-    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction or evidence_changed: true, and those named in transaction_ids.' },
-    hidden: { type: 'boolean', description: 'true: only transactions that are hidden, marked duplicates included. false: only those that are shown, also among transaction_ids. Without it hidden ones are left out, except those named in transaction_ids and, with needs_review: true, those with a proposed correction or evidence_changed: true.' },
+    marked_duplicate: { type: 'boolean', description: 'true: only transactions that the owner marked as a duplicate. false: only the others. Without it marked duplicates are left out, except with hidden: true, with needs_review: true when one has a proposed correction, evidence_changed: true or an open investigation, and those named in transaction_ids.' },
+    hidden: { type: 'boolean', description: 'true: only transactions that are hidden, marked duplicates included. false: only those that are shown, also among transaction_ids. Without it hidden ones are left out, except those named in transaction_ids and, with needs_review: true, those with a proposed correction, evidence_changed: true or an open investigation.' },
     has_account: { type: 'boolean', description: 'false: only transactions that no account or card of manage_accounts holds. true: only the others.' },
     has_card: { type: 'boolean', description: 'false: only transactions made with no card of manage_accounts, those of an account itself included. true: only the others.' },
     has_merchant: { type: 'boolean', description: 'false: only transactions without a merchant. true: only the others.' },
@@ -90,6 +91,7 @@ export const FILTER_SCHEMA = {
     statements: texts('statement_id values of reconcile_transactions: transactions linked to an entry of any of them.'),
     evidence_changed: { type: 'boolean', description: 'true: only transactions whose message no longer says what it said at a link, an assignment, a hiding, a duplicate mark or a correction. false: only the others.' },
     has_override: { type: 'boolean', description: 'true: only transactions with a purchase date over the date of their message, with an assigned account or card, with a corrected amount or day, or with a settlement. false: only the others.' },
+    under_investigation: { type: 'boolean', description: 'true: only transactions with an open investigation of a differing amount. false: only the others.' },
     report_period: {
       type: 'object', additionalProperties: false, required: ['from', 'to'],
       properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } },
@@ -146,6 +148,7 @@ export function parseFilter(value: unknown): TransactionFilter {
     statements: names('statements'),
     evidence_changed: optionalBoolean(input.evidence_changed, 'filter.evidence_changed'),
     has_override: optionalBoolean(input.has_override, 'filter.has_override'),
+    under_investigation: optionalBoolean(input.under_investigation, 'filter.under_investigation'),
     report_period: parseReportPeriod(input.report_period),
   };
   if (filter.period !== undefined && (filter.date_from ?? filter.date_to) !== undefined) {

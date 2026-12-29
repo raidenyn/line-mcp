@@ -647,6 +647,42 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
         WHERE origin = 'statement';
     `,
   },
+  {
+    step: 25,
+    // Investigations of a payment, the pairs of payments that are other payments, and whether an addition stored a
+    // match. Older pairs do not know, so every pair of an added row counts as added.
+    sql: `
+      CREATE TABLE ledger_investigations (
+        id                TEXT PRIMARY KEY,
+        owner             TEXT NOT NULL,
+        transaction_id    TEXT NOT NULL REFERENCES ledger_transactions(id),
+        entry             TEXT NULL REFERENCES ledger_statement_entries(id) ON DELETE SET NULL,
+        revision          INTEGER NOT NULL DEFAULT 1,
+        reason            TEXT NOT NULL,
+        evidence          TEXT NOT NULL,
+        message_id        TEXT NULL,
+        opened_at         INTEGER NOT NULL,
+        opened_by         TEXT NOT NULL,
+        outcome           TEXT NULL,
+        resolved_at       INTEGER NULL CHECK ((resolved_at IS NULL) = (outcome IS NULL)),
+        resolved_amount   INTEGER NULL,
+        resolved_currency TEXT NULL
+      );
+      CREATE UNIQUE INDEX ledger_investigations_open ON ledger_investigations (transaction_id) WHERE outcome IS NULL;
+      CREATE UNIQUE INDEX ledger_investigations_open_entry ON ledger_investigations (entry) WHERE outcome IS NULL;
+      CREATE INDEX ledger_investigations_transaction ON ledger_investigations (transaction_id);
+      CREATE INDEX ledger_investigations_entry ON ledger_investigations (entry) WHERE entry IS NOT NULL;
+      CREATE TABLE ledger_distinct_payments (
+        added TEXT NOT NULL REFERENCES ledger_transactions(id),
+        other TEXT NOT NULL REFERENCES ledger_transactions(id),
+        owner TEXT NOT NULL,
+        PRIMARY KEY (added, other)
+      ) WITHOUT ROWID;
+      ALTER TABLE ledger_statement_matches ADD COLUMN added INTEGER NOT NULL DEFAULT 0 CHECK (added IN (0, 1));
+      UPDATE ledger_statement_matches SET added = 1
+        WHERE transaction_id IN (SELECT id FROM ledger_transactions WHERE origin = 'statement');
+    `,
+  },
 ];
 
 /**

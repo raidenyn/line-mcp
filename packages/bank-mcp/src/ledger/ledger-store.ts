@@ -21,6 +21,7 @@ import {
   NO_CORRECTIONS, correctionStep, decisionResult, readFactsOf, storedFacts, type CorrectionDecision,
   type CorrectionHistory, type StatedFacts,
 } from './corrections';
+import { investigationsOf, type InvestigationRecord } from './open-investigations';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { markResult, type DuplicateMark } from './duplicates';
@@ -389,6 +390,8 @@ export interface LedgerTransaction extends TransactionFacts {
   /** What the message or addition says, on a row whose amount or day the owner corrected. */
   corrected: { original: OwnValues } | null;
   statement_links: StatementLinkRecord[];
+  /** The open investigation of the row, `null` without one. */
+  investigation: InvestigationRecord | null;
   /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
   /** The other side of the pair of a purchase and its full refund, `null` without one. */
@@ -2388,7 +2391,7 @@ export class LedgerStore {
       LedgerTransaction,
       'needs_review' | 'counts_in_totals' | 'reversal' | 'refunded' | 'possible_duplicates' | 'balance_mismatch' | 'account' | 'card' | 'changes'
       | 'suggested_categories' | 'tags' | 'correction' | 'hidden' | 'adjustments' | 'statement_links' | 'evidence_changed' | 'overrides'
-      | 'refund_pair' | 'settlement' | 'corrected'
+      | 'refund_pair' | 'settlement' | 'corrected' | 'investigation'
     > & LaidOver & SettledColumns & OwnColumns & { refund_pair: string | null;
       seq: number; needs_review: number; counts_in_totals: number; reversal: number; refunded: number; possible_duplicates: string; tags: string; balance_mismatch: number; hidden: number;
       account_id: string | null; account_name: string; card_id: string | null; own_name: string;
@@ -2405,6 +2408,7 @@ export class LedgerStore {
       date: row.own_date, occurred_at: row.own_at, base_amount: row.own_base, fx_rate: row.own_rate,
     })));
     const linked = this.statementLinksOf(page.map((row) => row.id));
+    const investigated = investigationsOf((sql) => this.prepared(sql), owner, page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({
@@ -2424,6 +2428,7 @@ export class LedgerStore {
           own_base: ownBase, own_rate: ownRate,
         }),
         statement_links: linked.get(row.id) ?? [],
+        investigation: investigated.get(row.id) ?? null,
         evidence_changed: row.evidence_changed === 1,
         overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
         account: accountId === null ? null : { id: accountId, name: accountName },

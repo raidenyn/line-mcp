@@ -37,6 +37,11 @@ function ownValues({ corrected }: LedgerTransaction): unknown[] {
   return ['corrected', amount, currency, date, at, value, rate];
 }
 
+/** Added for a row under investigation only, so that the token of other pages stays. */
+function underInvestigation({ investigation }: LedgerTransaction): unknown[] {
+  return investigation ? ['under_investigation', investigation.investigation_id, investigation.revision] : [];
+}
+
 /** Changes with everything that an acknowledgement of these rows freezes, and with which of them are `auto`. */
 export function fingerprint(rows: readonly LedgerTransaction[]): string {
   return queryHash(rows.filter(({ state }) => state === 'auto').map((row) => [
@@ -49,6 +54,7 @@ export function fingerprint(rows: readonly LedgerTransaction[]): string {
     ...ownValues(row),
     // Added for a hidden row only, so that the token of a page without one stays as it was.
     ...(row.hidden ? ['hidden'] : []),
+    ...underInvestigation(row),
   ]));
 }
 

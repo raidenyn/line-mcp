@@ -7,6 +7,7 @@ describe('parseFilter', () => {
       'accounts', 'amount_max', 'amount_min', 'cards', 'categories', 'changed_since', 'counts_in_totals', 'currency',
       'date_from', 'date_to', 'direction', 'evidence_changed', 'has_account', 'has_card', 'has_comment', 'has_merchant', 'has_override',
       'has_statement_link', 'has_tag', 'hidden', 'marked_duplicate', 'merchants', 'needs_review', 'period', 'report_period', 'sources', 'state', 'statements', 'tags',
+      'under_investigation',
     ]);
   });
 
@@ -63,6 +64,7 @@ describe('parseFilter', () => {
     ['filter.has_statement_link', { has_statement_link: 'true' }],
     ['filter.evidence_changed', { evidence_changed: 'false' }],
     ['filter.has_override', { has_override: 1 }],
+    ['filter.under_investigation', { under_investigation: 'true' }],
     ['filter.statements', { statements: [] }],
     ['filter.statements', { statements: 'x' }],
     ['filter.amount_min', { amount_min: -1 }],

@@ -72,6 +72,8 @@ const MESSAGE_CHANGED = `EXISTS (SELECT 1 FROM ledger_message_evidence f WHERE f
  * assignment, a hiding or a duplicate mark, or at the last acceptance of a changed message.
  */
 export const EVIDENCE_CHANGED = `(${DECIDED_CHANGED} OR ${MESSAGE_CHANGED})`;
+/** An investigation of the row is open: it has no outcome yet. */
+export const UNDER_INVESTIGATION = 'EXISTS (SELECT 1 FROM ledger_investigations n WHERE n.transaction_id = t.id AND n.outcome IS NULL)';
 
 /** An active link of a transaction `t`, over `ledger_statement_matches x`. */
 const LINKED = `x.transaction_id = t.id AND x.state = 'active' AND x.link_id IS NOT NULL`;
@@ -153,11 +155,11 @@ const UNANSWERED_LATE_ALERT = `(t.origin = 'line' AND t.state <> 'checked' AND E
   SELECT 1 FROM ledger_transactions o WHERE ${ADDED_AROUND} AND ${isLateAlert('o', 't')}))`;
 
 /**
- * A proposed correction and changed evidence need review whatever the date, also on a marked duplicate and a hidden
+ * A proposed correction, changed evidence and an open investigation need review whatever the date, also on a marked duplicate and a hidden
  * row; a hidden row has no other reason, since the two other parts leave it out themselves.
  */
 export const NEEDS_REVIEW = `((${OPEN_SHOWN} AND (${SHOWN_DATE} >= s.review_from OR ${FOUND})) OR ${HAS_CORRECTION}
-  OR ${EVIDENCE_CHANGED} OR ${UNANSWERED_LATE_ALERT})`;
+  OR ${EVIDENCE_CHANGED} OR ${UNDER_INVESTIGATION} OR ${UNANSWERED_LATE_ALERT})`;
 /** Whether `o`, the other side of a pair of `t`, still is its full refund or its purchase. */
 const STILL_FITS = `(${shownCurrency('o')} = ${shownCurrency('t')} AND ${shownAmount('o')} = ${shownAmount('t')}
   AND o.direction <> t.direction)`;
@@ -244,6 +246,7 @@ const HAS = {
   has_statement_link: `EXISTS (SELECT 1 FROM ledger_statement_matches x WHERE ${LINKED})`,
   evidence_changed: EVIDENCE_CHANGED,
   has_override: HAS_OVERRIDE,
+  under_investigation: UNDER_INVESTIGATION,
 } as const;
 
 function presenceConditions(filter: TransactionFilter): string[] {

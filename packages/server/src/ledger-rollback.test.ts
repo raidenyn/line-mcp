@@ -133,8 +133,15 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     expect(currency_aliases).toEqual({ 'บาท': 'THB' });
   });
 
+  /** Takes the tables and the column of step 25 out of a ledger. */
+  const WITHOUT_STEP_25 = `
+      DROP TABLE ledger_distinct_payments;
+      DROP TABLE ledger_investigations;
+      ALTER TABLE ledger_statement_matches DROP COLUMN added;
+      DELETE FROM ledger_schema_steps WHERE step = 25;
+  `;
   /** Takes the columns and the indexes of step 24 out of a ledger. */
-  const WITHOUT_STEP_24 = `
+  const WITHOUT_STEP_24 = `${WITHOUT_STEP_25}
       DROP INDEX ledger_transactions_corrected_day;
       DROP INDEX ledger_transactions_corrected_unvalued;
       DROP INDEX ledger_transactions_added_corrected;
@@ -155,8 +162,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       DROP TABLE ledger_message_evidence;
       DELETE FROM ledger_schema_steps WHERE step = 23;
   `;
-  /** Takes steps 14 to 24 out of a ledger, which gives the file that the release before this one left. */
-  const removeSteps14To24 = (file: string): void => {
+  /** Takes steps 14 to 25 out of a ledger, which gives the file that the release before this one left. */
+  const removeSteps14To25 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_24}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
@@ -182,12 +189,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
       ALTER TABLE ledger_transactions DROP COLUMN revision;
       ALTER TABLE ledger_transactions DROP COLUMN direct_account;
       ALTER TABLE ledger_transactions DROP COLUMN origin;
-      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24);
+      DELETE FROM ledger_schema_steps WHERE step IN (14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25);
     `);
     db.close();
   };
-  /** Takes steps 20 to 24 out of a new ledger, which gives the file that the release before settlements left. */
-  const removeSteps20To24 = (file: string): void => {
+  /** Takes steps 20 to 25 out of a new ledger, which gives the file that the release before settlements left. */
+  const removeSteps20To25 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
@@ -202,8 +209,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
-  /** Takes steps 21 to 24 out of a new ledger, which gives the file that the release before adoptions left. */
-  const removeSteps21To24 = (file: string): void => {
+  /** Takes steps 21 to 25 out of a new ledger, which gives the file that the release before adoptions left. */
+  const removeSteps21To25 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_transactions DROP COLUMN adopted_currency;
@@ -214,8 +221,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     `);
     db.close();
   };
-  /** Takes steps 22 to 24 out of a new ledger, which gives the file that the release before newer bills left. */
-  const removeSteps22To24 = (file: string): void => {
+  /** Takes steps 22 to 25 out of a new ledger, which gives the file that the release before newer bills left. */
+  const removeSteps22To25 = (file: string): void => {
     const db = new Database(file);
     db.exec(`${WITHOUT_STEP_23}
       ALTER TABLE ledger_adjustments DROP COLUMN order_basis;
@@ -268,7 +275,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { transactions } = await call!('list_transactions');
     expect(transactions).toMatchObject([{ amount: '100.00' }]);
     await stop();
-    removeSteps14To24(paths!.bankDbPath);
+    removeSteps14To25(paths!.bankDbPath);
     const old = oldRows(paths!.bankDbPath);
     expect(old).toMatchObject({ steps: 13, rows: [{ amount: 10000 }] });
 
@@ -558,7 +565,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { id, linkId } = await linkedForeignPurchase(first.call);
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps20To24(first.bankDbPath);
+    removeSteps20To25(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-20`)).toBe(true);
@@ -607,7 +614,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     await adjust(first.call, id, 'set_settlement', 'settle', { link_id: linkId });
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps21To24(first.bankDbPath);
+    removeSteps21To25(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-21`)).toBe(true);
@@ -690,7 +697,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { id, statementId } = await billedAnew(first.call, '3505.00');
     const before = await shown(first.call, id);
     await stopServer();
-    removeSteps22To24(first.bankDbPath);
+    removeSteps22To25(first.bankDbPath);
 
     const { call } = await restart();
     expect(fs.existsSync(`${first.bankDbPath}.before-step-22`)).toBe(true);
@@ -707,7 +714,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { statementId, account } = await billedAnew(first.call, '3505.00');
     await first.call('reconcile_transactions', accepting(await reviewOf(first.call, statementId), 'accept'));
     await stopServer();
-    removeSteps22To24(first.bankDbPath);
+    removeSteps22To25(first.bankDbPath);
 
     const { call } = await restart();
     await stageBill(call, statementId, account, '3495.00', 'again');
@@ -751,8 +758,8 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     db.close();
   };
 
-  /** Takes steps 23 and 24 out of a ledger, which gives the file that the release before hidden alerts left. */
-  const removeSteps23And24 = (file: string): void => {
+  /** Takes steps 23 to 25 out of a ledger, which gives the file that the release before hidden alerts left. */
+  const removeSteps23To25 = (file: string): void => {
     const db = new Database(file);
     db.exec(WITHOUT_STEP_23);
     db.close();
@@ -834,7 +841,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     const { call, bankDbPath, ids } = await lineLedger();
     const before = await everyRow(call, ids);
     await stopServer();
-    removeSteps23And24(bankDbPath);
+    removeSteps23To25(bankDbPath);
 
     const after = await restart();
     expect(fs.existsSync(`${bankDbPath}.before-step-23`)).toBe(true);
