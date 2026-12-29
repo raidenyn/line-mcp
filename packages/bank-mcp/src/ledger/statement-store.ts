@@ -504,7 +504,7 @@ export class StatementStore {
     this.acceptances = new EvidenceAcceptance(host, this);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
-    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison);
+    this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison, this.investigations);
   }
 
   /** The current version of a statement with what a comparison needs; throws `setup_required` and `not_found`. */
@@ -833,6 +833,7 @@ export class StatementStore {
         });
       }
       const size = this.sizeOf(owner, row.id);
+      this.investigations.release(owner, row.id);
       this.links.release(owner, row.id);
       this.remove(owner, row.id);
       return { deleted: row.id, ...size, links: links.length, warnings: deletionWarnings(links) };

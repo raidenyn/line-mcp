@@ -11,6 +11,7 @@ import {
   eitherAdopted, eitherSettled, moneyOf, parseOverride, readDecided, settledValues, shownValues, writeOverride, type DecidedRow, type Settlement,
   renewCorrection, type SettledValues, stillAccepted } from './overrides';
 import { canonicalJson } from './request-hash';
+import type { StatementInvestigations } from './investigations';
 import { openInvestigations, type OpenInvestigations } from './open-investigations';
 import { automaticOf, type Automatic } from './statement-automatic';
 import { entryFactsOf, type StatementComparison } from './statement-comparison';
@@ -317,6 +318,7 @@ class Switch {
     private readonly found: Compared,
     private readonly decided: readonly Decided[],
     private readonly reason: string,
+    private readonly investigations: Pick<StatementInvestigations, 'carry'>,
   ) {
     const ids = JSON.stringify(found.staged.active.entries.map(({ entry_id }) => entry_id));
     this.old = new Map((this.sql(OLD_MATCHES).all(owner, ids) as OldMatch[]).map((match) => [match.link_id, match]));
@@ -351,6 +353,7 @@ class Switch {
     afterKeep(this.keep(kept));
     const { moved, gone } = this.settle(before);
     this.carryRejected(dropped, bare);
+    this.investigations.carry(this.owner, this.found.correspondence.partner, staged.active.entries.map(({ entry_id }) => entry_id));
     const revision = putInForce();
     confirmOverlaps();
     return {
@@ -563,6 +566,7 @@ export class StatementReplacement {
     private readonly links: StatementLinks,
     private readonly overlaps: StatementOverlaps,
     private readonly comparison: StatementComparison,
+    private readonly investigations: StatementInvestigations,
   ) {}
 
   review(owner: string, statementId: string): Review {
@@ -578,7 +582,7 @@ export class StatementReplacement {
       const decided = decisionsOf(review.matches, confirmation.decisions);
       const named = requireOverlaps(found, confirmation.overlapIds);
       requireEntries(found, confirmation.decisions);
-      return new Switch(this.host, this.links, owner, found, decided, confirmation.reason).run(
+      return new Switch(this.host, this.links, owner, found, decided, confirmation.reason, this.investigations).run(
         () => this.statements.putInForce(owner, statementId),
         () => this.overlaps.store(owner, { id: statementId, coverage: found.staged.coverage }, named, confirmation.reason),
         confirmation.overlapIds,
@@ -600,7 +604,7 @@ export class StatementReplacement {
       this.statements.requireActivatable(owner, statementId, confirmation.expectedRevision);
       const { found } = this.current(owner, statementId, confirmation.token);
       requireAutomatic(found.automatic);
-      const change = new Switch(this.host, this.links, owner, keptAll(found), [], confirmation.reason);
+      const change = new Switch(this.host, this.links, owner, keptAll(found), [], confirmation.reason, this.investigations);
       let settled: SettledMatch[] = [];
       const activated = change.run(
         () => this.statements.putInForce(owner, statementId), () => {}, [],

@@ -289,6 +289,28 @@ export class StatementInvestigations {
     return { revision, investigation: { investigation_id: found.id, revision: found.revision + 1 } };
   }
 
+  /**
+   * Called by a switch of versions: the investigations of the entries that were in force go to the entries in their
+   * place. One whose entry has none stays on its transaction, without an entry.
+   */
+  carry(owner: string, partner: ReadonlyMap<string, string>, entries: readonly string[]): void {
+    const found = this.host.prepared(`
+      SELECT id, entry FROM ledger_investigations WHERE entry IN (SELECT value FROM json_each(?)) AND owner = ?
+    `).all(JSON.stringify(entries), owner) as Array<{ id: string; entry: string }>;
+    const move = this.host.prepared('UPDATE ledger_investigations SET entry = ?, revision = revision + 1 WHERE id = ?');
+    for (const { id, entry } of found) move.run(partner.get(entry) ?? null, id);
+  }
+
+  /** Called by the deletion of a statement before its entries go: its investigations stay, without an entry. */
+  release(owner: string, statementId: string): void {
+    this.host.prepared(`
+      UPDATE ledger_investigations SET entry = NULL, revision = revision + 1
+      WHERE owner = ? AND entry IN (
+        SELECT n.id FROM ledger_statement_entries n JOIN ledger_statement_versions v ON v.id = n.version WHERE v.statement = ?
+      )
+    `).run(owner, statementId);
+  }
+
   private readonly sql = (text: string) => this.host.prepared(text);
 
   private stored(owner: string, id: string): Stored {

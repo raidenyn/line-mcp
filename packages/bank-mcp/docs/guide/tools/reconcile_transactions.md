@@ -460,6 +460,10 @@ The answer is `transaction_id`, the new `revision`, `investigation_id`, `investi
 
 A step of the owner that takes back what an outcome rests on opens the investigation again, with its reason, evidence and opening: `restore` after `hidden`, a mark taken off after `duplicate`, and a `correct` or `revert` that changes the amount or currency after `corrected` or `confirmed`. A `corrected` without an entry also opens when the correction ends. Nothing opens while the payment has another open investigation. It opens without the entry when that entry has another payment or another investigation by now.
 
+### Over a replacement and a deletion
+
+A newer version of the bill carries each investigation, open or resolved, to the entry in the place of its entry; an automatic activation has one for every entry. Where there is none, and after the deletion of the statement, it stays on the payment with `statement_id: null` and `entry_id: null` and is resolved by the rules without an entry: `confirmed` can be accepted, `different_payments` misses `entry`. Both raise the `revision` of the investigation and add nothing to the history of the transaction.
+
 ## Deleting
 
 Only when the owner says so. `{ "action": "delete", "statement_id": "…" }` changes nothing and answers `would_delete` (the date and the numbers of versions, entries and links), `warnings`, `confirm_token` and `current_revision`. Show these to the owner. Then send the same `statement_id` with `confirm_token`, `expected_revision` (the `current_revision`) and an `idempotency_key`; the three come together. All versions and entries are removed and `bank.db` is overwritten there.

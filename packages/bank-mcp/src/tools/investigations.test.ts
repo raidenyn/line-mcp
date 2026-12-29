@@ -7,7 +7,7 @@ import {
 } from './statement-test-support';
 import {
   ADJUST, WHY, abroad, adjust, adjustArgs, change, corrected, correct, entriesOf, entryOf, everything, investigate, investigateArgs, link,
-  lastEntry, linkItem, linked, purchase, removeStatement, resolve, resolveArgs, row, type Body,
+  lastEntry, linkItem, linked, original, purchase, removeStatement, resolve, resolveArgs, row, type Body,
 } from './settlement-test-support';
 
 beforeAll(startRegex);
@@ -692,5 +692,89 @@ describe('the way of a changed message', () => {
     expect(await offered(made.statementId)).toBe('investigate');
     await adjust(id, 'accept_evidence');
     expect(await offered(made.statementId)).not.toBe('investigate');
+  });
+});
+
+/** Puts a reviewed version in force that keeps no link to decide, by the owner or by itself. */
+const activates = (found: Body, more: Body = {}): Promise<unknown> => ok(TOOL, {
+  action: 'activate', statement_id: found.statement_id, confirm_token: found.confirm_token, expected_revision: found.current_revision,
+  reason: 'The bank sent a corrected bill.', idempotency_key: randomUUID(), ...more,
+});
+
+const billAnew = (billed: string): Body => line(billed, 'Starbucks', original('100.00'));
+
+/** Each way a bill changes under an investigated entry: whether the investigation keeps an entry. */
+const CHANGES: Array<[name: string, entry: Body, change: (statementId: string) => Promise<unknown>, keeps: boolean]> = [
+  ['a bill that keeps the entry', line('125.00', 'Starbucks'),
+    async (id) => activates(await corrected(id, line('125.00', 'Starbucks'), line('1.00', 'Other'))), true],
+  ['a bill without the entry', line('125.00', 'Starbucks'), async (id) => activates(await corrected(id, line('1.00', 'Other'))), false],
+  ['an automatic activation that bills it anew', billAnew('3495.00'),
+    async (id) => activates(await corrected(id, billAnew('3500.00')), { automatic: true, order_basis: 'owner' }), true],
+  ['the deletion of the statement', line('125.00', 'Starbucks'), (id) => removeStatement(id), false],
+];
+
+describe('an investigation over a replacement and a deletion', () => {
+  /** A row under investigation with the entry of a bill. */
+  async function about(entry: Body): Promise<{ statementId: string; id: string; entry: string }> {
+    const id = await purchase('90.00', entry.original_currency === 'USD' ? {} : { currency: 'THB' });
+    const statementId = await ofA(entry);
+    await investigate(statementId, id, { owner_confirmed: true });
+    return { statementId, id, entry: (await investigationOf(id))!.entry_id as string };
+  }
+
+  const history = async (id: string): Promise<unknown> => {
+    const { revision, adjustment_history: entries } = await row(id);
+    return [revision, entries];
+  };
+
+  it.each(CHANGES)('stays on the row over %s', async (_name, entry, over, keeps) => {
+    const made = await about(entry);
+    const before = await history(made.id);
+    await over(made.statementId);
+    const found = (await investigationOf(made.id))!;
+    expect(found.revision).toBe(2);
+    expect(await history(made.id)).toEqual(before);
+    if (!keeps) {
+      expect([found.statement_id, found.entry_id]).toEqual([null, null]);
+      return resolve(made.id, 'confirmed');
+    }
+    expect(found.statement_id).toBe(made.statementId);
+    expect(found.entry_id).not.toBe(made.entry);
+    const [item] = (await compare(made.statementId)).items as Body[];
+    expect(item.reasons).toContain('under_investigation');
+  });
+
+  it.each(CHANGES)('carries a resolved one over %s', async (_name, entry, over, keeps) => {
+    const made = await about(entry);
+    await adjust(made.id, 'hide');
+    await resolve(made.id, 'hidden');
+    await over(made.statementId);
+    await adjust(made.id, 'restore');
+    const found = (await investigationOf(made.id))!;
+    expect(found.entry_id === null).toBe(!keeps);
+    expect(found.entry_id).not.toBe(made.entry);
+  });
+
+  it('judges a corrected row against the kept entry of the new version', async () => {
+    const { statementId, id } = await held();
+    await activates(await corrected(statementId, line('125.00', 'Starbucks'), line('1.00', 'Other')));
+    await correct(id, { amount: '125.00' });
+    await resolve(id, 'corrected');
+    expect(await investigationOf(id)).toBeNull();
+  });
+
+  it('keeps a link and the investigation of its row', async () => {
+    const made = await investigatedLink();
+    const found = await corrected(made.statementId, abroad(), line('1.00', 'Other'));
+    await activates(found);
+    expect(await investigationOf(made.id)).toMatchObject({ investigation_id: made.held });
+    expect((await row(made.id)).statement_links).toHaveLength(1);
+  });
+
+  it('wants the entry for different payments after the deletion', async () => {
+    const { statementId, id } = await held();
+    await removeStatement(statementId);
+    expect(await refusedUntouched(TOOL, resolveArgs((await investigationOf(id))!, 'different_payments')))
+      .toMatchObject({ missing: 'entry' });
   });
 });
