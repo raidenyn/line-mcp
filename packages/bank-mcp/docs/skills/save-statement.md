@@ -12,7 +12,7 @@ You read the file; the ledger gets only what you write down as structured data. 
 4. Check them, see [Check](#check).
 5. Save, see [Save](#save).
 6. Compare it with the ledger, see [Compare](#compare).
-7. Link what fits, see [Link](#link).
+7. Link what fits, see [Link](#link), and investigate an amount that differs, see [Investigate a differing amount](#investigate-a-differing-amount).
 8. Count the billed amounts of the purchases abroad, see [Settle foreign purchases](#settle-foreign-purchases).
 9. Add what the ledger lacks, see [Add what is missing](#add-what-is-missing).
 10. Settle the categories of the added payments, see [Settle the added payments](#settle-the-added-payments).
@@ -183,7 +183,7 @@ A statement that shares days and a card with another one has the gap `overlap`, 
 A link says that an entry is a payment of the ledger. The payment then shows the day of purchase of the bill and, when it had no card, the card of the bill; a link alone changes no amount. The guide lists what changes.
 
 - Link every pair whose `automatic_action` is `link` with `allowed: true`, all in one call, without asking.
-- For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: show the bank message and the entry with both amounts, ask what happened, and do not link it. Change nothing of this pair by yourself: no link, addition, hiding or correction. When the owner says that the bill is right, see [Correct a wrong amount or day](#correct-a-wrong-amount-or-day).
+- For every other pair that may be one purchase, such as `ambiguous`, `description_difference` or one with `evidence_changed`, show the owner both records, and every candidate when there are several. Link it only after a yes, with `owner_confirmed: true` and a `reason` in your own words that says what the owner said. An `amount_difference` of one currency is another amount: do not link it, and see [Investigate a differing amount](#investigate-a-differing-amount).
 
 ```json reconcile_transactions
 {
@@ -226,15 +226,66 @@ A row with `evidence_changed: true` has a bank message that no longer says what 
 
 The link stays. When the call is refused with `wrong_account`, `direction_differs` or `amount_differs`, the message now says another account, direction or amount than the entry: say so, and offer to `unlink` the pair. On a no, offer to `unlink` it too.
 
+### Investigate a differing amount
+
+An `amount_difference` of one currency is another amount, and the server does not say which one is right. An investigation records that: it changes no figure, and until it has an outcome the pair is not linked, settled or added. Change nothing of this pair by yourself besides opening it: no link, addition, hiding or correction.
+
+When the `automatic_action` of the item is `investigate` with `allowed: true`, open it without asking, with a `reason` and an `evidence` that name both amounts. For any other, say why from `blocked_by`, `result` and `reasons`, name the gap such as `failed_read`, and open it only after the owner's yes, with `owner_confirmed: true`. When the owner doubts the amount of an alert that no bill names, leave out `statement_id`, `comparison_token` and `entry_id`, and send `owner_confirmed: true`. A bill and a message in different currencies are no investigation: show both and ask.
+
+```json reconcile_transactions
+{
+  "action": "investigate",
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "entry_id": "<entry id>",
+  "transaction_id": "<transaction id>",
+  "expected_revision": "<transaction revision>",
+  "reason": "<reason>",
+  "evidence": "<evidence>",
+  "idempotency_key": "<new key>"
+}
+```
+
+Then show the owner the bank message (`raw_text`) and the entry of the bill with both amounts, and ask what happened. Take the step of the outcome first, then `resolve` as [Correct a wrong amount or day](#correct-a-wrong-amount-or-day) shows. Resolve only with what the owner said:
+
+| What the owner says | First | `outcome` |
+| --- | --- | --- |
+| The amount of the bill was paid | correct the payment | `corrected` |
+| It was no payment | `hide` it, see [Hide an alert that is no payment](#hide-an-alert-that-is-no-payment) | `hidden` |
+| The payment is recorded twice | mark the duplicate with `duplicates` of `classify_transactions` | `duplicate` |
+| The entry and the message are two payments | `unlink` the pair when it is linked | `different_payments` |
+| The payment stands as it is shown | nothing | `confirmed` |
+
+Then compare again, and link the pair or add the entry. For `different_payments`, offer to [add the entry at the owner's word](#add-an-entry-at-the-owners-word). When a linked, corrected payment has a message that now says another amount and the owner confirms the payment, resolve it as `confirmed` and send `accept_evidence`, see [When a message changed](#when-a-message-changed), so that no new investigation is offered.
+
+- When the owner says that the amount of the message is right and the bill is wrong, do not resolve it as `confirmed`: say that the bank has to correct its bill, and the investigation stays open.
+- When the owner does not know, resolve nothing: the investigation stays open, and the report names it.
+- On `not_resolved` the ledger does not show the outcome yet: say what is missing, from `details`.
+- A `restore`, a `revert` or a duplicate mark taken off can open an investigation again: say so, and ask for the outcome anew.
+
 ### Correct a wrong amount or day
 
-When a bill and a payment disagree on the amount or the day, show the owner the bank message and the entry with both amounts (and days), and ask what was paid. Correct the payment only after the owner says that the bill is right. When the owner does not know, correct nothing and link nothing: the amount to investigate is left for later. A linked payment is unlinked first (`unlink`, see [Link](#link)).
+When a bill and a payment disagree on the amount or the day, show the owner the bank message and the entry with both amounts (and days), and ask what was paid. Correct the payment only after the owner says that the bill is right. When the owner does not know, correct nothing and link nothing: the investigation stays open. A linked payment is unlinked first (`unlink`, see [Link](#link)).
 
 Send `amount`, `date` or both, with the `currency` of a changed currency. The row keeps what its message said:
 
 ```json adjust_transactions
 {
   "adjustments": [{ "transaction_id": "<transaction id>", "expected_revision": "<transaction revision>", "operation": "correct", "correction": { "amount": "<corrected amount>" }, "reason": "<reason>", "evidence": "<evidence>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+When the payment has an open `investigation`, resolve it now, with the `investigation_id` and `revision` that the row shows, and the outcome of the table above:
+
+```json reconcile_transactions
+{
+  "action": "resolve",
+  "investigation_id": "<investigation id>",
+  "expected_revision": "<investigation revision>",
+  "outcome": "corrected",
+  "reason": "<reason>",
+  "evidence": "<evidence>",
   "idempotency_key": "<new key>"
 }
 ```
@@ -339,7 +390,7 @@ Then take the total again and read the row, and say what counts now:
 
 ## Add what is missing
 
-Link first, then compare again. Then add every entry whose `automatic_action` is `add` with `allowed: true`, without asking, at most 100 in one call, with a new comparison before each call. Add no other entry from the bill, also not at the owner's word: for one that is not allowed, say why from `blocked_by`, `result` and `reasons`.
+Link first, then compare again. Then add every entry whose `automatic_action` is `add` with `allowed: true`, without asking, at most 100 in one call, with a new comparison before each call. Add no other entry without the owner's yes: for one that is not allowed, say why from `blocked_by`, `result` and `reasons`, and see [Add an entry at the owner's word](#add-an-entry-at-the-owners-word).
 
 ```json reconcile_transactions
 { "action": "compare", "statement_id": "<statement id>" }
@@ -360,6 +411,23 @@ Link first, then compare again. Then add every entry whose `automatic_action` is
 - Say what was added, with day, description and amount. Then [settle the added payments](#settle-the-added-payments).
 - To undo an addition, `hide` it with `adjust_transactions`, only when the owner says so.
 - A row added from a statement and a later bank alert that name each other in `possible_duplicates` may be one payment: ask the owner. For one payment mark the alert as the duplicate of the added row, which has the value of the bill, with `duplicates` of `classify_transactions`; for two, mark nothing. An added row that you unlink so that its alert can take the entry is hidden as well, with the owner's yes, since both count otherwise.
+
+### Add an entry at the owner's word
+
+For an entry that is not added by itself, such as `ambiguous`, `description_difference`, one that an investigation resolved as `different_payments`, or one blocked by `unparsed_message`: show the entry with its candidates, and the counts of unparsed, failed and deferred messages in `gaps`, and ask whether none of the payments in the ledger is this posting. Only after a yes, send it with `owner_confirmed: true` and the owner's reason. When the owner is not sure, add nothing and report the entry as open.
+
+```json add_transactions
+{
+  "statement_id": "<statement id>",
+  "comparison_token": "<comparison token>",
+  "entries": [{ "entry_id": "<missing entry id>", "owner_confirmed": true, "reason": "<reason>" }],
+  "idempotency_key": "<new key>"
+}
+```
+
+- The ledger remembers the candidates as other payments, and the period counts the added one beside them: say so.
+- `added_before` names a payment that an addition stored for this entry and that still counts: show it, and link or hide it as the owner says. Send the addition again only after a hiding.
+- No yes passes `draft`, `overlap`, `refresh_failed`, `not_caught_up`, `unread_messages` or `card_unidentified`: the answer is `not_addable` with them in `blocked_by`. With `unread_messages`, fetch the rest by comparing again, and do not repeat the call as it is. A linked or informational entry is not added either.
 
 ### Settle the added payments
 
@@ -410,7 +478,9 @@ End every review with this report, from all pages of the last comparison:
 - **What is open:** every entry and payment that is not settled, with day, description, amount and currency, its reason, and what you need from the owner. For an amount conflict show the bank message and the entry again. Name also every linked entry whose payment has `hidden: true`: the bill has it, and spending does not. Name each alert that was hidden in this review. Name also every added payment without a category, and every credit of the bill that the owner has not answered about, with how it counts now: an added credit is income until it is stored as `internal transfer` or paired with its purchase.
 - **Other values:** every `settlement` that is left and whose `difference` is not zero or that has no `base_amount`, also of an entry that is `linked`, with why it is not settled. The ledger keeps its own value. Name also every `settle` that is left for `original_unconfirmed`, with its original and what the owner said.
 
-One thing is left for later, because the server cannot do it yet: opening an investigation of an amount. Say so, and offer no way round it, such as correcting a payment that the owner is not sure about.
+- **Open investigations:** each one of the bill, and of an alert of its period, with its reason, both amounts, and that the pair waits for the owner. `list_transactions` with `filter: { "under_investigation": true }` lists them.
+
+One thing is left for later, because the server cannot do it yet: closing a statement. Say so, and offer no way round it.
 
 Never say that a statement is closed, settled or reconciled, also when nothing is open and every difference is zero: `open` is the last state of a saved statement. Say instead that every entry is linked and that no difference is left.
 
