@@ -781,7 +781,7 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
    * and one more alert, each as the given messages say.
    */
   async function lineLedger(
-    beforeLink: (call: Call, ids: string[]) => Promise<unknown> = async () => {}, billed = '50.00',
+    beforeLink: (call: Call, ids: string[]) => Promise<unknown> = async () => {}, billed = '50.00', more: Array<[string, string]> = [],
   ): Promise<{ call: Call; bankDbPath: string; ids: string[]; linkId: string }> {
     const first = await restart();
     const { call, bankDbPath } = first;
@@ -804,10 +804,12 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     await call('classify_transactions', { duplicates: [{ transaction_id: ids[1], duplicate_of: ids[0] }] });
     await beforeLink(call, ids);
     const entry = { page: 1, transaction_date: '2026-06-01', posting_date: '2026-06-02', description: 'Shop', direction: 'debit', billed_amount: billed };
+    const entries = [entry, ...more.map(([description, amount]) => ({ ...entry, description, billed_amount: amount }))];
+    const closing = entries.reduce((sum, one) => sum + Number(one.billed_amount), 0).toFixed(2);
     const statement = {
       account_id: account.id, statement_date: '2026-06-30', currency: 'THB', period_from: '2026-06-01', period_to: '2026-06-30',
-      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: billed,
-      sections: [{ opening_balance: '0.00', closing_balance: billed, entries: [entry] }],
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: closing,
+      sections: [{ opening_balance: '0.00', closing_balance: closing, entries }],
     };
     const { validation_token } = await call('reconcile_transactions', { action: 'preview', statement });
     const { statement_id } = await call('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'bill' });
@@ -988,5 +990,173 @@ describe('a data root after this server, for a rollback to v0.2.0', () => {
     }
     expect(await off.call('adjust_transactions', repeat)).toEqual(stored);
     expect(await everyRow(off.call, ids)).toEqual(before);
+  });
+
+  /** Takes step 25 out of a ledger, which gives the file that the release before investigations left. */
+  const removeStep25 = (file: string): void => {
+    const db = new Database(file);
+    db.exec(WITHOUT_STEP_25);
+    db.close();
+  };
+
+  /** The statement of the ledger, and the comparison of the entry with a description. */
+  async function entryNamed(call: Call, description: string): Promise<{ statement_id: string; token: string; entry_id: string }> {
+    const [{ statement_id }] = (await call('reconcile_transactions', { action: 'list' })).statements;
+    const compared = await call('reconcile_transactions', { action: 'compare', statement_id });
+    const item = (compared.items as Answer[]).find((one) => one.entry.description === description)!;
+    return { statement_id, token: compared.comparison_token, entry_id: item.entry.entry_id };
+  }
+
+  /** Gives the account of the chat an identifier, without which no entry of its bill can be added. */
+  async function identify(call: Call): Promise<void> {
+    const [{ id }] = (await call('manage_accounts', { action: 'list_accounts' })).accounts as Answer[];
+    await call('manage_accounts', { action: 'update_account', account_id: id, identifier: 'x1234' });
+  }
+
+  async function additionOf(call: Call, description: string, key: string): Promise<Answer> {
+    const { statement_id, token, entry_id } = await entryNamed(call, description);
+    return {
+      statement_id, comparison_token: token, idempotency_key: key,
+      entries: [{ entry_id, owner_confirmed: true, reason: 'Another purchase.' }],
+    };
+  }
+
+  const WHY = { reason: 'Billed another amount.', evidence: 'The bill.' };
+
+  async function investigationOf(call: Call, description: string, id: string, key: string): Promise<Answer> {
+    const { statement_id, token, entry_id } = await entryNamed(call, description);
+    const { row } = await shown(call, id);
+    return {
+      action: 'investigate', statement_id, comparison_token: token, entry_id, transaction_id: id,
+      expected_revision: row.revision, idempotency_key: key, owner_confirmed: true, ...WHY,
+    };
+  }
+
+  const resolving = (investigation: Answer, outcome: string, key: string): Answer => ({
+    action: 'resolve', investigation_id: investigation.investigation_id, expected_revision: investigation.revision, outcome,
+    idempotency_key: key, ...WHY,
+  });
+
+  it('upgrades a ledger of before investigations, and knows the payment that an addition stored', async () => {
+    const made = await lineLedger(undefined, '50.00', [['Tram', '30.00'], ['Kiosk', '9.00']]);
+    const { call, bankDbPath, ids } = made;
+    const [first, , , kiosk] = ids;
+    await identify(call);
+    const [added] = (await call('add_transactions', await additionOf(call, 'Tram', 'tram'))).transactions as Answer[];
+    const unlink = async (statementId: string, link: Answer): Promise<void> => {
+      const { comparison_token } = await call('reconcile_transactions', { action: 'compare', statement_id: statementId });
+      expect(await call('reconcile_transactions', {
+        action: 'unlink', statement_id: statementId, comparison_token, link_id: link.link_id, expected_revision: 1, reason: 'not it',
+        idempotency_key: `unlink-${link.link_id}`,
+      })).not.toHaveProperty('error');
+    };
+    const [tramLink] = (await shown(call, added.id)).row.statement_links;
+    await unlink(tramLink.statement_id, tramLink);
+    const { statement_id, token, entry_id } = await entryNamed(call, 'Kiosk');
+    const { linked } = await call('reconcile_transactions', {
+      action: 'link', statement_id, comparison_token: token, idempotency_key: 'kiosk',
+      links: [{ entry_id, transaction_id: kiosk, owner_confirmed: true, reason: 'the same' }],
+    });
+    await unlink(statement_id, linked[0]);
+    await adjust(call, first, 'correct', 'correct', { correction: { amount: '99.00' } });
+    await adjust(call, kiosk, 'hide', 'hide');
+    const all = [...ids, added.id as string];
+    const before = await everyRow(call, all);
+    await stopServer();
+    removeStep25(bankDbPath);
+
+    const after = await restart();
+    expect(fs.existsSync(`${bankDbPath}.before-step-25`)).toBe(true);
+    expect(await everyRow(after.call, all)).toEqual(before);
+    expect((await after.call('add_transactions', await additionOf(after.call, 'Tram', 'again'))).error.details.refused)
+      .toMatchObject([{ reason: 'added_before', transaction_id: added.id }]);
+  });
+
+  /**
+   * The ledger of `lineLedger` with an open investigation of the first alert, one of the fourth resolved as the
+   * outcome says, and a confirmed addition.
+   */
+  async function investigatedLedger(outcome: 'different_payments' | 'duplicate') {
+    const made = await lineLedger(undefined, '50.00', [['Cafe', '105.00'], ['Kiosk', '10.00'], ['Tram', '30.00']]);
+    const { call, ids } = made;
+    const [first, , linked, kiosk] = ids;
+    await identify(call);
+    const open = await investigationOf(call, 'Cafe', first, 'open');
+    const openAnswer = await call('reconcile_transactions', open);
+    const other = (await call('reconcile_transactions', await investigationOf(call, 'Kiosk', kiosk, 'other'))).investigation as Answer;
+    if (outcome === 'duplicate') await call('classify_transactions', { duplicates: [{ transaction_id: kiosk, duplicate_of: linked }] });
+    await call('reconcile_transactions', resolving(other, outcome, 'resolve'));
+    const entry = outcome === 'different_payments' ? 'Kiosk' : 'Tram';
+    const [added] = (await call('add_transactions', await additionOf(call, entry, 'add'))).transactions as Answer[];
+    return { ...made, open, openAnswer, all: [...ids, added.id as string] };
+  }
+
+  const storedInvestigations = (file: string): unknown[] => read(file, (db) => [
+    db.prepare('SELECT * FROM ledger_investigations ORDER BY opened_at, id').all(),
+    db.prepare('SELECT * FROM ledger_distinct_payments ORDER BY added, other').all(),
+    db.prepare('SELECT * FROM ledger_statement_matches ORDER BY entry, transaction_id').all(),
+  ]);
+
+  /** The rows, the totals, the open investigations and the comparison. */
+  async function investigatedReads(call: Call, ids: string[]): Promise<unknown[]> {
+    const [{ statement_id }] = (await call('reconcile_transactions', { action: 'list' })).statements;
+    const compared = await call('reconcile_transactions', { action: 'compare', statement_id });
+    return [
+      ...await everyRow(call, ids),
+      (await call('list_transactions', { filter: { under_investigation: true } })).transactions,
+      compared.items,
+    ];
+  }
+
+  it('keeps investigations while the previous version uses the root, and leaves them without an entry after its deletion', async () => {
+    const { call, bankDbPath, all } = await investigatedLedger('different_payments');
+    const before = await investigatedReads(call, all);
+    expect(before.at(-2)).toHaveLength(1);
+    await stopServer();
+    const stored = storedInvestigations(bankDbPath);
+
+    previous.upsertTemplate(CHAT, { name: 'other', pattern: 'OTHER' }, path.join(dataRoot, 'templates'));
+    sqlOn(bankDbPath, 'INSERT INTO categories (name, pattern) VALUES (?, ?)', 'Rent', 'Landlord');
+    expect(storedInvestigations(bankDbPath)).toEqual(stored);
+    const again = await restart();
+    expect(await investigatedReads(again.call, all)).toEqual(before);
+    await stopServer();
+
+    // The statements of the deletion of the previous version, which knows no investigation.
+    const db = new Database(bankDbPath);
+    db.pragma('foreign_keys = ON');
+    db.exec(`
+      DELETE FROM ledger_statement_matches;
+      DELETE FROM ledger_statement_entries;
+      DELETE FROM ledger_statement_sections;
+      DELETE FROM ledger_statement_versions;
+      DELETE FROM ledger_statements;
+    `);
+    db.close();
+    const after = await restart();
+    expect((await after.call('list_transactions', { filter: { under_investigation: true } })).transactions)
+      .toMatchObject([{ investigation: { entry_id: null, statement_id: null } }]);
+  });
+
+  it('opens, resolves and adds nothing with the writes off, and opens again what a mark taken off closed', async () => {
+    const { call, ids, open, openAnswer, all } = await investigatedLedger('duplicate');
+    const [, , , kiosk] = ids;
+    const fresh = await additionOf(call, 'Kiosk', 'off-add');
+    const before = await investigatedReads(call, all);
+
+    const off = await restart(false);
+    for (const [name, args] of [
+      ['reconcile_transactions', { ...open, idempotency_key: 'off-open' }],
+      ['reconcile_transactions', resolving(openAnswer.investigation, 'confirmed', 'off-resolve')],
+      ['add_transactions', fresh],
+    ] as const) {
+      expect((await off.call(name, args)).error, JSON.stringify(args))
+        .toMatchObject({ code: 'conflict', details: { reason: 'writes_disabled' } });
+    }
+    expect(await off.call('reconcile_transactions', open)).toEqual(openAnswer);
+    expect(await investigatedReads(off.call, all)).toEqual(before);
+
+    await off.call('classify_transactions', { duplicates: [{ transaction_id: kiosk, duplicate_of: null }] });
+    expect((await shown(off.call, kiosk)).row.investigation).toMatchObject({ reason: WHY.reason });
   });
 });

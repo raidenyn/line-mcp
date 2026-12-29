@@ -778,3 +778,64 @@ describe('an investigation over a replacement and a deletion', () => {
       .toMatchObject({ missing: 'entry' });
   });
 });
+
+describe('the guard, the keys and the logs', () => {
+  it('asks no source with the writes off, and gives a stored key its answer', async () => {
+    const other = await anotherRow();
+    const { investigation: unbilled } = await ok(TOOL, await alone(other, { owner_confirmed: true }));
+    await adjust(other, 'hide');
+    const resolved = resolveArgs(unbilled as Body, 'hidden');
+    const stored = await ok(TOOL, resolved);
+    const { statementId, id } = await differing();
+    const opened = await investigateArgs(statementId, id);
+    const answer = await ok(TOOL, opened);
+    const { token, items } = await entriesOf(statementId);
+    const unsent: Array<[string, Body]> = [
+      [TOOL, { ...opened, idempotency_key: randomUUID() }],
+      [TOOL, resolveArgs(answer.investigation as Body, 'confirmed')],
+      ['add_transactions', {
+        statement_id: statementId, comparison_token: token, idempotency_key: randomUUID(),
+        entries: [{ entry_id: items[0].entry.entry_id as string, owner_confirmed: true, reason: 'Another purchase.' }],
+      }],
+    ];
+    await close();
+    await open({ reconciliationWrites: false });
+    state.asked.length = 0;
+    for (const [tool, args] of unsent) {
+      expect((await refused(tool, args)).details, JSON.stringify(args)).toMatchObject({ reason: 'writes_disabled' });
+    }
+    expect(await ok(TOOL, opened)).toEqual(answer);
+    expect(await ok(TOOL, resolved)).toEqual(stored);
+    expect(state.asked).toEqual([]);
+  });
+
+  it('gives a repeat of both actions the stored answer after the state changed, and conflicts for other arguments', async () => {
+    const { statementId, id } = await differing();
+    const opened = await investigateArgs(statementId, id);
+    const answer = await ok(TOOL, opened);
+    const resolved = resolveArgs(answer.investigation as Body, 'different_payments');
+    const stored = await ok(TOOL, resolved);
+    await adjust(id, 'hide');
+    expect(await ok(TOOL, opened)).toEqual(answer);
+    expect(await ok(TOOL, resolved)).toEqual(stored);
+    for (const args of [opened, resolved]) {
+      expect((await refused(TOOL, { ...args, reason: 'Another reason.' })).code).toBe('conflict');
+    }
+    expect(sql((db) => db.prepare(
+      "SELECT operation FROM ledger_adjustments WHERE operation IN ('investigate', 'resolve') ORDER BY operation",
+    ).pluck().all())).toEqual(['investigate', 'resolve']);
+  });
+
+  it('writes no merchant, amount, reason or evidence to the log, also of a refusal and a card number', async () => {
+    const logged = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const words = { reason: 'Hidden motive.', evidence: 'Private slip.' };
+    const { statementId, id } = await differing();
+    const args = await investigateArgs(statementId, id, words);
+    await refused(TOOL, { ...args, evidence: 'card 4111 1111 1111 1111' });
+    await refused(TOOL, { ...args, comparison_token: 'old' });
+    const { investigation } = await ok(TOOL, args);
+    await refused(TOOL, resolveArgs(investigation as Body, 'corrected', words));
+    await ok(TOOL, resolveArgs(investigation as Body, 'different_payments', words));
+    expect(logged.mock.calls.map((call) => String(call[0])).join('')).not.toMatch(/motive|Private|4111|120\.00|12000|125\.00|12500|Starbucks/);
+  });
+});
