@@ -7,23 +7,22 @@
 
 ## State
 
-- Current task: `1.1 Store closures and deferrals and show them` (planning is complete, nothing is implemented)
+- Current task: `3.2` done with this file; next is the schema's flow after the last task (whole-branch review, apply receipt, verify, finalize)
 - Head commit: the commit that adds this file, on `feat/290-close-a-balanced-statement-and-reopen-it`
-- Tasks: `0` of `11` complete
+- Tasks: `11` of `11` complete
 
 ## Verified
 
-- `pnpm exec openspec validate --all --strict` — 14 passed, 0 failed
-- Reviews of proposal, design, specs, tasks and plan — each ended without a critical or high finding; the rounds are in `brainstorm.md`, "Decided without you"
+- `./verify task-end` — passed after task 2.3, all levels; `./verify` passed after task 3.1
+- Flagged passes in tasks 1.2, 1.3 and 1.5 were judged and accepted by reviewers that edited nothing; the pull request names the test changes
 
 ## Remaining
 
-- Tasks 1.1 to 3.2 in their order, by `plan.md`
+- Nothing of the tasks. The pull request and its review are not made yet
 
 ## Risks
 
-- Every write that changes something judges each closed bill again, about 14 ms for 100 entries: accepted in `design.md`, measured in task 3.1
-- After task 1.4 and before 1.5 a closed bill does not open again when something changes: do not release or push for review in between
+- Every write that changes something judges each closed bill again: measured below, accepted in `design.md`
 
 ### Older build
 
