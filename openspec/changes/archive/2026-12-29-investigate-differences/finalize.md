@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/289-investigate-a-differing-amount-and-recor`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/293`
+- **Archive**: `openspec/changes/archive/2026-12-29-investigate-differences/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-289-investigate-a--f057ee27c5ac6c17`
