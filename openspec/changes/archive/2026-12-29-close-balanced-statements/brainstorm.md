@@ -103,6 +103,7 @@ Source: criteria
 - Apply, whole-branch review: round 1 of 5 ended with no critical or high finding and three low ones. The locale-dependent sort of the digest was re-graded high, since the stored order cannot change after release, and fixed; round 2 ended clean.
 - Apply, whole-branch review: two low findings are deferred: the `reconcile_transactions` guide does not say that unassigned payments of all searched days are listed, and two tests are narrower than the plan's review focus.
 - Verify: the delta scenarios were not traced one by one; the evidence is the tests and the whole-branch review (`verify.md`).
+- Head review: round 1 of 5 found no critical or high point and three low ones, in the guide and the skill texts; all are fixed.
 
 ## Open Questions
 

@@ -283,7 +283,7 @@ Tell the owner the old and new amounts and which totals changed. `unset_settleme
 
 It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`, `scope`, `counts`, `gaps`, `arithmetic`, `closure`, `items`, `next_cursor`, and on the first page `sources` and, when a fetch failed, `incomplete`. `scope` names the account, the cards and the days that were searched.
 
-`items` are the entries in the order of saving, then the transactions in the period that no entry names. An item has `result`, `reasons`, `entry` (`null` for a transaction without one), at most 10 `transactions` with `transactions_total`, `settlement`, at most 5 blocking `messages` with `messages_total`, `automatic_action` and `resolved`. Message text of transactions comes only with `include_raw_text`, shortened; a blocking message always shows its text.
+`items` are the entries in the order of saving, then the transactions that no entry names: those in the period, and those listed whatever their day or for being unassigned (see below). An item has `result`, `reasons`, `entry` (`null` for a transaction without one), at most 10 `transactions` with `transactions_total`, `settlement`, at most 5 blocking `messages` with `messages_total`, `automatic_action` and `resolved`. Message text of transactions comes only with `include_raw_text`, shortened; a blocking message always shows its text.
 
 ### Results
 
@@ -295,7 +295,7 @@ It answers `statement`, `base_currency`, `comparison_token`, `automatic_actions`
 | `amount_difference` | One transaction is near, with another amount. | Show both amounts and the bank message. See the action `investigate` of `automatic_action`. |
 | `ambiguous` | Which transaction it is cannot be said. | Show the candidates and the reasons; never pick one by order. |
 | `statement_only` | The ledger has nothing that fits. | See `automatic_action`. |
-| `ledger_only` | A transaction of the period that no entry names. | It may belong to the next bill, or not be on this one. |
+| `ledger_only` | A listed transaction that no entry names. | It may belong to the next bill, or not be on this one. |
 | `prior_decision` | Decided before: linked, hidden, marked, or its pairing rejected. | Do not add it again. |
 
 ### Reasons
@@ -358,7 +358,7 @@ A transaction that is linked to another statement, or marked as a duplicate of o
 
 `closure` is `{ closable, unresolved }`. `unresolved` lists every condition that holds, each with `code` and `count`: how many entries or transactions it is about, `null` when it is about the statement or its source as a whole. `closable` is `true` when the list is empty. An item has `resolved: false` when a condition is about it. `closure` changes no `automatic_action`, and it allows and blocks no other action.
 
-A transaction of the bill is one that an entry is linked to, or one of the period that no entry names and no other statement linked. A comparison also lists, whatever their days, the payments that were added from this statement and lost their link, unless they are hidden or marked, and those that another statement deferred to this one.
+A transaction of the bill is one that an entry is linked to, or one of the period that no entry names and no other statement linked. A comparison also lists, whatever their days, the payments that were added from this statement and lost their link, unless they are hidden or marked, those that another statement deferred to this one, and each unassigned one of all searched days that no other statement linked.
 
 | Code | It holds when | Way out |
 |---|---|---|
@@ -375,7 +375,7 @@ A transaction of the bill is one that an entry is linked to, or one of the perio
 | `duplicate_link` | The payment of an entry is marked as a duplicate. | Take the mark off with `duplicates` of `classify_transactions`, or `unlink` and link the other. |
 | `not_at_billed_amount` | The payment of an entry has no value in the base currency, or another than the billed amount. | `set_settlement` of [`adjust_transactions`](adjust_transactions.md). |
 | `possible_double` | A purchase of the bill and a late alert may be one payment, and one of the two came from a statement. | Ask the owner; when they are one, `duplicates` of `classify_transactions`, else answer the alert there, which makes it `checked`. |
-| `transaction_open` | A transaction of the period has no entry and is neither hidden, marked nor deferred by this statement. | Ask the owner: `link` it to an entry, hide it, mark it, or `defer` it. |
+| `transaction_open` | A listed transaction has no entry and is neither hidden, marked nor deferred by this statement. | Ask the owner: `link` it to an entry, hide it, mark it, or `defer` it. |
 | `evidence_changed` | The message of a transaction of the bill changed since a decision about it. | Show both; `accept_evidence` of `adjust_transactions`, or a new link with `owner_confirmed`. |
 | `correction_pending` | A transaction of the bill has a proposed correction. | The owner accepts or rejects it. |
 | `under_investigation` | An entry or a transaction of the bill has an open investigation. | `resolve` it. |
@@ -461,7 +461,7 @@ A `defer` is refused with `conflict`: `stale_comparison`, `blocked` with `blocke
 | `already_deferred` | This statement deferred it already (`to`). |
 | `not_ledger_only` | The comparison does not give it as a transaction without an entry that is `ledger_only` (`result`, `reasons`, when it lists it). |
 | `unassigned` | `next_bill` for a payment of no account; assign it, or use `elsewhere`. |
-| `belongs_here` | `elsewhere` for a payment of a card or account of this bill with a day in its period; defer it to the next bill. |
+| `belongs_here` | `elsewhere` for a payment of a card or account of this bill with a day in its period. Defer it to the next bill only when the owner expects it there; for a purchase of an earlier bill, correct its day or link it on that bill. |
 
 ## Closing a statement
 

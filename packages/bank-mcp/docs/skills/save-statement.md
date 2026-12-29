@@ -527,7 +527,7 @@ Otherwise each code of `closure.unresolved` says what is open:
 | `duplicate_link` | The payment of an entry is marked as a duplicate: take the mark off, or unlink it. |
 | `not_at_billed_amount` | A payment does not count at the billed amount: settle it. |
 | `possible_double` | A purchase of the bill and a later alert may be one: ask; mark one as a duplicate, or answer the alert. |
-| `transaction_open` | A payment has no entry: link, hide, mark or defer it; assign an unassigned one to its card first. |
+| `transaction_open` | A payment has no entry: link, hide, mark or defer it; to defer an unassigned one to the next bill, assign it to its card first (`elsewhere` needs no card). |
 | `evidence_changed` | A message says something else now: accept it, or link anew. |
 | `correction_pending` | A proposed correction waits: the owner answers it. |
 | `under_investigation` | An investigation is open: resolve it. |
