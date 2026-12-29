@@ -708,7 +708,7 @@ The skill `save-statement` SHALL tell the agent how to show the owner what the l
 - **THEN** the agent says that new messages could not be fetched and that alerts may be missing for this reason
 
 ### Requirement: Limits of a comparison
-The skill `save-statement` SHALL say that a comparison changes nothing, that only entries whose `add` is allowed are added from the bill without the yes of the owner, and that an entry that is not clear is never settled by guessing.
+The skill `save-statement` SHALL say that a comparison changes nothing, that only entries whose `add` is allowed are added from the bill without the yes of the owner, that an entry that is not clear is never settled by guessing, and that only `close` closes a bill.
 
 #### Scenario: Missing purchase
 - **WHEN** the comparison has one entry `statement_only` and the owner asks what is missing
@@ -907,21 +907,6 @@ The skill `save-statement` SHALL tell the agent to end a review with a report fr
 #### Scenario: Open investigation
 - **WHEN** an investigation of the bill, or one of an alert of its period, is open at the end
 - **THEN** the report names it with its reason, both amounts and that the pair waits for the owner
-
-### Requirement: Work left for later
-The skill `save-statement` SHALL tell the agent that only closing a statement is left for later, to offer no other way round it, and never to call a statement closed or reconciled.
-
-#### Scenario: Everything is linked
-- **WHEN** all entries are linked and every difference is zero
-- **THEN** the agent says so, and does not say that the statement is closed
-
-#### Scenario: Foreign purchase settled at another value
-- **WHEN** a linked purchase of USD 100 has 3,485.00 in the ledger and 3,495.00 on the bill, which prints USD 100
-- **THEN** the agent settles it as "Settling linked purchases" says, and does not report it as left for later
-
-#### Scenario: Baht message of a foreign purchase
-- **WHEN** a linked purchase has 3,485.00 THB in its message, and the bill prints USD 100 billed at 3,495.00 THB
-- **THEN** the agent asks as "Asking before an original is adopted" says, and does not report it as left for later
 
 ### Requirement: Unlinking, hiding and deleting
 The skill `save-statement` SHALL tell apart what each does: unlinking takes one tie and its settlement back, with an adopted original, leaves the payment counted and the entry open, and the pair is not linked by itself again; hiding takes a payment or an alert out of lists and totals, can be restored, and leaves its entry linked when it has one; deleting removes the statement with its entries and links, leaves every payment and settlement, and loses the protection against adding a bill twice.
@@ -1137,3 +1122,46 @@ The skill `save-statement` SHALL tell the agent, for an entry that is not added 
 #### Scenario: Messages are unread
 - **WHEN** the answer is `not_addable` with `unread_messages`
 - **THEN** the agent fetches the rest and compares again, and does not repeat the call as it is
+
+### Requirement: Closing a bill in a conversation
+The skill `save-statement` SHALL tell the agent to send `close` without asking when the last comparison has `closable: true`, and to tell the owner that the bill is closed and what that means. It SHALL call no other bill closed, settled or reconciled, and SHALL offer no way round a condition. It SHALL say that closing changes no figure, and what to do on `stale_comparison` and `not_closable`. It SHALL show an executable call of `close`.
+
+#### Scenario: Everything is resolved
+- **WHEN** the last comparison of a review has `closable: true`
+- **THEN** the agent closes the bill and says that every entry and payment is resolved and both sums are exact
+
+#### Scenario: One entry open
+- **WHEN** all differences are zero but one alert without an entry is open
+- **THEN** the agent does not say that the bill is closed, and asks about the alert
+
+### Requirement: Open items of a bill
+The skill `save-statement` SHALL say for each code of `closure.unresolved` what it means and what the owner can do, among them: link, add, hide, mark, defer, accept a message, answer a correction, resolve an investigation, settle, unlink, assign an unassigned payment, complete a draft, confirm an overlap, and activate or discard a staged version. For a late message of an earlier bill it SHALL name `correct` of the day.
+
+#### Scenario: Message sent a day late
+- **WHEN** an alert dated the first day of the period is a purchase of the last day of the earlier bill
+- **THEN** the agent offers to correct its day when the owner agrees, or to save the earlier bill and link it there, and does not defer it `elsewhere`
+
+### Requirement: Closure in the report
+The report of the skill `save-statement` at the end of a review SHALL say whether the bill is closed. When it is not, it SHALL name each code of `closure.unresolved` with its number and what the owner can do, and it SHALL always name each payment that this bill deferred and to where.
+
+#### Scenario: Bill with a deferred payment
+- **WHEN** a bill was closed after one payment was deferred to the next bill
+- **THEN** the report says that the bill is closed and that this payment waits for the next one
+
+### Requirement: Deferring a payment in a conversation
+The skill `save-statement` SHALL tell the agent to show each payment that may be of the next bill or of another card, account or earlier bill, to ask before each deferral, and to defer only after a yes, with the owner's reason. It SHALL say that the payment stays counted and that the next bill will ask for it, and how a deferral is taken back. It SHALL show executable calls of `defer` and `undefer`.
+
+#### Scenario: Purchase of the last day
+- **WHEN** an alert with the reason `near_cutoff` is on no entry
+- **THEN** the agent asks whether it is expected on the next bill, defers it after the yes, and says how to take that back
+
+#### Scenario: On the next bill
+- **WHEN** the next bill has a payment with the reason `deferred_here`
+- **THEN** the agent says that the earlier bill left it to this one, and links, adds nothing for it or asks as for every other payment
+
+### Requirement: Bill that was opened again
+The skill `save-statement` SHALL tell the agent, when `list`, `get` or `compare` shows `reopened`, to tell the owner that the bill was closed, when and why it was opened again in plain words, to compare it and resolve what is open, and to close it again when it is `closable`.
+
+#### Scenario: Late alert after the closing
+- **WHEN** `list` shows a bill with `reopened.reasons` of `transaction_open`
+- **THEN** the agent says that a payment has turned up since the closing, compares, and shows it
