@@ -28,9 +28,9 @@
 
 ## 3. Hand-off
 
-- [ ] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has an open investigation with an entry, a resolved one and a confirmed addition; open one copy with the old build and its writes off, list it, open a second copy with the old build and its writes on and delete the statement of the open investigation, open both again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old total:`, `- Reopened:` and `- After the old deletion:` with what was shown.
+- [x] 3.1 Rehearse a real older build: `git archive` the merge base with `origin/main` into a new scratch folder and build it there; with this branch make a synthetic ledger that has an open investigation with an entry, a resolved one and a confirmed addition; open one copy with the old build and its writes off, list it, open a second copy with the old build and its writes on and delete the statement of the open investigation, open both again with this branch, and write in `handoff.md`, under `### Older build`, the old commit and one line each that starts with `- Old list:`, `- Old total:`, `- Reopened:` and `- After the old deletion:` with what was shown. (evidence: `./verify` at fd67536)
   Verify: `test "$(grep -cE "^- (Old list|Old total|Reopened|After the old deletion): .{20,}" openspec/changes/investigate-differences/handoff.md)" = 4 && ./verify`
-- [ ] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout.
+- [x] 3.2 Bring `handoff.md` up to date, commit, and run the pre-PR gate on the clean checkout. (evidence: `./verify task-end` on the commit of this tick; its result is in the pull request)
   Verify: `grep -q "task-end" openspec/changes/investigate-differences/handoff.md && ./verify task-end`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
