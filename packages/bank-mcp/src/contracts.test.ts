@@ -327,7 +327,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve'],
+      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve', 'close', 'defer', 'undefer'],
     },
   };
 
@@ -987,6 +987,8 @@ describe('contract: Ledger data model', () => {
     expect(fields[fields.indexOf('settlement') + 1]).toBe('corrected');
     expect((row as Body).corrected).toBeNull();
     expect(fields[fields.indexOf('corrected') + 1]).toBe('investigation');
+    expect(fields[fields.indexOf('investigation') + 1]).toBe('deferrals');
+    expect((row as Body).deferrals).toEqual([]);
     expect((row as Body).investigation).toBeNull();
   });
 
@@ -1022,7 +1024,10 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
-      'staged_version',
+      'staged_version', 'closed_at', 'closed_as', 'reopened_at', 'reopened_for',
+    ],
+    ledger_statement_deferrals: [
+      'statement', 'transaction_id', 'kind', 'reason', 'deferred_at', 'amount', 'currency', 'direction', 'date', 'account', 'card',
     ],
     ledger_statement_versions: [
       'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
@@ -1325,8 +1330,8 @@ describe('contract: saved version', () => {
 
     const read = await tool({ action: 'get', statement_id: saved.statement_id as string });
     expect(keys(read.statement as Body)).toEqual([
-      'account', 'automatic_actions', 'bank_reference', 'cards', 'covers_account', 'created_at', 'currency', 'entries', 'overlaps',
-      'period_basis', 'period_from', 'period_to', 'problems', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
+      'account', 'automatic_actions', 'bank_reference', 'cards', 'closed_at', 'covers_account', 'created_at', 'currency', 'entries',
+      'overlaps', 'period_basis', 'period_from', 'period_to', 'problems', 'reopened', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
       'version', 'version_id',
     ]);
     expect(keys(read.version as Body)).toEqual([
@@ -1445,13 +1450,13 @@ describe('contract: comparison', () => {
     const { statement_id } = await ok('reconcile_transactions', { action: 'save', statement, validation_token, idempotency_key: 'c' });
     const answer = await ok('reconcile_transactions', { action: 'compare', statement_id });
     expect(keys(answer)).toEqual([
-      'arithmetic', 'automatic_actions', 'base_currency', 'comparison_token', 'counts', 'gaps', 'items', 'next_cursor', 'scope', 'sources',
+      'arithmetic', 'automatic_actions', 'base_currency', 'closure', 'comparison_token', 'counts', 'gaps', 'items', 'next_cursor', 'scope', 'sources',
       'statement',
     ]);
     const items = answer.items as Body[];
     const [own] = items.filter((item) => item.entry !== null);
     const itemKeys = [
-      'automatic_action', 'entry', 'link', 'messages', 'messages_total', 'reasons', 'result', 'settlement', 'transactions',
+      'automatic_action', 'entry', 'link', 'messages', 'messages_total', 'reasons', 'resolved', 'result', 'settlement', 'transactions',
       'transactions_total',
     ];
     expect([keys(own), keys(items.at(-1)!)]).toEqual([itemKeys, itemKeys]);

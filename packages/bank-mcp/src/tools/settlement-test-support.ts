@@ -161,3 +161,31 @@ export const resolveArgs = (investigation: Body, outcome: string, more: Args = {
 /** Resolves the investigation that the row shows. */
 export const resolve = async (id: string, outcome: string, more: Args = {}): Promise<Body> =>
   ok(TOOL, resolveArgs((await row(id)).investigation as Body, outcome, more)) as Promise<Body>;
+
+/** The arguments of a `close` with the token and revision of the comparison of now. */
+export async function closingArgs(statementId: string, more: Args = {}): Promise<Args> {
+  const { comparison_token, statement } = await compare(statementId) as Body;
+  return {
+    action: 'close', statement_id: statementId, comparison_token, expected_revision: statement.revision,
+    idempotency_key: randomUUID(), ...more,
+  };
+}
+
+export const closeBill = async (statementId: string): Promise<Body> => await ok(TOOL, await closingArgs(statementId)) as Body;
+
+export interface Bill { id: string; linkId: string; statementId: string }
+
+/** A closed bill of card A with one entry, linked to one alert. */
+export async function closedBill(): Promise<Bill> {
+  const id = await purchase('50.00', { currency: 'THB' });
+  const statementId = await ofA(line('50.00'));
+  const linkId = await link(statementId, id);
+  await closeBill(statementId);
+  return { id, linkId, statementId };
+}
+
+/** `state`, `closed_at` and `revision` of a statement as `list` shows them. */
+export async function statementOf(statementId: string): Promise<Body> {
+  const { statements } = await ok(TOOL, { action: 'list' }) as Body;
+  return (statements as Body[]).find((one) => one.statement_id === statementId)!;
+}

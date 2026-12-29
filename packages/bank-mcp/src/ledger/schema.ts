@@ -683,6 +683,34 @@ export const LEDGER_SCHEMA_STEPS: readonly SchemaStep[] = [
         WHERE transaction_id IN (SELECT id FROM ledger_transactions WHERE origin = 'statement');
     `,
   },
+  {
+    // Step 26: a statement can be closed and opened again, and a payment can be left to another bill. A closed one has
+    // the state `reconciled`. `ON DELETE CASCADE` also ends the deferrals of a statement that an older version deletes.
+    step: 26,
+    sql: `
+      ALTER TABLE ledger_statements ADD COLUMN closed_at INTEGER NULL;
+      ALTER TABLE ledger_statements ADD COLUMN closed_as TEXT NULL CHECK ((closed_as IS NULL) = (closed_at IS NULL));
+      ALTER TABLE ledger_statements ADD COLUMN reopened_at INTEGER NULL;
+      ALTER TABLE ledger_statements ADD COLUMN reopened_for TEXT NULL CHECK ((reopened_for IS NULL) = (reopened_at IS NULL));
+      CREATE INDEX ledger_statements_closed ON ledger_statements (owner) WHERE closed_at IS NOT NULL;
+      CREATE TABLE ledger_statement_deferrals (
+        statement      TEXT NOT NULL REFERENCES ledger_statements(id) ON DELETE CASCADE,
+        transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id),
+        owner          TEXT NOT NULL,
+        kind           TEXT NOT NULL CHECK (kind IN ('next_bill', 'elsewhere')),
+        reason         TEXT NOT NULL,
+        deferred_at    INTEGER NOT NULL,
+        amount         INTEGER NOT NULL,
+        currency       TEXT NOT NULL,
+        direction      TEXT NOT NULL,
+        date           TEXT NOT NULL,
+        account        TEXT NULL,
+        card           TEXT NULL,
+        PRIMARY KEY (statement, transaction_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX ledger_statement_deferrals_transaction ON ledger_statement_deferrals (transaction_id);
+    `,
+  },
 ];
 
 /**

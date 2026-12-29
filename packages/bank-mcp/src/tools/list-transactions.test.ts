@@ -535,7 +535,7 @@ describe('list_transactions answer', () => {
       transactions: [{
         id: expect.any(String), provider: 'line', source_id: CARD, date: '2026-06-05',
         occurred_at: Date.parse('2026-06-05T07:05:00Z'), first_seen_at: NOW, amount: '1234.50', currency: 'THB',
-        direction: 'out', base_amount: '1234.50', rate: null, converted: false, settlement: null, corrected: null, investigation: null, balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
+        direction: 'out', base_amount: '1234.50', rate: null, converted: false, settlement: null, corrected: null, investigation: null, deferrals: [], balance_mismatch: false, merchant_code: 'lunch', account_identifier: null, account: null, card: null, state: 'unidentified',
         merchant: null, category: null, suggested_categories: [], reversal: false, refunded: false, tags: [], comment: null,
         needs_review: true, counts_in_totals: true, duplicate_of: null, possible_duplicates: [], origin: 'line', revision: 1, statement_links: [], hidden: false,
         evidence_changed: false, overrides: { purchase: null, assigned: false }, refund_pair: null,
@@ -546,6 +546,27 @@ describe('list_transactions answer', () => {
       sources: [{ provider: 'line', source_id: CARD, last_caught_up_at: NOW }],
     });
     expect((await list()).sources.map((source) => source.source_id)).toEqual([CARD, BANK]);
+  });
+
+  it('shows the deferrals of a row in the order of deferring, to its owner alone', async () => {
+    pay(CARD, '-1.00 THB 2026-06-05 lunch');
+    const [{ id }] = (await list()).transactions;
+    const db = (store as unknown as { db: Database }).db;
+    db.pragma('foreign_keys = OFF');
+    const insert = db.prepare(`
+      INSERT INTO ledger_statement_deferrals (statement, transaction_id, owner, kind, reason, deferred_at, amount, currency, direction, date)
+      VALUES (?, ?, ?, ?, ?, ?, 100, 'THB', 'out', '2026-06-05')
+    `);
+    insert.run('s-a', id, owner, 'elsewhere', 'other card', 20);
+    insert.run('s-b', id, owner, 'next_bill', 'late', 10);
+    insert.run('s-c', id, 'u-bob', 'next_bill', 'theirs', 5);
+    db.pragma('foreign_keys = ON');
+    expect((await list()).transactions[0]).toMatchObject({
+      deferrals: [
+        { statement_id: 's-b', to: 'next_bill', reason: 'late', deferred_at: 10 },
+        { statement_id: 's-a', to: 'elsewhere', reason: 'other card', deferred_at: 20 },
+      ],
+    });
   });
 
   it('shows the merchant and its categories to choose from, and filters by merchant', async () => {

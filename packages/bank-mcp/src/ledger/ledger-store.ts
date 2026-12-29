@@ -22,6 +22,7 @@ import {
   type CorrectionHistory, type StatedFacts,
 } from './corrections';
 import { investigationsOf, type InvestigationRecord } from './open-investigations';
+import { deferralsOf, type DeferralRecord } from './statement-deferrals';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { markResult, type DuplicateMark } from './duplicates';
@@ -392,6 +393,8 @@ export interface LedgerTransaction extends TransactionFacts {
   statement_links: StatementLinkRecord[];
   /** The open investigation of the row, `null` without one. */
   investigation: InvestigationRecord | null;
+  /** The bills that the owner left this payment out of, in the order of deferring. */
+  deferrals: DeferralRecord[];
   /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
   /** The other side of the pair of a purchase and its full refund, `null` without one. */
@@ -621,6 +624,9 @@ function overridesOf({ own_date: date, own_at: at, has_purchase: moved, assigned
   return { purchase: moved === 1 ? { date, occurred_at: at } : null, assigned: assigned === 1 };
 }
 
+/** The schema step that added the closings. */
+const CLOSURE_STEP = 26;
+
 /**
  * The owner-scoped ledger on `bank/bank.db`. It owns its own better-sqlite3
  * connection, applies the ordered schema
@@ -633,6 +639,7 @@ function overridesOf({ own_date: date, own_at: at, has_purchase: moved, assigned
  */
 export class LedgerStore {
   private db: Database.Database | undefined;
+  private readonly closures: boolean = false;
   private readonly now: () => number;
   private readonly reconciliationWrites: boolean;
   private readonly running = new Map<string, Promise<unknown>>();
@@ -659,10 +666,39 @@ export class LedgerStore {
       db.function(DAY_FUNCTION, { deterministic: true }, (timezone, instant) => dayOf(String(timezone), Number(instant)));
       upgrade(db, dbPath, options.steps ?? LEDGER_SCHEMA_STEPS, this.now());
       this.db = db;
+      // A ledger short of the step of the closings is opened only by tests.
+      this.closures = db.prepare('SELECT MAX(step) FROM ledger_schema_steps').pluck().get() as number >= CLOSURE_STEP;
+      this.reviewAtOpening();
     } catch (error) {
       db.close();
       throw error;
     }
+  }
+
+  /** For what an older build changed beside the closed statements and the deferrals. */
+  private reviewAtOpening(): void {
+    if (!this.closures) return;
+    const owners = this.prepared(`
+      SELECT owner FROM ledger_statements WHERE closed_at IS NOT NULL UNION SELECT owner FROM ledger_statement_deferrals
+    `).pluck().all() as string[];
+    for (const owner of owners) this.database.transaction(() => this.bankStatements.closing.reviewClosed(owner)).immediate();
+  }
+
+  /** The rows that this connection has changed since it was opened. */
+  private changes(): number {
+    return this.prepared('SELECT total_changes()').pluck().get() as number;
+  }
+
+  /** Whether `work` changed a row. */
+  private changed(work: () => void): boolean {
+    const before = this.changes();
+    work();
+    return this.changes() > before;
+  }
+
+  /** Inside the transaction of the change. */
+  private reviewClosed(owner: string, changed: boolean): void {
+    if (changed && this.closures) this.bankStatements.closing.reviewClosed(owner);
   }
 
   /** What the statement store may use of the ledger. */
@@ -2170,7 +2206,9 @@ export class LedgerStore {
       const now = this.now();
       const replayed = this.replay<T>(owner, keys, now);
       if (replayed !== undefined) return replayed;
+      const before = this.changes();
       const result = work();
+      this.reviewClosed(owner, this.changes() > before);
       this.record(owner, keys, now, result);
       return result;
     })();
@@ -2423,6 +2461,7 @@ export class LedgerStore {
     })));
     const linked = this.statementLinksOf(page.map((row) => row.id));
     const investigated = investigationsOf((sql) => this.prepared(sql), owner, page.map((row) => row.id));
+    const deferred = deferralsOf((sql) => this.prepared(sql), owner, page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({
@@ -2443,6 +2482,7 @@ export class LedgerStore {
         }),
         statement_links: linked.get(row.id) ?? [],
         investigation: investigated.get(row.id) ?? null,
+        deferrals: deferred.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,
         overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
         account: accountId === null ? null : { id: accountId, name: accountName },
@@ -2729,16 +2769,27 @@ export class LedgerStore {
       this.setUnread(owner, unread);
       const base = this.requireSettings(owner).base_currency;
       this.storeRates(owner, base, rates, now);
-      for (const source of sources) {
-        const number = this.sourceNumber(owner, source);
-        this.valueLate(owner, number, base, now);
-        this.valueCorrectedLate(owner, number, base, now);
-      }
+      // The bookkeeping above and the rates are written by every refresh, so only what follows counts as a change.
+      let changed = this.changed(() => this.valueAllLate(owner, sources, base, now));
       const rules = this.merchantRules(owner);
-      for (const outcome of outcomes) this.writeOutcome(owner, outcome, base, rules, now);
-      return found ? this.markFound(owner, found) : 0;
+      for (const outcome of outcomes) {
+        const wrote = this.changed(() => this.writeOutcome(owner, outcome, base, rules, now));
+        // A message that fails to be read is tried and written again by every refresh.
+        changed ||= wrote && outcome.result !== 'failed';
+      }
+      const added = found ? this.markFound(owner, found) : 0;
+      this.reviewClosed(owner, changed);
+      return added;
     });
     return publish.immediate();
+  }
+
+  private valueAllLate(owner: string, sources: readonly SourceRef[], base: string, now: number): void {
+    for (const source of sources) {
+      const number = this.sourceNumber(owner, source);
+      this.valueLate(owner, number, base, now);
+      this.valueCorrectedLate(owner, number, base, now);
+    }
   }
 
   /** Keeps what a re-request found; an earlier find of a message stays. Returns the transactions added. */

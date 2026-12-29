@@ -45,6 +45,7 @@ export function toRow(row: LedgerTransaction, base: string, wanted: RowParts = {
     settlement: row.settlement && shownSettlement(row.settlement.billed_amount, row.settlement.valuation, base, row.settlement.original),
     corrected: shownCorrection(row.corrected?.original ?? null, base),
     investigation: row.investigation,
+    deferrals: row.deferrals,
     balance_mismatch: row.balance_mismatch,
     merchant_code: row.merchant_code,
     account_identifier: row.account_identifier,

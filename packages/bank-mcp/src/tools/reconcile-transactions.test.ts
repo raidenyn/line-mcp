@@ -311,6 +311,46 @@ describe('saved version scenario 1: preview', () => {
   });
 });
 
+describe('closed statement in the reads', () => {
+  beforeEach(setUp);
+
+  /** Never closed, closed, opened again, and closed by a build that then opened it: their ids. */
+  async function threeStates(): Promise<string[]> {
+    const ids: string[] = [];
+    for (const month of ['01', '02', '03', '04']) {
+      const saved = await saveNew(single(cardA, (s) => {
+        s.statement_date = `2026-${month}-28`;
+        s.period_from = `2026-${month}-01`;
+        s.period_to = `2026-${month}-27`;
+        s.bank_reference = `REF-${month}`;
+      }));
+      ids.push(saved.statement_id as string);
+    }
+    const set = (id: string, change: string): void => { sql((db) => db.prepare(`UPDATE ledger_statements SET ${change} WHERE id = ?`).run(id)); };
+    set(ids[1], "state = 'reconciled', closed_at = 5, closed_as = '{}'");
+    set(ids[2], `reopened_at = 7, reopened_for = '["transaction_open","linked_difference"]'`);
+    set(ids[3], "closed_at = 9, closed_as = '{}'");
+    return ids;
+  }
+
+  // No restart here: the opening judges what these rows claim. A real closing over a restart is in reopened-statements.test.ts.
+  it('shows the three states in list, get and compare', async () => {
+    const ids = await threeStates();
+    const reads = [
+      { state: 'open', closed_at: null, reopened: null },
+      { state: 'reconciled', closed_at: 5, reopened: null },
+      { state: 'open', closed_at: null, reopened: { reasons: ['transaction_open', 'linked_difference'], at: 7 } },
+      { state: 'open', closed_at: null, reopened: null },
+    ];
+    const all = await listed();
+    for (const [index, id] of ids.entries()) {
+      expect(all.find((one) => one.statement_id === id)).toMatchObject(reads[index]);
+      expect((await got(id)).statement).toMatchObject(reads[index]);
+      expect((await ok(TOOL, { action: 'compare', statement_id: id })).statement).toMatchObject(reads[index]);
+    }
+  });
+});
+
 describe('saved version scenario 2: save and resume', () => {
   beforeEach(setUp);
 
@@ -590,6 +630,16 @@ describe('saved version scenario 3: refusals', () => {
     action: 'unlink', statement_id: 's', comparison_token: 't', link_id: 'l', expected_revision: 1, reason: 'r', idempotency_key: 'k', ...more,
   });
 
+  const closing = (more: Args): Args => ({
+    action: 'close', statement_id: 's', comparison_token: 't', expected_revision: 1, idempotency_key: 'k', ...more,
+  });
+  const deferring = (more: Args): Args => ({
+    action: 'defer', statement_id: 's', comparison_token: 't', to: 'next_bill', reason: 'r', idempotency_key: 'k',
+    transactions: [{ transaction_id: 't', expected_revision: 1 }], ...more,
+  });
+  const paying = (...transactions: unknown[]): Args => deferring({ transactions });
+  const one = { transaction_id: 't', expected_revision: 1 };
+
   it.each<[Args, string]>([
     [{}, 'action'],
     [{ action: 'replace' }, 'action'],
@@ -631,21 +681,49 @@ describe('saved version scenario 3: refusals', () => {
     [unlinking({ comparison_token: undefined }), 'comparison_token'],
     [unlinking({ idempotency_key: undefined }), 'idempotency_key'],
     [unlinking({ links: [] }), 'links'],
+    [closing({ statement_id: undefined }), 'statement_id'],
+    [closing({ comparison_token: undefined }), 'comparison_token'],
+    [closing({ expected_revision: undefined }), 'expected_revision'],
+    [closing({ expected_revision: 0 }), 'expected_revision'],
+    [closing({ idempotency_key: undefined }), 'idempotency_key'],
+    [closing({ owner_confirmed: true }), 'owner_confirmed'],
+    [closing({ reason: 'r' }), 'reason'],
+    [deferring({ to: undefined }), 'to'],
+    [deferring({ to: 'later' }), 'to'],
+    [deferring({ action: 'undefer' }), 'to'],
+    [deferring({ statement_id: undefined }), 'statement_id'],
+    [deferring({ comparison_token: undefined }), 'comparison_token'],
+    [deferring({ transactions: undefined }), 'transactions'],
+    [deferring({ reason: undefined }), 'reason'],
+    [deferring({ reason: ' ' }), 'reason'],
+    [deferring({ reason: 'r'.repeat(501) }), 'reason'],
+    [deferring({ reason: '4111 1111 1111 1111' }), 'reason'],
+    [deferring({ idempotency_key: undefined }), 'idempotency_key'],
+    [deferring({ owner_confirmed: true }), 'owner_confirmed'],
+    [deferring({ links: [] }), 'links'],
+    [paying(), 'transactions'],
+    [paying(...Array.from({ length: 101 }, (_, at) => ({ transaction_id: `t${at}`, expected_revision: 1 }))), 'transactions'],
+    [paying('t'), 'transactions[0]'],
+    [paying({ expected_revision: 1 }), 'transactions[0].transaction_id'],
+    [paying({ transaction_id: 't' }), 'transactions[0].expected_revision'],
+    [paying({ ...one, expected_revision: 0 }), 'transactions[0].expected_revision'],
+    [paying({ ...one, entry_id: 'e' }), 'transactions[0].entry_id'],
+    [paying(one, one), 'transactions[1].transaction_id'],
   ])('refuses the arguments %j', async (args, field) => {
     const error = await refused(TOOL, args);
     expect([error.code, error.details]).toEqual(['invalid_argument', { field }]);
   });
 
-  it.each(['close', 'reopen'])('knows no action %s', async (action) => {
+  it.each(['reopen'])('knows no action %s', async (action) => {
     expect(await refused(TOOL, { action })).toMatchObject({ code: 'invalid_argument', details: { field: 'action' } });
   });
 
   it('offers its actions in the description and names no other', async () => {
     const tool = (await client.listTools()).tools.find(({ name }) => name === TOOL)!;
     expect([...new Set(tool.description!.match(/"[a-z_]+"/g))].sort()).toEqual([
-      '"activate"', '"compare"', '"confirm_overlap"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"unlink"',
+      '"activate"', '"close"', '"compare"', '"confirm_overlap"', '"defer"', '"delete"', '"discard"', '"get"', '"investigate"', '"link"', '"list"', '"preview"', '"resolve"', '"save"', '"stage"', '"undefer"', '"unlink"',
     ]);
-    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve.' });
+    expect(tool.inputSchema.properties!.action).toMatchObject({ description: 'One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve, close, defer, undefer.' });
   });
 
   it('keeps reads and stored answers with the writes turned off', async () => {

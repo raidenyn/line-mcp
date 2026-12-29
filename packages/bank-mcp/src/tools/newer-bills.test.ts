@@ -5,7 +5,7 @@ import {
   BANK, TEMPLATE, TOOL, accounts, alert, asOwner, compare, fetched, line, ok, refused, saved, say, sql, start, stop, startRegex, stopRegex, state,
 } from './statement-test-support';
 import {
-  ADJUST, adjustArgs, change, entriesOf, entryOf, everything, link, original, pendingCorrection, purchase, row,
+  ADJUST, adjustArgs, change, closeBill, entriesOf, entryOf, everything, link, original, pendingCorrection, purchase, row, statementOf as stored,
 } from './settlement-test-support';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -458,6 +458,19 @@ const acceptArgs = (found: Body, more: Body = {}): Body => ({
 
 const accept = (found: Body, more: Body = {}): Promise<Body> => ok(TOOL, acceptArgs(found, more)) as Promise<Body>;
 const refusedAccept = (found: Body, more: Body = {}): Promise<Body> => refused(TOOL, acceptArgs(found, more)) as Promise<Body>;
+
+describe('a closed bill and an automatic activation', () => {
+  it('opens the bill with version_changed and the revision of the answer', async () => {
+    const made = await base();
+    const paid = await purchase('50.00', { account: 'x2222', currency: 'THB', merchant: 'Other' });
+    await link(made.statementId, paid, 2);
+    await closeBill(made.statementId);
+    const answer = await accept(await billedAnew(made));
+    expect(await stored(made.statementId)).toMatchObject({
+      state: 'open', closed_at: null, revision: answer.revision, reopened: { reasons: ['version_changed'] },
+    });
+  });
+});
 
 const outcome = async (): Promise<string> => ((await ok('analyze_transactions', {})) as Body).total.outcome as string;
 const historyOf = async (id: string): Promise<Body[]> => (await row(id)).adjustment_history as Body[];

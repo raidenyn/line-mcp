@@ -25,7 +25,7 @@ interface ReviewRow {
   other_coverage: string;
 }
 
-const coverageText = ({ account, cards, statement_date, period_from, period_to }: Coverage): string =>
+export const coverageText = ({ account, cards, statement_date, period_from, period_to }: Coverage): string =>
   canonicalJson({ account, cards: [...cards].sort(), statement_date, period_from, period_to });
 
 /** The two statements in the order of the key, each with its coverage. */

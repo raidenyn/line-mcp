@@ -609,11 +609,11 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
     expect((await rows()).map(({ id }) => id)).not.toContain(dinner.id);
   });
 
-  it('scenario 3: offers no closure', async () => {
+  it('scenario 3: offers no action that opens a bill', async () => {
     const { tools } = await world.owner!.client.listTools();
     const offered = JSON.stringify(tools.filter(({ name }) => ['add_transactions', 'adjust_transactions', TOOL].includes(name)));
-    expect(offered).not.toMatch(/\bclose\b|reconciled/i);
-    for (const action of ['settle', 'close', 'reopen']) {
+    expect(offered).not.toMatch(/\breopen\b/i);
+    for (const action of ['settle', 'reopen']) {
       expect((await send(TOOL, { action, statement_id: world.statement })).error.code).toBe('invalid_argument');
     }
     for (const operation of ['investigate']) {
@@ -680,6 +680,65 @@ describe.sequential('verified M1 of the statement reconciliation', () => {
       ...why, investigation_id: again.investigation_id, expected_revision: again.revision, outcome: 'confirmed', idempotency_key: 'confirm',
     });
     expect(await row(id)).toMatchObject({ amount: '120.00', investigation: null });
+  });
+
+  it('scenario 3: closes a balanced bill', async () => {
+    const paid = (date: string, description: string, amount: string): Args => ({
+      account_id: world.bank, card_id: world.visa, date, description, direction: 'out', amount, currency: 'THB',
+    });
+    const [linked, hidden, lastDay] = (await ok('add_transactions', {
+      transactions: [paid('2026-05-10', 'Florist', '100.00'), paid('2026-05-12', 'Parking', '20.00'), paid('2026-05-31', 'Ferry', '30.00')],
+      idempotency_key: 'may',
+    })).transactions as Answer[];
+    const hide = async (id: string, key: string): Promise<void> => {
+      await ok('adjust_transactions', { adjustments: [adjustment(await row(id), 'hide')], idempotency_key: key });
+    };
+    await hide(hidden.id, 'may-hide');
+    const may = {
+      account_id: world.bank, statement_date: '2026-05-31', currency: 'THB', period_from: '2026-05-01', period_to: '2026-05-31',
+      period_basis: 'statement', page_count: 1, pages: [1], opening_balance: '0.00', closing_balance: '100.00',
+      sections: [{
+        card_id: world.visa, opening_balance: '0.00', closing_balance: '100.00', entries: [entry('2026-05-10', 'Florist', '100.00')],
+      }],
+    };
+    const { validation_token } = await reconcile('preview', { statement: may });
+    const { statement_id } = await reconcile('save', { statement: may, validation_token, idempotency_key: 'may' });
+    const mayNow = (): Promise<Answer> => reconcile('compare', { statement_id });
+    const listed = async (): Promise<Answer> =>
+      ((await reconcile('list')).statements as Answer[]).find((one) => one.statement_id === statement_id)!;
+    const close = async (key: string): Promise<Answer> => {
+      const { comparison_token, statement, closure } = await mayNow();
+      expect(closure).toEqual({ closable: true, unresolved: [] });
+      return reconcile('close', { statement_id, comparison_token, expected_revision: statement.revision, idempotency_key: key });
+    };
+
+    const compared = await mayNow();
+    expect(compared.closure.unresolved).toContainEqual({ code: 'transaction_open', count: 1 });
+    await reconcile('defer', {
+      statement_id, comparison_token: compared.comparison_token, to: 'next_bill', reason: OWNER_SAID, idempotency_key: 'may-defer',
+      transactions: [{ transaction_id: lastDay.id, expected_revision: (await row(lastDay.id)).revision }],
+    });
+    const deferred = await mayNow();
+    await reconcile('link', {
+      statement_id, comparison_token: deferred.comparison_token, idempotency_key: 'may-link',
+      links: [{ entry_id: deferred.items[0].entry.entry_id, transaction_id: linked.id }],
+    });
+    const { closed_at } = await close('may-close');
+    await stop();
+    await start();
+    expect(await listed()).toMatchObject({ state: 'reconciled', closed_at, reopened: null });
+
+    await ok('adjust_transactions', { adjustments: [adjustment(await row(hidden.id), 'restore')], idempotency_key: 'may-restore' });
+    expect(await listed()).toMatchObject({ state: 'open', closed_at: null, reopened: { reasons: ['transaction_open'] } });
+    await hide(hidden.id, 'may-hide-again');
+    expect(await close('may-close-again')).toMatchObject({ state: 'reconciled' });
+
+    const plan = await reconcile('delete', { statement_id });
+    await reconcile('delete', {
+      statement_id, confirm_token: plan.confirm_token, expected_revision: plan.current_revision, idempotency_key: 'delete-may',
+    });
+    await hide(linked.id, 'may-hide-linked');
+    await hide(lastDay.id, 'may-hide-last');
   });
 
   it('scenario 3: corrects a payment and takes it back', async () => {

@@ -1,6 +1,7 @@
 import type { Outcome } from './open-investigations';
 import { parseAmount, parseTime } from './additions';
 import { invalidArgument } from './errors';
+import type { DeferredTo } from './statement-deferrals';
 import { exactMinor } from './money';
 import type { MoneyValues, SettledValues, ShownCorrection } from './overrides';
 import { holdsCardNumber } from './standalone';
@@ -288,6 +289,10 @@ export interface AdjustmentValues {
   investigation_id?: string;
   entry_id?: string | null;
   outcome?: Outcome;
+  /** Of `defer` and `undefer`: whether the statement holds the payment deferred, and to where. */
+  deferred?: boolean;
+  statement_id?: string;
+  to?: DeferredTo;
 }
 
 /** One stored adjustment of a transaction, as `list_transactions` shows it. */

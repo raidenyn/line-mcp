@@ -3,6 +3,8 @@
  * A statement keeps its versions; a version and its entries never change.
  * Saving one touches no transaction and no figure.
  */
+import { StatementClosing } from './statement-closing';
+import { StatementDeferrals } from './statement-deferrals';
 import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { AccountKind, AccountRow } from './accounts';
@@ -228,6 +230,10 @@ export interface StatementRecord {
   cards: Named[];
   covers_account: boolean;
   state: string;
+  /** A time only while the state is `reconciled`. */
+  closed_at: number | null;
+  /** Set from the time it is opened again until it is closed again. */
+  reopened: { reasons: string[]; at: number } | null;
   revision: number;
   version_id: string;
   version: number;
@@ -282,6 +288,20 @@ interface StatementRow {
   content_hash: string;
   problems: string;
   staged_version: number | null;
+  closed_at: number | null;
+  reopened_at: number | null;
+  /** JSON of the reasons. */
+  reopened_for: string | null;
+}
+
+/** An older version can open a closed statement and leave `closed_at`, which then says nothing. */
+function closureFields(row: StatementRow): Pick<StatementRecord, 'closed_at' | 'reopened'> {
+  return {
+    closed_at: row.state === 'reconciled' ? row.closed_at : null,
+    reopened: row.reopened_for === null
+      ? null
+      : { reasons: JSON.parse(row.reopened_for) as string[], at: row.reopened_at! },
+  };
 }
 
 const DELETION_WARNINGS = [
@@ -338,7 +358,7 @@ interface EntryRow extends Omit<StatementEntry, 'informational'> {
 
 const STATEMENT_ROWS = `
   SELECT s.seq, s.id, s.account, s.statement_date, s.cards, s.state, s.revision, s.created_at, s.updated_at,
-         s.staged_version, v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
+         s.staged_version, s.closed_at, s.reopened_at, s.reopened_for, v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
   FROM ledger_statements s
   JOIN ledger_statement_versions v ON v.statement = s.id AND v.version = s.current_version`;
 
@@ -439,7 +459,7 @@ function requireSavable(plan: Plan, target: SaveTarget): void {
     throw stale(matched.revision);
   }
   if (plan.saveAs === null) {
-    throw new LedgerError('conflict', 'The saved statement is open and this one says something else.', {
+    throw new LedgerError('conflict', 'The saved statement is open or closed and this one says something else.', {
       action: 'Stage the changed statement with action stage, or the owner can delete the saved one and save this one.',
       details: { reason: 'statement_open', statement_id: matched!.id },
     });
@@ -493,6 +513,8 @@ export class StatementStore {
   readonly settlements: StatementSettlements;
   readonly acceptances: EvidenceAcceptance;
   readonly additions: StatementAdditions;
+  readonly deferrals: StatementDeferrals;
+  readonly closing: StatementClosing;
   readonly overlapReviews: StatementOverlaps;
   readonly replacement: StatementReplacement;
 
@@ -502,6 +524,8 @@ export class StatementStore {
     this.investigations = new StatementInvestigations(host, this, this.comparison);
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.acceptances = new EvidenceAcceptance(host, this);
+    this.deferrals = new StatementDeferrals(host, this, this.comparison);
+    this.closing = new StatementClosing(host, this, this.comparison, this.deferrals);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
     this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison, this.investigations);
@@ -1063,6 +1087,7 @@ export class StatementStore {
       cards: cards.filter((card): card is string => card !== null).map((card) => this.named(owner, 'card', card)),
       covers_account: cards.includes(null),
       state: row.state,
+      ...closureFields(row),
       revision: row.revision,
       version_id: row.version_id,
       version: row.version,

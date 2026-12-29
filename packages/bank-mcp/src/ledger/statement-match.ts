@@ -51,6 +51,8 @@ export interface MatchInput {
   entries: readonly EntryFacts[]; // in the order of saving
   rows: readonly RowFacts[];
   rejected: ReadonlySet<string>; // rejectionKey of each rejected pairing
+  window?: Days | null; // the searched days: an unassigned row of them is left over
+  kept?: ReadonlySet<string>; // rows that are left over whatever their day and card
 }
 
 export interface EntryResult { entry_id: string; result: StatementResult; reasons: string[]; rows: string[] } // rows by seq
@@ -551,17 +553,24 @@ function leftResult(state: State, row: RowFacts): RowResult {
 
 function leftRows(state: State): RowResult[] {
   const named = new Set([...state.results.values()].flatMap(({ rows }) => rows.map(({ id }) => id)));
+  const asked = askedFor(state);
+  return state.input.rows
+    .filter((row) => !named.has(row.id) && asked(row))
+    .sort((a, b) => a.seq - b.seq)
+    .map((row) => leftResult(state, row));
+}
+
+/** Whether a transaction that no entry names is one the bill asks for. */
+function askedFor(state: State): (row: RowFacts) => boolean {
   const days = scopeDays(state.input);
-  const { account, sections } = state.input;
+  const { account, sections, window, kept } = state.input;
   const linked = new Set(state.input.rows
     .filter((row) => row.linked_entry !== null && state.versionEntries.has(row.linked_entry)).map(({ id }) => id));
   /** An alert of a linked added purchase is shown whatever its day. */
   const lateForLinked = (row: RowFacts): boolean => row.origin === 'line' && row.late.some((id) => linked.has(id));
-  return state.input.rows
-    .filter((row) => !named.has(row.id) && (within(row.date, days) || lateForLinked(row))
-      && sections.some(({ card_id }) => relationOf(row, card_id, account) !== null))
-    .sort((a, b) => a.seq - b.seq)
-    .map((row) => leftResult(state, row));
+  const ofTheBill = (row: RowFacts): boolean => (within(row.date, days) || lateForLinked(row))
+    && sections.some(({ card_id }) => relationOf(row, card_id, account) !== null);
+  return (row) => ofTheBill(row) || (row.account === null && within(row.date, window ?? null)) || (kept?.has(row.id) ?? false);
 }
 
 /** The candidates of an informational entry: what it could repeat, by the amounts alone. */

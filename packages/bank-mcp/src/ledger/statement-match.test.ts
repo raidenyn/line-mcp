@@ -28,7 +28,10 @@ const proposal = (change: Partial<NonNullable<RowFacts['correction']>> = {}): No
   same_account: true, ...change,
 });
 
-interface More { period?: MatchInput['period']; sections?: MatchInput['sections']; rejected?: Array<[string, string]> }
+interface More {
+  period?: MatchInput['period']; sections?: MatchInput['sections']; rejected?: Array<[string, string]>;
+  window?: MatchInput['window']; kept?: MatchInput['kept'];
+}
 
 const sectionsOf = (entries: readonly EntryFacts[]): MatchInput['sections'] => {
   const cards: Array<{ card_id: string | null }> = [];
@@ -39,6 +42,7 @@ const sectionsOf = (entries: readonly EntryFacts[]): MatchInput['sections'] => {
 const match = (entries: readonly EntryFacts[], rows: readonly RowFacts[], more: More = {}) => matchStatement({
   account: 'bank', sections: more.sections ?? sectionsOf(entries), period: more.period === undefined ? PERIOD : more.period,
   entries, rows, rejected: new Set((more.rejected ?? []).map(([entryId, rowId]) => rejectionKey(entryId, rowId))),
+  window: more.window, kept: more.kept,
 });
 
 type Line = [result: string, reasons: string[], rows: string[]];
@@ -54,6 +58,31 @@ const run = (entries: readonly EntryFacts[], rows: readonly RowFacts[], more: Mo
 
 const only = (result: string, reasons: string[] = [], rows: string[] = []) =>
   ({ entries: { e1: [result, reasons, rows] }, left: [] });
+
+describe('rows asked for on other days', () => {
+  const window = { from: '2026-12-01', to: '2027-01-10' };
+  const early = '2026-12-02';
+  const unassigned = t('t2', { date: early, account: null, card: null, amount: 5000 });
+  const carded = t('t3', { date: early, amount: 6000 });
+  const elsewhere = t('t4', { date: '2026-09-01', card: 'card-x', account: 'other', amount: 7000 });
+  const left = (more: More): string[] => match([e('e1')], [t('t1'), unassigned, carded, elsewhere], more).left.map(({ row: id }) => id);
+
+  it('leaves them out without a window and without kept rows', () => {
+    expect(left({})).toEqual([]);
+  });
+
+  it('names an unassigned row of the window, and none of a card', () => {
+    expect(left({ window })).toEqual(['t2']);
+  });
+
+  it('names a kept row on any day and card', () => {
+    expect(left({ kept: new Set(['t3', 't4']) })).toEqual(['t3', 't4']);
+  });
+
+  it('does not name a kept row that an entry names', () => {
+    expect(left({ kept: new Set(['t1']) })).toEqual([]);
+  });
+});
 
 describe('days', () => {
   it('counts days over months and years', () => {

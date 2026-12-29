@@ -1,3 +1,5 @@
+import { CLOSING } from '../ledger/statement-closing';
+import { DEFERRING, type Deferring, type DeferredPayment } from '../ledger/statement-deferrals';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestContext, Principal } from '@raidenyn/mcp-runtime';
@@ -44,9 +46,11 @@ const DESCRIPTION =
   '"investigate" puts a payment whose amount differs from the bill under investigation: it changes no figure and keeps the reason and evidence. Without owner_confirmed: true only a pair that the comparison offers with the action investigate is taken; ask the owner for every other one. ' +
   '"resolve" ends an investigation with the outcome corrected, hidden, duplicate, different_payments or confirmed, when the ledger shows it: take that step first. It changes no figure and hides nothing. ' +
   '"list" and "get" return saved statements. ' +
+  '"close" fetches new messages and marks a statement closed, with the comparison_token of "compare" and the revision of the statement, when compare answers closure.closable: true; it changes no transaction and no figure. ' +
+  '"defer" records, only at the owner\'s word, that payments without an entry are not of this bill: to next_bill or elsewhere, with the comparison_token of "compare" and their revisions; they stay listed and counted. "undefer" takes that back. ' +
   '"delete" removes one, when the owner says so: call it with statement_id, show what would be deleted, then confirm with confirm_token, expected_revision and idempotency_key. ' +
   'Saving changes no transaction and no figure. ' +
-  'When the server has turned these writes off, save, link, unlink, investigate, resolve, delete, stage, discard, confirm_overlap and the confirming call of activate answer conflict: tell the owner and do not retry. ' +
+  'When the server has turned these writes off, save, link, unlink, close, defer, undefer, investigate, resolve, delete, stage, discard, confirm_overlap and the confirming call of activate answer conflict: tell the owner and do not retry. ' +
   'Every answer is structured: a result or an error with a code, message and sometimes an action or details.';
 
 const PAIRS_MAX = 500;
@@ -54,6 +58,9 @@ const DECISIONS_MAX = 500;
 const DECISION_FIELDS = ['link_id', 'entry_id', 'drop'];
 const OVERLAPS_MAX = 100;
 const PAIR_FIELDS = ['entry_id', 'transaction_id', 'owner_confirmed', 'reason'];
+const DEFERRED_MAX = 100;
+const DEFERRED_FIELDS = ['transaction_id', 'expected_revision'];
+const DEFERRED_TO = ['next_bill', 'elsewhere'] as const;
 
 const LINKS_SCHEMA = {
   type: 'array',
@@ -83,16 +90,16 @@ const DECISIONS_SCHEMA = {
 };
 
 const INPUT = {
-  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve.', 'string'),
+  action: field('One of preview, save, compare, link, unlink, list, get, delete, stage, activate, discard, confirm_overlap, investigate, resolve, close, defer, undefer.', 'string'),
   statement: z.unknown().optional().meta({ ...STATEMENT_SCHEMA, description: 'For preview, save and stage: the statement as read from the bill.' }),
-  statement_id: field('A saved statement: for compare, investigate, link, unlink, get, delete, stage, activate, discard and confirm_overlap, and for preview and save of a statement that changed.', 'string'),
-  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link. For investigate: the revision of the transaction. For resolve: the revision of the investigation.', 'integer'),
+  statement_id: field('A saved statement: for compare, close, defer, undefer, investigate, link, unlink, get, delete, stage, activate, discard and confirm_overlap, and for preview and save of a statement that changed.', 'string'),
+  expected_revision: field('For save: the revision of the draft that is corrected. For stage and discard, and for the confirming activate (current_revision): the revision of the statement. For the confirming delete: the current_revision of the first call. For unlink: the revision of the link. For investigate: the revision of the transaction. For resolve: the revision of the investigation. For close: the revision of the statement.', 'integer'),
   version_id: field('For get: an earlier or a staged version; the current one without it. For discard: the staged version.', 'string'),
   account_id: field('For list: the statements of this account only.', 'string'),
   validation_token: field('For save: the validation_token of the preview. For stage: replacement.validation_token of the preview.', 'string'),
   confirm_token: field('For the confirming delete and the confirming activate: the confirm_token of the first call.', 'string'),
   include_raw_text: field('For compare: with the raw message text of the transactions, shortened.', 'boolean'),
-  comparison_token: field('For link, unlink, confirm_overlap and investigate with an entry: the comparison_token of compare.', 'string'),
+  comparison_token: field('For link, unlink, close, confirm_overlap, defer, undefer and investigate with an entry: the comparison_token of compare.', 'string'),
   transaction_id: field('For investigate: the payment.', 'string'),
   entry_id: field('For investigate: the statement entry that the difference is about, with statement_id and comparison_token; all three or none.', 'string'),
   investigation_id: field('For resolve: the investigation_id of the row.', 'string'),
@@ -108,12 +115,22 @@ const INPUT = {
   automatic: field('For the confirming activate, only true: put a newer bill in force that the review says is automatic.allowed, without a decision; not with decisions or overlap_ids.', 'boolean'),
   order_basis: field('With automatic: true. printed when the bill shows that it is the newer one, owner when the owner said so.', 'string'),
   link_id: field('For unlink: the link_id of the link.', 'string'),
-  reason: field('For investigate, resolve, unlink, confirm_overlap and the confirming activate: why, in the words of the owner; for an automatic activate, why you accept the bill. 1 to 500 characters and no full card number.', 'string'),
-  idempotency_key: field('For save, link, unlink, investigate, resolve, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  reason: field('For defer, undefer, investigate, resolve, unlink, confirm_overlap and the confirming activate: why, in the words of the owner; for an automatic activate, why you accept the bill. 1 to 500 characters and no full card number.', 'string'),
+  idempotency_key: field('For save, link, unlink, close, defer, undefer, investigate, resolve, stage, discard, confirm_overlap, the confirming activate and the confirming delete: a write key of 1-200 characters, a new one for each request of the owner. A repeat with the same arguments returns the stored answer.', 'string'),
+  to: field('For defer: next_bill when the payments are on a later bill of this account, elsewhere when they are of another card, account or an earlier bill.', 'string'),
+  transactions: z.unknown().optional().meta({
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { transaction_id: { type: 'string' }, expected_revision: { type: 'integer' } },
+      required: ['transaction_id', 'expected_revision'],
+    },
+    description: 'For defer and undefer: 1 to 100 payments with the revision of each, none twice.',
+  }),
   ...PAGING_FIELDS,
 };
 
-const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve'] as const;
+const ACTIONS = ['preview', 'save', 'compare', 'link', 'unlink', 'list', 'get', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate', 'resolve', 'close', 'defer', 'undefer'] as const;
 type Action = (typeof ACTIONS)[number];
 
 const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly string[] }> = {
@@ -138,6 +155,18 @@ const ARGUMENTS: Record<Action, { allowed: readonly string[]; required: readonly
   resolve: {
     allowed: ['investigation_id', 'expected_revision', 'outcome', 'reason', 'evidence', 'idempotency_key'],
     required: ['investigation_id', 'expected_revision', 'outcome', 'reason', 'evidence', 'idempotency_key'],
+  },
+  close: {
+    allowed: ['statement_id', 'comparison_token', 'expected_revision', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'expected_revision', 'idempotency_key'],
+  },
+  defer: {
+    allowed: ['statement_id', 'comparison_token', 'to', 'transactions', 'reason', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'to', 'transactions', 'reason', 'idempotency_key'],
+  },
+  undefer: {
+    allowed: ['statement_id', 'comparison_token', 'transactions', 'reason', 'idempotency_key'],
+    required: ['statement_id', 'comparison_token', 'transactions', 'reason', 'idempotency_key'],
   },
   list: { allowed: ['account_id', 'limit', 'cursor'], required: [] },
   get: { allowed: ['statement_id', 'version_id', 'limit', 'cursor'], required: ['statement_id'] },
@@ -249,6 +278,74 @@ function parseLinks(value: unknown): LinkPair[] {
     });
   }
   return pairs;
+}
+
+/** Fetches before it closes, as a link does; a fetch that failed refuses the closing by itself. */
+async function closeStatement<P extends Principal>({ owner, input, deps }: Call<P>): Promise<Record<string, unknown>> {
+  const { statementId, token } = targetOf(input);
+  const request = { statementId, comparisonToken: token, expectedRevision: optionalRevision(input.expected_revision)! };
+  const keys = keysOf(input);
+  const stored = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+  if (stored !== undefined) return stored;
+  deps.ledger.requireReconciliationWrites(CLOSING);
+  const statements = deps.ledger.bankStatements;
+  await deps.refresher.refresh(owner, [statements.comparison.source(owner, statementId)]);
+  return { ...statements.closing.close(owner, request, keys) };
+}
+
+/** The `transactions` of a call of `defer` or `undefer`, none twice. */
+function parseDeferred(value: unknown): DeferredPayment[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > DEFERRED_MAX) {
+    throw invalidArgument('transactions', `transactions must be a list of 1 to ${DEFERRED_MAX} payments`);
+  }
+  const payments = value.map((one, index) => parsePayment(one, `transactions[${index}]`));
+  const seen = new Set<string>();
+  payments.forEach(({ transaction_id }, index) => {
+    if (seen.has(transaction_id)) throw invalidArgument(`transactions[${index}].transaction_id`, 'transactions names one payment twice');
+    seen.add(transaction_id);
+  });
+  return payments;
+}
+
+function parsePayment(value: unknown, at: string): DeferredPayment {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidArgument(at, `${at} must be an object`);
+  const payment = value as Record<string, unknown>;
+  const unknown = Object.keys(payment).find((name) => !DEFERRED_FIELDS.includes(name));
+  if (unknown !== undefined) throw invalidArgument(`${at}.${unknown}`, `${at} has no field ${unknown}`);
+  const revision = payment.expected_revision;
+  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
+    throw invalidArgument(`${at}.expected_revision`, `${at}.expected_revision must be an integer of at least 1`);
+  }
+  return { transaction_id: requireString(payment.transaction_id, `${at}.transaction_id`), expected_revision: revision };
+}
+
+const deferringOf = (input: Record<string, unknown>): Deferring => {
+  const { statementId, token } = targetOf(input);
+  return { statementId, comparisonToken: token, transactions: parseDeferred(input.transactions), reason: parseProof(input.reason, 'reason') };
+};
+
+/** Records what the owner said without asking a source. */
+function deferring<P extends Principal, T>({ deps }: Call<P>, owner: string, keys: WriteKeys, work: () => T): T | Record<string, unknown> {
+  const stored = deps.ledger.replayed<Record<string, unknown>>(owner, keys);
+  if (stored !== undefined) return stored;
+  deps.ledger.requireReconciliationWrites(DEFERRING);
+  return work();
+}
+
+function defer<P extends Principal>(call: Call<P>): Record<string, unknown> {
+  const { owner, input, deps } = call;
+  const to = DEFERRED_TO.find((one) => one === input.to);
+  if (to === undefined) throw invalidArgument('to', `to must be one of ${DEFERRED_TO.join(', ')}`);
+  const request = { ...deferringOf(input), to };
+  const keys = keysOf(input);
+  return { ...deferring(call, owner, keys, () => deps.ledger.bankStatements.deferrals.defer(owner, request, keys)) };
+}
+
+function undefer<P extends Principal>(call: Call<P>): Record<string, unknown> {
+  const { owner, input, deps } = call;
+  const request = deferringOf(input);
+  const keys = keysOf(input);
+  return { ...deferring(call, owner, keys, () => deps.ledger.bankStatements.deferrals.undefer(owner, request, keys)) };
 }
 
 /** Fetches before it links, so that a message that came since the comparison refuses its token. */
@@ -519,7 +616,7 @@ async function activate<P extends Principal>(call: Call<P>): Promise<Record<stri
   return switchStatement(call, statementId);
 }
 
-const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, activate, discard, confirm_overlap: confirmOverlap, investigate, resolve };
+const WORK = { preview, save, compare, link, unlink, list, get, delete: remove, stage, activate, discard, confirm_overlap: confirmOverlap, investigate, resolve, close: closeStatement, defer, undefer };
 
 /** The action of a call, with every argument it needs and none that it does not use. */
 function requireArguments(input: Record<string, unknown>): Action {
