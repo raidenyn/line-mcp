@@ -99,6 +99,10 @@ Source: criteria
 - Tasks review: round 1 of 5 ended clean; its three low findings (where the deferred parts of the judgement are built, a failing judgement inside a write, what the rehearsal must show) are fixed.
 - Plan review: round 1 of 5 found one high point (a staged version raises the revision of a closed statement by its accepted contract, which the delta denied; the delta and the plan now say so) and one low one; round 2 ended clean. All findings are fixed.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Apply, implementation: the closed-as digest hashes only the rows linked to entries of the version in force, else a link on another bill would open this one.
+- Apply, whole-branch review: round 1 of 5 ended with no critical or high finding and three low ones. The locale-dependent sort of the digest was re-graded high, since the stored order cannot change after release, and fixed; round 2 ended clean.
+- Apply, whole-branch review: two low findings are deferred: the `reconcile_transactions` guide does not say that unassigned payments of all searched days are listed, and two tests are narrower than the plan's review focus.
+- Verify: the delta scenarios were not traced one by one; the evidence is the tests and the whole-branch review (`verify.md`).
 
 ## Open Questions
 
