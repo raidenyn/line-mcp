@@ -98,6 +98,7 @@ Source: criteria
 - Specs review: round 1 of 5 found one high point (an unlinked payment is named by its open entry, so it is not listed by itself) and six low ones; round 2 found one high point (a text over the length limit of the validator) and one low one; all are fixed. Round 3 ended clean.
 - Tasks review: round 1 of 5 ended clean; its three low findings (where the deferred parts of the judgement are built, a failing judgement inside a write, what the rehearsal must show) are fixed.
 - Plan review: round 1 of 5 found one high point (a staged version raises the revision of a closed statement by its accepted contract, which the delta denied; the delta and the plan now say so) and one low one; round 2 ended clean. All findings are fixed.
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 
 ## Open Questions
 
