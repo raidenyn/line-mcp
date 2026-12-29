@@ -17,6 +17,7 @@ Every answer is structured: a success carries the result as `structuredContent` 
 | `compare` | `statement_id`; `include_raw_text`, `limit`, `cursor` optional | Compares a saved statement with the ledger and changes nothing. |
 | `link` | `statement_id`, `comparison_token`, `links`, `idempotency_key` | Ties entries to payments that are there. |
 | `unlink` | `statement_id`, `comparison_token`, `link_id`, `expected_revision`, `reason`, `idempotency_key` | Takes one link back. |
+| `investigate` | `transaction_id`, `expected_revision`, `reason`, `evidence`, `idempotency_key`; `statement_id`, `entry_id` and `comparison_token` together or not at all; `owner_confirmed` optional | Puts a payment whose amount differs from the bill under investigation. |
 | `list` | `account_id`, `limit`, `cursor`, all optional | The saved statements in the order of saving. |
 | `get` | `statement_id`; `version_id`, `limit`, `cursor` optional | One statement with a version and a page of its entries. |
 | `delete` | `statement_id`; then also `confirm_token`, `expected_revision`, `idempotency_key` | Removes a statement, in two calls. |
@@ -393,6 +394,41 @@ Only when the owner says so.
 `expected_revision` is the `revision` of the link, from `statement_links` or the item. The payment gets back what it had before, as its message says it now. The pairing is kept as rejected, so only the owner can have it linked again, under the same `link_id`. It answers `statement_id` and the same fields as one pair of `link`. An old revision answers `conflict` with `stale_link`, `current_revision` and `active`.
 
 An `unlink` also takes a settlement of the link away, an adopted original with it: the payment gets back what it had before the link, its value included, and the next link of the pair begins without the memory of a settlement that was taken back.
+
+## Investigating a differing amount
+
+`investigate` keeps the reason and the evidence of a difference between a bill and a bank message and changes no figure. The row then has `investigation` in `list_transactions` and is on the `needs_review` list until the investigation is resolved.
+
+```json
+{ "action": "investigate", "statement_id": "…", "entry_id": "…", "comparison_token": "…", "transaction_id": "…",
+  "expected_revision": 1, "reason": "The bill says 125.00, the alert 120.00.", "evidence": "Statement of January, page 1",
+  "idempotency_key": "…" }
+```
+
+`expected_revision` is the `revision` of the transaction. With an entry the server fetches new messages first and judges the `comparison_token` as `link` does. There are two ways to open one:
+
+- A pair that the comparison offers with the action `investigate` and `allowed: true`, and only for the one transaction of the item, needs no yes. The history names the actor `agent`.
+- Any other pair, and a payment that no bill has (without `statement_id`, `entry_id` and `comparison_token`), needs `owner_confirmed: true` after the owner said so. The actor is `owner`.
+
+The answer is `transaction_id`, the new `revision` and `investigation` with `investigation_id`, `revision`, `statement_id`, `entry_id`, `reason`, `evidence`, `message_id`, `opened_at` and `opened_by`.
+
+A call that does not fit is `conflict`, stores nothing and has in `details.reason` the first of these that holds. Only `needs_owner` ends with `owner_confirmed: true`.
+
+| `details.reason` | Meaning | More in `details` |
+|---|---|---|
+| `stale_comparison` | The comparison has changed since it was read. | |
+| `blocked` | The statement is a draft or overlaps another. | `blocked_by` |
+| `stale` | The transaction has another revision. | `current_revision` |
+| `under_investigation` | The transaction or the entry has an open investigation. | `investigation_id` |
+| `hidden` | The transaction is hidden. | |
+| `marked_duplicate` | It is marked as a duplicate. | `duplicate_of` |
+| `not_posted` | The entry is informational. | |
+| `entry_linked` | The entry is linked to another transaction. | `link_id` |
+| `transaction_linked` | The transaction is linked to another entry. | `link_id`, `statement_id` |
+| `wrong_source`, `wrong_account`, `direction_differs` | As for `link`: the two can never be one pair. | |
+| `currency_differs` | The amount of the payment and that of the entry are in other currencies. | |
+| `no_difference` | The payment shows the amount of the entry, and no linked message says another. | |
+| `needs_owner` | No `owner_confirmed`, and the pair is not offered. | with an entry `result`, `reasons`, `blocked_by` |
 
 ## Deleting
 

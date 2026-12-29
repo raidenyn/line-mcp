@@ -327,7 +327,7 @@ describe('contract: Tool envelope', () => {
     reconcile_transactions: {
       reads: ['preview', 'compare', 'get'],
       lists: ['list'],
-      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap'],
+      writes: ['link', 'unlink', 'save', 'delete', 'stage', 'activate', 'discard', 'confirm_overlap', 'investigate'],
     },
   };
 

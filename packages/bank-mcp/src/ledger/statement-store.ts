@@ -14,6 +14,7 @@ import { formatAmount, minorDigits } from './money';
 import { canonicalJson } from './request-hash';
 import type { Valuation } from './valuation';
 import { StatementAdditions } from './statement-additions';
+import { StatementInvestigations } from './investigations';
 import { StatementComparison } from './statement-comparison';
 import { StatementLinks, type ActiveLink } from './statement-links';
 import { EvidenceAcceptance } from './evidence-acceptance';
@@ -488,6 +489,7 @@ function statementOf(accountId: string, row: VersionRow, sections: readonly Sect
 export class StatementStore {
   readonly comparison: StatementComparison;
   readonly links: StatementLinks;
+  readonly investigations: StatementInvestigations;
   readonly settlements: StatementSettlements;
   readonly acceptances: EvidenceAcceptance;
   readonly additions: StatementAdditions;
@@ -497,6 +499,7 @@ export class StatementStore {
   constructor(private readonly host: StatementHost) {
     this.comparison = new StatementComparison(host, this);
     this.links = new StatementLinks(host, this, this.comparison);
+    this.investigations = new StatementInvestigations(host, this, this.comparison);
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.acceptances = new EvidenceAcceptance(host, this);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);

@@ -213,8 +213,8 @@ With `include_adjustment_history`, each row has `adjustment_history`, oldest fir
 
 | Field | Meaning |
 |---|---|
-| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. |
-| `actor` | Who did it: `owner`. |
+| `operation` | `hide` or `restore`; `link`, `unlink` or `relink` of a statement entry. `relink` is a link that a new version of the bill moved to another entry. `investigate` opens an investigation of a differing amount. |
+| `actor` | Who did it: `owner`, or `agent` for an `investigate` that the comparison offered and that needed no yes. |
 | `reason` | Why, as given with the adjustment. |
 | `evidence` | What it rests on, as given with the adjustment. |
 | `order_basis` | Only on a settlement that a newer bill made (`activate` with `automatic`): `printed` when the bill shows that it is the newer one, `owner` when the owner said so. |
