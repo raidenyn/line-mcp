@@ -1,6 +1,7 @@
-/** The closing of a statement that is resolved and exact, which only this module writes. */
+/** The closing of a statement that is resolved and exact, and its opening again, which only this module writes. */
 import { LedgerError } from './errors';
-import type { Finding } from './statement-closure';
+import { type ClosedAs, type Finding, reasonsToOpen } from './statement-closure';
+import type { StatementDeferrals } from './statement-deferrals';
 import type { StatementComparison } from './statement-comparison';
 import type { CurrentStatement, StatementHost } from './statement-store';
 import type { WriteKeys } from './ledger-store';
@@ -27,7 +28,32 @@ export class StatementClosing {
     private readonly host: StatementHost,
     private readonly statements: { current(owner: string, statementId: string): CurrentStatement },
     private readonly comparison: StatementComparison,
+    private readonly deferrals: StatementDeferrals,
   ) {}
+
+  /**
+   * Ends the deferrals that no longer hold and opens each closed statement that says something else than at its closing or
+   * fails a condition. Call it inside the transaction that changed something. It asks no guard.
+   */
+  reviewClosed(owner: string): void {
+    this.deferrals.endChanged(owner);
+    const closed = this.host.prepared('SELECT id, closed_as FROM ledger_statements WHERE owner = ? AND closed_at IS NOT NULL')
+      .all(owner) as Array<{ id: string; closed_as: string }>;
+    for (const { id, closed_as } of closed) {
+      const reasons = reasonsToOpen(JSON.parse(closed_as) as ClosedAs, this.comparison.standing(owner, id));
+      if (reasons.length > 0) this.reopen(owner, id, reasons);
+    }
+  }
+
+  /** A version put in force has set the state and raised the revision already. */
+  private reopen(owner: string, id: string, reasons: readonly string[]): void {
+    const now = this.host.now();
+    this.host.prepared(`
+      UPDATE ledger_statements SET state = 'open', closed_at = NULL, closed_as = NULL, reopened_at = ?, reopened_for = ?,
+        revision = revision + CASE WHEN state = 'reconciled' THEN 1 ELSE 0 END, updated_at = ?
+      WHERE owner = ? AND id = ?
+    `).run(now, JSON.stringify(reasons), now, owner, id);
+  }
 
   close(owner: string, request: Closing, keys: WriteKeys): Closed {
     return this.host.write(owner, keys, () => {

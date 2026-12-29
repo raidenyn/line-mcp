@@ -89,6 +89,7 @@ The added payment starts with `revision: 2` and `add_confirmed` in its history. 
 ## Rules
 
 - All or nothing: when one entry is refused, nothing of the call is stored.
+- A payment added with a day in the period of a closed statement opens it, unless the statement does not ask for it: see [`reconcile_transactions`](reconcile_transactions.md#when-a-closed-statement-is-opened-again). One that was added from a statement and then lost its link keeps that statement from being closed, and opens it when it is closed.
 - Two equal entries are two payments. The server does not look for a double, so look first.
 - The category comes from the owner's merchants, as for a bank message: `auto`, `suggested` or `unidentified`. A row dated before the review start of its account is not on the review list: classify it by its id.
 - **Value:** an amount in the base currency is its own base amount. Another one is converted at the published rate of its day; without a rate the row is stored with `base_amount: null` and valued later, as any other. Only `set_settlement` of [`adjust_transactions`](adjust_transactions.md) lays another billed amount over the value of a row, after a link of it was moved to a corrected entry, or after the owner adopts the original of the bill: a payment entered by hand can take the original amount and currency of its entry, one added from a statement cannot.

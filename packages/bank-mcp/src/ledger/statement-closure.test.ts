@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ClosingRow, type ClosureCode, type ClosureFacts, CLOSURE_CODES, basisOf, judge, resolvedBy } from './statement-closure';
+import { type ClosingRow, type ClosureCode, type ClosureFacts, CLOSURE_CODES, basisOf, judge, resolvedBy, changedSince, reasonsToOpen, type Standing } from './statement-closure';
 import type { Check } from './statements';
 
 const row = (id: string, more: Partial<ClosingRow> = {}): ClosingRow => ({
@@ -134,5 +134,34 @@ describe('what a statement is closed as', () => {
   it('differs with another amount of a row', () => {
     const [first, second] = facts.linked;
     expect(basisOf({ ...facts, linked: [[...first.slice(0, 2), 101, ...first.slice(3)], second] }).linked).not.toBe(basisOf(facts).linked);
+  });
+});
+
+describe('why a closed statement is opened again', () => {
+  const basis = { version: 'v1', coverage: 'c', linked: 'h', deferred: ['t1'] };
+  const nowAs = (more: Partial<typeof basis>, codes: ClosureCode[] = []): Standing =>
+    ({ basis: { ...basis, ...more }, findings: codes.map((code) => ({ code, items: null })) });
+
+  it.each<[string, Partial<typeof basis>, string[]]>([
+    ['nothing', {}, []],
+    ['another version', { version: 'v2' }, ['version_changed']],
+    ['another coverage', { coverage: 'd' }, ['coverage_changed']],
+    ['other linked rows', { linked: 'i' }, ['linked_row_changed']],
+    ['a deferral that ended', { deferred: [] }, ['deferral_ended']],
+    ['a deferral that was added', { deferred: ['t1', 't2'] }, []],
+    ['another version with other rows', { version: 'v2', linked: 'i' }, ['version_changed']],
+    ['all', { version: 'v2', coverage: 'd', deferred: [] }, ['version_changed', 'coverage_changed', 'deferral_ended']],
+  ])('has for %s the reasons', (_, more, reasons) => {
+    expect(changedSince(basis, { ...basis, ...more })).toEqual(reasons);
+  });
+
+  it.each<ClosureCode>(['staged_version', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read'])(
+    'leaves %s aside', (code) => {
+      expect(reasonsToOpen(basis, nowAs({}, [code]))).toEqual([]);
+      expect(reasonsToOpen(basis, nowAs({}, [code, 'entry_open']))).toEqual(['entry_open']);
+    });
+
+  it('names what changed before the conditions', () => {
+    expect(reasonsToOpen(basis, nowAs({ linked: 'i' }, ['draft', 'hidden_link']))).toEqual(['linked_row_changed', 'draft', 'hidden_link']);
   });
 });

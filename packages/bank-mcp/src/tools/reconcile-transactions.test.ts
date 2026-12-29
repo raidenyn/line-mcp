@@ -333,9 +333,9 @@ describe('closed statement in the reads', () => {
     return ids;
   }
 
-  it('shows the three states in list, get and compare, also after a restart', async () => {
+  // No restart here: the opening judges what these rows claim. A real closing over a restart is in reopened-statements.test.ts.
+  it('shows the three states in list, get and compare', async () => {
     const ids = await threeStates();
-    await restart();
     const reads = [
       { state: 'open', closed_at: null, reopened: null },
       { state: 'reconciled', closed_at: 5, reopened: null },

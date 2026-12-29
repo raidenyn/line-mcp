@@ -16,7 +16,7 @@ import {
   addDays, type Days, type EntryFacts, type EntryResult, matchStatement, type MatchResult, nearEnd, referenceResults, rejectionKey, type RowFacts, searchDays,
   type StatementResult,
 } from './statement-match';
-import { basisOf, type ClosedAs, type ClosureCode, type ClosureFacts, type Finding, judge, resolvedBy } from './statement-closure';
+import { basisOf, type ClosedAs, type ClosureCode, type ClosureFacts, judge, resolvedBy, type Standing } from './statement-closure';
 import { coverageText } from './statement-overlaps';
 import { deferredTo, type DeferredTo, ownDeferrals } from './statement-deferrals';
 import { amountChanged, openInvestigations, type OpenInvestigations } from './open-investigations';
@@ -74,9 +74,6 @@ export interface Comparison {
   items: ComparisonItem[];
   standing: Standing;
 }
-
-/** What keeps the statement from being closed, and what it would be closed as. */
-export interface Standing { findings: Finding[]; basis: ClosedAs }
 
 interface DbRow extends Omit<RowFacts, 'hidden' | 'hold' | 'correction' | 'merchant' | 'evidence_changed' | 'late' | 'corrected_amount' | 'decided'> {
   late: string; hidden: number; evidence_changed: number; corrected_amount: number; raw_text: string | null; identifier: string | null;
@@ -510,8 +507,14 @@ function readingCodes(read: Read, rows: ReadonlySet<string>): ClosureCode[] {
 }
 
 function closedAs(read: Read): ClosedAs {
-  const linked = [...linkedRows(read)].map(([entry, row]) =>
-    [entry, row.id, row.amount, row.currency, row.direction, row.date, row.occurred_at, row.base_amount, row.account, row.card]);
+  // Of the entries of this version only: the rows that were read hold those linked to other statements too.
+  const rows = linkedRows(read);
+  const linked = read.entries.flatMap(({ facts: { entry_id } }) => {
+    const row = rows.get(entry_id);
+    return row
+      ? [[entry_id, row.id, row.amount, row.currency, row.direction, row.date, row.occurred_at, row.base_amount, row.account, row.card]]
+      : [];
+  });
   return basisOf({ version: read.current.versionId, coverage: coverageText(read.current.coverage), linked, deferred: read.deferred.keys() });
 }
 
@@ -693,17 +696,30 @@ export class StatementComparison {
     });
   }
 
+  /** What keeps a statement from being closed now, without the items and the token of a comparison. */
+  standing(owner: string, statementId: string): Standing {
+    return this.host.read(() => this.judged(owner, this.gather(owner, statementId)).standing);
+  }
+
+  /** Matches, marks and judges what was read. */
+  private judged(owner: string, read: Read) {
+    const found = markInvestigated(read, markDeferred(read, resultsOf(read, this.rejected(owner, read.entries))));
+    const arithmetic = arithmeticOf(read);
+    const findings = judge(this.closureFacts(owner, read, found.left, arithmetic));
+    const standing: Standing = { findings, basis: closedAs(read) };
+    return { found, arithmetic, standing };
+  }
+
   private work(owner: string, statementId: string): Comparison {
     const read = this.gather(owner, statementId);
-    const found = markInvestigated(read, markDeferred(read, resultsOf(read, this.rejected(owner, read.entries))));
+    const { found, arithmetic, standing } = this.judged(owner, read);
+    const { findings } = standing;
     const records = this.records(owner, read.current);
     const all = statementBlockers(read, this.host.now());
     const entries = read.entries.map((entry, index) => {
       const outcome = found.entries[index];
       return { entry, outcome, own: entry.facts.informational ? UNBLOCKED : blockersOf(read, records, entry, offerOf(read, entry, outcome)) };
     });
-    const arithmetic = arithmeticOf(read);
-    const findings = judge(this.closureFacts(owner, read, found.left, arithmetic));
     const resolved = resolvedBy(findings);
     const items = [
       ...entries.map(({ entry, outcome, own }) =>
@@ -726,7 +742,6 @@ export class StatementComparison {
         unresolved: findings.map(({ code, items: found }) => ({ code, count: found?.length ?? null })),
       },
     };
-    const standing = { findings, basis: closedAs(read) };
     return { head, items, standing, token: this.tokenOf(owner, read.current, head, items) };
   }
 

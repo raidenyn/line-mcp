@@ -475,6 +475,23 @@ A `close` is refused with `conflict` by the first of these, and stores nothing: 
 
 A closed statement can still be previewed, staged, discarded, compared, linked and deleted as an open one. `save` of the same content answers `unchanged`, and of another content is refused with `statement_open`.
 
+### When a closed statement is opened again
+
+A call or a refresh that changes something a closed statement rests on sets it back to `open` in the same step: `closed_at` becomes `null`, the `revision` rises, and `reopened` holds `at` and `reasons`. It stays open, with these first reasons, until it is closed again, also when the cause goes away. The writes that stay allowed with the guard off open statements too.
+
+`reasons` lists what changed since the closing, then the [conditions](#what-keeps-the-statement-from-being-closed) that now fail:
+
+| `reasons` | Meaning |
+|---|---|
+| `version_changed` | Another version of the statement is in force. |
+| `coverage_changed` | The period or the cards that the statement covers changed. |
+| `linked_row_changed` | A linked payment or its link changed, in the same version. |
+| `deferral_ended` | A deferral of this statement ended. |
+
+These leave a statement closed: a category, a tag, a comment, a merchant that makes no late alert, a refund pair, a failed or late fetch, a message that no template reads, a staged version and its `discard`, and a change of a transaction that the statement does not ask for. The conditions `staged_version`, `refresh_failed`, `not_caught_up`, `unread_messages`, `failed_read` and `deferred_read` never open one.
+
+A deferral ends by itself when the payment shows another amount, currency, day, direction, account or card than when it was deferred, with a link of it on the deferring statement, and with that statement.
+
 ## Investigating a differing amount
 
 `investigate` keeps the reason and the evidence of a difference between a bill and a bank message and changes no figure. The row then has `investigation` in `list_transactions` and is on the `needs_review` list until the investigation is resolved.

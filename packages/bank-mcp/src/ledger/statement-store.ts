@@ -525,7 +525,7 @@ export class StatementStore {
     this.settlements = new StatementSettlements(host, this, this.comparison);
     this.acceptances = new EvidenceAcceptance(host, this);
     this.deferrals = new StatementDeferrals(host, this, this.comparison);
-    this.closing = new StatementClosing(host, this, this.comparison);
+    this.closing = new StatementClosing(host, this, this.comparison, this.deferrals);
     this.additions = new StatementAdditions(host, this, this.comparison, this.links);
     this.overlapReviews = new StatementOverlaps(host, this, this.comparison);
     this.replacement = new StatementReplacement(host, this, this.links, this.overlapReviews, this.comparison, this.investigations);

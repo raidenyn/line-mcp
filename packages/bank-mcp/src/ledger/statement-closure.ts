@@ -126,6 +126,34 @@ export function basisOf({ version, coverage, linked, deferred }: BasisFacts): Cl
   return { version, coverage, linked: createHash('sha256').update(canonicalJson(sorted)).digest('hex'), deferred: [...deferred].sort() };
 }
 
+/** What keeps a statement from being closed, and what it would be closed as. */
+export interface Standing { findings: Finding[]; basis: ClosedAs }
+
+export type ChangeReason = 'version_changed' | 'coverage_changed' | 'linked_row_changed' | 'deferral_ended';
+
+/** What a closed statement says differently now than at its closing. */
+export function changedSince(basis: ClosedAs, now: ClosedAs): ChangeReason[] {
+  const sameVersion = basis.version === now.version;
+  const deferred = new Set(now.deferred);
+  const reasons: Array<ChangeReason | false> = [
+    !sameVersion && 'version_changed',
+    basis.coverage !== now.coverage && 'coverage_changed',
+    sameVersion && basis.linked !== now.linked && 'linked_row_changed',
+    basis.deferred.some((id) => !deferred.has(id)) && 'deferral_ended',
+  ];
+  return reasons.filter((reason) => reason !== false);
+}
+
+/** The codes that do not open a closed statement: they pass by themselves, or the version is not decided yet. */
+const LEFT_ASIDE: ReadonlySet<ClosureCode> = new Set([
+  'staged_version', 'refresh_failed', 'not_caught_up', 'unread_messages', 'failed_read', 'deferred_read',
+]);
+
+/** The reasons to open a closed statement: what changed, then the codes that reopening does not leave aside. */
+export function reasonsToOpen(basis: ClosedAs, now: Standing): Array<ChangeReason | ClosureCode> {
+  return [...changedSince(basis, now.basis), ...now.findings.map(({ code }) => code).filter((code) => !LEFT_ASIDE.has(code))];
+}
+
 export function judge(facts: ClosureFacts): Finding[] {
   return CLOSURE_CODES.flatMap((code) => findingOf(facts, code) ?? []);
 }

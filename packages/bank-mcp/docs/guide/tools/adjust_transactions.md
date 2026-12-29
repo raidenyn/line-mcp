@@ -100,6 +100,10 @@ To take a pair off, with either side:
 ] }
 ```
 
+## Closed statements and deferrals
+
+An operation that changes what a closed statement of [`reconcile_transactions`](reconcile_transactions.md#when-a-closed-statement-is-opened-again) rests on opens it in the same call. So `hide` of a linked payment opens its bill, and `restore` of a payment of the period does too. `correct` and `assign` end a deferral when the payment then shows another amount, currency, day, account or card, and the closed statement that deferred it opens.
+
 ## Correcting a payment
 
 Only when a payment has a wrong amount, currency, day or time, and the owner says what is right after seeing both:
