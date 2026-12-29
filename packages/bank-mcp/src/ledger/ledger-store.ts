@@ -22,6 +22,7 @@ import {
   type CorrectionHistory, type StatedFacts,
 } from './corrections';
 import { investigationsOf, type InvestigationRecord } from './open-investigations';
+import { deferralsOf, type DeferralRecord } from './statement-deferrals';
 import { LEDGER_SCHEMA_STEPS, applySchemaSteps, type SchemaStep } from './schema';
 import type { PlannedRead, RecordedMessage } from './compare';
 import { markResult, type DuplicateMark } from './duplicates';
@@ -392,6 +393,8 @@ export interface LedgerTransaction extends TransactionFacts {
   statement_links: StatementLinkRecord[];
   /** The open investigation of the row, `null` without one. */
   investigation: InvestigationRecord | null;
+  /** The bills that the owner left this payment out of, in the order of deferring. */
+  deferrals: DeferralRecord[];
   /** Its message no longer says what it said at a link, an assignment, a hiding or a duplicate mark. */
   evidence_changed: boolean;
   /** The other side of the pair of a purchase and its full refund, `null` without one. */
@@ -2423,6 +2426,7 @@ export class LedgerStore {
     })));
     const linked = this.statementLinksOf(page.map((row) => row.id));
     const investigated = investigationsOf((sql) => this.prepared(sql), owner, page.map((row) => row.id));
+    const deferred = deferralsOf((sql) => this.prepared(sql), owner, page.map((row) => row.id));
     const adjusted = adjustments ? this.adjustmentsOf(page.map((row) => row.id)) : undefined;
     return {
       rows: page.map(({
@@ -2443,6 +2447,7 @@ export class LedgerStore {
         }),
         statement_links: linked.get(row.id) ?? [],
         investigation: investigated.get(row.id) ?? null,
+        deferrals: deferred.get(row.id) ?? [],
         evidence_changed: row.evidence_changed === 1,
         overrides: overridesOf({ own_date: ownDate, own_at: ownAt, has_purchase: hasPurchase, assigned }),
         account: accountId === null ? null : { id: accountId, name: accountName },

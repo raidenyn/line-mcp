@@ -544,8 +544,8 @@ function scopeOf({ current, window }: Read) {
 }
 
 function statementHead({ record }: CurrentStatement) {
-  const { statement_id, version_id, version, revision, state, period_from, period_to } = record;
-  return { statement_id, version_id, version, revision, state, period_from, period_to };
+  const { statement_id, version_id, version, revision, state, closed_at, reopened, period_from, period_to } = record;
+  return { statement_id, version_id, version, revision, state, closed_at, reopened, period_from, period_to };
 }
 
 const sha256 = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('hex');

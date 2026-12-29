@@ -228,6 +228,10 @@ export interface StatementRecord {
   cards: Named[];
   covers_account: boolean;
   state: string;
+  /** A time only while the state is `reconciled`. */
+  closed_at: number | null;
+  /** Set from the time it is opened again until it is closed again. */
+  reopened: { reasons: string[]; at: number } | null;
   revision: number;
   version_id: string;
   version: number;
@@ -282,6 +286,20 @@ interface StatementRow {
   content_hash: string;
   problems: string;
   staged_version: number | null;
+  closed_at: number | null;
+  reopened_at: number | null;
+  /** JSON of the reasons. */
+  reopened_for: string | null;
+}
+
+/** An older version can open a closed statement and leave `closed_at`, which then says nothing. */
+function closureFields(row: StatementRow): Pick<StatementRecord, 'closed_at' | 'reopened'> {
+  return {
+    closed_at: row.state === 'reconciled' ? row.closed_at : null,
+    reopened: row.reopened_for === null
+      ? null
+      : { reasons: JSON.parse(row.reopened_for) as string[], at: row.reopened_at! },
+  };
 }
 
 const DELETION_WARNINGS = [
@@ -338,7 +356,7 @@ interface EntryRow extends Omit<StatementEntry, 'informational'> {
 
 const STATEMENT_ROWS = `
   SELECT s.seq, s.id, s.account, s.statement_date, s.cards, s.state, s.revision, s.created_at, s.updated_at,
-         s.staged_version, v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
+         s.staged_version, s.closed_at, s.reopened_at, s.reopened_for, v.id AS version_id, v.version, v.period_from, v.period_to, v.content_hash, v.problems
   FROM ledger_statements s
   JOIN ledger_statement_versions v ON v.statement = s.id AND v.version = s.current_version`;
 
@@ -1063,6 +1081,7 @@ export class StatementStore {
       cards: cards.filter((card): card is string => card !== null).map((card) => this.named(owner, 'card', card)),
       covers_account: cards.includes(null),
       state: row.state,
+      ...closureFields(row),
       revision: row.revision,
       version_id: row.version_id,
       version: row.version,

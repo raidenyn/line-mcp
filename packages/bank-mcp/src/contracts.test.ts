@@ -987,6 +987,8 @@ describe('contract: Ledger data model', () => {
     expect(fields[fields.indexOf('settlement') + 1]).toBe('corrected');
     expect((row as Body).corrected).toBeNull();
     expect(fields[fields.indexOf('corrected') + 1]).toBe('investigation');
+    expect(fields[fields.indexOf('investigation') + 1]).toBe('deferrals');
+    expect((row as Body).deferrals).toEqual([]);
     expect((row as Body).investigation).toBeNull();
   });
 
@@ -1022,7 +1024,10 @@ describe('contract: Ledger data model', () => {
     ],
     ledger_statements: [
       'seq', 'id', 'account', 'statement_date', 'cards', 'bank_reference', 'current_version', 'state', 'revision', 'created_at', 'updated_at',
-      'staged_version',
+      'staged_version', 'closed_at', 'closed_as', 'reopened_at', 'reopened_for',
+    ],
+    ledger_statement_deferrals: [
+      'statement', 'transaction_id', 'kind', 'reason', 'deferred_at', 'amount', 'currency', 'direction', 'date', 'account', 'card',
     ],
     ledger_statement_versions: [
       'id', 'statement', 'version', 'statement_date', 'bank_reference', 'currency', 'period_from', 'period_to', 'period_basis',
@@ -1325,8 +1330,8 @@ describe('contract: saved version', () => {
 
     const read = await tool({ action: 'get', statement_id: saved.statement_id as string });
     expect(keys(read.statement as Body)).toEqual([
-      'account', 'automatic_actions', 'bank_reference', 'cards', 'covers_account', 'created_at', 'currency', 'entries', 'overlaps',
-      'period_basis', 'period_from', 'period_to', 'problems', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
+      'account', 'automatic_actions', 'bank_reference', 'cards', 'closed_at', 'covers_account', 'created_at', 'currency', 'entries',
+      'overlaps', 'period_basis', 'period_from', 'period_to', 'problems', 'reopened', 'revision', 'state', 'statement_date', 'statement_id', 'updated_at',
       'version', 'version_id',
     ]);
     expect(keys(read.version as Body)).toEqual([

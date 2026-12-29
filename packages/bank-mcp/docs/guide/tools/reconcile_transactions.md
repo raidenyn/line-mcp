@@ -125,6 +125,11 @@ A statement is one for its account, statement date, cards and bank reference. Se
 
 **Overlaps:** statements that share a card (or are of one account where one has a section for the account itself) and have the same date or a common day. Show them to the owner; they do not stop a save. `automatic_actions` is not allowed while a statement is a draft (`draft`) or has an overlap that the owner has not confirmed (`overlap`).
 
+**The state of a statement** is `draft`, `open` or `reconciled`, which means closed. `list`, `get` and the `statement` of a comparison also show:
+
+- `closed_at`: the time it was closed, a time only while the state is `reconciled`, else `null`.
+- `reopened`: `null`, or `reasons` and `at` from the time a closed statement was opened again until it is closed again.
+
 ### Two bills that overlap
 
 When the owner looked at both and says they are different bills, `compare` one of them and send `confirm_overlap` with that `comparison_token`, the ids of the others and the reason in the words of the owner:

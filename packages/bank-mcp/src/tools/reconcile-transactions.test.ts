@@ -311,6 +311,46 @@ describe('saved version scenario 1: preview', () => {
   });
 });
 
+describe('closed statement in the reads', () => {
+  beforeEach(setUp);
+
+  /** Never closed, closed, opened again, and closed by a build that then opened it: their ids. */
+  async function threeStates(): Promise<string[]> {
+    const ids: string[] = [];
+    for (const month of ['01', '02', '03', '04']) {
+      const saved = await saveNew(single(cardA, (s) => {
+        s.statement_date = `2026-${month}-28`;
+        s.period_from = `2026-${month}-01`;
+        s.period_to = `2026-${month}-27`;
+        s.bank_reference = `REF-${month}`;
+      }));
+      ids.push(saved.statement_id as string);
+    }
+    const set = (id: string, change: string): void => { sql((db) => db.prepare(`UPDATE ledger_statements SET ${change} WHERE id = ?`).run(id)); };
+    set(ids[1], "state = 'reconciled', closed_at = 5, closed_as = '{}'");
+    set(ids[2], `reopened_at = 7, reopened_for = '["transaction_open","linked_difference"]'`);
+    set(ids[3], "closed_at = 9, closed_as = '{}'");
+    return ids;
+  }
+
+  it('shows the three states in list, get and compare, also after a restart', async () => {
+    const ids = await threeStates();
+    await restart();
+    const reads = [
+      { state: 'open', closed_at: null, reopened: null },
+      { state: 'reconciled', closed_at: 5, reopened: null },
+      { state: 'open', closed_at: null, reopened: { reasons: ['transaction_open', 'linked_difference'], at: 7 } },
+      { state: 'open', closed_at: null, reopened: null },
+    ];
+    const all = await listed();
+    for (const [index, id] of ids.entries()) {
+      expect(all.find((one) => one.statement_id === id)).toMatchObject(reads[index]);
+      expect((await got(id)).statement).toMatchObject(reads[index]);
+      expect((await ok(TOOL, { action: 'compare', statement_id: id })).statement).toMatchObject(reads[index]);
+    }
+  });
+});
+
 describe('saved version scenario 2: save and resume', () => {
   beforeEach(setUp);
 
