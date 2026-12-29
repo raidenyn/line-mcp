@@ -102,6 +102,11 @@ Source: criteria
 - Specs review: round 1 of 5 found one high point (a confirmed addition of an entry without any day, which is always in a draft) and nine low ones; all are fixed, the high one also in the design. Round 2 ended clean; its four low findings (three scenarios that could not run as written, the investigation of an entry billed anew) are fixed.
 - Tasks review: round 1 of 5 ended clean; its four low findings (tests that the change breaks, two exact checks, the guide of a comparison, a yes that comes only with a later task) are fixed.
 - Plan review: round 1 of 5 found two high points (a test that walks the calls of the skill, the proof that no source is asked with the guard off) and six low ones; all are fixed, two of them also in the design (a module of its own for the reads, an entry of a version that is not in force). Round 2 ended clean; its three low findings (where the skill shows `resolve`, two sentences of the design that differed from the plan) are fixed.
+- Reviewer: claude-opus-5-6 (medium) for apply reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews.
+- `investigate` has seven refusals beyond those the task names: `blocked`, `not_posted`, `entry_linked`, `transaction_linked`, `wrong_source`, `wrong_account` and `direction_differs`. One entry has at most one open investigation, and an investigation may open again without its entry.
+- Some cases are tested in `investigations.test.ts` and `confirmed-additions.test.ts`, where the plan named `contracts.test.ts` and `late-alert.test.ts`.
+- Whole-branch review: round 1 of 5 ended with two low findings. The one where the report of a bill could miss an open investigation of a hidden or marked payment was raised to high by its effect, and both are fixed. Round 2 ended clean.
 
 ## Open Questions
 
