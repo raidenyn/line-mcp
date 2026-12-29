@@ -112,3 +112,12 @@ Source: criteria
 ## Open Questions
 
 None.
+
+## Questions to the owner
+
+### 2026-12-29: secret scan flags an example value in a guide (PR #292)
+
+The required `check` job failed: gitleaks flagged the made-up example `idempotency_key` of the `correct` passage in the guide of
+`adjust_transactions` (commit `eda417a`). May an ignore entry for that fingerprint be added?
+
+Answer: yes, ignore the fingerprint and change the example value to `correct-lunch`, so that the squash commit on `main` is not flagged.

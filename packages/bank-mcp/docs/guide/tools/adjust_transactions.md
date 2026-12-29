@@ -105,7 +105,7 @@ To take a pair off, with either side:
 Only when a payment has a wrong amount, currency, day or time, and the owner says what is right after seeing both:
 
 ```json
-{ "idempotency_key": "correct-2026-12-10-lunch", "adjustments": [
+{ "idempotency_key": "correct-lunch", "adjustments": [
   { "transaction_id": "6f1c1d7e-3b1f-4c43-9a55-0f1f7d2f9a10", "expected_revision": 1, "operation": "correct", "correction": { "amount": "125.00" }, "reason": "the tip was missing", "evidence": "the owner said so on 2026-12-12" }
 ] }
 ```
