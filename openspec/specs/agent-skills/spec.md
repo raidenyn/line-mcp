@@ -564,7 +564,7 @@ The trial helper SHALL have the scenario `end-to-end`: an empty ledger, an agent
 
 #### Scenario: Start
 - **WHEN** the helper is started with the scenario `end-to-end`
-- **THEN** `ledger_status` answers `setup_required`, and the printed command allows all twelve bank tools
+- **THEN** `ledger_status` answers `setup_required`, and the printed command allows all thirteen bank tools
 
 #### Scenario: Next day
 - **WHEN** the owner has checked the payments of the month and the helper gets SIGUSR2
@@ -1165,3 +1165,10 @@ The skill `save-statement` SHALL tell the agent, when `list`, `get` or `compare`
 #### Scenario: Late alert after the closing
 - **WHEN** `list` shows a bill with `reopened.reasons` of `transaction_open`
 - **THEN** the agent says that a payment has turned up since the closing, compares, and shows it
+
+### Requirement: Last look after the set-up
+The skill `on-board-owner` SHALL tell the agent to call `ledger_health` before it says that the ledger is ready, and to tell the owner when a chat was never caught up or the last catch-up of one failed.
+
+#### Scenario: Chat that was never read
+- **WHEN** nothing needs review any more and `ledger_health` has `never_caught_up: 1`
+- **THEN** the agent says that one chat has not been read yet, and does not call the ledger ready
