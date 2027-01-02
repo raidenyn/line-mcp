@@ -10,6 +10,8 @@ vi.mock('./signer', () => ({
 import { AccountSession } from './account-session';
 import { LineClient } from './client';
 import { LineNotAuthenticatedError, LineTimeoutError } from './errors';
+import { PendingLogin } from './login';
+import { LineSession } from './session';
 import { signForAccount } from './signer';
 import { LineTransport } from './transport';
 import type { AuthData } from './types';
@@ -310,5 +312,47 @@ describe('AccountSession — one renewal', () => {
 
     expect(sent).toEqual(['getRecentMessagesV2 login']);
     expect(session.current).toEqual(old);
+  });
+});
+
+describe('AccountSession — a call that has failed', () => {
+  const contactIds = Array.from({ length: 120 }, (_, i) => `u${i}`);
+
+  it('asks for no further contacts after a batch fails', async () => {
+    const { fetchFn, sent } = line(
+      () => apiOk({ memberChatMids: [], invitedChatMids: [] }),
+      () => apiOk(contactIds),
+      () => httpErr(500),
+    );
+    const client = new LineClient(old, fetchFn as typeof fetch, 'http://line');
+
+    await expect(client.listChats()).rejects.toThrow('500');
+    await settled();
+
+    expect(sent).toEqual(['getAllChatMids old', 'getAllContactIds old', 'getContactsV2 old']);
+  });
+
+  it('sends nothing more for a chat list whose first request fails', async () => {
+    const { fetchFn, sent } = line(() => httpErr(500));
+    const client = new LineClient(old, fetchFn as typeof fetch, 'http://line');
+
+    await expect(client.listChats()).rejects.toThrow('500');
+    await settled();
+
+    expect(sent).toEqual(['getAllChatMids old']);
+  });
+});
+
+describe('LineSession — a second QR login', () => {
+  it('leaves the session of the account that the first one joined', () => {
+    const shared = new AccountSession(old);
+    const client = new LineSession(null, line().transport, new PendingLogin(), undefined, { sessionFor: () => shared });
+
+    client.receiveLogin(fresh);
+    client.completeLogin(fresh);
+    client.startLogin();
+
+    expect(shared.current).toEqual(old);
+    expect(client.auth).toBeNull();
   });
 });

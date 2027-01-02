@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import type { AddressInfo } from 'net';
 import * as fs from 'fs';
 import * as path from 'path';
+import { AccountSession } from '@raidenyn/line-client';
 import { ImportService, type ImportServiceOptions } from './import-service';
 import type { LinePrincipal } from './auth/line-auth-provider';
 import type { RequestLineClient } from './request-client';
@@ -484,7 +485,7 @@ describe('OAuth router boundary (regression guard)', () => {
       credentialStore: new FileCredentialStore(dir),
       issueTokens: () => ({ access_token: 'a', refresh_token: 'r' }),
       issueFromRefresh: async () => null,
-      recordRefreshedAuth: () => {},
+      sessionFor: () => new AccountSession(),
     });
     const { url, close } = await listen(app);
     try {

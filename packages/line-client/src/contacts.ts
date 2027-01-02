@@ -23,29 +23,28 @@ export class LineContacts {
   async listChats(): Promise<Chat[]> {
     const operation = await this.session.ensureAuthenticated();
 
-    const [chatMidsData, contactIds] = await Promise.all([
-      this.session.request<{ memberChatMids: string[]; invitedChatMids: string[] }>(
-        '/api/talk/thrift/Talk/TalkService/getAllChatMids',
-        [{ withMemberChats: true, withInvitedChats: true }, 2],
-        { operation },
-      ),
-      this.session.request<string[]>('/api/talk/thrift/Talk/TalkService/getAllContactIds', [2], { operation }),
-    ]);
+    // One request at a time: the queue of the account sends them so anyway, and a failed call leaves nothing in it.
+    const chatMidsData = await this.session.request<{ memberChatMids: string[]; invitedChatMids: string[] }>(
+      '/api/talk/thrift/Talk/TalkService/getAllChatMids',
+      [{ withMemberChats: true, withInvitedChats: true }, 2],
+      { operation },
+    );
+    const contactIds = await this.session.request<string[]>(
+      '/api/talk/thrift/Talk/TalkService/getAllContactIds',
+      [2],
+      { operation },
+    );
 
     const groupMids = chatMidsData.memberChatMids ?? [];
 
-    const [groupChatsData, contactsData] = await Promise.all([
-      groupMids.length > 0
-        ? this.session.request<{ chats: Array<{ chatMid: string; chatName: string; memberCount: number; picturePath?: string }> }>(
-            '/api/talk/thrift/Talk/TalkService/getChats',
-            [{ chatMids: groupMids }, 2],
-            { operation },
-          )
-        : Promise.resolve({ chats: [] }),
-      contactIds.length > 0
-        ? this.fetchContactsV2(contactIds, operation)
-        : Promise.resolve([] as Array<{ mid: string; displayName: string; pictureStatus?: string }>),
-    ]);
+    const groupChatsData = groupMids.length > 0
+      ? await this.session.request<{ chats: Array<{ chatMid: string; chatName: string; memberCount: number; picturePath?: string }> }>(
+          '/api/talk/thrift/Talk/TalkService/getChats',
+          [{ chatMids: groupMids }, 2],
+          { operation },
+        )
+      : { chats: [] };
+    const contactsData = await this.fetchContactsV2(contactIds, operation);
 
     const groups: Chat[] = (groupChatsData.chats ?? []).map((c) => ({
       mid: c.chatMid,
@@ -73,25 +72,18 @@ export class LineContacts {
     mids: string[],
     operation: Operation,
   ): Promise<Array<{ mid: string; displayName: string; pictureStatus?: string }>> {
-    const batches: string[][] = [];
+    const contacts: Array<{ mid: string; displayName: string; pictureStatus?: string }> = [];
     for (let i = 0; i < mids.length; i += 50) {
-      batches.push(mids.slice(i, i + 50));
+      const data = await this.session.request<{
+        contacts: Record<string, { contact: { mid: string; displayName: string; pictureStatus?: string } }>;
+      }>('/api/talk/thrift/Talk/TalkService/getContactsV2', [{ targetUserMids: mids.slice(i, i + 50) }], { operation });
+      for (const entry of Object.values(data.contacts ?? {})) {
+        if (entry?.contact == null) continue;
+        const { mid, displayName, pictureStatus } = entry.contact;
+        contacts.push({ mid, displayName, pictureStatus });
+      }
     }
-    const batchResults = await Promise.all(
-      batches.map(async (batch) => {
-        const data = await this.session.request<{
-          contacts: Record<string, { contact: { mid: string; displayName: string; pictureStatus?: string } }>;
-        }>('/api/talk/thrift/Talk/TalkService/getContactsV2', [{ targetUserMids: batch }], { operation });
-        return Object.values(data.contacts ?? {})
-          .filter((entry) => entry?.contact != null)
-          .map((entry) => ({
-            mid: entry.contact.mid,
-            displayName: entry.contact.displayName,
-            pictureStatus: entry.contact.pictureStatus,
-          }));
-      }),
-    );
-    return batchResults.flat();
+    return contacts;
   }
 
   async resolveContactNames(mids: string[], operation: Operation): Promise<void> {

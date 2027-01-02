@@ -20,6 +20,8 @@ export interface LineAccountLink {
 /** What one client sends: its requests go through the session of the account, or belong to a login that it runs. */
 export class LineSession {
   private account: AccountSession;
+  // The session that this client made itself, and may therefore drop. Null while it only has the one it was given.
+  private own: AccountSession | null;
   // The login that this client received and that no session has yet.
   private received: AuthData | null = null;
 
@@ -31,6 +33,7 @@ export class LineSession {
     private readonly link: LineAccountLink = {},
   ) {
     this.account = link.session ?? new AccountSession(auth ?? null, onTokenRefreshed);
+    this.own = link.session ? null : this.account;
   }
 
   /** The login that the next request signs with. */
@@ -57,8 +60,9 @@ export class LineSession {
 
   /** A QR login starts: this client has no login until it ends. A session shared with others keeps its own. */
   startLogin(): void {
-    if (this.account !== this.link.session) this.account.drop();
-    this.account = new AccountSession(null, this.onTokenRefreshed);
+    this.own?.drop();
+    this.own = new AccountSession(null, this.onTokenRefreshed);
+    this.account = this.own;
     this.received = null;
   }
 
