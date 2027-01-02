@@ -4,7 +4,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that e
 
 It ships as a **modular pnpm-workspace monorepo** that builds into two runnable servers:
 
-- **Composed server** (`@raidenyn/server`, the default) — all **seventeen** tools: five messenger tools plus twelve bank/ledger tools.
+- **Composed server** (`@raidenyn/server`, the default) — all **eighteen** tools: five messenger tools plus thirteen bank/ledger tools.
 - **Standalone messenger server** (`@raidenyn/line-mcp`) — the **five** messenger tools only, with no bank code, no bank data, and a smaller dependency and Docker footprint.
 
 ## Packages
@@ -17,7 +17,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `@raidenyn/line-client-sqlite` | SQLite-backed message cache + persistence-migration primitives, wrapping the client. | `line-client`, `better-sqlite3` |
 | `@raidenyn/mcp-runtime` | Generic, product-agnostic MCP-over-HTTP scaffolding: Express host, per-request server/transport, token codec, one `AuthProvider`. Imports no product package. | `express`, MCP SDK (peer) |
 | `@raidenyn/line-mcp` | Messenger product: the five messenger tools + guides, OAuth/LINE auth provider, import service, sync loop, and the **standalone** server. | `line-client`, `line-client-sqlite`, `mcp-runtime` |
-| `@raidenyn/bank-mcp` | Bank product: the twelve bank/ledger tools + guides, the agent skills under `line://skills`, owner-scoped ledger on `bank/bank.db`, template/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
+| `@raidenyn/bank-mcp` | Bank product: the thirteen bank/ledger tools + guides, the agent skills under `line://skills`, owner-scoped ledger on `bank/bank.db`, template/preset stores, parser, FX. Imports no `line-mcp`; nothing under `src/ledger/` imports `line-client`. | `line-client`, `mcp-runtime`, `better-sqlite3` |
 | `@raidenyn/server` | Composition root — the **only** package importing both product packages; wires them onto `mcp-runtime` and owns the data root, secret, and legacy-persistence migration. | all of the above + MCP SDK |
 
 ## Tools
@@ -39,6 +39,7 @@ Six workspace packages under `packages/*`, with a strict, one-directional depend
 | `sample_messages` | Raw text messages, and bank notices sent as flex messages, with timestamps, each shortened to 500 characters; `since`/`until` select a historical range, returned in pages of at most 50 — use before writing regex templates |
 | `manage_templates` | Save, update, delete, list regex templates + currency aliases; discover/apply built-in bank presets. A write is two calls: its effect, then the confirmation |
 | `ledger_status` | Fetch new messages of every ledger source from LINE, store the bank transactions in them, and report the owner's settings, sources, last catch-up and transaction counts; before setup it answers the structured error `setup_required` |
+| `ledger_health` | For a script or monitor: report from stored state alone how the catch-up of the LINE sources is doing (how many, how many never caught up, oldest and newest last success, failures by kind). Changes nothing and is marked read-only; `check_line_auth: true` also asks LINE once whether the sign-in is still accepted, without renewing it |
 | `manage_accounts` | Add, get, list and update ledger sources (LINE chats), their accounts and the cards under an account, also accounts without LINE (cash, a bank that sends nothing to LINE); read and update the owner's base currency (set once) and timezone; ask LINE for a time range again |
 | `manage_categories` | Add, list, rename and delete the owner's categories and tags, named by their names; the category `internal transfer` is built in |
 | `manage_merchants` | Add, list, update and delete the owner's merchants: patterns for the merchant codes of bank messages and the categories they stand for. Every write is applied at once to all open transactions |
@@ -136,6 +137,17 @@ the six contract codes. The ledger refreshes itself every hour, and `list_transa
 `analyze_transactions` say with `incomplete` when a source could not be caught up; chat exports imported while LINE is down are
 ingested all the same. Sources, accounts and cards are owner-scoped: another account on the same data root never sees them.
 
+#### Check the health without a model
+
+`ledger_health` is the one ledger tool that never writes, so a client that runs only read-only tools without a model can call it, for example Hermes:
+
+```bash
+hermes connectors call mcp:line ledger_health
+hermes connectors call mcp:line ledger_health --args '{"check_line_auth": true}'
+```
+
+The times are those of the last successful catch-ups, which the server runs every hour by default. They are no live check of LINE: compare `oldest_caught_up_at` with your own clock. Only the second command asks LINE, once, whether it accepts the sign-in now. The fields are described in [`ledger_health.md`](packages/bank-mcp/docs/guide/tools/ledger_health.md).
+
 ### Transaction workflow
 
 Some LINE channels (e.g. UOB Thai, CardX Thailand, SCB Connect) deliver bank notifications as templated messages. The bank tools extract structured data from them without any hardcoded parsers; templates are saved per-chat on the server and auto-loaded.
@@ -174,7 +186,7 @@ Never run two servers against the same data root on one host. The composed serve
 
 ### Docker (recommended)
 
-Both runtime targets are published to the **public** GitHub Container Registry as `ghcr.io/raidenyn/line-mcp-full` (composed, seventeen tools) and `ghcr.io/raidenyn/line-mcp` (standalone, five tools). Both packages are public **once the owner has completed the one-time visibility flip** described in [docs/RELEASING.md](docs/RELEASING.md#first-publication-the-one-way-visibility-flip); until then each package is created private by its first publication and an anonymous pull fails. After the flip, pulling needs no authentication and no access grant.
+Both runtime targets are published to the **public** GitHub Container Registry as `ghcr.io/raidenyn/line-mcp-full` (composed, eighteen tools) and `ghcr.io/raidenyn/line-mcp` (standalone, five tools). Both packages are public **once the owner has completed the one-time visibility flip** described in [docs/RELEASING.md](docs/RELEASING.md#first-publication-the-one-way-visibility-flip); until then each package is created private by its first publication and an anonymous pull fails. After the flip, pulling needs no authentication and no access grant.
 
 #### Pull the published images
 
@@ -197,7 +209,7 @@ an authorization error; wait for the flip rather than authenticating manually.
 Run each image against **its own** data root:
 
 ```bash
-# Composed server (seventeen tools) on host port 3000
+# Composed server (eighteen tools) on host port 3000
 docker run -d --name line-mcp-full \
   -p 3000:3000 \
   -v bank-mcp-data:/data \
@@ -236,7 +248,7 @@ docker pull ghcr.io/raidenyn/line-mcp-full@sha256:<digest>
 Two build targets share one multi-stage `Dockerfile`:
 
 ```bash
-# Composed server (seventeen tools) — the docker-compose default
+# Composed server (eighteen tools) — the docker-compose default
 docker compose up -d line-mcp-full
 claude mcp add --transport http --scope user line http://localhost:3000/mcp
 
@@ -386,9 +398,9 @@ pnpm exec vitest run tests/docker/docker-smoke.test.ts          # both Docker ta
 The repository ships four distinct test surfaces:
 
 - **`test:unit`** — in-process unit, contract, and migration tests plus the package import-boundary guard. No LINE session, no Docker.
-- **`test:smoke`** — strict local LINE mock plus the **compiled** composed (`packages/server/dist/cli.js`) and standalone (`packages/line-mcp/dist/cli.js`) CLIs, run as real child processes against a deterministic in-process mock gateway. Four scenarios: composed seeded credentials, standalone seeded credentials, composed full OAuth (PKCE → PIN → certificate reuse → MCP token issuance → MCP token refresh), and standalone full OAuth. The composed scenario exercises all seventeen MCP tools; the standalone scenario exercises all five messenger tools and asserts the bank surfaces are absent. Requires no `.line-auth.json`, no LINE credentials, and no Docker.
+- **`test:smoke`** — strict local LINE mock plus the **compiled** composed (`packages/server/dist/cli.js`) and standalone (`packages/line-mcp/dist/cli.js`) CLIs, run as real child processes against a deterministic in-process mock gateway. Four scenarios: composed seeded credentials, standalone seeded credentials, composed full OAuth (PKCE → PIN → certificate reuse → MCP token issuance → MCP token refresh), and standalone full OAuth. The composed scenario exercises all eighteen MCP tools; the standalone scenario exercises all five messenger tools and asserts the bank surfaces are absent. Requires no `.line-auth.json`, no LINE credentials, and no Docker.
 - **`test:e2e`** — manual live LINE account verification. Export a real session to `.line-auth.json`, then run; the suite launches the composed server, seeds a `TEST_TOKEN` bypass, and connects over the MCP HTTP transport. Excluded from the PR-blocking CI gate; run as a pre-release check.
-- **Docker smoke** — runtime-image startup and the exact tool surface per container (composed = seventeen tools, standalone = five) over a real MCP `tools/list`. Run via `tests/docker/docker-smoke.test.ts`.
+- **Docker smoke** — runtime-image startup and the exact tool surface per container (composed = eighteen tools, standalone = five) over a real MCP `tools/list`. Run via `tests/docker/docker-smoke.test.ts`.
 
 `LINE_API_BASE_URL` may be set in tests or local development to point the LINE client at a different gateway (the smoke suite sets it to the local mock). Production deployments leave it unset: the default gateway is LINE, and any configured override still receives real LINE authorization headers, so only point it at a trusted endpoint.
 
