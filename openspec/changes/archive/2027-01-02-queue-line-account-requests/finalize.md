@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/308-give-each-line-account-one-session-and-o`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/314`
+- **Archive**: `openspec/changes/archive/2027-01-02-queue-line-account-requests/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/feat-308-give-each-line-40978489818bd428`
