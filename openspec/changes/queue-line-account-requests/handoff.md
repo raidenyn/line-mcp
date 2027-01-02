@@ -7,8 +7,8 @@
 
 ## State
 
-- Current task: none — all tasks of `tasks.md` are done; review, verify and finalize follow.
-- Head commit: `b346e662` on `feat/308-give-each-line-account-one-session-and-o` (before this file's commit)
+- Current task: none — all tasks of `tasks.md` are done and reviewed; verify and finalize follow.
+- Head commit: `01ba66a0` on `feat/308-give-each-line-account-one-session-and-o` (before this file's commit)
 - Tasks: `6` of `6` complete
 
 ## Verified
@@ -17,7 +17,10 @@
 - `pnpm exec vitest run tests/smoke/login-during-renewal.test.ts tests/smoke/auth-cross-root-isolation.test.ts` — 3 passed.
 - `pnpm exec vitest run packages/server/src` after a build — 229 passed.
 - `pnpm exec vitest list packages` at the merge base and on the branch — 4,617 and 4,646 names; the 14 names
-  that are gone are all in the table below, and each of the other new names is a new case.
+  that are gone are all in the table below, and each of the other new names is a new case. The review added
+  three more new cases afterwards (4,649).
+- Whole-branch review: round 1 found 0 critical, 2 high, 1 low, all fixed in the `fix(line-client)` commit;
+  round 2 found nothing.
 
 ## Acceptance criteria of issue #308
 
@@ -76,11 +79,13 @@ estimate of about 1,400 lines in about 20 files.
 - One time limit covers a whole turn (signing, send, renewal, repeat), not each request in it.
 - The factory options `resolveCredentials` and `onAuthRefreshed` and the method `recordRefreshedAuth` are gone;
   `resolveSession` and the account session replace them.
+- `list_chats` asks LINE for one thing at a time, contact batches included, so a call that has failed leaves
+  nothing in the account's queue (found by the review).
 - The entry of `signer.ts` in `biome.json` is removed: the file is now within the limit of 15.
 
 ## Remaining
 
-- Whole-branch review, verify, finalize and the pull request.
+- Verify, finalize and the pull request.
 
 ## Risks
 
