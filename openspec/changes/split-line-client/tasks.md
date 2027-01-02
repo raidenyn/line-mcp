@@ -11,7 +11,7 @@
 
 - [x] 2.1 Describe the new files in `docs/ARCHITECTURE.md`. Outcome: its section on `line-client` names the nine files, and no text places the renewal state in `client.ts`. (evidence: grep for the old names and ./verify at 28b5043)
   Verify: `./verify` and `! grep -q 'LineClient\.\(refreshLocks\|lastRenewals\)' docs/ARCHITECTURE.md`
-- [ ] 2.2 Record the evidence for the pull request in `handoff.md`. Outcome: it holds the comparison of the case names, of `dist/index.d.ts` and the class, the scores, the result of the packed package, and the list of changed files with none of a package that uses the client.
+- [x] 2.2 Record the evidence for the pull request in `handoff.md`. Outcome: it holds the comparison of the case names, of `dist/index.d.ts` and the class, the scores, the result of the packed package, and the list of changed files with none of a package that uses the client. (evidence: handoff.md, the packed-package test and ./verify at e74158a)
   Verify: `./verify` and `test -z "$(git diff --name-only origin/main...HEAD -- packages/line-client-sqlite packages/line-mcp packages/bank-mcp packages/server tests/smoke packages/line-client/src/signer.ts)"`
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
