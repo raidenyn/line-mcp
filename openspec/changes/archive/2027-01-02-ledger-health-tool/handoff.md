@@ -7,7 +7,7 @@
 
 ## State
 
-- Current task: `none — all tasks complete`; the verify and finalize steps follow
+- Current task: `none — change complete and archived`. Only the merge by the owner remains. `main` with #312 was merged in, see the last note under "Decided without you" in `brainstorm.md`
 - Head commit: the newest commit of `feat/ledger-health-tool`
 - Tasks: 5 of 5 complete
 
