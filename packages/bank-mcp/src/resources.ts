@@ -31,6 +31,7 @@ const TOOL_GUIDES: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'sample_messages', description: 'When to use sample_messages, since/until params, role before template writing' },
   { name: 'manage_templates', description: 'When to use manage_templates, capture group requirements, time-bounded templates' },
   { name: 'ledger_status', description: 'When to use ledger_status, the setup_required answer, the owner settings and source list' },
+  { name: 'ledger_health', description: 'When to use ledger_health, the read-only check for scripts, what its times mean, check_line_auth, the Hermes commands' },
   { name: 'manage_accounts', description: 'When to use manage_accounts, source setup, accounts and cards, accounts without LINE, base currency set once, timezone inheritance, write keys' },
   { name: 'manage_categories', description: 'When to use manage_categories, category and tag names, the built-in internal transfer, categories and tags in use, write keys' },
   { name: 'manage_merchants', description: 'When to use manage_merchants, patterns for merchant codes, automatic and suggested categories, merchants in use, write keys' },
@@ -56,7 +57,7 @@ const SKILLS: ReadonlyArray<{ name: string; description: string }> = [
   { name: 'expense-ledger', description: 'The SKILL.md to install, once the owner said yes: a small skill that finds the other skills in later sessions' },
 ];
 
-/** Registers the bank overview (optional), the twelve bank tool guides, and the skills with their index. */
+/** Registers the bank overview (optional), the thirteen bank tool guides, and the skills with their index. */
 export function registerBankResources(server: McpServer, options: RegisterBankResourcesOptions = {}): void {
   const { includeOverview = true } = options;
 

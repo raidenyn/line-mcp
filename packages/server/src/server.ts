@@ -14,7 +14,7 @@ import {
   type LinePrincipal,
   type LineToolDeps,
 } from '@raidenyn/line-mcp';
-import type { AuthData } from '@raidenyn/line-client';
+import { checkLineSession, type AuthData } from '@raidenyn/line-client';
 import {
   TemplateStore,
   PresetStore,
@@ -33,6 +33,8 @@ import { createServerRequestClientFactory } from './request-client';
 import { buildRegistrations } from './registrations';
 
 const SERVER_VERSION = '1.0.0';
+/** The longest time that ledger_health waits for LINE. */
+const LINE_AUTH_CHECK_MS = 10_000;
 
 // The executable owns secret loading: importing @raidenyn/line-mcp never reads
 // or creates data/secret. The signing key is loaded here and injected into
@@ -213,6 +215,13 @@ export function createServer(options: ServerOptions): ComposedServer {
       });
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
+        // Not createRequestClient: its client renews the token and stores the new one.
+        checkLineAuth: async (principal) => {
+          const auth = await authProvider.resolveCredentials(principal);
+          return auth
+            ? checkLineSession(auth, { lineApiBaseUrl: options.lineApiBaseUrl, signal: AbortSignal.timeout(LINE_AUTH_CHECK_MS) })
+            : 'session_expired';
+        },
         refresher,
         templates,
         presets,

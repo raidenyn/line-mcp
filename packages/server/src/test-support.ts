@@ -91,6 +91,7 @@ export function buildComposedFixture(guideDir: string): ComposedFixture {
   const line: LineToolDeps = { createRequestClient, importService };
   const bank: BankToolDeps<LinePrincipal> = {
     createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
+    checkLineAuth: () => Promise.resolve('alive'),
     refresher: new LedgerRefresher({
       store: ledger,
       openPort: (owner) => createLineSourcePort({

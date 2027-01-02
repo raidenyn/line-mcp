@@ -132,12 +132,12 @@ afterEach(async () => {
 });
 
 describe('registerBankTools', () => {
-  it('registers exactly the twelve bank tools', () => {
+  it('registers exactly the thirteen bank tools', () => {
     const server = new FakeServer();
     registerBankTools(server as unknown as McpServer, makeContext(), makeDeps());
     expect([...server.tools.keys()].sort()).toEqual(
       [
-        'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+        'manage_templates', 'sample_messages', 'ledger_status', 'ledger_health', 'manage_accounts', 'manage_categories', 'list_transactions',
         'manage_merchants', 'analyze_transactions', 'classify_transactions', 'add_transactions', 'adjust_transactions',
         'reconcile_transactions',
       ].sort(),
@@ -347,10 +347,10 @@ describe('registerBankTools', () => {
 describe('registerBankResources', () => {
   const besideSkills = (server: FakeServer): string[] => [...server.resources.keys()].filter((uri) => !uri.startsWith('line://skills'));
 
-  it('registers the shared overview plus twelve tool guides by default, and the skills with their index', () => {
+  it('registers the shared overview plus thirteen tool guides by default, and the skills with their index', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    expect(besideSkills(server)).toHaveLength(13);
+    expect(besideSkills(server)).toHaveLength(14);
     expect(besideSkills(server)).toContain('line://guide/tools/reconcile_transactions');
     expect([...server.resources.keys()]).toEqual(expect.arrayContaining(['line://guide', 'line://skills', 'line://skills/period-report', 'line://skills/daily-report', 'line://skills/identify-merchant', 'line://skills/on-board-owner', 'line://skills/expense-ledger']));
   });
@@ -359,14 +359,14 @@ describe('registerBankResources', () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer, { includeOverview: false });
     const uris = besideSkills(server);
-    expect(uris).toHaveLength(12);
+    expect(uris).toHaveLength(13);
     expect(uris).not.toContain('line://guide');
   });
 
   it('reads the ledger guides without a missing-file placeholder', async () => {
     const server = new FakeServer();
     registerBankResources(server as unknown as McpServer);
-    for (const uri of ['ledger_status', 'manage_accounts', 'manage_categories', 'manage_merchants', 'list_transactions', 'analyze_transactions', 'reconcile_transactions'].map((name) => `line://guide/tools/${name}`)) {
+    for (const uri of ['ledger_status', 'ledger_health', 'manage_accounts', 'manage_categories', 'manage_merchants', 'list_transactions', 'analyze_transactions', 'reconcile_transactions'].map((name) => `line://guide/tools/${name}`)) {
       const reader = server.readers.get(uri);
       expect(reader, uri).toBeDefined();
       const read = await reader!(new URL(uri));

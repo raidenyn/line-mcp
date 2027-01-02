@@ -1,4 +1,4 @@
-import type { MessageReader } from '@raidenyn/line-client';
+import type { LineSessionState, MessageReader } from '@raidenyn/line-client';
 import type { Principal } from '@raidenyn/mcp-runtime';
 import type { TemplateStore } from '../template-store';
 import type { PresetStore } from '../preset-store';
@@ -7,7 +7,7 @@ import type { LedgerStore } from '../ledger/ledger-store';
 import type { LedgerRefresher } from '../ledger/refresh';
 
 /**
- * Everything the twelve bank tools need, injected explicitly rather than
+ * Everything the thirteen bank tools need, injected explicitly rather than
  * reached for through module globals.
  *
  * Two per-owner seams give two different principals two isolated views:
@@ -23,6 +23,11 @@ import type { LedgerRefresher } from '../ledger/refresh';
  */
 export interface BankToolDeps<P extends Principal> {
   createMessageReader(principal: P): Promise<MessageReader>;
+  /**
+   * Asks LINE once whether it accepts the sign-in of `principal`. It must not
+   * renew or store a token: `ledger_health`, which calls it, is marked read-only.
+   */
+  checkLineAuth(principal: P): Promise<LineSessionState>;
   refresher: LedgerRefresher;
   templates: TemplateStore;
   presets: PresetStore;

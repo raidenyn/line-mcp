@@ -184,7 +184,7 @@ describe('LINE MCP server e2e (real account)', () => {
     expect(extractText(result)).toMatch(/Failed to fetch image/);
   });
 
-  it('resources/list returns all 17 guide URIs', async () => {
+  it('resources/list returns all 19 guide URIs', async () => {
     const result = await mcpClient.listResources();
     const uris = result.resources.map((r) => r.uri);
     const expected = [
@@ -197,6 +197,7 @@ describe('LINE MCP server e2e (real account)', () => {
       'line://guide/tools/initiate_import',
       'line://guide/tools/complete_import',
       'line://guide/tools/ledger_status',
+      'line://guide/tools/ledger_health',
       'line://guide/tools/manage_accounts',
       'line://guide/tools/manage_categories',
       'line://guide/tools/manage_merchants',
