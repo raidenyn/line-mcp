@@ -5,6 +5,8 @@
 // (in ./signer) is lazy and only initializes on the first real signing call.
 
 export { LineClient } from './client';
+export { AccountSession } from './account-session';
+export type { LineAccountLink } from './session';
 export { LineHttpError, LineNotAuthenticatedError, classifyLineReadError } from './errors';
 export type {
   AuthData,
@@ -29,6 +31,7 @@ export type { StorageKeyMaterial, HmacInput } from './signer';
 export { withMessageCache } from './cached-message-reader';
 export type { MessageReader, MessageCache, ImportMessagesResult } from './cached-message-reader';
 
+import type { AccountSession } from './account-session';
 import { LineClient } from './client';
 import type { AuthData, Message, LineReadResult, MessageRangeOptions } from './types';
 import type { MessageReader } from './cached-message-reader';
@@ -71,13 +74,20 @@ export interface LineClientOptions {
   fetch?: typeof globalThis.fetch;
   onAuthRefreshed?: (snapshot: Readonly<AuthData>) => void | Promise<void>;
   lineApiBaseUrl?: string;
+  /** The account session to work through. `auth` and `onAuthRefreshed` are then not used. */
+  session?: AccountSession;
 }
 
 /**
  * Builds the public LineReadClient surface on top of a LineClient instance.
- * `auth` is cloned by LineClient itself (see session.ts), and refreshed
+ * `auth` is cloned (see account-session.ts), and refreshed
  * credentials are surfaced to `options.onAuthRefreshed` as an immutable
  * snapshot rather than by mutating the `auth` the caller passed in.
+ *
+ * A client built from `auth` has an account session of its own. Two such
+ * clients of one account do not share a renewal and do not wait for each
+ * other: to share the login and its queue, give both the same
+ * `options.session`.
  */
 export function createLineClient(auth: AuthData | null, options: LineClientOptions = {}): LineReadClient {
   const inner = new LineClient(
@@ -85,6 +95,7 @@ export function createLineClient(auth: AuthData | null, options: LineClientOptio
     options.fetch ?? globalThis.fetch,
     options.onAuthRefreshed,
     options.lineApiBaseUrl,
+    { session: options.session },
   );
 
   return {

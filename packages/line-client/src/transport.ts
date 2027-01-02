@@ -1,5 +1,6 @@
 import { LineApiError, LineHttpError } from './errors';
 import { getHmac, signForAccount } from './signer';
+import type { Turn } from './turn';
 import type { AuthData } from './types';
 
 export const DEFAULT_LINE_API_BASE_URL = 'https://line-chrome-gw.line-apps.com';
@@ -44,16 +45,23 @@ function lineHttpError(status: number, path: string, body: string): LineHttpErro
   return new LineHttpError(status, path, apiStatus, lineCode, lineNestedCode);
 }
 
-// Request option set only by the typed read (getMessagesBetween), see LineSession.request().
-export type ReadRequest = { signal?: AbortSignal };
+/** What the requests of one call of a client share, such as a walk through the history. */
+export interface Operation {
+  /** The caller gives up when it aborts. */
+  signal?: AbortSignal;
+  /** The next request may renew a token that is close to expiry. Only the first one does. */
+  mayRenew: boolean;
+  /** The status of that renewal when LINE refused it. Each call reports its own. */
+  refreshFailedStatus: number | null;
+}
 
 export interface RequestOptions {
   longPoll?: boolean;
   sessionId?: string;
   signal?: AbortSignal;
-  unauthenticated?: boolean;
-  // Typed read: stop before fetch when read.signal has aborted.
-  read?: ReadRequest;
+  operation?: Operation;
+  /** Send it once only: when LINE demands a renewal, the next request gets it and this one fails. */
+  once?: boolean;
 }
 
 /** Signs and sends one request to LINE's gateway and reads the answer. It keeps no login. */
@@ -64,19 +72,20 @@ export class LineTransport {
     this.baseUrl = baseUrl.replace(/\/$/, '');
   }
 
-  async send<T>(auth: AuthData | null, path: string, args: unknown, opts: RequestOptions = {}): Promise<T> {
+  async send<T>(turn: Turn, auth: Readonly<AuthData> | null, path: string, args: unknown, opts: RequestOptions = {}): Promise<T> {
+    turn.check();
     const body = JSON.stringify(args);
-    const accessToken = opts.unauthenticated ? '' : auth?.accessToken ?? '';
+    const accessToken = auth?.accessToken ?? '';
     // Once the account's real storage-key material is known (wrappedNonce is
     // populated), sign via signForAccount(): it checks the loaded storage key
     // and computes the HMAC as one atomic queued operation, so a concurrent
     // request for a *different* account can't swap the loaded storage key out
     // from under this one between the check and the sign (see signer.ts).
-    // Unauthenticated calls and the brief in-flight window during login (after
+    // Calls without a login and the brief in-flight window during login (after
     // qrCodeLoginV2 but before getEncryptedIdentityV3 resolves the identity,
     // when wrappedNonce is still '') fall back to plain getHmac, exactly as
     // before — there is no account-scoped storage key to coordinate yet.
-    const hmac = !opts.unauthenticated && auth?.wrappedNonce
+    const hmac = auth?.wrappedNonce
       ? await signForAccount(
           {
             mid: auth.mid,
@@ -92,8 +101,7 @@ export class LineTransport {
       ...BASE_HEADERS,
       'x-hmac': hmac,
     };
-    // Always the token that was signed: a refresh during signing may have
-    // changed `auth`, and LINE rejects a mismatched pair.
+    // Always the token that was signed: LINE rejects a mismatched pair.
     if (accessToken) {
       headers['x-line-access'] = accessToken;
     }
@@ -102,12 +110,12 @@ export class LineTransport {
       if (opts.sessionId) headers['x-line-session-id'] = opts.sessionId;
     }
 
-    opts.read?.signal?.throwIfAborted();
+    turn.check();
     const response = await this.fetchFn(this.baseUrl + path, {
       method: 'POST',
       headers,
       body,
-      signal: opts.read ? opts.read.signal : opts.signal,
+      signal: turn.signal,
     });
 
     if (!response.ok) {

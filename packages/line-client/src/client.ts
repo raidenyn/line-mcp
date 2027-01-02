@@ -2,7 +2,7 @@ import { LineContacts } from './contacts';
 import { LineHistory } from './history';
 import { LineLogin, PendingLogin } from './login';
 import { getImageBuffer } from './media';
-import { LineSession } from './session';
+import { LineSession, type LineAccountLink } from './session';
 import { DEFAULT_LINE_API_BASE_URL, LineTransport } from './transport';
 import type { AuthData, Chat, LineReadResult, Message, MessageRangeOptions } from './types';
 
@@ -18,9 +18,10 @@ export class LineClient {
     private readonly fetchFn: typeof globalThis.fetch = globalThis.fetch,
     onTokenRefreshed?: (snapshot: Readonly<AuthData>) => void | Promise<void>,
     lineApiBaseUrl = DEFAULT_LINE_API_BASE_URL,
+    link?: LineAccountLink,
   ) {
     const pending = new PendingLogin();
-    this.session = new LineSession(auth, new LineTransport(fetchFn, lineApiBaseUrl), pending, onTokenRefreshed);
+    this.session = new LineSession(auth, new LineTransport(fetchFn, lineApiBaseUrl), pending, onTokenRefreshed, link);
     this.qrLogin = new LineLogin(this.session, pending);
     this.contacts = new LineContacts(this.session);
     this.history = new LineHistory(this.session, this.contacts);

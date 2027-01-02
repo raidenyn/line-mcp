@@ -8,6 +8,7 @@ vi.mock('./signer', () => ({
   signForAccount: vi.fn().mockResolvedValue('fake-hmac'),
 }));
 
+import { AccountSession } from './account-session';
 import { LineClient } from './client';
 import { LineHttpError, LineNotAuthenticatedError } from './errors';
 import { signForAccount } from './signer';
@@ -77,7 +78,7 @@ describe('LineClient — concurrent refresh deduplication', () => {
     });
   }
 
-  it('two instances with the same mid fire only one tokenRefresh call', async () => {
+  it('two clients built directly with the same mid renew each for itself', async () => {
     const auth = makeSoonAuth('concurrent-mid-1');
     const mockFetch = makeRefreshFetch();
     const client1 = new LineClient(auth, mockFetch);
@@ -86,7 +87,7 @@ describe('LineClient — concurrent refresh deduplication', () => {
     await Promise.all([client1.listChats(), client2.listChats()]);
 
     const refreshCalls = mockFetch.mock.calls.filter(([url]: string[]) => url.includes('tokenRefresh'));
-    expect(refreshCalls).toHaveLength(1);
+    expect(refreshCalls).toHaveLength(2);
   });
 
   it('calls onTokenRefreshed exactly once after a successful refresh', async () => {
@@ -311,11 +312,11 @@ describe('LineClient — token refresh', () => {
       expect(callsTo(fetchFn, 'getRecentMessagesV2')).toHaveLength(1);
     });
 
-    it('lets a late client take over a finished refresh', async () => {
-      const auth = soonAuth('demand-late-client');
+    it('lets a late client of the same session use the renewed tokens', async () => {
       const fetchFn = makeFetch({ refresh: refreshOk });
-      const first = new LineClient(auth, fetchFn);
-      const late = new LineClient(auth, fetchFn);
+      const session = new AccountSession(soonAuth('demand-late-client'));
+      const first = new LineClient(null, fetchFn, undefined, undefined, { session });
+      const late = new LineClient(null, fetchFn, undefined, undefined, { session });
 
       await first.getMessages('g1');
       await late.getMessages('g1');
@@ -401,27 +402,15 @@ describe('LineClient — authenticateForRead', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('refresh failure is returned to each joined caller', async () => {
-    const soonExp = Math.floor(Date.now() / 1000) + 3600;
-    const soonJwt = `hdr.${Buffer.from(JSON.stringify({ exp: soonExp })).toString('base64url')}.sig`;
-    let resolveRefresh: ((r: Response) => void) | undefined;
-    const mockFetch = vi.fn().mockImplementation((url: string) => {
-      if (url.includes('tokenRefresh')) {
-        return new Promise<Response>(resolve => { resolveRefresh = resolve; });
-      }
-      return Promise.resolve(apiOk(null));
-    });
-    const client = new LineClient({ ...baseAuth, mid: 'read-refresh-fail-mid', accessToken: soonJwt }, mockFetch);
+  it('each overlapping read reports the failure of its own renewal', async () => {
+    const auth = soonAuth('read-refresh-fail-mid');
+    const mockFetch = vi.fn((url: string) => Promise.resolve(url.includes('tokenRefresh') ? httpErr(500) : apiOk([])));
+    const client = new LineClient(auth, mockFetch as typeof fetch);
 
-    const first = authenticateForRead(client);
-    const second = authenticateForRead(client);
-    await vi.waitFor(() => expect(resolveRefresh).toBeTypeOf('function'));
-    resolveRefresh!(httpErr(500));
+    await expect(Promise.all([authenticateForRead(client), authenticateForRead(client)]))
+      .resolves.toEqual([{ refreshFailedStatus: 500 }, { refreshFailedStatus: 500 }]);
 
-    await expect(first).resolves.toEqual({ refreshFailedStatus: 500 });
-    await expect(second).resolves.toEqual({ refreshFailedStatus: 500 });
-    const refreshCalls = mockFetch.mock.calls.filter(([url]: string[]) => url.includes('tokenRefresh'));
-    expect(refreshCalls).toHaveLength(1);
-    expect(sessionOf(client).auth.accessToken).toBe(soonJwt);
+    expect(mockFetch.mock.calls.filter(([url]) => url.includes('tokenRefresh'))).toHaveLength(2);
+    expect(sessionOf(client).auth.accessToken).toBe(auth.accessToken);
   });
 });

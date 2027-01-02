@@ -136,7 +136,9 @@ vi.mock('happy-dom', () => {
   return { Window: FakeWindow };
 });
 
+import { AccountSession } from './account-session';
 import { getHmac, initStorageKey, ensureStorageKey, signForAccount } from './signer';
+import { LineTransport } from './transport';
 
 // Prevent require('<assets>/ltsmSandbox.js') from loading the real 4.8 MB bundle.
 // vi.mock cannot intercept CJS require() inside async functions, so we pre-seed
@@ -353,5 +355,21 @@ describe('signForAccount — atomic interleaving', () => {
     await expect(signForAccount(nextKey, nextInput)).resolves.toEqual(
       'HMAC(u-after-fail|/p|[])',
     );
+  });
+
+  it('signs the requests of two logins of one account with the key of each, also after a failed save', async () => {
+    const login = (name: string) => ({
+      accessToken: name, refreshToken: 'rt', certificate: 'c', mid: 'u-one',
+      wrappedNonce: name, kdfParameter1: 'k1', kdfParameter2: 'k2',
+    });
+    const transport = new LineTransport(() => Promise.resolve(new Response('{"code":0,"data":null}')), 'http://line');
+    const session = new AccountSession(login('old'));
+
+    await session.request(transport, '/p', []);
+    await session.requestWith(login('new'), transport, '/p', []);
+    await expect(session.install(login('new'), () => Promise.reject(new Error('disk full')))).rejects.toThrow();
+    await session.request(transport, '/p', []);
+
+    expect(commandTrace).toEqual(['old', 'new', 'old'].flatMap(name => [['storage_key_init', name], ['get_hmac', name]]));
   });
 });
