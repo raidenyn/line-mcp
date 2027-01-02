@@ -101,7 +101,7 @@ describe('LineClient gateway base URL', () => {
 
     await client.getImageBuffer('http://127.0.0.1:19191/fixture.jpg');
 
-    expect(fetchFn).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:19191/fixture.jpg');
+    expect(fetchFn).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:19191/fixture.jpg', { signal: expect.any(AbortSignal) as AbortSignal });
   });
 });
 

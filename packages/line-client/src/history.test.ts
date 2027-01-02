@@ -649,40 +649,21 @@ describe('LineClient.getMessagesBetween', () => {
   });
 
   it('overlapping reads keep their own refresh outcome', async () => {
-    const refreshA = deferred<Response>();
-    const refreshAEntered = deferred<void>();
-    const recentA = deferred<Response>();
-    const recentAEntered = deferred<void>();
-    let refreshCalls = 0;
-    let recentCalls = 0;
+    const answers = { refresh: [httpErr(500), refreshOk()], recent: [httpErr(401), apiOk([])] };
     const fetchFn = makeFetch({
-      refresh: () => {
-        refreshCalls++;
-        if (refreshCalls === 1) { refreshAEntered.resolve(); return refreshA.promise; }
-        return refreshOk();
-      },
-      recent: () => {
-        recentCalls++;
-        if (recentCalls === 1) { recentAEntered.resolve(); return recentA.promise; }
-        return apiOk([]);
-      },
+      refresh: () => answers.refresh.shift()!,
+      recent: () => answers.recent.shift()!,
     });
     const client = new LineClient(soonAuth('between-overlap-outcome'), fetchFn);
 
-    const a = client.getMessagesBetween('g1', 0, 5000);
-    await refreshAEntered.promise;
-    refreshA.resolve(httpErr(500));
-    await recentAEntered.promise;
+    const [a, b] = await Promise.all([1, 2].map(() => client.getMessagesBetween('g1', 0, 5000)));
 
-    const b = await client.getMessagesBetween('g1', 0, 5000);
-    expect(b.ok).toBe(true);
-    expect(refreshCalls).toBe(2);
-
-    recentA.resolve(httpErr(401));
-    expect(await a).toEqual({
+    expect(answers).toEqual({ refresh: [], recent: [] });
+    expect(a).toEqual({
       ok: false,
       error: { kind: 'unavailable', message: 'LINE unavailable: token refresh failed' },
     });
+    expect(b.ok).toBe(true);
   });
 
   it('refresh 401 is best-effort', async () => {
@@ -699,7 +680,7 @@ describe('LineClient.getMessagesBetween', () => {
     expect((init?.headers as Record<string, string>)['x-line-access']).toBe(auth.accessToken);
   });
 
-  it('header token matches the signed token during an overlapping refresh', async () => {
+  it('header token matches the signed token when a later read renews it', async () => {
     const auth = soonAuth('between-header-token');
     const newToken = makeFakeJwt();
     let refreshCalls = 0;
@@ -708,30 +689,18 @@ describe('LineClient.getMessagesBetween', () => {
       recent: () => apiOk([]),
     });
     const client = new LineClient(auth, fetchFn);
-    const signerEntered = deferred<void>();
-    const signerGate = deferred<string>();
-    let signedToken: string | undefined;
-    // Hold back only read A's history request; the refresh is signed too.
-    vi.mocked(signForAccount).mockImplementation((_account, input) => {
-      if (signedToken !== undefined || !input.path.includes('getRecentMessagesV2')) return Promise.resolve('fake-hmac');
-      signedToken = input.accessToken;
-      signerEntered.resolve();
-      return signerGate.promise;
-    });
+    const signed = vi.mocked(signForAccount);
+    signed.mockClear();
 
-    const a = client.getMessagesBetween('g1', 0, 5000);
-    await signerEntered.promise;
-    expect((await client.getMessagesBetween('g1', 0, 5000)).ok).toBe(true);
-    expect(refreshCalls).toBe(2);
-    signerGate.resolve('fake-hmac');
-    expect((await a).ok).toBe(true);
+    const reads = await Promise.all([1, 2].map(() => client.getMessagesBetween('g1', 0, 5000)));
+    expect(reads.map(read => read.ok)).toEqual([true, true]);
 
+    const isHistory = (path: string) => path.includes('getRecentMessagesV2');
+    const signedTokens = signed.mock.calls.map(([, input]) => input).filter(input => isHistory(input.path)).map(input => input.accessToken);
     const headerTokens = callsTo(fetchFn, 'getRecentMessagesV2')
       .map(([, init]) => (init?.headers as Record<string, string>)['x-line-access']);
-    expect(signedToken).toBe(auth.accessToken);
-    // B sent the refreshed token; A must send the token it signed, not B's.
-    expect(headerTokens.sort()).toEqual([signedToken, newToken].sort());
-    vi.mocked(signForAccount).mockResolvedValue('fake-hmac');
+    expect(signedTokens).toEqual([auth.accessToken, newToken]);
+    expect(headerTokens).toEqual(signedTokens);
   });
 
   it('fails whole range when a later page fails', async () => {

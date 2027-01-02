@@ -11,7 +11,8 @@ import {
   publicEndpointConfig,
   type PublicEndpointConfig,
 } from './line-auth-provider';
-import { FileCredentialStore, persistAuthData } from './credential-store';
+import { FileCredentialStore, loadStoredAuthRecord, persistAuthData } from './credential-store';
+import { renewAccount } from '../../../../tests/support/account-session';
 
 // Guard against any accidental real LINE network use in the refresh round-trip.
 vi.mock('@raidenyn/line-client', async importOriginal => {
@@ -163,43 +164,41 @@ describe('resolveCredentials', () => {
     expect(await provider.resolveCredentials(bad)).toBeNull();
   });
 
-  it('prefers the in-memory freshest snapshot over disk', async () => {
+  it('prefers the login of the session over disk', async () => {
     const provider = providerWith(publicEndpointConfig(3000, ''), dir);
     persistAuthData(AUTH, 'Personal LINE', dir);
-    const fresher: AuthData = { ...AUTH, accessToken: 'access-rotated' };
-    provider.recordRefreshedAuth(fresher);
+    await renewAccount(provider, { ...AUTH, accessToken: 'access-rotated' });
+    persistAuthData(AUTH, 'Personal LINE', dir);
     const resolved = await provider.resolveCredentials({
       provider: 'line', subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'],
     });
     expect(resolved?.accessToken).toBe('access-rotated');
   });
 
-  it('never resolves one provider\'s recorded credential from another provider on a different dataRoot (same MID)', async () => {
+  it('never resolves one provider\'s renewed login from another provider on a different dataRoot (same MID)', async () => {
     const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'line-provider-other-'));
     try {
       const providerA = providerWith(publicEndpointConfig(3000, ''), dir);
       const providerB = providerWith(publicEndpointConfig(3000, ''), otherDir);
-      providerA.recordRefreshedAuth({ ...AUTH, accessToken: 'root-a-access' });
-      providerB.recordRefreshedAuth({ ...AUTH, accessToken: 'root-b-access' });
+      persistAuthData(AUTH, undefined, dir);
+      persistAuthData(AUTH, undefined, otherDir);
+      await renewAccount(providerA, { ...AUTH, accessToken: 'root-a-access' });
 
       const principal = { provider: 'line' as const, subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'] };
       const resolvedFromA = await providerA.resolveCredentials(principal);
       const resolvedFromB = await providerB.resolveCredentials(principal);
 
       expect(resolvedFromA?.accessToken).toBe('root-a-access');
-      expect(resolvedFromB?.accessToken).toBe('root-b-access');
+      expect(resolvedFromB?.accessToken).toBe(AUTH.accessToken);
+      expect(loadStoredAuthRecord(AUTH.mid, otherDir)?.accessToken).toBe(AUTH.accessToken);
     } finally {
       fs.rmSync(otherDir, { recursive: true, force: true });
     }
   });
 
-  it('prefers a fresher snapshot installed by recordRefreshedAuth during a pending disk load', async () => {
-    // Regression: freshestCredential awaits credentialStore.load(mid); a
-    // concurrent recordRefreshedAuth() during that await installs a fresher
-    // snapshot. The load resolving with a STALE disk value must NOT overwrite
-    // the in-memory fresher value. (The slowStore captures a stale snapshot
-    // at construction so recordRefreshedAuth's own persist does not feed back
-    // into the load result.)
+  it('prefers a login that the session got during a pending disk load', async () => {
+    // A login that the session gets while the store still loads must not be
+    // replaced by the older one that the load returns.
     persistAuthData(AUTH, 'Personal LINE', dir);
     const staleFromDisk: AuthData = { ...AUTH };
     let releaseLoad!: () => void;
@@ -220,18 +219,15 @@ describe('resolveCredentials', () => {
     });
     const principal = { provider: 'line' as const, subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'] };
     const pending = provider.resolveCredentials(principal);
-    // While the disk load is still pending, install a fresher snapshot.
     const fresher: AuthData = { ...AUTH, accessToken: 'access-rotated-during-load' };
-    provider.recordRefreshedAuth(fresher);
+    provider.seedTestToken('seeded', fresher);
+    await provider.authenticate(bearer('seeded'));
     releaseLoad();
     const resolved = await pending;
     expect(resolved?.accessToken).toBe('access-rotated-during-load');
   });
 
-  it('returns the snapshot installed by recordRefreshedAuth during a pending disk load that ultimately finds no record', async () => {
-    // Same TOCTOU, but the disk load returns null — without the re-check,
-    // resolveCredentials would return null despite the fresh snapshot that
-    // arrived mid-load.
+  it('returns the login that the session got during a pending disk load that finds no record', async () => {
     let releaseLoad!: () => void;
     const loadHeld = new Promise<void>(resolve => { releaseLoad = resolve; });
     const slowStore: import('./credential-store').CredentialStore = {
@@ -251,7 +247,8 @@ describe('resolveCredentials', () => {
     const principal = { provider: 'line' as const, subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'] };
     const pending = provider.resolveCredentials(principal);
     const fresher: AuthData = { ...AUTH, accessToken: 'access-fresh-no-disk' };
-    provider.recordRefreshedAuth(fresher);
+    provider.seedTestToken('seeded', fresher);
+    await provider.authenticate(bearer('seeded'));
     releaseLoad();
     const resolved = await pending;
     expect(resolved?.accessToken).toBe('access-fresh-no-disk');

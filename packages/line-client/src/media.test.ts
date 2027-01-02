@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 
+vi.mock('./signer', () => ({ signForAccount: vi.fn().mockResolvedValue('fake-hmac') }));
+
 import { LineClient } from './client';
-import { baseAuth, httpErr } from '../../../tests/support/line-client-fixtures';
+import { LineTimeoutError } from './errors';
+import { apiOk, baseAuth, httpErr } from '../../../tests/support/line-client-fixtures';
 
 describe('LineClient.getImageBuffer', () => {
   it('returns buffer and mimeType on success', async () => {
@@ -43,5 +46,22 @@ describe('LineClient.getImageBuffer', () => {
     const mockFetch = vi.fn().mockResolvedValue(httpErr(404));
     const client = new LineClient(baseAuth, mockFetch);
     await expect(client.getImageBuffer('https://example.com/img.jpg')).rejects.toThrow('404');
+  });
+
+  it('gives up a download that hangs, and keeps no request of the account waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const body = new ReadableStream({ start: controller => controller.enqueue(new Uint8Array([1])) });
+      const fetchFn = vi.fn((url: string) => Promise.resolve(url.includes('img') ? new Response(body) : apiOk([])));
+      const client = new LineClient(baseAuth, fetchFn as typeof fetch);
+
+      const download = client.getImageBuffer('https://example.com/img.jpg').catch((err: unknown) => err);
+      await expect(client.getMessages('g1')).resolves.toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(await download).toEqual(new LineTimeoutError(60_000));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -42,6 +42,22 @@ export class LineNotAuthenticatedError extends Error {
   }
 }
 
+/** LINE, or the signing of the request, did not answer in time. */
+export class LineTimeoutError extends Error {
+  constructor(readonly limitMs: number) {
+    super(`LINE did not answer within ${limitMs / 1000} seconds`);
+    this.name = 'LineTimeoutError';
+  }
+}
+
+/** The signing sandbox left a command without an answer, or did not start. No request can be signed any more. */
+export class SandboxBrokenError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('LINE requests can no longer be signed; restart the server', options);
+    this.name = 'SandboxBrokenError';
+  }
+}
+
 // Gateway code: the refresh could not be done now, try again.
 const AUTH_RETRY_REQUIRED = 10202;
 // Talk code: LINE wants the access token renewed, whatever its expiry says.
@@ -151,6 +167,12 @@ export function classifyLineReadError(
     }
     if (err instanceof LineHttpError) return classifyHttpError(err, context?.refreshFailedTransiently);
     if (err instanceof LineApiError) return classifyApiError(err);
+    if (err instanceof LineTimeoutError) {
+      return lineReadError('unavailable', 'LINE unavailable: no answer in time', err);
+    }
+    if (err instanceof SandboxBrokenError) {
+      return lineReadError('unavailable', 'LINE unavailable: requests can no longer be signed; restart the server', err);
+    }
     if (err instanceof TypeError) {
       return lineReadError('unavailable', 'LINE unavailable: network error', err);
     }

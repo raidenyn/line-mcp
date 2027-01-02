@@ -12,7 +12,7 @@ vi.mock('@raidenyn/line-client', async importOriginal => {
   };
 });
 
-import { LineNotAuthenticatedError, classifyLineReadError, createLineClient } from '@raidenyn/line-client';
+import { AccountSession, LineNotAuthenticatedError, classifyLineReadError, createLineClient } from '@raidenyn/line-client';
 import { createRequestClientFactory } from './request-client';
 
 describe('createRequestClientFactory gateway forwarding', () => {
@@ -21,6 +21,7 @@ describe('createRequestClientFactory gateway forwarding', () => {
       accessToken: 'access', refreshToken: 'refresh', certificate: 'certificate', mid: 'u-smoke',
       wrappedNonce: 'nonce', kdfParameter1: 'kdf1', kdfParameter2: 'kdf2',
     };
+    const session = new AccountSession(authData);
     const factory = createRequestClientFactory({
       cache: {
         getMessages: vi.fn().mockReturnValue([]),
@@ -28,14 +29,14 @@ describe('createRequestClientFactory gateway forwarding', () => {
         latestTimestamp: vi.fn().mockReturnValue(null),
         getDistinctChatMids: vi.fn().mockReturnValue([]),
       },
-      resolveCredentials: vi.fn().mockResolvedValue(authData),
+      resolveSession: vi.fn().mockResolvedValue(session),
       lineApiBaseUrl: 'http://127.0.0.1:18200',
     });
 
     await factory({ provider: 'line', subject: authData.mid, mid: authData.mid, scopes: ['line'] });
 
-    expect(createLineClient).toHaveBeenCalledWith(authData, {
-      onAuthRefreshed: undefined,
+    expect(createLineClient).toHaveBeenCalledWith(null, {
+      session,
       lineApiBaseUrl: 'http://127.0.0.1:18200',
     });
   });
@@ -48,7 +49,7 @@ describe('createRequestClientFactory without credentials', () => {
         getMessages: vi.fn(), upsertMessages: vi.fn(), importMessages: vi.fn(),
         latestTimestamp: vi.fn(), getDistinctChatMids: vi.fn(),
       },
-      resolveCredentials: vi.fn().mockResolvedValue(null),
+      resolveSession: vi.fn().mockResolvedValue(null),
     });
     const error: unknown = await factory({ provider: 'line', subject: 'u-smoke', mid: 'u-smoke', scopes: ['line'] })
       .catch((caught: unknown) => caught);

@@ -26,13 +26,18 @@ interface LoginAttempt {
 
 /** The QR code login, from the code to the tokens and identity keys of the session. */
 export class LineLogin {
-  completedAuth: AuthData | null = null;
+  private completed = false;
   private resolvePin: ((v: string | null) => void) | null = null;
   // Aborts all in-flight fetch calls when a new login() cancels the previous session
   private abortController: AbortController | null = null;
   private generation = 0;
 
   constructor(private readonly session: LineSession, private readonly pending: PendingLogin) {}
+
+  /** The login that the last QR login brought, with the tokens of a later renewal. */
+  get completedAuth(): AuthData | null {
+    return this.completed ? this.session.auth : null;
+  }
 
   async waitForPin(): Promise<string | null> {
     return this.pending.pin;
@@ -52,25 +57,23 @@ export class LineLogin {
     const abortController = new AbortController();
     this.abortController = abortController;
     // QR bootstrap must not reuse an existing account credential.
-    this.session.auth = null;
-    this.completedAuth = null;
+    this.session.startLogin();
+    this.completed = false;
     this.pending.completion = null;
     this.pending.error = null;
 
-    const { authSessionId } = await this.session.request<{ authSessionId: string }>(
+    const { authSessionId } = await this.session.requestBeforeLogin<{ authSessionId: string }>(
       '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/createSession',
       [{}],
-      { unauthenticated: true },
     );
 
-    const { callbackUrl, longPollingMaxCount } = await this.session.request<{
+    const { callbackUrl, longPollingMaxCount } = await this.session.requestBeforeLogin<{
       callbackUrl: string;
       longPollingMaxCount: number;
       longPollingIntervalSec: number;
     }>(
       '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/createQrCode',
       [{ authSessionId }],
-      { unauthenticated: true },
     );
 
     if (generation !== this.generation) return { qrUrl: callbackUrl };
@@ -148,7 +151,7 @@ export class LineLogin {
     for (let i = 0; i < longPollingMaxCount; i++) {
       try {
         process.stderr.write(`[LINE] checkQrCodeVerified attempt ${i + 1}/${longPollingMaxCount}\n`);
-        await this.session.request(
+        await this.session.requestBeforeLogin(
           '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginPermitNoticeService/checkQrCodeVerified',
           [{ authSessionId }],
           { longPoll: true, sessionId: authSessionId, signal },
@@ -169,7 +172,7 @@ export class LineLogin {
   // returns an error and we proceed to PIN flow. Returns whether the certificate was accepted.
   private async verifyCertificate(attempt: LoginAttempt, certificate: string | null): Promise<boolean> {
     try {
-      await this.session.request(
+      await this.session.requestBeforeLogin(
         '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/verifyCertificate',
         [{ authSessionId: attempt.authSessionId, certificate: certificate ?? '' }],
       );
@@ -185,7 +188,7 @@ export class LineLogin {
   // Gets a PIN from the server, signals it to any waiting list_chats call and
   // waits until the user entered it.
   private async confirmPin(attempt: LoginAttempt): Promise<void> {
-    const { pinCode } = await this.session.request<{ pinCode: string }>(
+    const { pinCode } = await this.session.requestBeforeLogin<{ pinCode: string }>(
       '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginService/createPinCode',
       [{ authSessionId: attempt.authSessionId }],
     );
@@ -205,7 +208,7 @@ export class LineLogin {
     const { authSessionId, signal } = attempt;
     for (let poll = 1; poll <= 10; poll++) {
       try {
-        await this.session.request(
+        await this.session.requestBeforeLogin(
           '/api/talk/thrift/LoginQrCode/SecondaryQrCodeLoginPermitNoticeService/checkPinCodeVerified',
           [{ authSessionId }],
           { longPoll: true, sessionId: authSessionId, signal },
@@ -223,7 +226,7 @@ export class LineLogin {
 
   // Exchanges the confirmed QR session for tokens and the account's identity keys.
   private async establishSession(attempt: LoginAttempt): Promise<void> {
-    const loginData = await this.session.request<{
+    const loginData = await this.session.requestBeforeLogin<{
       certificate: string;
       tokenV3IssueResult: { accessToken: string; refreshToken: string };
       mid: string;
@@ -236,8 +239,8 @@ export class LineLogin {
 
     if (this.isSuperseded(attempt)) return;
 
-    // Set auth so HMAC uses accessToken for the identity fetch below
-    this.session.auth = {
+    // The identity fetch below signs with these tokens, in the queue of the account
+    this.session.receiveLogin({
       accessToken,
       refreshToken,
       certificate: loginData.certificate,
@@ -245,13 +248,13 @@ export class LineLogin {
       wrappedNonce: '',
       kdfParameter1: '',
       kdfParameter2: '',
-    };
+    });
 
     const identityData = await this.session.request<{
       wrappedNonce: string;
       kdfParameter1: string;
       kdfParameter2: string;
-    }>('/api/talk/thrift/Talk/TalkService/getEncryptedIdentityV3', []);
+    }>('/api/talk/thrift/Talk/TalkService/getEncryptedIdentityV3', [], { signal: attempt.signal });
 
     if (this.isSuperseded(attempt)) return;
 
@@ -264,7 +267,7 @@ export class LineLogin {
 
     if (this.isSuperseded(attempt)) return;
 
-    this.completedAuth = {
+    this.session.completeLogin({
       accessToken,
       refreshToken,
       certificate: loginData.certificate,
@@ -272,8 +275,8 @@ export class LineLogin {
       wrappedNonce: identityData.wrappedNonce,
       kdfParameter1: identityData.kdfParameter1,
       kdfParameter2: identityData.kdfParameter2,
-    };
-    this.session.auth = this.completedAuth;
+    });
+    this.completed = true;
 
     this.pending.completion = null;
   }

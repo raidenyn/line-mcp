@@ -1,5 +1,5 @@
 import { type Express, type Request as ExpressRequest } from 'express';
-import { AuthData } from '@raidenyn/line-client';
+import { AccountSession, type AuthData } from '@raidenyn/line-client';
 import {
   type AuthProvider,
   type Principal,
@@ -116,11 +116,10 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
   private readonly refreshTtlSeconds: number;
   // e2e-only bearer bypass; never populated in production.
   private readonly testOverrides = new Map<string, AuthData>();
-  // Freshest-known LINE credential per MID, owned by THIS provider instance —
-  // never a module-level map. Two providers on the same MID but different
-  // dataRoots (two independent LineAuthProvider instances in one process)
-  // each get their own map, so neither can resolve the other's snapshot.
-  private readonly freshness = new Map<string, AuthData>();
+  // The one session of each LINE account, owned by THIS provider instance —
+  // never a module-level map: two providers with different data roots in one
+  // process must not see each other's logins.
+  private readonly sessions = new Map<string, AccountSession>();
 
   constructor(private readonly options: LineAuthProviderOptions) {
     const { endpoints } = options;
@@ -152,7 +151,7 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
       lineApiBaseUrl: this.options.lineApiBaseUrl,
       issueTokens: (authData) => this.issueTokens(authData),
       issueFromRefresh: (token) => this.issueFromRefresh(token),
-      recordRefreshedAuth: (authData) => this.recordRefreshedAuth(authData),
+      sessionFor: (mid) => this.sessionFor(mid),
     });
   }
 
@@ -161,16 +160,11 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
     const token = bearerToken(request);
     if (!token) return null;
 
-    // e2e bypass: a seeded token maps straight to its AuthData. Prime the
-    // freshness cache ONLY if nothing is there yet, mirroring the priming-only
-    // guard in issueTokens(). A mid-session LINE token rotation
-    // (recordRefreshedAuth) updates the freshness map; an unconditional set
-    // here on every request would stomp that fresher snapshot back to the
-    // stale seeded snapshot and serve an already-superseded credential
-    // downstream.
+    // e2e bypass: a seeded token maps straight to its AuthData. The session
+    // takes it only when it has no login yet, so a renewed one is never undone.
     const override = this.testOverrides.get(token);
     if (override) {
-      if (!this.freshness.has(override.mid)) this.freshness.set(override.mid, override);
+      this.sessionFor(override.mid).adopt(override);
       return this.makePrincipal(override.mid, this.scopes);
     }
 
@@ -183,12 +177,15 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
     return makeWwwAuthenticate(this.options.endpoints.issuer.origin, this.options.endpoints.basePath);
   }
 
-  // Resolve the freshest LINE credential for an authenticated principal:
-  // in-memory freshest-snapshot first, then a lazy load by MID from the store.
-  // A missing record means the account must reauthorize.
-  async resolveCredentials(principal: LinePrincipal): Promise<Readonly<AuthData> | null> {
+  /** The session of the principal's account, or null when the account must reauthorize. */
+  async resolveSession(principal: LinePrincipal): Promise<AccountSession | null> {
     if (principal.subject !== principal.mid) return null;
-    return this.freshestCredential(principal.mid);
+    return this.loadSession(principal.mid);
+  }
+
+  /** The login that the principal's account uses now, or null when the account must reauthorize. */
+  async resolveCredentials(principal: LinePrincipal): Promise<Readonly<AuthData> | null> {
+    return (await this.resolveSession(principal))?.current ?? null;
   }
 
   /** e2e-only: register a bearer token that bypasses the codec. */
@@ -196,51 +193,43 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
     this.testOverrides.set(token, authData);
   }
 
-  /**
-   * Records the freshest known LINE credential for a MID — called both when a
-   * LINE token rotates mid-request and right after a login completes. Updates
-   * this provider's own in-memory snapshot FIRST (so it's served immediately,
-   * even to the request that triggered the refresh), then attempts an atomic
-   * disk replacement. Persistence failure is logged with a credential-free
-   * message and swallowed: the LINE token-refresh callback that drives this is
-   * synchronous and must never throw, and the fresh snapshot is still served
-   * from memory until restart.
-   */
-  recordRefreshedAuth(authData: AuthData): void {
-    this.freshness.set(authData.mid, authData);
+  /** The one session of an account. It has no login until one is loaded or installed. */
+  private sessionFor(mid: string): AccountSession {
+    let session = this.sessions.get(mid);
+    if (!session) {
+      session = new AccountSession(null, login => this.saveRenewed(login));
+      this.sessions.set(mid, session);
+    }
+    return session;
+  }
+
+  // A renewed login that cannot be written is still served from memory until
+  // the restart, so the failure is logged, without credentials, and not thrown.
+  private saveRenewed(login: Readonly<AuthData>): void {
     try {
-      persistAuthData(authData, undefined, this.options.authStoreDir);
+      persistAuthData(login, undefined, this.options.authStoreDir);
     } catch {
       process.stderr.write(
-        `[OAuth] Refreshed LINE auth for ${maskMid(authData.mid)} but could not persist it\n`,
+        `[OAuth] Refreshed LINE auth for ${maskMid(login.mid)} but could not persist it\n`,
       );
     }
   }
 
-  // Checks this provider's own in-memory freshness map first, then falls back
-  // to a lazy disk load — priming the map on a disk hit so a later call
-  // resolves from memory without a repeat disk round-trip. Re-checks the map
-  // after the async load: a `recordRefreshedAuth()` call during the await may
-  // have installed a fresher snapshot than whatever disk just returned, and
-  // that fresher value wins (never overwrite it with stale disk data, never
-  // return null when a fresh snapshot arrived mid-load).
-  private async freshestCredential(mid: string): Promise<Readonly<AuthData> | null> {
-    const cached = this.freshness.get(mid);
-    if (cached) return cached;
-    const loaded = await this.options.credentialStore.load(mid);
-    const installedDuringLoad = this.freshness.get(mid);
-    if (installedDuringLoad) return installedDuringLoad;
-    if (loaded) this.freshness.set(mid, loaded);
-    return loaded;
+  // Loads the stored login when the session has none. One that was installed
+  // during the load wins over what the disk returned.
+  private async loadSession(mid: string): Promise<AccountSession | null> {
+    const session = this.sessionFor(mid);
+    if (!session.current) {
+      const stored = await this.options.credentialStore.load(mid);
+      if (stored) session.adopt(stored);
+    }
+    return session.current ? session : null;
   }
 
   // ─── Token issuance (used by the OAuth router) ──────────────────────────
 
-  private issueTokens(authData: AuthData): IssuedTokenPair {
+  private issueTokens(authData: Readonly<AuthData>): IssuedTokenPair {
     const mid = authData.mid;
-    // Prime the freshest-known snapshot so a follow-up request resolves
-    // credentials from memory without a disk round-trip.
-    if (!this.freshness.has(mid)) this.freshness.set(mid, authData);
     return {
       access_token: this.codec.issueAccessToken({ subject: mid, scopes: this.scopes, ttlSeconds: this.accessTtlSeconds }),
       refresh_token: this.codec.issueRefreshToken({ subject: mid, scopes: this.scopes, ttlSeconds: this.refreshTtlSeconds }),
@@ -252,9 +241,8 @@ export class LineAuthProvider implements AuthProvider<LinePrincipal> {
     if (!claims) return null; // legacy or malformed refresh token → reauthorize
     // Reload credentials by MID: memory first, then the store. No record → the
     // account must reauthorize (the refresh token alone carries no credential).
-    const authData = await this.freshestCredential(claims.subject);
-    if (!authData) return null;
-    return this.issueTokens(authData);
+    const session = await this.loadSession(claims.subject);
+    return session?.current ? this.issueTokens(session.current) : null;
   }
 
   private makePrincipal(mid: string, scopes: readonly string[]): LinePrincipal {

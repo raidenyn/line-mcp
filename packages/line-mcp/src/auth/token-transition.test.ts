@@ -14,6 +14,7 @@ import {
   persistAuthData,
   loadStoredAuthRecord,
 } from './credential-store';
+import { renewAccount, sessionOfAccount } from '../../../../tests/support/account-session';
 
 const SECRET = 'shared-signing-secret-for-transition-tests';
 
@@ -190,7 +191,7 @@ describe('breaking token cutover', () => {
       // account is not on disk must not mint new tokens. Minted from a
       // THROWAWAY provider sharing the same secret (so the token verifies) —
       // the provider under test never has AUTH primed into its own in-memory
-      // freshness map, and AUTH is never persisted to `dir`.
+      // session, and AUTH is never persisted to `dir`.
       const throwaway = makeProvider(path.join(dir, 'never-used'));
       const pair = (throwaway as unknown as {
         issueTokens(a: AuthData): { access_token: string; refresh_token: string };
@@ -201,12 +202,12 @@ describe('breaking token cutover', () => {
       expect(result.statusCode).toBe(400);
     });
 
-    it('persists the exact refreshed snapshot and updates memory first', async () => {
+    it('saves the exact renewed login and keeps it in use', async () => {
       persistAuthData(AUTH, 'Personal LINE', dir);
       const provider = makeProvider(dir);
       const fresher: AuthData = { ...AUTH, accessToken: 'access-rotated', refreshToken: 'refresh-rotated' };
 
-      provider.recordRefreshedAuth(fresher);
+      await renewAccount(provider, fresher);
 
       const resolved = await provider.resolveCredentials({
         provider: 'line', subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'],
@@ -215,21 +216,23 @@ describe('breaking token cutover', () => {
       expect(loadStoredAuthRecord(AUTH.mid, dir)).toEqual({ ...fresher, displayName: 'Personal LINE' });
     });
 
-    it('preserves the account display name across a credential refresh', () => {
+    it('preserves the account display name across a credential refresh', async () => {
       persistAuthData(AUTH, 'Personal LINE', dir);
       const provider = makeProvider(dir);
       const fresher: AuthData = { ...AUTH, accessToken: 'access-rotated' };
-      provider.recordRefreshedAuth(fresher);
+      await renewAccount(provider, fresher);
       expect(loadStoredAuthRecord(AUTH.mid, dir)?.displayName).toBe('Personal LINE');
     });
 
-    it('keeps a single freshest entry per MID across separate auth object copies', async () => {
+    it('has one session per MID, whose last renewal wins', async () => {
+      persistAuthData(AUTH, undefined, dir);
       const provider = makeProvider(dir);
       const copyA: AuthData = { ...AUTH, accessToken: 'copy-a' };
       const copyB: AuthData = { ...AUTH, accessToken: 'copy-b' };
-      provider.recordRefreshedAuth(copyA);
-      provider.recordRefreshedAuth(copyB);
-      // Same MID → one keyed entry, last write wins (single-flight coalescing).
+      const session = await sessionOfAccount(provider, AUTH.mid);
+      await renewAccount(provider, copyA);
+      await renewAccount(provider, copyB);
+      expect(await sessionOfAccount(provider, AUTH.mid)).toBe(session);
       const resolved = await provider.resolveCredentials({
         provider: 'line', subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'],
       });
@@ -239,8 +242,9 @@ describe('breaking token cutover', () => {
     it('refreshes independent MIDs without cross-contamination', async () => {
       const provider = makeProvider(dir);
       const other: AuthData = { ...AUTH, mid: 'u-otheraccount', accessToken: 'other-access' };
-      provider.recordRefreshedAuth(AUTH);
-      provider.recordRefreshedAuth(other);
+      persistAuthData(AUTH, undefined, dir);
+      persistAuthData({ ...other, accessToken: 'other-old' }, undefined, dir);
+      await renewAccount(provider, other);
       const resolvedAuth = await provider.resolveCredentials({
         provider: 'line', subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'],
       });
@@ -251,20 +255,21 @@ describe('breaking token cutover', () => {
       expect(resolvedOther?.accessToken).toBe('other-access');
     });
 
-    it('keeps the refreshed snapshot in memory when disk persistence fails', async () => {
+    it('keeps the renewed tokens in use when they cannot be saved', async () => {
       const blocked = path.join(dir, 'blocked-file');
       fs.writeFileSync(blocked, 'not a directory');
       const provider = makeProvider(blocked);
       const fresher: AuthData = { ...AUTH, accessToken: 'access-rotated' };
-      // Non-fatal policy: memory updated, disk write swallowed, no throw.
-      expect(() => provider.recordRefreshedAuth(fresher)).not.toThrow();
+      provider.seedTestToken('seeded', AUTH);
+      await provider.authenticate(bearerRequest('seeded'));
+      await expect(renewAccount(provider, fresher)).resolves.toBeUndefined();
       const resolved = await provider.resolveCredentials({
         provider: 'line', subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'],
       });
       expect(resolved).toEqual(fresher);
     });
 
-    it('never resolves data-root B\'s refreshed credential from data-root A\'s provider (same MID)', async () => {
+    it('never resolves data-root B\'s renewed login from data-root A\'s provider (same MID)', async () => {
       const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'token-transition-other-root-'));
       try {
         const providerA = makeProvider(dir);
@@ -272,8 +277,10 @@ describe('breaking token cutover', () => {
         const freshA: AuthData = { ...AUTH, accessToken: 'root-a-access' };
         const freshB: AuthData = { ...AUTH, accessToken: 'root-b-access' };
 
-        providerA.recordRefreshedAuth(freshA);
-        providerB.recordRefreshedAuth(freshB);
+        persistAuthData(AUTH, undefined, dir);
+        persistAuthData(AUTH, undefined, otherDir);
+        await renewAccount(providerA, freshA);
+        await renewAccount(providerB, freshB);
 
         const principal = { provider: 'line' as const, subject: AUTH.mid, mid: AUTH.mid, scopes: ['line'] };
         const resolvedFromA = await providerA.resolveCredentials(principal);

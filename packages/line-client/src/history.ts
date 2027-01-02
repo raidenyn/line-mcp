@@ -2,7 +2,7 @@ import { addAbortListener } from 'node:events';
 import type { LineContacts } from './contacts';
 import { abortedReadResult, classifyLineReadError, isTransientStatus } from './errors';
 import type { LineSession } from './session';
-import type { ReadRequest } from './transport';
+import type { Operation } from './transport';
 import type { LineReadResult, Message, MessageRange, MessageRangeOptions, RawMessage } from './types';
 
 const MAX_ITERATIONS = 1000;
@@ -53,11 +53,11 @@ export class LineHistory {
 
   constructor(private readonly session: LineSession, private readonly contacts: LineContacts) {}
 
-  private async fetchRawPage(chatMid: string, count: number, read?: ReadRequest): Promise<RawMessage[]> {
+  private async fetchRawPage(chatMid: string, count: number, operation: Operation): Promise<RawMessage[]> {
     return this.session.request<RawMessage[]>(
       '/api/talk/thrift/Talk/TalkService/getRecentMessagesV2',
       [chatMid, count],
-      { read },
+      { operation },
     );
   }
 
@@ -65,12 +65,12 @@ export class LineHistory {
     chatMid: string,
     endMessageId: { messageId: string; deliveredTime: string },
     count: number,
-    read?: ReadRequest,
+    operation: Operation,
   ): Promise<RawMessage[]> {
     return this.session.request<RawMessage[]>(
       '/api/talk/thrift/Talk/TalkService/getPreviousMessagesV2WithRequest',
       [{ messageBoxId: chatMid, endMessageId, messagesCount: count }, 1],
-      { read },
+      { operation },
     );
   }
 
@@ -92,10 +92,10 @@ export class LineHistory {
   }
 
   async getMessages(chatMid: string, count: number, resolveNames: boolean): Promise<Message[]> {
-    await this.session.ensureAuthenticated();
-    const raw = await this.fetchRawPage(chatMid, count);
+    const operation = await this.session.ensureAuthenticated();
+    const raw = await this.fetchRawPage(chatMid, count, operation);
     if (resolveNames) {
-      await this.contacts.resolveContactNames((raw ?? []).map(m => m.from));
+      await this.contacts.resolveContactNames((raw ?? []).map(m => m.from), operation);
     }
     return this.mapRawMessages(raw);
   }
@@ -106,14 +106,14 @@ export class LineHistory {
     resolveNames: boolean,
     pageSize: number,
   ): Promise<Message[]> {
-    await this.session.ensureAuthenticated();
+    const operation = await this.session.ensureAuthenticated();
 
-    const { raw: allRaw } = await this.walkHistory(chatMid, sinceMs, pageSize, { keepNonAdvancing: false });
+    const { raw: allRaw } = await this.walkHistory(chatMid, sinceMs, pageSize, { operation, keepNonAdvancing: false });
 
     const filtered = allRaw.filter(m => parseInt(m.createdTime, 10) >= sinceMs);
 
     if (resolveNames) {
-      await this.contacts.resolveContactNames(filtered.map(m => m.from));
+      await this.contacts.resolveContactNames(filtered.map(m => m.from), operation);
     }
 
     return this.mapRawMessages(filtered);
@@ -121,17 +121,17 @@ export class LineHistory {
 
   // Walks the history backwards from the newest message until it passes
   // sinceMs, LINE serves nothing older, or a safety stop (progress guard,
-  // replay, iteration cap) ends it. `read` is set only by the typed read.
+  // replay, iteration cap) ends it. Each page is a request of its own, so others get their turn in between.
   private async walkHistory(
     chatMid: string,
     sinceMs: number,
     pageSize: number,
-    opts: { read?: ReadRequest; keepNonAdvancing: boolean },
+    opts: { operation: Operation; keepNonAdvancing: boolean },
   ): Promise<{ raw: RawMessage[]; stop: WalkStop }> {
-    const signal = opts.read?.signal;
+    const signal = opts.operation.signal;
 
     signal?.throwIfAborted();
-    const firstPage = await this.fetchRawPage(chatMid, pageSize, opts.read);
+    const firstPage = await this.fetchRawPage(chatMid, pageSize, opts.operation);
     const page0 = firstPage ?? [];
 
     // Dedupe by message id. A Set is seeded from the first page so that any
@@ -156,7 +156,7 @@ export class LineHistory {
         chatMid,
         { messageId: oldest.id, deliveredTime: oldest.deliveredTime ?? oldest.createdTime },
         pageSize,
-        opts.read,
+        opts.operation,
       );
       const page = prevPage ?? [];
 
@@ -201,14 +201,11 @@ export class LineHistory {
     try {
       if (signal?.aborted) return abortedReadResult();
 
-      // Per-read refresh outcome; never stored on the instance (design D3).
-      let refreshFailedStatus: number | null = null;
-      const read: ReadRequest = { signal };
+      const operation: Operation = { signal, mayRenew: true, refreshFailedStatus: null };
       const work = (async (): Promise<MessageRange> => {
-        ({ refreshFailedStatus } = await this.session.authenticateForRead());
-        signal?.throwIfAborted();
+        this.session.requireLogin();
         const { raw, stop } = await this.walkHistory(chatMid, sinceMs, this.rangePageSize, {
-          read,
+          operation,
           keepNonAdvancing: true,
         });
         const inRange = raw.filter(m => {
@@ -216,7 +213,7 @@ export class LineHistory {
           return t >= sinceMs && t <= untilMs;
         });
         signal?.throwIfAborted();
-        await this.contacts.resolveContactNames(inRange.map(m => m.from), read);
+        await this.contacts.resolveContactNames(inRange.map(m => m.from), operation);
         let oldestReachedMs: number | null = null;
         for (const m of raw) {
           const t = parseInt(m.createdTime, 10);
@@ -238,6 +235,7 @@ export class LineHistory {
       // Cancellation has precedence over whatever the work produced.
       if (signal?.aborted || outcome === null) return abortedReadResult();
       if ('error' in outcome) {
+        const { refreshFailedStatus } = operation;
         const refreshFailedTransiently = refreshFailedStatus !== null && isTransientStatus(refreshFailedStatus);
         return { ok: false, error: classifyLineReadError(outcome.error, { refreshFailedTransiently }) };
       }

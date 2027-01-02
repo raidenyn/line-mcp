@@ -1,6 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Window } from 'happy-dom';
+import { SandboxBrokenError } from './errors';
+import { SANDBOX_COMMAND_LIMIT_MS, SANDBOX_START_LIMIT_MS } from './limits';
+
+type SandboxWindow = Window & typeof globalThis;
 
 const SANDBOX_ID = 'node-ltsm';
 const ORIGIN = 'chrome-extension://ophjlpahpchlmihnnnihgmmeilfjmjjc';
@@ -23,12 +27,37 @@ function handleParentPost(msg: unknown): void {
   responseHandlers.get(m.type ?? '')?.(m);
 }
 
+// Once the sandbox has left a command without an answer, or has not started, it is never asked again: a late answer
+// could be taken for the answer of another command.
+let broken: SandboxBrokenError | null = null;
+
+function markBroken(cause: unknown): SandboxBrokenError {
+  if (!broken) {
+    broken = new SandboxBrokenError({ cause });
+    // Once, for the operator: only a restart repairs this. The cause stays out of the log.
+    process.stderr.write(`[LINE] ${broken.message}\n`);
+  }
+  return broken;
+}
+
+async function answerWithin<T>(limitMs: number, what: string, answer: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(markBroken(new Error(`No answer to ${what}`))), limitMs);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Sends a single sandbox command and waits for its response, with no queuing of
 // its own. responseHandlers uses fixed keys ('response'/'error'), so calling
 // this concurrently for two different in-flight commands would let one call's
 // response resolve the other's promise — callers MUST serialize calls to this
 // via enqueue() below.
-function sendCommandNow(win: Window & typeof globalThis, command: string, payload?: unknown): Promise<unknown> {
+function post(win: SandboxWindow, command: string, payload?: unknown): Promise<unknown> {
   return new Promise((resolve, reject) => {
     responseHandlers.set('response', (m) => {
       responseHandlers.delete('response');
@@ -49,117 +78,136 @@ function sendCommandNow(win: Window & typeof globalThis, command: string, payloa
   });
 }
 
+function sendCommandNow(win: SandboxWindow, command: string, payload?: unknown): Promise<unknown> {
+  return answerWithin(SANDBOX_COMMAND_LIMIT_MS, command, post(win, command, payload));
+}
+
 // Serializes all WASM sandbox operations against the shared module-level state
-// (responseHandlers, currentStorageKeyMid). Each call to enqueue() runs its
+// (responseHandlers, loadedKey). Each call to enqueue() runs its
 // callback to completion — including any number of sendCommandNow() calls
 // inside it — before the next queued callback starts, so a caller that needs
 // to check-and-possibly-reinitialize state before signing (see signForAccount)
 // gets that as one atomic unit with no other account's operation interleaved.
 let commandQueue: Promise<unknown> = Promise.resolve();
 
-function enqueue<T>(fn: (win: Window & typeof globalThis) => Promise<T>): Promise<T> {
-  const next = commandQueue.then(() => initialize()).then(({ win }) => fn(win));
+function enqueue<T>(fn: (win: SandboxWindow) => Promise<T>): Promise<T> {
+  const next = commandQueue.then(async () => {
+    if (broken) throw broken;
+    return fn(await initialize());
+  });
   // Errors must not break the queue chain for the next caller.
   commandQueue = next.then(() => undefined, () => undefined);
   return next;
 }
 
-let initPromise: Promise<{ win: Window & typeof globalThis }> | null = null;
-let currentStorageKeyMid: string | null = null;
+let initPromise: Promise<SandboxWindow> | null = null;
+// The key material the sandbox holds, as one string; null while that is not known.
+let loadedKey: string | null = null;
 
-function initialize(): Promise<{ win: Window & typeof globalThis }> {
-  if (initPromise) return initPromise;
-
-  initPromise = (async () => {
-    // Lazy-load happy-dom (7s parse time) — deferred until first LINE API call
-    const { Window } = await import('happy-dom');
-    const wasmBinary = fs.readFileSync(WASM_PATH);
-
-    const win = new Window({
-      url: `${ORIGIN}/ltsm.html?sandboxId=${SANDBOX_ID}`,
-    }) as Window & typeof globalThis;
-
-    // happy-dom returns "null" for chrome-extension:// scheme — WASM reads both
-    Object.defineProperty(win, 'origin', { value: ORIGIN, configurable: true, writable: true });
-    try {
-      Object.defineProperty(win.location, 'origin', { value: ORIGIN, configurable: true, writable: true });
-    } catch {
-      (win.location as unknown as Record<string, string>)['origin'] = ORIGIN;
-    }
-
-    // Intercept window.parent.postMessage so sandbox responses reach us
-    Object.defineProperty(win, 'parent', {
-      value: { postMessage: handleParentPost },
-      configurable: true,
-    });
-
-    // Serve ltsm.wasm from disk; the bundle calls fetch("ltsm.wasm") with bare fetch
-    // eslint-disable-next-line @typescript-eslint/require-await -- sandbox chains .then() on the result; WASM binary is read synchronously
-    const wasmFetch = async (url: string) => {
-      if (String(url).endsWith('ltsm.wasm')) {
-        return new win.Response(wasmBinary.buffer, { headers: { 'Content-Type': 'application/wasm' } });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
-    (win as unknown as Record<string, unknown>)['fetch'] = wasmFetch;
-
-    // Install happy-dom globals that Node.js lacks onto global so require() picks them up.
-    // Excludes things already present in Node.js 18+ (URL, Blob, fetch, EventTarget, etc.)
-    const nodeGlobal = global as unknown as Record<string, unknown>;
-    const fromWindow: string[] = [
-      'window', 'self', 'document', 'location',
-      'HTMLElement', 'Element', 'ShadowRoot',
-      'Document', 'DocumentFragment', 'Node', 'NodeList', 'Text', 'Comment',
-      'HTMLAnchorElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLFormElement',
-      'HTMLDivElement', 'HTMLSpanElement', 'HTMLImageElement', 'HTMLVideoElement',
-      'MutationObserver', 'ResizeObserver', 'IntersectionObserver',
-      'customElements', 'CSSStyleSheet', 'DOMParser',
-      'localStorage', 'sessionStorage',
-      'XMLHttpRequest', 'FileReader',
-      'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle',
-      'history', 'screen', 'CSS', 'Range', 'Selection',
-    ];
-    for (const key of fromWindow) {
-      const val = (win as unknown as Record<string, unknown>)[key];
-      if (val === undefined) continue;
-      try { nodeGlobal[key] = val; } catch {
-        try { Object.defineProperty(global, key, { value: val, configurable: true, writable: true }); } catch { /* skip */ }
-      }
-    }
-    // Temporarily override global fetch so the sandbox script uses wasmFetch during init
-    // (the sandbox calls fetch("ltsm.wasm") as a global, not via window.fetch)
-    const originalFetch = nodeGlobal['fetch'];
-    try { nodeGlobal['fetch'] = wasmFetch; } catch { /* skip */ }
-
-    // Load the sandbox — self-executes and registers a DOMContentLoaded listener
-    // Loaded dynamically at runtime after global fetch/window shims are installed above;
-    // cannot be a static import.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require(SANDBOX_PATH);
-
-    // Fire DOMContentLoaded so the sandbox wires up its "message" handler and sends LOADED
-    await new Promise<void>((resolve) => {
-      responseHandlers.set('loaded', () => {
-        responseHandlers.delete('loaded');
-        resolve();
-      });
-      win.document.dispatchEvent(new win.Event('DOMContentLoaded', { bubbles: true }));
-    });
-
-    // INIT: loads wasm and derives static key from the Chrome extension token.
-    // Runs directly (not via enqueue()) because initialize() itself is only ever
-    // reached from inside an enqueue() callback (or, on the very first call,
-    // synchronously guarded by initPromise below) — it is already part of the
-    // current queue slot, not a new one.
-    await sendCommandNow(win, 'init');
-
-    // Restore global fetch — wasmFetch is only needed during WASM load above
-    try { nodeGlobal['fetch'] = originalFetch; } catch { /* skip */ }
-
-    return { win };
-  })();
-
+function initialize(): Promise<SandboxWindow> {
+  initPromise ??= startSandbox().catch((err: unknown) => {
+    throw markBroken(err);
+  });
   return initPromise;
+}
+
+async function startSandbox(): Promise<SandboxWindow> {
+  // Lazy-load happy-dom (7s parse time) — deferred until first LINE API call
+  const { Window } = await import('happy-dom');
+  const win = new Window({
+    url: `${ORIGIN}/ltsm.html?sandboxId=${SANDBOX_ID}`,
+  }) as SandboxWindow;
+  prepareWindow(win);
+  const wasmFetch = serveWasm(win);
+  (win as unknown as Record<string, unknown>)['fetch'] = wasmFetch;
+  const nodeGlobal = global as unknown as Record<string, unknown>;
+  installWindowGlobals(win, nodeGlobal);
+  // Temporarily override global fetch so the sandbox script uses wasmFetch during init
+  // (the sandbox calls fetch("ltsm.wasm") as a global, not via window.fetch)
+  const originalFetch = nodeGlobal['fetch'];
+  nodeGlobal['fetch'] = wasmFetch;
+  try {
+    await answerWithin(SANDBOX_START_LIMIT_MS, 'the start of the sandbox', loadAndInit(win));
+  } finally {
+    nodeGlobal['fetch'] = originalFetch;
+  }
+  return win;
+}
+
+function prepareWindow(win: SandboxWindow): void {
+  // happy-dom returns "null" for chrome-extension:// scheme — WASM reads both
+  Object.defineProperty(win, 'origin', { value: ORIGIN, configurable: true, writable: true });
+  try {
+    Object.defineProperty(win.location, 'origin', { value: ORIGIN, configurable: true, writable: true });
+  } catch {
+    (win.location as unknown as Record<string, string>)['origin'] = ORIGIN;
+  }
+
+  // Intercept window.parent.postMessage so sandbox responses reach us
+  Object.defineProperty(win, 'parent', {
+    value: { postMessage: handleParentPost },
+    configurable: true,
+  });
+}
+
+// Serve ltsm.wasm from disk; the bundle calls fetch("ltsm.wasm") with bare fetch
+function serveWasm(win: SandboxWindow): (url: string) => Promise<unknown> {
+  const wasmBinary = fs.readFileSync(WASM_PATH);
+  // eslint-disable-next-line @typescript-eslint/require-await -- sandbox chains .then() on the result; WASM binary is read synchronously
+  return async (url: string) => {
+    if (String(url).endsWith('ltsm.wasm')) {
+      return new win.Response(wasmBinary.buffer, { headers: { 'Content-Type': 'application/wasm' } });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+}
+
+// Happy-dom globals that Node.js lacks, for require() of the sandbox script to pick up.
+// Excludes things already present in Node.js 18+ (URL, Blob, fetch, EventTarget, etc.)
+const WINDOW_GLOBALS: string[] = [
+  'window', 'self', 'document', 'location',
+  'HTMLElement', 'Element', 'ShadowRoot',
+  'Document', 'DocumentFragment', 'Node', 'NodeList', 'Text', 'Comment',
+  'HTMLAnchorElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLFormElement',
+  'HTMLDivElement', 'HTMLSpanElement', 'HTMLImageElement', 'HTMLVideoElement',
+  'MutationObserver', 'ResizeObserver', 'IntersectionObserver',
+  'customElements', 'CSSStyleSheet', 'DOMParser',
+  'localStorage', 'sessionStorage',
+  'XMLHttpRequest', 'FileReader',
+  'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle',
+  'history', 'screen', 'CSS', 'Range', 'Selection',
+];
+
+function installWindowGlobals(win: SandboxWindow, nodeGlobal: Record<string, unknown>): void {
+  for (const key of WINDOW_GLOBALS) {
+    const val = (win as unknown as Record<string, unknown>)[key];
+    if (val === undefined) continue;
+    try { nodeGlobal[key] = val; } catch {
+      try { Object.defineProperty(global, key, { value: val, configurable: true, writable: true }); } catch { /* skip */ }
+    }
+  }
+}
+
+// The two waits of the start: for the script and for its "init" command, which runs directly (not via enqueue()),
+// because the start is already part of a queue slot.
+async function loadAndInit(win: SandboxWindow): Promise<void> {
+  // Load the sandbox — self-executes and registers a DOMContentLoaded listener
+  // Loaded dynamically at runtime after global fetch/window shims are installed above;
+  // cannot be a static import.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require(SANDBOX_PATH);
+
+  // Fire DOMContentLoaded so the sandbox wires up its "message" handler and sends LOADED
+  await new Promise<void>((resolve) => {
+    responseHandlers.set('loaded', () => {
+      responseHandlers.delete('loaded');
+      resolve();
+    });
+    win.document.dispatchEvent(new win.Event('DOMContentLoaded', { bubbles: true }));
+  });
+
+  // INIT: loads wasm and derives static key from the Chrome extension token.
+  await post(win, 'init');
 }
 
 export interface StorageKeyMaterial {
@@ -179,20 +227,21 @@ function keyPayload(key: StorageKeyMaterial): { wrappedNonce: string; kdfParamet
   return { wrappedNonce: key.wrappedNonce, kdfParameter1: key.kdfParameter1, kdfParameter2: key.kdfParameter2 };
 }
 
-// Atomically ensures the sandbox's loaded storage key belongs to `key.mid` and
-// computes the HMAC for `input`, as a single queued operation. This is the fix
-// for a real race: previously "ensure the right storage key is loaded" and
-// "compute get_hmac" were two separately-queued operations, so a concurrent
-// call for a *different* account could enqueue its own storage-key switch in
-// between them, and the HMAC would then be computed against the wrong
-// account's key. Bundling both steps into one enqueue() callback means no
-// other account's signForAccount() call can run until this one fully resolves.
+// Loads the account's key, unless the sandbox holds it already. All of the key material counts: a new login of the
+// same account brings a new key.
+async function loadKey(win: SandboxWindow, key: StorageKeyMaterial): Promise<void> {
+  const wanted = JSON.stringify([key.mid, key.wrappedNonce, key.kdfParameter1, key.kdfParameter2]);
+  if (loadedKey === wanted) return;
+  loadedKey = null;
+  await sendCommandNow(win, 'storage_key_init', keyPayload(key));
+  loadedKey = wanted;
+}
+
+// Ensures the sandbox holds the key of `key` and computes the HMAC for `input`, as a single queued operation: no other
+// account's key switch can come in between.
 export function signForAccount(key: StorageKeyMaterial, input: HmacInput): Promise<string> {
   return enqueue(async win => {
-    if (currentStorageKeyMid !== key.mid) {
-      await sendCommandNow(win, 'storage_key_init', keyPayload(key));
-      currentStorageKeyMid = key.mid;
-    }
+    await loadKey(win, key);
     return sendCommandNow(win, 'get_hmac', input) as Promise<string>;
   });
 }
@@ -201,14 +250,14 @@ export async function getHmac(params: HmacInput): Promise<string> {
   return enqueue(win => sendCommandNow(win, 'get_hmac', params) as Promise<string>);
 }
 
+// Loads the key of a new login, also when the sandbox seems to hold it.
 export async function initStorageKey(params: StorageKeyMaterial): Promise<void> {
-  await enqueue(async win => {
-    await sendCommandNow(win, 'storage_key_init', keyPayload(params));
+  await enqueue(win => {
+    loadedKey = null;
+    return loadKey(win, params);
   });
-  currentStorageKeyMid = params.mid;
 }
 
 export async function ensureStorageKey(params: StorageKeyMaterial): Promise<void> {
-  if (currentStorageKeyMid === params.mid) return;
-  await initStorageKey(params);
+  await enqueue(win => loadKey(win, params));
 }

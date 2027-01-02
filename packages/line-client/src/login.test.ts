@@ -8,6 +8,7 @@ vi.mock('./signer', () => ({
   signForAccount: vi.fn().mockResolvedValue('fake-hmac'),
 }));
 
+import { AccountSession } from './account-session';
 import { LineClient } from './client';
 import { LineHttpError, LineNotAuthenticatedError } from './errors';
 import { getHmac, initStorageKey } from './signer';
@@ -74,6 +75,42 @@ describe('LineClient QR login', () => {
     expect(verify.body).toEqual([{ authSessionId: 'session-1', certificate: 'saved-cert' }]);
     expect(calls.some(call => call.url.includes('createPinCode'))).toBe(false);
     expect(calls.some(call => call.url.includes('checkPinCodeVerified'))).toBe(false);
+  });
+
+  it('sends the last requests of a login as turns of its account, with its own tokens', async () => {
+    const { fetchFn, calls } = makeLoginFetch(apiOk({}));
+    const session = new AccountSession({ ...baseAuth, accessToken: 'old' });
+    const client = new LineClient(undefined, fetchFn, undefined, undefined, { sessionFor: () => session });
+    let release!: () => void;
+    const held = session.install({ ...baseAuth, accessToken: 'held' }, () => new Promise<void>(resolve => { release = resolve; }));
+    const sent = (part: string) => calls.filter(call => call.url.includes(part));
+
+    await client.login('saved-cert');
+    const completed = client.waitForCompletion();
+    await settled();
+    expect(sent('qrCodeLoginV2')).toHaveLength(1);
+    expect(sent('getEncryptedIdentityV3')).toHaveLength(0);
+    release();
+    await Promise.all([held, completed]);
+    await client.getProfileDisplayName().catch(() => undefined);
+
+    const { accessToken } = client.getCompletedAuth()!;
+    expect(sent('TalkService').map(call => call.headers['x-line-access'])).toEqual([accessToken, accessToken]);
+    expect(accessToken).not.toBe('held');
+    expect(session.current?.accessToken).toBe('held');
+  });
+
+  it('shows the tokens of a later renewal in the completed login', async () => {
+    const { fetchFn } = makeLoginFetch(apiOk({}));
+    const client = new LineClient(null, fetchFn);
+    await client.login('saved-cert');
+    await client.waitForCompletion();
+    const demand = httpErr(400, JSON.stringify({ code: 10051, message: 'RESPONSE_ERROR', data: { code: 119 } }));
+    fetchFn.mockResolvedValueOnce(demand).mockResolvedValueOnce(apiOk({ accessToken: 'renewed', refreshToken: 'rt-2' })).mockResolvedValueOnce(apiOk([]));
+
+    await client.getMessages('g1');
+
+    expect(client.getCompletedAuth()).toMatchObject({ accessToken: 'renewed', refreshToken: 'rt-2', wrappedNonce: 'new-nonce' });
   });
 
   it('falls back to one PIN flow for LINE certificate rejection status', async () => {

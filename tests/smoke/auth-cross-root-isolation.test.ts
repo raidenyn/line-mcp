@@ -6,6 +6,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { createServer, type ComposedServer } from '@raidenyn/server';
 import type { AuthData } from '@raidenyn/line-client';
+import { loadStoredAuthRecord, persistAuthData } from '@raidenyn/line-mcp';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -50,14 +51,21 @@ interface AccessStub {
  * resolve without error. No HMAC/protocol validation — this stub exists only
  * to observe WHICH credential's access token reached it, not to exercise the
  * wire protocol (that's covered by tests/support/mock-line-server elsewhere). */
-function startAccessStub(): Promise<AccessStub> {
+function startAccessStub(renewsTo?: string): Promise<AccessStub> {
   const capturedAccessTokens: string[] = [];
+  let demands = renewsTo ? 1 : 0;
   const server = http.createServer((req, res) => {
     capturedAccessTokens.push(String(req.headers['x-line-access'] ?? ''));
     req.on('data', () => {});
     req.on('end', () => {
       res.setHeader('content-type', 'application/json');
-      if (req.url === '/api/talk/thrift/Talk/TalkService/getAllChatMids') {
+      if (req.url === '/api/auth/tokenRefresh') {
+        res.end(JSON.stringify({ code: 0, message: 'ok', data: { accessToken: renewsTo, refreshToken: `${renewsTo}-refresh` } }));
+      } else if (demands > 0) {
+        demands -= 1;
+        res.statusCode = 400;
+        res.end(JSON.stringify({ code: 10051, message: 'RESPONSE_ERROR', data: { code: 119 } }));
+      } else if (req.url === '/api/talk/thrift/Talk/TalkService/getAllChatMids') {
         res.end(JSON.stringify({ code: 0, message: 'ok', data: { memberChatMids: [], invitedChatMids: [] } }));
       } else if (req.url === '/api/talk/thrift/Talk/TalkService/getAllContactIds') {
         res.end(JSON.stringify({ code: 0, message: 'ok', data: [] }));
@@ -139,5 +147,32 @@ describe('cross-root credential isolation (issue #79)', () => {
     expect(stubA.capturedAccessTokens).not.toContain('access-b');
     expect(stubB.capturedAccessTokens).toContain('access-b');
     expect(stubB.capturedAccessTokens).not.toContain('access-a');
+  });
+
+  it('a renewal in data root A leaves the login of data root B alone', async () => {
+    const stubs2 = [await startAccessStub('renewed-a'), await startAccessStub()];
+    stubs.push(...stubs2);
+    const roots = ['a', 'b'].map(name => fs.mkdtempSync(path.join(os.tmpdir(), `auth-renewal-${name}-`)));
+    dataRoots.push(...roots);
+    const ports: number[] = [];
+    for (const [index, name] of ['a', 'b'].entries()) {
+      persistAuthData(authDataWith(`access-${name}`), undefined, path.join(roots[index], 'auth'));
+      const server = createServer({
+        dataRoot: roots[index],
+        port: 0,
+        lineApiBaseUrl: stubs2[index].origin,
+        testAuth: [{ token: `token-${name}`, authData: authDataWith(`access-${name}`) }],
+      });
+      servers.push(server);
+      ports.push((await server.start()).port);
+    }
+
+    await callListChats(ports[0], 'token-a');
+    await callListChats(ports[1], 'token-b');
+
+    expect(stubs2[0].capturedAccessTokens).toContain('renewed-a');
+    expect(new Set(stubs2[1].capturedAccessTokens)).toEqual(new Set(['access-b']));
+    const stored = roots.map(root => loadStoredAuthRecord(SAME_MID, path.join(root, 'auth'))?.accessToken);
+    expect(stored).toEqual(['renewed-a', 'access-b']);
   });
 });

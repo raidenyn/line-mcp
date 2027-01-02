@@ -19,8 +19,8 @@ export const baseAuth: AuthData = {
   kdfParameter2: 'k2',
 };
 
-// Auth whose JWT expires in 1 h, so every read triggers a token refresh. Use a
-// unique mid per test: the refresh lock is keyed by mid.
+// Auth whose JWT expires in 1 h, so every read triggers a token refresh. Every
+// client here has an account session of its own, so the mid may repeat.
 export function soonAuth(mid: string): AuthData {
   const soonExp = Math.floor(Date.now() / 1000) + 3600;
   const soonJwt = `hdr.${Buffer.from(JSON.stringify({ exp: soonExp })).toString('base64url')}.sig`;
@@ -46,11 +46,20 @@ export function httpErr(status: number, body = 'error body'): Response {
 }
 
 /** The private session of a client: the login in use, and the check before a typed read. */
-type Session = { auth: AuthData; authenticateForRead(): Promise<{ refreshFailedStatus: number | null }> };
+interface Session {
+  auth: AuthData;
+  requireLogin(): void;
+  request(path: string, args: unknown, opts: object): Promise<unknown>;
+}
 export function sessionOf(client: object): Session {
   return (client as { session: Session }).session;
 }
 
-export function authenticateForRead(client: object): Promise<{ refreshFailedStatus: number | null }> {
-  return sessionOf(client).authenticateForRead();
+/** What a typed read does first: the check of the login, then one request, whose turn may renew the token. */
+export async function authenticateForRead(client: object): Promise<{ refreshFailedStatus: number | null }> {
+  const session = sessionOf(client);
+  session.requireLogin();
+  const operation = { mayRenew: true, refreshFailedStatus: null };
+  await session.request('/api/talk/thrift/Talk/TalkService/getRecentMessagesV2', [], { operation });
+  return { refreshFailedStatus: operation.refreshFailedStatus };
 }
