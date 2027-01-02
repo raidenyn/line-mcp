@@ -3,7 +3,7 @@
 ## Change
 
 - Change id: `ledger-health-tool`
-- Change folder: `openspec/changes/ledger-health-tool/`
+- Change folder: `openspec/changes/archive/2027-01-02-ledger-health-tool/`
 
 ## State
 
@@ -17,7 +17,7 @@
 
 ## Remaining
 
-- The pull request. The owner merges: no auto-merge.
+- The merge of https://github.com/raidenyn/line-mcp/pull/313, by the owner: no auto-merge.
 
 ## Risks
 
