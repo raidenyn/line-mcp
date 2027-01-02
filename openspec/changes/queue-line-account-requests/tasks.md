@@ -11,7 +11,7 @@
 
 ## 2. Documents and proof
 
-- [ ] 2.1 Describe the session, the turn, the limits and the sandbox's failure in `docs/ARCHITECTURE.md`. Outcome: no text names the freshness map or a renewal shared by the process.
+- [x] 2.1 Describe the session, the turn, the limits and the sandbox's failure in `docs/ARCHITECTURE.md`. Outcome: no text names the freshness map or a renewal shared by the process. (evidence: ./verify at 0507d67b)
   Verify: `./verify` and `! grep -q 'refreshLocks\|lastRenewals\|recordRefreshedAuth\|freshestCredential' docs/ARCHITECTURE.md`
 - [ ] 2.2 Record the evidence for the pull request in `handoff.md`. Outcome: it holds each acceptance criterion of issue #308 with its test, each replaced test with its successor, the check that no other case was removed, and what differs from the issue.
   Verify: `./verify` and `grep -q 'Replaced tests' openspec/changes/queue-line-account-requests/handoff.md`
