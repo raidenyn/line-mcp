@@ -69,6 +69,7 @@ Batched review: 1 rounds, clean
 - `tests/support/line-client-fixtures.ts` is a new file beside the nine: the helpers that several divided test files share.
 - Apply, whole-branch review: 3 rounds, no critical or high finding. Fixed: three comments on the login state and on where signing happens. Deferred low: no test pins that `getCompletedAuth()` shows the tokens of a renewal, because the issue fixes the number of cases (proposed for #308).
 - Found, not changed: `ensureAuthenticated` clears the error of a login that failed while the call waited for it, so the call reports "Not authenticated" in place of "Login failed: …". The old client did the same (proposed as a new task).
+- Head review, round 1: 0 critical, 0 high, 1 low, fixed: a test comment named the removed field `loginPinPromise`.
 
 ## Questions to the owner
 

@@ -22,7 +22,7 @@ describe('LineClient — initial state', () => {
   it('waitForPin() resolves to null when no login is in progress', async () => {
     // No pending login promise — waitForPin returns the stored null promise
     const client = new LineClient(baseAuth);
-    // loginPinPromise is null → waitForPin() returns it; await null resolves to null
+    // PendingLogin.pin is null → waitForPin() returns it; await null resolves to null
     const result = await client.waitForPin();
     expect(result).toBeNull();
   });
