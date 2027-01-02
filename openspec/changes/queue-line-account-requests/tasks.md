@@ -1,6 +1,6 @@
 ## 1. Implementation
 
-- [ ] 1.1 Let the signing sandbox never block. Outcome: a command without an answer and a failed start make every signature fail at once with the restart text, the global `fetch` is put back, the loaded key is decided by the whole key material, all limits are in `limits.ts`, and `signer.ts` has no entry in `biome.json`.
+- [x] 1.1 Let the signing sandbox never block. Outcome: a command without an answer and a failed start make every signature fail at once with the restart text, the global `fetch` is put back, the loaded key is decided by the whole key material, all limits are in `limits.ts`, and `signer.ts` has no entry in `biome.json`. (evidence: ./verify and the signer, signer-limits and errors tests at 6f3d80f7)
   Verify: `./verify` and `! grep -q 'line-client/src/signer.ts' biome.json`
 - [ ] 1.2 Give `line-client` the turn, the queue and the account session, and send everything through them. Outcome: the cases of `account-session.test.ts` pass, the cases that the queue replaces in `session.test.ts` and `history.test.ts` have their successors from `design.md`, image downloads have a limit, and no renewal state is left at module level.
   Verify: `./verify` and `! grep -rq 'refreshLocks\|lastRenewals' packages/*/src`
