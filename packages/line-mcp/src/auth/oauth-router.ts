@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as QRCode from 'qrcode';
 import { type Express, type Request, type Response } from 'express';
-import { LineClient, AuthData } from '@raidenyn/line-client';
+import { LineClient, type AccountSession, type AuthData } from '@raidenyn/line-client';
 import {
   CredentialStore,
   StoredAuthRecord,
@@ -35,8 +35,8 @@ export interface OAuthRouterDeps {
   lineApiBaseUrl?: string;
   issueTokens(authData: AuthData): IssuedTokenPair;
   issueFromRefresh(refreshToken: string): Promise<IssuedTokenPair | null>;
-  /** Records a just-completed login's credential as the freshest known snapshot for its MID. */
-  recordRefreshedAuth(authData: AuthData): void;
+  /** The one session of an account. A login waits in its queue and is installed there. */
+  sessionFor(mid: string): AccountSession;
 }
 
 // ─── Login session types ──────────────────────────────────────────────────────
@@ -225,11 +225,11 @@ export function mountOAuthRoutes(app: Express, deps: OAuthRouterDeps): void {
         process.stderr.write(`[OAuth] Profile name unavailable for ${maskMid(authData.mid)}\n`);
       }
 
-      // Credentials are persisted durably BEFORE any authorization code is
+      // The login is saved and put in use as one turn of the account BEFORE any authorization code is
       // issued — a code that cannot later resolve fresh credentials must never
       // exist.
       try {
-        await credentialStore.saveAtomic(authData, displayName);
+        await deps.sessionFor(authData.mid).install(authData, () => credentialStore.saveAtomic(authData, displayName));
       } catch {
         process.stderr.write(`[OAuth] Could not persist completed login for ${maskMid(authData.mid)}\n`);
         session.phase = 'failed';
@@ -237,7 +237,6 @@ export function mountOAuthRoutes(app: Express, deps: OAuthRouterDeps): void {
         return;
       }
 
-      deps.recordRefreshedAuth(authData);
       const code = crypto.randomBytes(16).toString('hex');
       pendingCodes.set(code, {
         authData,
@@ -260,7 +259,9 @@ export function mountOAuthRoutes(app: Express, deps: OAuthRouterDeps): void {
     selected: StoredAuthRecord | null,
     res: Response,
   ): Promise<void> {
-    const lineClient = new LineClient(undefined, globalThis.fetch, undefined, deps.lineApiBaseUrl);
+    const lineClient = new LineClient(undefined, globalThis.fetch, undefined, deps.lineApiBaseUrl, {
+      sessionFor: (mid) => deps.sessionFor(mid),
+    });
     const { qrUrl } = await lineClient.login(selected?.certificate);
     const qrDataUrl = await QRCode.toDataURL(qrUrl);
     const sid = crypto.randomBytes(16).toString('hex');

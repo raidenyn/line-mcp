@@ -2,7 +2,7 @@ import {
   LineNotAuthenticatedError,
   createLineClient,
   withMessageCache,
-  type AuthData,
+  type AccountSession,
   type LineApiClient,
   type LineReadClient,
   type MessageCache,
@@ -30,13 +30,11 @@ export interface LineReadRequestClient extends RequestLineClient {
 export interface RequestClientFactoryOptions {
   cache: MessageCache;
   /**
-   * Resolves the freshest LINE credential for a principal. Returning `null`
+   * Resolves the one session of a principal's account. Returning `null`
    * means the account must reauthorize; the factory throws in that case
    * rather than returning a half-built client.
    */
-  resolveCredentials(principal: LinePrincipal): Promise<Readonly<AuthData> | null>;
-  /** Fired synchronously by the underlying LineClient when a token is refreshed mid-request. */
-  onAuthRefreshed?: (authData: Readonly<AuthData>) => void;
+  resolveSession(principal: LinePrincipal): Promise<AccountSession | null>;
   lineApiBaseUrl?: string;
 }
 
@@ -51,12 +49,12 @@ export function createRequestClientFactory(
   options: RequestClientFactoryOptions,
 ): (principal: LinePrincipal) => Promise<LineReadRequestClient> {
   return async (principal: LinePrincipal): Promise<LineReadRequestClient> => {
-    const authData = await options.resolveCredentials(principal);
-    if (!authData) {
+    const session = await options.resolveSession(principal);
+    if (!session) {
       throw new LineNotAuthenticatedError(`No LINE credentials available for ${principal.mid}`);
     }
-    const api = createLineClient(authData, {
-      onAuthRefreshed: options.onAuthRefreshed,
+    const api = createLineClient(null, {
+      session,
       lineApiBaseUrl: options.lineApiBaseUrl,
     });
     const messages = withMessageCache(api, options.cache, principal.mid);

@@ -4,7 +4,7 @@ import {
   type RequestLineClient,
   type LinePrincipal,
 } from '@raidenyn/line-mcp';
-import type { AuthData, MessageCache } from '@raidenyn/line-client';
+import type { AccountSession, MessageCache } from '@raidenyn/line-client';
 
 /**
  * The composed server's request-client seam. It reuses `@raidenyn/line-mcp`'s
@@ -14,19 +14,15 @@ import type { AuthData, MessageCache } from '@raidenyn/line-client';
  * straight through.
  *
  * The returned factory, for a given principal:
- *   - loads that account's credentials by MID (via `resolveCredentials`);
- *   - builds a fresh, UNCACHED LINE API client from them;
+ *   - finds the one session of that account (via `resolveSession`);
+ *   - builds a fresh, UNCACHED LINE API client on it;
  *   - binds the shared owner-scoped message cache to the SAME MID, exposing it
- *     as `messages` (`{ api, messages }`);
- *   - invokes `onAuthRefreshed` with any refreshed credential snapshot exactly
- *     as received.
+ *     as `messages` (`{ api, messages }`).
  */
 export interface ServerRequestClientOptions {
   cache: MessageCache;
-  /** Resolves the freshest LINE credential for a principal; `null` ⇒ reauthorize. */
-  readonly resolveCredentials: (principal: LinePrincipal) => Promise<Readonly<AuthData> | null>;
-  /** Fired synchronously by the underlying LineClient when a token is refreshed mid-request. */
-  readonly onAuthRefreshed: (authData: Readonly<AuthData>) => void;
+  /** Resolves the one session of a principal's account; `null` ⇒ reauthorize. */
+  readonly resolveSession: (principal: LinePrincipal) => Promise<AccountSession | null>;
   lineApiBaseUrl?: string;
 }
 
@@ -36,8 +32,7 @@ export function createServerRequestClientFactory(
 ): (principal: LinePrincipal) => Promise<LineReadRequestClient> {
   return createRequestClientFactory({
     cache: options.cache,
-    resolveCredentials: options.resolveCredentials,
-    onAuthRefreshed: options.onAuthRefreshed,
+    resolveSession: options.resolveSession,
     lineApiBaseUrl: options.lineApiBaseUrl,
   });
 }

@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as lineMcpModule from '@raidenyn/line-mcp';
 import { SqliteMessageCache } from '@raidenyn/line-client-sqlite';
-import type { AuthData } from '@raidenyn/line-client';
+import { AccountSession } from '@raidenyn/line-client';
 import type { LinePrincipal } from '@raidenyn/line-mcp';
 import { createServerRequestClientFactory } from './request-client';
 
@@ -12,11 +12,11 @@ function mkdtemp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'server-request-client-'));
 }
 
-function authDataFor(mid: string): AuthData {
-  return {
+function sessionFor(mid: string): AccountSession {
+  return new AccountSession({
     accessToken: `access-${mid}`, refreshToken: `refresh-${mid}`, certificate: `cert-${mid}`,
     mid, wrappedNonce: `nonce-${mid}`, kdfParameter1: 'k1', kdfParameter2: 'k2',
-  };
+  });
 }
 
 function principalFor(mid: string): LinePrincipal {
@@ -28,30 +28,28 @@ describe('createServerRequestClientFactory — plumbing (Step 2)', () => {
     vi.restoreAllMocks();
   });
 
-  it('passes cache, resolveCredentials, and onAuthRefreshed straight through to @raidenyn/line-mcp\'s createRequestClientFactory unmodified', () => {
+  it('passes cache and resolveSession straight through to @raidenyn/line-mcp\'s createRequestClientFactory unmodified', () => {
     const cache = new SqliteMessageCache({ dbPath: ':memory:' });
-    const resolveCredentials = vi.fn(async () => authDataFor('u-owner'));
-    const onAuthRefreshed = vi.fn();
+    const resolveSession = vi.fn(async () => sessionFor('u-owner'));
     const factorySpy = vi.spyOn(lineMcpModule, 'createRequestClientFactory');
 
-    createServerRequestClientFactory({ cache, resolveCredentials, onAuthRefreshed });
+    createServerRequestClientFactory({ cache, resolveSession });
 
     expect(factorySpy).toHaveBeenCalledTimes(1);
     const passedOptions = factorySpy.mock.calls[0][0];
     // Exact passthrough — no extra wrapping layer around any option.
     expect(passedOptions.cache).toBe(cache);
-    expect(passedOptions.resolveCredentials).toBe(resolveCredentials);
-    expect(passedOptions.onAuthRefreshed).toBe(onAuthRefreshed);
+    expect(passedOptions.resolveSession).toBe(resolveSession);
     cache.close();
   });
 
   it('forwards lineApiBaseUrl straight through to @raidenyn/line-mcp\'s createRequestClientFactory', () => {
     const cache = new SqliteMessageCache({ dbPath: ':memory:' });
-    const resolveCredentials = vi.fn(async () => authDataFor('u-owner'));
+    const resolveSession = vi.fn(async () => sessionFor('u-owner'));
     const factorySpy = vi.spyOn(lineMcpModule, 'createRequestClientFactory');
     const lineApiBaseUrl = 'http://127.0.0.1:18202';
 
-    createServerRequestClientFactory({ cache, resolveCredentials, onAuthRefreshed: () => {}, lineApiBaseUrl });
+    createServerRequestClientFactory({ cache, resolveSession, lineApiBaseUrl });
 
     expect(factorySpy).toHaveBeenCalledTimes(1);
     expect(factorySpy.mock.calls[0][0].lineApiBaseUrl).toBe(lineApiBaseUrl);
@@ -73,21 +71,20 @@ describe('createServerRequestClientFactory — real behavior (no mocks, no netwo
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
   });
 
-  it('loads credentials by the exact principal (MID-keyed)', async () => {
-    const resolveCredentials = vi.fn(async (p: LinePrincipal) => authDataFor(p.mid));
-    const factory = createServerRequestClientFactory({ cache, resolveCredentials, onAuthRefreshed: () => {} });
+  it('finds the session by the exact principal (MID-keyed)', async () => {
+    const resolveSession = vi.fn(async (p: LinePrincipal) => sessionFor(p.mid));
+    const factory = createServerRequestClientFactory({ cache, resolveSession });
 
     const principal = principalFor('u-alice');
     await factory(principal);
 
-    expect(resolveCredentials).toHaveBeenCalledExactlyOnceWith(principal);
+    expect(resolveSession).toHaveBeenCalledExactlyOnceWith(principal);
   });
 
   it('returns an UNCACHED api client distinct from the cache-bound messages reader', async () => {
     const factory = createServerRequestClientFactory({
       cache,
-      resolveCredentials: async (p) => authDataFor(p.mid),
-      onAuthRefreshed: () => {},
+      resolveSession: async (p) => sessionFor(p.mid),
     });
 
     const client = await factory(principalFor('u-alice'));
@@ -114,8 +111,7 @@ describe('createServerRequestClientFactory — real behavior (no mocks, no netwo
     // composed server's fake LINE API test double.
     const factory = createServerRequestClientFactory({
       cache,
-      resolveCredentials: async (p) => authDataFor(p.mid),
-      onAuthRefreshed: () => {},
+      resolveSession: async (p) => sessionFor(p.mid),
     });
 
     const aliceClient = await factory(principalFor('u-alice'));

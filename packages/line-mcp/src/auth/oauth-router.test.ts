@@ -6,7 +6,8 @@ import express, { type Express, type Request } from 'express';
 import * as http from 'http';
 import * as crypto from 'crypto';
 import { LineAuthProvider, publicEndpointConfig } from './line-auth-provider';
-import { FileCredentialStore } from './credential-store';
+import { FileCredentialStore, loadStoredAuthRecord, persistAuthData } from './credential-store';
+import { sessionOfAccount } from '../../../../tests/support/account-session';
 import { createRedirectPolicy, type RedirectPolicy } from './redirect-policy';
 import { createMcpHost } from '@raidenyn/mcp-runtime';
 
@@ -386,6 +387,7 @@ describe('GET /authorize', () => {
         globalThis.fetch,
         undefined,
         'http://127.0.0.1:18201',
+        { sessionFor: expect.any(Function) as unknown },
       );
     } finally {
       await new Promise<void>(resolve => localServer.close(() => resolve()));
@@ -664,6 +666,50 @@ describe('OAuth completion persistence', () => {
       expect(await provider.resolveCredentials({
         provider: 'line', subject: 'umid', mid: 'umid', scopes: ['line'],
       })).toBeNull();
+    });
+  });
+
+  it('keeps the old login in use and reports the failure when a new login cannot be saved', async () => {
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'line-oauth-keep-'));
+    const old = { ...sampleAuthData, mid: 'umid', accessToken: 'old-token' };
+    persistAuthData(old, undefined, store);
+    await withOAuthServer(store, async (serverBase, provider) => {
+      const session = await sessionOfAccount(provider, 'umid');
+      vi.spyOn(FileCredentialStore.prototype, 'saveAtomic').mockRejectedValueOnce(new Error('disk full'));
+      const authorize = await req(`${serverBase}/authorize?${routeParams()}`);
+      const pollBody = await waitForTerminalLogin(serverBase, sessionIdFromQrPage(bodyAsHtml(authorize)));
+
+      expect(pollBody).toMatchObject({ phase: 'failed', error: expect.stringContaining('Unable to save LINE login') as string });
+      expect(session.current).toEqual(old);
+    });
+  });
+
+  it('installs the login as a turn of the account, and gives out the code only after it', async () => {
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'line-oauth-queue-'));
+    const old = { ...sampleAuthData, mid: 'umid', accessToken: 'old-token' };
+    persistAuthData(old, undefined, store);
+    await withOAuthServer(store, async (serverBase, provider) => {
+      const session = await sessionOfAccount(provider, 'umid');
+      const install = vi.spyOn(session, 'install');
+      let release!: () => void;
+      const held = session.install(old, () => new Promise<void>(resolve => { release = resolve; }));
+
+      const authorize = await req(`${serverBase}/authorize?${routeParams()}`);
+      const sid = sessionIdFromQrPage(bodyAsHtml(authorize));
+      await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+      const waiting = await req(`${serverBase}/authorize/poll?sid=${sid}`);
+      expect(waiting.body).not.toHaveProperty('code');
+      expect(loadStoredAuthRecord('umid', store)?.accessToken).toBe('old-token');
+
+      const { LineClient } = await import('@raidenyn/line-client') as unknown as { LineClient: ReturnType<typeof vi.fn> };
+      const link = LineClient.mock.calls.at(-1)![4] as { sessionFor(mid: string): unknown };
+      expect(link.sessionFor('umid')).toBe(session);
+
+      release();
+      await held;
+      expect((await waitForTerminalLogin(serverBase, sid)).code).toBeTypeOf('string');
+      expect(loadStoredAuthRecord('umid', store)?.accessToken).toBe('tok');
+      expect(session.current?.accessToken).toBe('tok');
     });
   });
 

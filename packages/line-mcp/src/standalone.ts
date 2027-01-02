@@ -179,8 +179,7 @@ export function createStandaloneServer(options: StandaloneOptions): StandaloneSe
 
       const createRequestClient = createRequestClientFactory({
         cache,
-        resolveCredentials: (principal) => authProvider.resolveCredentials(principal),
-        onAuthRefreshed: (fresh) => authProvider.recordRefreshedAuth(fresh),
+        resolveSession: (principal) => authProvider.resolveSession(principal),
         lineApiBaseUrl: options.lineApiBaseUrl,
       });
 

@@ -18,9 +18,8 @@ function toPrincipal(mid: string): LinePrincipal {
 /**
  * Syncs every stored LINE account's previously-accessed chats. Principals are
  * enumerated from `credentialStore.list()` (never a raw filesystem scan owned
- * by this module), and freshness of refreshed credentials is left entirely to
- * `createRequestClient`'s own `onAuthRefreshed` wiring — this function never
- * writes to any OAuth-owned freshness map directly.
+ * by this module), and the login in use, with its renewals, belongs to the
+ * account session that `createRequestClient` works through.
  */
 export async function syncAll(options: SyncOptions): Promise<void> {
   const { credentialStore, cache, createRequestClient } = options;
