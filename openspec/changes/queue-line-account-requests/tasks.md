@@ -6,7 +6,7 @@
   Verify: `./verify` and `! grep -rq 'refreshLocks\|lastRenewals' packages/*/src`
 - [x] 1.3 Keep one session per account in `LineAuthProvider`, build all clients on it and install a login through it. Outcome: the factories take `resolveSession`, `recordRefreshedAuth` and the freshness map are gone, the login page gives out a code only after the installing turn, and the replaced tests have their successors. (evidence: ./verify and the line-mcp and server tests at 57c2a332)
   Verify: `./verify` and `! grep -rq 'recordRefreshedAuth\|onAuthRefreshed: (' packages/line-mcp/src packages/server/src`
-- [ ] 1.4 Prove a login during a renewal with the real login pages and the LINE mock, and a renewal beside a second data root. Outcome: both smoke tests pass.
+- [x] 1.4 Prove a login during a renewal with the real login pages and the LINE mock, and a renewal beside a second data root. Outcome: both smoke tests pass. (evidence: login-during-renewal and auth-cross-root-isolation smoke tests at 3743cd74)
   Verify: `./verify` and `pnpm exec vitest run tests/smoke/login-during-renewal.test.ts tests/smoke/auth-cross-root-isolation.test.ts`
 
 ## 2. Documents and proof
