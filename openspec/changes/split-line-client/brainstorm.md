@@ -67,6 +67,8 @@ Batched review: 1 rounds, clean
 - No delta spec (`skip_specs: true`): no requirement changes.
 - The issue lets only the access to private members change in the tests, and also forbids new exceptions in `biome.json`. Both cannot hold for three test helpers above 15, so the helpers are rewritten as tables of routes; names and assertions of the cases stay.
 - `tests/support/line-client-fixtures.ts` is a new file beside the nine: the helpers that several divided test files share.
+- Apply, whole-branch review: 3 rounds, no critical or high finding. Fixed: three comments on the login state and on where signing happens. Deferred low: no test pins that `getCompletedAuth()` shows the tokens of a renewal, because the issue fixes the number of cases (proposed for #308).
+- Found, not changed: `ensureAuthenticated` clears the error of a login that failed while the call waited for it, so the call reports "Not authenticated" in place of "Login failed: …". The old client did the same (proposed as a new task).
 
 ## Questions to the owner
 
