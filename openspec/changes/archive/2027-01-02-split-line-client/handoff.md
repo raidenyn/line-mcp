@@ -25,7 +25,7 @@ Against the state before the split (`52ea2d7`):
 
 ## Remaining
 
-- Whole-branch review, verify, finalize and the pull request.
+- The pull request, its head review and the merge. Review, verify and finalize are done.
 
 ## Risks
 
