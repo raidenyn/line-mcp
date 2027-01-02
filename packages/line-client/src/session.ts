@@ -28,7 +28,7 @@ const refreshLocks = new Map<string, Promise<RefreshLockResult>>();
 const lastRenewals = new Map<string, { replaced: string; accessToken: string; refreshToken: string }>();
 
 // The issue and expiry times of a JWT in epoch seconds, each 0 when it cannot be read.
-function jwtTimes(token: string): { iat: number; exp: number } {
+export function jwtTimes(token: string): { iat: number; exp: number } {
   try {
     const payload = Buffer.from(token.split('.')[1], 'base64').toString('utf8');
     const { iat, exp } = JSON.parse(payload) as { iat?: unknown; exp?: unknown };

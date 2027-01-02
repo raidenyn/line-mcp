@@ -13,10 +13,13 @@ export type {
   LineReadError,
   LineReadErrorKind,
   LineReadResult,
+  LineSessionState,
   MessageRange,
   MessageRangeOptions,
   RangeCoverage,
 } from './types';
+
+export { checkLineSession } from './session-check';
 
 export { fetchMessageRange } from './message-range';
 export type { MessageRangeRequest } from './message-range';

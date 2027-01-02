@@ -30,6 +30,7 @@ import {
 import { resolveDataLayout } from './data-layout';
 import { bootstrapPersistence, type ActivePersistence } from './persistence-migration';
 import { createServerRequestClientFactory } from './request-client';
+import { createLineAuthCheck } from './line-auth-check';
 import { buildRegistrations } from './registrations';
 
 const SERVER_VERSION = '1.0.0';
@@ -213,6 +214,9 @@ export function createServer(options: ServerOptions): ComposedServer {
       });
       const bankToolDeps: BankToolDeps<LinePrincipal> = {
         createMessageReader: async (principal) => (await createRequestClient(principal)).messages,
+        checkLineAuth: createLineAuthCheck({
+          resolveCredentials: (principal) => authProvider.resolveCredentials(principal), lineApiBaseUrl: options.lineApiBaseUrl,
+        }),
         refresher,
         templates,
         presets,

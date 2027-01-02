@@ -228,6 +228,7 @@ describe('contract: Tool envelope', () => {
     analyze_transactions: { group_by: ['category'] },
     // Its arguments name a stored transaction, so the test fills them in.
     classify_transactions: {},
+    ledger_health: {},
     ledger_status: {},
     list_transactions: {},
     manage_accounts: { action: 'get_settings' },

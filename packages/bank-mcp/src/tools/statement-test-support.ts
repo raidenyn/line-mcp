@@ -96,7 +96,7 @@ export async function open(options: { reconciliationWrites?: boolean } = {}): Pr
     getMessages: () => Promise.resolve([]), getMessagesInRange: () => Promise.resolve([]),
   });
   const deps: BankToolDeps<Principal> = {
-    createMessageReader, refresher: state.refresher, templates: state.templates, regex: state.regex,
+    createMessageReader, checkLineAuth: () => Promise.resolve('alive'), refresher: state.refresher, templates: state.templates, regex: state.regex,
     presets: new PresetStore(join(state.root, 'presets')), ledger: state.store,
   };
   state.server = new McpServer({ name: 'standalone-test', version: '0.0.0' });

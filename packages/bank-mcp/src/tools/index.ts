@@ -4,6 +4,7 @@ import type { BankToolDeps } from './deps';
 import { registerManageTemplates } from './manage-templates';
 import { registerSampleMessages } from './sample-messages';
 import { registerLedgerStatus } from './ledger-status';
+import { registerLedgerHealth } from './ledger-health';
 import { registerManageAccounts } from './manage-accounts';
 import { registerManageCategories } from './manage-categories';
 import { registerManageMerchants } from './manage-merchants';
@@ -17,8 +18,8 @@ import { registerReconcileTransactions } from './reconcile-transactions';
 export type { BankToolDeps } from './deps';
 
 /**
- * Registers all twelve bank tools (manage_templates, sample_messages,
- * ledger_status, manage_accounts, manage_categories, manage_merchants,
+ * Registers all thirteen bank tools (manage_templates, sample_messages,
+ * ledger_status, ledger_health, manage_accounts, manage_categories, manage_merchants,
  * list_transactions, analyze_transactions, classify_transactions, add_transactions,
  * adjust_transactions, reconcile_transactions) against `server`.
  *
@@ -36,6 +37,7 @@ export function registerBankTools<P extends Principal>(
   registerManageTemplates(server, context, deps);
   registerSampleMessages(server, context, deps);
   registerLedgerStatus(server, context, deps);
+  registerLedgerHealth(server, context, deps);
   registerManageAccounts(server, context, deps);
   registerManageCategories(server, context, deps);
   registerManageMerchants(server, context, deps);

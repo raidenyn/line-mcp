@@ -19,7 +19,7 @@ export { prepareSeededDataRoot } from './seeded-data-root';
 
 const MESSENGER_TOOLS = ['complete_import', 'get_image', 'get_messages', 'initiate_import', 'list_chats'];
 const BANK_TOOLS = [
-  'manage_templates', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+  'manage_templates', 'sample_messages', 'ledger_status', 'ledger_health', 'manage_accounts', 'manage_categories', 'list_transactions',
   'manage_merchants', 'analyze_transactions', 'classify_transactions',
   'add_transactions', 'adjust_transactions', 'reconcile_transactions',
 ];

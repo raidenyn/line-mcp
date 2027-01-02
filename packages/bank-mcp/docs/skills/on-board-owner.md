@@ -181,7 +181,13 @@ When more than 100 rows need review, a single list is too long to check. Then ta
 
 After each part say what is still open, and ask whether to go on now or later. After the last one read the list without days: what is left belongs to no part that you did, and is one more report.
 
-When nothing needs review any more, say that the ledger is ready: which chats, accounts, merchants and categories it has, from which day on it was reviewed, and that the owner can ask for the daily report from now on.
+When nothing needs review any more, look whether every chat was read:
+
+```json ledger_health
+{}
+```
+
+When `never_caught_up` is not 0, or `last_errors` has a number that is not 0, call `ledger_status`: it fetches again and shows the `last_error` of each chat. Tell the owner which chat still fails and why, and do not call the ledger ready until this look is clean. Otherwise say that it is ready: which chats, accounts, merchants and categories it has, from which day on it was reviewed, and that the owner can ask for the daily report from now on.
 
 ## Go on later
 

@@ -434,7 +434,7 @@ describe('skills', () => {
     const texts = await Promise.all((await addresses()).filter((uri) => uri.startsWith('line://skills/')).map(read));
     const called = new Set(texts.flatMap((text) => [...text.matchAll(FENCE)].map(([, info]) => info.trim().replace(/^json /, ''))));
     const bankTools = (await client.listTools()).tools.map(({ name }) => name).filter((name) => !MESSENGER_TOOLS.includes(name));
-    expect(bankTools).toHaveLength(12);
+    expect(bankTools).toHaveLength(13);
     expect(bankTools.filter((name) => !called.has(name))).toEqual([]);
   });
 

@@ -69,7 +69,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     fs.rmSync(authStoreDir, { recursive: true, force: true });
   });
 
-  it('lists exactly seventeen tools, with no duplicates', async () => {
+  it('lists exactly eighteen tools, with no duplicates', async () => {
     const result = await client.listTools();
     const names = result.tools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length); // no duplicate registrations
@@ -77,7 +77,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
       [
         'list_chats', 'get_messages', 'get_image', 'initiate_import', 'complete_import',
         'manage_templates', 'sample_messages',
-        'ledger_status', 'manage_accounts', 'manage_categories', 'list_transactions',
+        'ledger_status', 'ledger_health', 'manage_accounts', 'manage_categories', 'list_transactions',
         'manage_merchants', 'analyze_transactions', 'classify_transactions', 'add_transactions', 'adjust_transactions',
         'reconcile_transactions',
       ].sort(),
@@ -106,7 +106,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     expect(JSON.stringify(inputs)).toContain('active is ignored here');
   });
 
-  it('lists one composed overview, seventeen tool guides and the skills with their index, with no duplicates', async () => {
+  it('lists one composed overview, eighteen tool guides and the skills with their index, with no duplicates', async () => {
     const result = await client.listResources();
     const uris = result.resources.map((r) => r.uri);
     expect(new Set(uris).size).toBe(uris.length); // no duplicate registrations
@@ -131,6 +131,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
         'line://guide/tools/sample_messages',
         'line://guide/tools/manage_templates',
         'line://guide/tools/ledger_status',
+        'line://guide/tools/ledger_health',
         'line://guide/tools/manage_accounts',
         'line://guide/tools/manage_categories',
         'line://guide/tools/list_transactions',
@@ -144,7 +145,7 @@ describe('composed server — tool/resource registration (real MCP roundtrip)', 
     );
   });
 
-  it('reads the composed (seventeen-tool) overview at line://guide — not either package-relative one', async () => {
+  it('reads the composed (eighteen-tool) overview at line://guide — not either package-relative one', async () => {
     const result = await client.readResource({ uri: 'line://guide' });
     const item = result.contents[0];
     expect(item.mimeType).toBe('text/markdown');

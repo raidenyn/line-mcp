@@ -276,7 +276,7 @@ interface Scenario {
 const REPORT_TOOLS = ['analyze_transactions', 'list_transactions', 'ledger_status'];
 
 const ON_BOARDING_TOOLS = [
-  'list_chats', 'sample_messages', 'ledger_status', 'manage_accounts', 'manage_templates', 'manage_categories', 'manage_merchants', 'list_transactions', 'classify_transactions',
+  'list_chats', 'sample_messages', 'ledger_status', 'ledger_health', 'manage_accounts', 'manage_templates', 'manage_categories', 'manage_merchants', 'list_transactions', 'classify_transactions',
 ];
 
 /** What the server holds when the agent comes, and what the agent has. A later skill adds its scenario here. */

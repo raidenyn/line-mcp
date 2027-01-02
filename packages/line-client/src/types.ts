@@ -50,6 +50,11 @@ export interface LineReadError {
   message: string;
   cause?: unknown;
 }
+/**
+ * What a check of a session found. `renewal_due`: LINE wants the access token
+ * renewed first, so the check, which never renews it, cannot tell more.
+ */
+export type LineSessionState = 'alive' | 'session_expired' | 'renewal_due' | 'unavailable';
 export type RangeCoverage = 'complete' | 'history_end' | 'truncated';
 export interface MessageRange {
   messages: Message[];
