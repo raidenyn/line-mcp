@@ -91,6 +91,11 @@ export interface LineReadError {
   message: string;
   cause?: unknown;
 }
+/**
+ * What a check of a session found. `renewal_due`: LINE wants the access token
+ * renewed first, so the check, which never renews it, cannot tell more.
+ */
+export type LineSessionState = 'alive' | 'session_expired' | 'renewal_due' | 'unavailable';
 export type RangeCoverage = 'complete' | 'history_end' | 'truncated';
 export interface MessageRange {
   messages: Message[];
@@ -142,6 +147,7 @@ function isCertificateRejection(err: unknown): boolean {
 
 const TOKEN_REFRESH_PATH = '/api/auth/tokenRefresh';
 const TALK_SERVICE_PREFIX = '/api/talk/thrift/Talk/';
+const PROFILE_PATH = '/api/talk/thrift/Talk/TalkService/getProfile';
 // Gateway code: the refresh could not be done now, try again.
 const AUTH_RETRY_REQUIRED = 10202;
 // Talk code: LINE wants the access token renewed, whatever its expiry says.
@@ -266,6 +272,15 @@ export function classifyLineReadError(
   return lineReadError('unavailable', 'LINE unavailable: unexpected error', err);
 }
 
+// The state of a session whose check failed. A 401 to a token past its expiry
+// says nothing about the refresh token, which LINE may still accept.
+function failedSessionState(err: unknown, accessToken: string): LineSessionState {
+  if (isRefreshDemand(err)) return 'renewal_due';
+  const { exp } = jwtTimes(accessToken);
+  if (err instanceof LineHttpError && err.status === 401 && exp > 0 && exp <= Date.now() / 1000) return 'renewal_due';
+  return classifyLineReadError(err).kind;
+}
+
 // One line per failed answer of LINE. Only integers of the answer are written,
 // never its text; the nested code appears only beside a usable code.
 function logFailedAnswer(status: number, path: string, code: unknown, nestedCode: unknown): void {
@@ -369,13 +384,36 @@ export class LineClient {
   async getProfileDisplayName(): Promise<string> {
     if (!this.auth) throw new Error('Not authenticated');
     const profile = await this.request<{ mid: string; displayName: string }>(
-      '/api/talk/thrift/Talk/TalkService/getProfile',
+      PROFILE_PATH,
       [2],
     );
     if (profile.mid !== this.auth.mid) throw new Error('LINE profile MID mismatch');
     const displayName = profile.displayName?.trim();
     if (!displayName) throw new Error('LINE profile missing display name');
     return displayName;
+  }
+
+  /**
+   * Asks LINE once whether it accepts the session. Never renews the token, not
+   * even one close to expiry or when LINE demands it, and never throws.
+   */
+  async checkSession(signal?: AbortSignal): Promise<LineSessionState> {
+    const auth = this.auth;
+    if (!auth) return 'session_expired';
+    let resolveAborted!: () => void;
+    const aborted = new Promise<'unavailable'>(resolve => { resolveAborted = () => resolve('unavailable'); });
+    const listener = signal ? addAbortListener(signal, () => resolveAborted()) : undefined;
+    try {
+      // sendRequest and not request(), which renews the token on demand. Signing
+      // does not know the signal, so the race ends a wait for it.
+      const answered = this.sendRequest<{ mid?: unknown } | null>(PROFILE_PATH, [2], { read: { signal } }).then(
+        (profile): LineSessionState => (profile?.mid === auth.mid ? 'alive' : 'unavailable'),
+        (err: unknown) => failedSessionState(err, auth.accessToken),
+      );
+      return await Promise.race([answered, aborted]);
+    } finally {
+      listener?.[Symbol.dispose]();
+    }
   }
 
   async waitForPin(): Promise<string | null> {

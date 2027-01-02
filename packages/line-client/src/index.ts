@@ -12,6 +12,7 @@ export type {
   LineReadError,
   LineReadErrorKind,
   LineReadResult,
+  LineSessionState,
   MessageRange,
   MessageRangeOptions,
   RangeCoverage,
@@ -28,7 +29,9 @@ export type { StorageKeyMaterial, HmacInput } from './signer';
 export { withMessageCache } from './cached-message-reader';
 export type { MessageReader, MessageCache, ImportMessagesResult } from './cached-message-reader';
 
-import { LineClient, type AuthData, type Message, type LineReadResult, type MessageRangeOptions } from './client';
+import {
+  LineClient, type AuthData, type LineReadResult, type LineSessionState, type Message, type MessageRangeOptions,
+} from './client';
 import type { MessageReader } from './cached-message-reader';
 
 /**
@@ -104,4 +107,16 @@ export function createLineClient(auth: AuthData | null, options: LineClientOptio
       inner.getMessagesBetween(chatMid, sinceMs, untilMs, opts),
     getImageBuffer: (url: string) => inner.getImageBuffer(url),
   };
+}
+
+/**
+ * Asks LINE with one read whether it accepts the session of `auth`. It takes no
+ * callback for renewed credentials, because it never renews them, and never throws.
+ */
+export function checkLineSession(
+  auth: Readonly<AuthData>,
+  options: Pick<LineClientOptions, 'fetch' | 'lineApiBaseUrl'> & { signal?: AbortSignal } = {},
+): Promise<LineSessionState> {
+  const client = new LineClient(auth, options.fetch ?? globalThis.fetch, undefined, options.lineApiBaseUrl);
+  return client.checkSession(options.signal);
 }
