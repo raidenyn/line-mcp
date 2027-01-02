@@ -22,7 +22,7 @@
 - `line_sources` counts the chats of LINE that the ledger reads. Accounts without LINE count nowhere in this answer.
 - `never_caught_up` counts the chats without any successful catch-up.
 - `oldest_caught_up_at` and `newest_caught_up_at` are the earliest and the latest of the last successful catch-ups of the chats, in epoch milliseconds, `null` when there is none. One chat that is no longer read shows in the oldest, while the newest stays fresh.
-- `last_errors` counts the chats whose latest catch-up failed: `line_session_expired` means that LINE refused the sign-in then, `unavailable` that LINE could not be read or did not answer in time. They describe the latest attempt: after a new sign-in the old failure stays until the next catch-up, and a slow first fetch can show `unavailable` while it still runs. Call again later, or with `check_line_auth`, before you alarm the owner.
+- `last_errors` counts the chats whose latest catch-up failed: `line_session_expired` means that LINE refused the sign-in then or none was stored, `unavailable` that LINE could not be read or did not answer in time. They describe the latest attempt: after a new sign-in the old failure stays until the next catch-up, and a slow first fetch can show `unavailable` while it still runs. Call again later, or with `check_line_auth`, before you alarm the owner.
 - `line_auth` is `null` unless `check_line_auth` is `true`.
 
 ## How fresh it is
