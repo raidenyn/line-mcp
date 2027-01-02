@@ -38,7 +38,7 @@ describe('Displaced LINE session', () => {
       await mock.reset();
       await mock.configure({
         scenarioId: 'displaced-session', mode: 'seeded', epochSeconds,
-        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: { displaced_session: 1 },
+        expectedRefreshCount: 1, expectedLoginBranches: [], expectedRejections: { displaced_session: 2 },
       });
       const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
       app = await startApplication({
@@ -52,6 +52,12 @@ describe('Displaced LINE session', () => {
         return (result.structuredContent as { sources: Array<{ last_error: unknown }> }).sources[0].last_error;
       };
 
+      const checkedAuth = async (): Promise<unknown> => {
+        const result = await client.callTool({ name: 'ledger_health', arguments: { check_line_auth: true } });
+        expect(result.isError).toBeFalsy();
+        return (result.structuredContent as { line_auth: unknown }).line_auth;
+      };
+
       const added = await client.callTool({
         name: 'manage_accounts',
         arguments: {
@@ -61,7 +67,10 @@ describe('Displaced LINE session', () => {
       expect(added.isError).toBeFalsy();
       expect(await lastError()).toBeNull();
 
+      expect(await checkedAuth()).toBe('alive');
+
       await mock.displace();
+      expect(await checkedAuth()).toBe('line_session_expired');
       expect(await lastError()).toEqual({
         code: 'line_session_expired', message: 'LINE session expired; log in again', at: expect.any(Number) as number,
       });

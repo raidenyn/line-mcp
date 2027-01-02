@@ -604,6 +604,71 @@ describe.sequential('mock-backed LINE smoke', () => {
     }
   }, 60_000);
 
+  it('reports the health of the ledger without a write or a refresh', async () => {
+    const port = await reserveFreePort();
+    const dataRoot = createTemporaryDataRoot('line-smoke-health-');
+    const fixtures = buildMockFixtures({ origin: mock.origin, epochSeconds });
+    let app: RunningApp | undefined;
+    let connection: McpConnection | undefined;
+    try {
+      await mock.reset();
+      // The seeded access token is close to its expiry, so any ordinary LINE call would renew it.
+      await mock.configure({
+        scenarioId: 'ledger-health', mode: 'seeded', epochSeconds,
+        expectedRefreshCount: 0, expectedLoginBranches: [], expectedRejections: {}, expectedRouteCounts: { profile: 1 },
+      });
+      const bearer = prepareSeededDataRoot({ dataRoot, appPort: port, fixtures });
+      app = await startApplication({
+        target: 'composed', projectRoot: PROJECT_ROOT, dataRoot, port, lineApiBaseUrl: mock.origin, extraEnv: OFFLINE_RATES,
+      });
+      connection = await connectMcp(app.mcpUrl, bearer);
+      const { client } = connection;
+      const health = async (args: Record<string, unknown> = {}): Promise<unknown> => {
+        const result = await client.callTool({ name: 'ledger_health', arguments: args });
+        expect(result.isError).toBeFalsy();
+        return result.structuredContent;
+      };
+      const empty = {
+        state: 'unconfigured', line_sources: 0, never_caught_up: 0, oldest_caught_up_at: null, newest_caught_up_at: null,
+        last_errors: { line_session_expired: 0, unavailable: 0 }, line_auth: null,
+      };
+
+      const { tools } = await client.listTools();
+      expect(tools.find(({ name }) => name === 'ledger_health')?.annotations).toEqual({ readOnlyHint: true, openWorldHint: true });
+      expect(await health()).toEqual(empty);
+
+      const added = await client.callTool({
+        name: 'manage_accounts',
+        arguments: { action: 'add_source', provider: 'line', source_id: MOCK_LEDGER_MID, base_currency: 'THB', owner_timezone: 'Asia/Bangkok' },
+      });
+      expect(added.isError).toBeFalsy();
+
+      const [generation] = fs.readdirSync(path.join(dataRoot, 'persistence-generations'));
+      const bankDir = path.join(dataRoot, 'persistence-generations', generation, 'bank');
+      const authDir = path.join(dataRoot, 'auth');
+      // The write-ahead log too, where a write would show first; -shm holds only locks.
+      const stored = (): Array<[string, string]> => [bankDir, authDir].flatMap((dir) => fs.readdirSync(dir).filter((name) => !name.endsWith('-shm')).sort()
+        .map((name): [string, string] => [name, fs.readFileSync(path.join(dir, name)).toString('base64')]));
+      const before = stored();
+      expect(before.map(([name]) => name)).toContain('bank.db');
+      expect(loadStoredAuthRecord(MOCK_ACCOUNT_MID, authDir)?.accessToken).toBe(fixtures.seededAuth.accessToken);
+
+      const configured = { ...empty, state: 'configured', line_sources: 1, never_caught_up: 1 };
+      expect(await health()).toEqual(configured);
+      expect((await mock.report()).routeCounts).toEqual({});
+      expect(await health({ check_line_auth: true })).toEqual({ ...configured, line_auth: 'alive' });
+      expect(stored()).toEqual(before);
+
+      const report = await mock.report();
+      expect(report.verificationErrors).toEqual([]);
+      expect(report.ok).toBe(true);
+    } finally {
+      await connection?.close().catch(() => {});
+      await app?.stop().catch(() => {});
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('ledger_status stores each bank message once', async () => {
     const port = await reserveFreePort();
     const dataRoot = createTemporaryDataRoot('line-smoke-ledger-');
