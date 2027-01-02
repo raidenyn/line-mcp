@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { withMessageCache, type MessageCache, type MessageReader } from './cached-message-reader';
-import type { Message } from './client';
+import type { Message } from './types';
 
 // Proves that @raidenyn/line-client's caching logic depends only on the
 // MessageCache *interface*, never on a concrete (SQLite-backed) store — this

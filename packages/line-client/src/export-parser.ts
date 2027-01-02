@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import type { Message } from './client';
+import type { Message } from './types';
 
 function normalizeExportText(text: string): string {
   // eslint-disable-next-line no-irregular-whitespace -- strips a literal UTF-8 BOM (U+FEFF)

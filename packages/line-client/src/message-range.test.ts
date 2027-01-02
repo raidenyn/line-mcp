@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LineReadResult, Message } from './client';
+import type { LineReadResult, Message } from './types';
 import { fetchMessageRange } from './message-range';
 
 const msgs = [{ id: 'a' }, { id: 'b' }] as unknown as Message[];

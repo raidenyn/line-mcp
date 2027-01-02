@@ -1,4 +1,4 @@
-import type { Message } from './client';
+import type { Message } from './types';
 
 /**
  * The generic message-fetching surface a message-cache wrapper needs. Any

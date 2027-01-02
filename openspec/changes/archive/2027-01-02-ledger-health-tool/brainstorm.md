@@ -83,6 +83,7 @@ Batched review: 2 rounds, clean
 - Apply, task 1 was committed while its `./verify` pass was flagged as not counting, and was first ticked on it. The tick was withdrawn until the changes were accepted and `./verify task-end` passed.
 - Verify: no agent trial of `on-board-owner`, and the Hermes commands were not run against a live server.
 - Auto-merge not armed: the owner asked not to merge.
+- Merge of `main` after #312 split the LINE client: `LineClient.checkSession` became the module `session-check.ts`, which uses the transport without a session. Its eleven tests moved to `session-check.test.ts` unchanged. `verify.md` is about the tree before this merge; the checks were run again on the pushed head.
 
 ## Open Questions
 
