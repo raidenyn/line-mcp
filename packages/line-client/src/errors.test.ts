@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
-import { LineHttpError, LineApiError, LineNotAuthenticatedError, classifyLineReadError } from './errors';
+import {
+  LineHttpError, LineApiError, LineNotAuthenticatedError, LineTimeoutError, SandboxBrokenError, classifyLineReadError,
+} from './errors';
 
 describe('classifyLineReadError', () => {
   const EXPIRED = 'LINE session expired; log in again';
@@ -61,6 +63,14 @@ describe('classifyLineReadError', () => {
       [`10051 nested ${nested}, HTTP 200`, () => new LineApiError(10051, '/p', nested), undefined, 'unavailable', 'LINE unavailable: LINE error 10051'],
     ]),
     ['nested 8 of another code', () => new LineApiError(10052, '/p', 8), undefined, 'unavailable', 'LINE unavailable: LINE error 10052'],
+    ['time limit', () => new LineTimeoutError(60_000), undefined, 'unavailable', 'LINE unavailable: no answer in time'],
+    [
+      'broken sandbox',
+      () => new SandboxBrokenError(),
+      undefined,
+      'unavailable',
+      'LINE unavailable: requests can no longer be signed; restart the server',
+    ],
     ['TypeError', () => new TypeError('fetch failed'), undefined, 'unavailable', 'LINE unavailable: network error'],
     ['not authenticated', () => new LineNotAuthenticatedError('Not authenticated'), undefined, 'session_expired', EXPIRED],
     ['login in progress', () => new LineNotAuthenticatedError('Login in progress'), undefined, 'session_expired', EXPIRED],
