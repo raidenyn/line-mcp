@@ -75,7 +75,7 @@ export interface LineClientOptions {
 
 /**
  * Builds the public LineReadClient surface on top of a LineClient instance.
- * `auth` is cloned by LineClient itself (see client.ts), and refreshed
+ * `auth` is cloned by LineClient itself (see session.ts), and refreshed
  * credentials are surfaced to `options.onAuthRefreshed` as an immutable
  * snapshot rather than by mutating the `auth` the caller passed in.
  */

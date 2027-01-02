@@ -1,6 +1,6 @@
 ## 1. Split the client
 
-- [ ] 1.1 Move the types to `types.ts` and the errors with their rules to `errors.ts`, and split `classifyLineReadError`. Outcome: `index.ts` and the other files of the package take these names from the new files, every function of `errors.ts` scores 15 or less, and the cases of `classifyLineReadError` pass unchanged in `errors.test.ts`.
+- [x] 1.1 Move the types to `types.ts` and the errors with their rules to `errors.ts`, and split `classifyLineReadError`. Outcome: `index.ts` and the other files of the package take these names from the new files, every function of `errors.ts` scores 15 or less, and the cases of `classifyLineReadError` pass unchanged in `errors.test.ts`. (evidence: errors.test.ts and client.test.ts 202/202 and ./verify at 117b084)
   Verify: `./verify`
 - [ ] 1.2 Move the rest to `transport.ts`, `session.ts`, `login.ts`, `contacts.ts`, `history.ts` and `media.ts`, and split `request` and `walkHistory`. Outcome: `client.ts` holds only the class that passes calls on, its entry in `biome.json` is gone, and the cases of `client.test.ts` pass with only their access to private members changed.
   Verify: `./verify` and `! grep -q 'line-client/src/client.ts' biome.json`

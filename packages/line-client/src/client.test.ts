@@ -58,9 +58,13 @@ function httpErr(status: number, body = 'error body'): Response {
   return new Response(body, { status });
 }
 
-type AuthenticateForRead = { authenticateForRead(): Promise<{ refreshFailedStatus: number | null }> };
+/** The private session of a client: the login in use, and the check before a typed read. */
+type Session = { auth: AuthData; authenticateForRead(): Promise<{ refreshFailedStatus: number | null }> };
+function sessionOf(client: LineClient): Session {
+  return (client as unknown as { session: Session }).session;
+}
 function authenticateForRead(client: LineClient): Promise<{ refreshFailedStatus: number | null }> {
-  return (client as unknown as AuthenticateForRead).authenticateForRead();
+  return sessionOf(client).authenticateForRead();
 }
 
 // ───────────────────────────────────────────────────────────
@@ -709,7 +713,7 @@ describe('LineClient.getMessagesBetween', () => {
   }
 
   function setPageSize(client: LineClient, size: number) {
-    (client as unknown as { rangePageSize: number }).rangePageSize = size;
+    (client as unknown as { history: { rangePageSize: number } }).history.rangePageSize = size;
   }
 
   function value(result: LineReadResult) {
@@ -1437,7 +1441,7 @@ describe('LineClient — token refresh', () => {
 
       const read = client.getMessages('g1');
       await vi.waitFor(() => expect(release).toBeTypeOf('function'));
-      (client as unknown as { auth: AuthData }).auth.accessToken = 'renewed-meanwhile';
+      sessionOf(client).auth.accessToken = 'renewed-meanwhile';
       release('fake-hmac');
       await read;
 
@@ -1626,7 +1630,7 @@ describe('LineClient — authenticateForRead', () => {
     await expect(second).resolves.toEqual({ refreshFailedStatus: 500 });
     const refreshCalls = mockFetch.mock.calls.filter(([url]: string[]) => url.includes('tokenRefresh'));
     expect(refreshCalls).toHaveLength(1);
-    expect((client as unknown as { auth: AuthData }).auth.accessToken).toBe(soonJwt);
+    expect(sessionOf(client).auth.accessToken).toBe(soonJwt);
   });
 });
 
