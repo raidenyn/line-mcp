@@ -187,7 +187,7 @@ When nothing needs review any more, look whether every chat was read:
 {}
 ```
 
-When `never_caught_up` is not 0, or `last_errors` has a number that is not 0, say that a chat was not read and why, and do not call the ledger ready. Otherwise say that it is ready: which chats, accounts, merchants and categories it has, from which day on it was reviewed, and that the owner can ask for the daily report from now on.
+When `never_caught_up` is not 0, or `last_errors` has a number that is not 0, call `ledger_status`: it fetches again and shows the `last_error` of each chat. Tell the owner which chat still fails and why, and do not call the ledger ready until this look is clean. Otherwise say that it is ready: which chats, accounts, merchants and categories it has, from which day on it was reviewed, and that the owner can ask for the daily report from now on.
 
 ## Go on later
 
