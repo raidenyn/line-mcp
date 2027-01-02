@@ -67,6 +67,8 @@ Batched review: 1 rounds, clean
 - Batched review, round 1: 0 critical, 0 high, 2 low, both fixed: a request marked as not to be repeated reports LINE's demand also when its renewal runs into the time limit, and a login dropped during an early renewal ends the request before it is sent. Both have a test in the plan.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for planning reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
 - The open choices of the issue: the class is `AccountSession` in `packages/line-client/src/account-session.ts`; `LineAuthProvider` keeps one per account in an instance map; a client joins through `LineClientOptions.session` or a fifth, optional constructor parameter of `LineClient`.
 - The new texts: `LINE did not answer within 60 seconds` and `LINE requests can no longer be signed; restart the server`; for the typed read `LINE unavailable: no answer in time` and `LINE unavailable: requests can no longer be signed; restart the server`.
 - The 60 seconds are one limit for the whole turn, renewal and repeat included.
