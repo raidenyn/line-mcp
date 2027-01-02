@@ -1,6 +1,19 @@
 import * as crypto from 'crypto';
 import { addAbortListener } from 'node:events';
+import {
+  LineApiError,
+  LineHttpError,
+  LineNotAuthenticatedError,
+  SESSION_EXPIRED_MESSAGE,
+  abortedReadResult,
+  classifyLineReadError,
+  isCertificateRejection,
+  isRefreshDemand,
+  isTransientStatus,
+  refreshFailureStatus,
+} from './errors';
 import { getHmac, initStorageKey, signForAccount } from './signer';
+import type { AuthData, Chat, LineReadResult, Message, MessageRange, MessageRangeOptions, RawMessage } from './types';
 
 const DEFAULT_LINE_API_BASE_URL = 'https://line-chrome-gw.line-apps.com';
 
@@ -14,117 +27,10 @@ const BASE_HEADERS: Record<string, string> = {
   'x-line-chrome-version': '3.7.2',
 };
 
-export interface AuthData {
-  accessToken: string;
-  refreshToken: string;
-  certificate: string;
-  mid: string;
-  wrappedNonce: string;
-  kdfParameter1: string;
-  kdfParameter2: string;
-}
-
-export interface Chat {
-  mid: string;
-  name: string;
-  type: 'group' | 'user';
-  memberCount?: number;
-  pictureUrl?: string;
-}
-
-export interface Message {
-  id: string;
-  from: string;
-  senderName?: string;
-  to: string;
-  toType: number;
-  createdTime: string;
-  contentType: number;
-  text?: string;
-  hasContent: boolean;
-  contentMetadata?: Record<string, string>;
-  previewUrl?: string;
-  downloadUrl?: string;
-}
-
-interface RawMessage {
-  id: string;
-  from: string;
-  to: string;
-  toType: number;
-  createdTime: string;
-  deliveredTime?: string;
-  contentType: number;
-  text?: string;
-  hasContent: boolean;
-  contentMetadata?: Record<string, string>;
-}
-
-export class LineHttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly path: string,
-    readonly apiStatus?: number,
-    // LINE answers some business errors with a non-2xx status while still
-    // carrying its usual { code, message, data } envelope. Keep those codes so
-    // callers can branch on them without re-reading the body.
-    readonly lineCode?: number,
-    readonly lineNestedCode?: number,
-  ) {
-    super(`HTTP ${status} on ${path}`);
-  }
-}
-
-export class LineApiError extends Error {
-  constructor(
-    readonly code: number,
-    readonly path: string,
-    readonly nestedCode?: number,
-  ) {
-    super(`LINE API error ${code} on ${path}`);
-  }
-}
-
-export type LineReadErrorKind = 'session_expired' | 'unavailable';
-export interface LineReadError {
-  kind: LineReadErrorKind;
-  message: string;
-  cause?: unknown;
-}
-export type RangeCoverage = 'complete' | 'history_end' | 'truncated';
-export interface MessageRange {
-  messages: Message[];
-  coverage: RangeCoverage;
-  oldestReachedMs: number | null;
-}
-export type LineReadResult =
-  | { ok: true; value: MessageRange }
-  | { ok: false; error: LineReadError };
-export interface MessageRangeOptions {
-  signal?: AbortSignal;
-}
-
 // Internal: outcome of a token refresh, shared with callers that joined it.
 type RefreshLockResult =
   | { data: { accessToken: string; refreshToken?: string } }
   | { failedStatus: number };
-
-// Internal: thrown when the client has no usable session. `cause` carries the
-// underlying failure when a login attempt failed.
-export class LineNotAuthenticatedError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message);
-    this.name = 'LineNotAuthenticatedError';
-    if (options && 'cause' in options) {
-      Object.defineProperty(this, 'cause', {
-        value: options.cause,
-        enumerable: false,
-        writable: true,
-        configurable: true,
-      });
-    }
-  }
-}
 
 // Internal: one login() call. `generation` tells whether a newer call replaced it.
 interface LoginAttempt {
@@ -133,35 +39,9 @@ interface LoginAttempt {
   signal: AbortSignal;
 }
 
-function isCertificateRejection(err: unknown): boolean {
-  return (err instanceof LineApiError && err.code === 10051 && err.nestedCode === 2) ||
-    // Real LINE reports the same rejection as HTTP 400 with the business
-    // envelope intact, so it surfaces as a LineHttpError carrying the codes.
-    (err instanceof LineHttpError && err.lineCode === 10051 && err.lineNestedCode === 2);
-}
-
 const TOKEN_REFRESH_PATH = '/api/auth/tokenRefresh';
 const TALK_SERVICE_PREFIX = '/api/talk/thrift/Talk/';
-// Gateway code: the refresh could not be done now, try again.
-const AUTH_RETRY_REQUIRED = 10202;
-// Talk code: LINE wants the access token renewed, whatever its expiry says.
-const MUST_REFRESH_V3_TOKEN = 119;
 const MAX_REFRESH_LEAD_SECONDS = 86400;
-
-const SESSION_EXPIRED_MESSAGE = 'LINE session expired; log in again';
-
-function lineReadError(kind: LineReadErrorKind, message: string, cause?: unknown): LineReadError {
-  const result: LineReadError = { kind, message };
-  if (cause !== undefined) {
-    Object.defineProperty(result, 'cause', {
-      value: cause,
-      enumerable: false,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return result;
-}
 
 // The issue and expiry times of a JWT in epoch seconds, each 0 when it cannot be read.
 function jwtTimes(token: string): { iat: number; exp: number } {
@@ -179,91 +59,6 @@ function jwtTimes(token: string): { iat: number; exp: number } {
 // request; less than half could let one expire between two daily syncs.
 function refreshLead(iat: number, exp: number): number {
   return iat > 0 && exp > iat ? Math.min(MAX_REFRESH_LEAD_SECONDS, (exp - iat) / 2) : MAX_REFRESH_LEAD_SECONDS;
-}
-
-function isRefreshDemand(err: unknown): boolean {
-  return (err instanceof LineHttpError && err.lineNestedCode === MUST_REFRESH_V3_TOKEN)
-    || (err instanceof LineApiError && err.nestedCode === MUST_REFRESH_V3_TOKEN);
-}
-
-/**
- * The HTTP status that stands for a failed token refresh, or null when `err`
- * is no answer from LINE (a rejected fetch or signer). 502 and 503 also stand
- * for unusable answers and for LINE's own "retry" code, so that
- * isTransientStatus() separates them from a refusal.
- */
-function refreshFailureStatus(err: unknown): number | null {
-  if (err instanceof LineHttpError) return err.lineCode === AUTH_RETRY_REQUIRED ? 503 : err.status;
-  if (err instanceof LineApiError) {
-    if (err.code === AUTH_RETRY_REQUIRED) return 503;
-    return Number.isInteger(err.code) ? 400 : 502;
-  }
-  return err instanceof SyntaxError ? 502 : null;
-}
-
-function isTransientStatus(status: number): boolean {
-  return Number.isInteger(status) && (status >= 500 || status === 429);
-}
-
-// LINE's answers to a session that a sign-in to the same account elsewhere has
-// ended. Only pairs seen on a real account: other codes can also come during an
-// outage, when a new sign-in would not help. Seen on 2026-12-25 with HTTP 400.
-const SESSION_ENDED_ANSWERS: readonly { code: number; nestedCode?: number }[] = [
-  { code: 10051, nestedCode: 8 },
-];
-
-function endsSession(code: number | undefined, nestedCode: number | undefined): boolean {
-  return SESSION_ENDED_ANSWERS.some((answer) => answer.code === code && answer.nestedCode === nestedCode);
-}
-
-/**
- * Map any failure from a LINE read into a typed result. Never throws and never
- * copies text from `err` into `message`.
- */
-export function classifyLineReadError(
-  err: unknown,
-  context?: { refreshFailedTransiently?: boolean },
-): LineReadError {
-  try {
-    if (err instanceof LineNotAuthenticatedError) {
-      return lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
-    }
-    if (err instanceof LineHttpError) {
-      if (err.status === 401) {
-        return context?.refreshFailedTransiently
-          ? lineReadError('unavailable', 'LINE unavailable: token refresh failed', err)
-          : lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
-      }
-      if (endsSession(err.lineCode, err.lineNestedCode)) {
-        return lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
-      }
-      return lineReadError(
-        'unavailable',
-        Number.isInteger(err.status)
-          ? `LINE unavailable: HTTP ${err.status}`
-          : 'LINE unavailable: HTTP error',
-        err,
-      );
-    }
-    if (err instanceof LineApiError) {
-      if (endsSession(err.code, err.nestedCode)) {
-        return lineReadError('session_expired', SESSION_EXPIRED_MESSAGE, err);
-      }
-      return lineReadError(
-        'unavailable',
-        Number.isInteger(err.code)
-          ? `LINE unavailable: LINE error ${err.code}`
-          : 'LINE unavailable: LINE error',
-        err,
-      );
-    }
-    if (err instanceof TypeError) {
-      return lineReadError('unavailable', 'LINE unavailable: network error', err);
-    }
-  } catch {
-    // fall through to the generic result
-  }
-  return lineReadError('unavailable', 'LINE unavailable: unexpected error', err);
 }
 
 // One line per failed answer of LINE. Only integers of the answer are written,
@@ -294,10 +89,6 @@ function lineHttpError(status: number, path: string, body: string): LineHttpErro
     // Non-JSON error responses have no status metadata beyond HTTP status.
   }
   return new LineHttpError(status, path, apiStatus, lineCode, lineNestedCode);
-}
-
-function abortedReadResult(): LineReadResult {
-  return { ok: false, error: lineReadError('unavailable', 'LINE unavailable: aborted') };
 }
 
 // Request option set only by the typed read (getMessagesBetween), see request().

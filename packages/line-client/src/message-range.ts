@@ -1,5 +1,5 @@
 import type { MessageCache } from './cached-message-reader';
-import type { LineReadResult, MessageRangeOptions } from './client';
+import type { LineReadResult, MessageRangeOptions } from './types';
 
 export interface MessageRangeRequest {
   sinceMs: number;

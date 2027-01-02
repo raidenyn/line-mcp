@@ -50,16 +50,20 @@ Source: criteria
 - No staged review required: holds — no Ask or Stop row applies to the planned work, and the owner asked for no staged review.
 
 Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode `batch` (criteria).
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Batched review, round 1: 0 critical, 0 high, 1 low, fixed: the saved evidence of the old state has a fixed place and a way to make it again.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
 - Review cap: 5 for planning reviews (owner instruction: "Review rounds: 5")
+- Reviewer: claudeAgent/claude-opus-5-6#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
+- Review cap: 5 for apply reviews, head review (owner instruction: "Review rounds: 5")
 - No delta spec (`skip_specs: true`): no requirement changes.
 - The issue lets only the access to private members change in the tests, and also forbids new exceptions in `biome.json`. Both cannot hold for three test helpers above 15, so the helpers are rewritten as tables of routes; names and assertions of the cases stay.
 - `tests/support/line-client-fixtures.ts` is a new file beside the nine: the helpers that several divided test files share.
