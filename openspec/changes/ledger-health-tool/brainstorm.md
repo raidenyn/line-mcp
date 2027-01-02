@@ -78,6 +78,11 @@ Batched review: 2 rounds, clean
 - The check of the sign-in is an argument, `check_line_auth`, and off by default.
 - `renewal_due` exists because a check that may not write cannot confirm a sign-in whose token LINE wants renewed.
 - The skill `on-board-owner` calls `ledger_health` at the end of the set-up, because every bank tool has to be called in a skill. No trial by hand was run for this sentence.
+- Apply, whole-branch review: round 1 of 5 found no critical or high point and five low ones, round 2 two low ones (a slow unit test, a missing cause in the guide); all are fixed. Round 3 ended clean.
+- Apply, test changes: a reviewer that edited nothing read and accepted the test files that the verify gate flagged.
+- Apply, task 1 was committed while its `./verify` pass was flagged as not counting, and was first ticked on it. The tick was withdrawn until the changes were accepted and `./verify task-end` passed.
+- Verify: no agent trial of `on-board-owner`, and the Hermes commands were not run against a live server.
+- Auto-merge not armed: the owner asked not to merge.
 
 ## Open Questions
 
