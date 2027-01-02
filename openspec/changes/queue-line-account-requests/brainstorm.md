@@ -83,3 +83,5 @@ None.
 ## Open Questions
 
 None.
+- Apply review: 2 rounds, clean; round 1 had 2 high and 1 low, all fixed. `list_chats` now asks LINE for one thing at a time, contact batches included, so a call that has failed leaves nothing in the account's queue; a second `login()` drops only the session the client made itself.
+- The implementation was taken from the plan and the planning prototype; each test file was put in place and seen failing before its source (smoke tests of task 1.4 excepted: they prove finished code).
