@@ -4,7 +4,10 @@ import type { LineSession } from './session';
 import { initStorageKey } from './signer';
 import type { AuthData } from './types';
 
-/** How far a login has come. LineLogin writes it; LineSession reads it before a request and marks the PIN as shown. */
+/**
+ * How far a login has come. LineLogin writes it. LineSession reads it before a request, marks the PIN as shown and
+ * clears the error of a superseded login after a newer one succeeded.
+ */
 export class PendingLogin {
   /** Waits for the running login; null when none runs. */
   completion: (() => Promise<void>) | null = null;

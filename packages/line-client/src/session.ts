@@ -55,7 +55,10 @@ function throwIfNotRenewed(failedStatus: number | null, demand: unknown): void {
 
 /** The login one client uses: requests in its name, and the renewal of its tokens. */
 export class LineSession {
-  /** The login in use, the only place that holds it. A renewal changes it in place; a new login replaces it. */
+  /**
+   * The login in use, read from here by everything that sends a request. A renewal changes it in place, a new
+   * login replaces it. After a login it is the same object as LineLogin.completedAuth.
+   */
   auth: AuthData | null;
 
   constructor(
@@ -208,8 +211,8 @@ export class LineSession {
     if (!this.auth) {
       throw new Error('Not authenticated. Call the login tool first and scan the QR code.');
     }
-    // Storage-key selection now happens inside request() itself, atomically with
-    // the HMAC computation (see signForAccount in signer.ts) — no separate
+    // Storage-key selection happens in LineTransport.send (transport.ts), atomically
+    // with the HMAC computation (see signForAccount in signer.ts) — no separate
     // ensure-then-sign pair of queued operations that a concurrent request for
     // another account could interleave with.
     await this.refreshIfExpired();
