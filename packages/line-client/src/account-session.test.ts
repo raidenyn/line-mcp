@@ -324,7 +324,7 @@ describe('AccountSession — a call that has failed', () => {
       () => apiOk(contactIds),
       () => httpErr(500),
     );
-    const client = new LineClient(old, fetchFn as typeof fetch, 'http://line');
+    const client = new LineClient(old, fetchFn as typeof fetch, undefined, 'http://line');
 
     await expect(client.listChats()).rejects.toThrow('500');
     await settled();
@@ -334,7 +334,7 @@ describe('AccountSession — a call that has failed', () => {
 
   it('sends nothing more for a chat list whose first request fails', async () => {
     const { fetchFn, sent } = line(() => httpErr(500));
-    const client = new LineClient(old, fetchFn as typeof fetch, 'http://line');
+    const client = new LineClient(old, fetchFn as typeof fetch, undefined, 'http://line');
 
     await expect(client.listChats()).rejects.toThrow('500');
     await settled();

@@ -40,13 +40,19 @@ const key = { mid: 'u1', wrappedNonce: 'wn', kdfParameter1: 'k1', kdfParameter2:
 const RESTART = 'LINE requests can no longer be signed; restart the server';
 const originalFetch = globalThis.fetch;
 const outcomeOf = (call: Promise<unknown>) => call.then(() => 'signed', (err: Error) => err.message);
+let logged: string[] = [];
 
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   sandbox.asked = [];
+  logged = [];
+  vi.spyOn(process.stderr, 'write').mockImplementation(line => logged.push(String(line)) > 0);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 async function expectBroken(silentOn: string, limitMs: number): Promise<void> {
   sandbox.silentOn = silentOn;
@@ -64,6 +70,7 @@ async function expectBroken(silentOn: string, limitMs: number): Promise<void> {
   expect(await outcomeOf(getHmac(input))).toBe(RESTART);
   expect(sandbox.asked).toEqual(asked);
   expect(globalThis.fetch).toBe(originalFetch);
+  expect(logged).toEqual([`[LINE] ${RESTART}\n`]);
 }
 
 describe('a sandbox that does not answer', () => {
@@ -76,5 +83,6 @@ describe('a sandbox that does not answer', () => {
     const { getHmac } = await import('./signer');
     expect([await outcomeOf(getHmac(input)), await outcomeOf(getHmac(input))]).toEqual([RESTART, RESTART]);
     expect(globalThis.fetch).toBe(originalFetch);
+    expect(logged).toEqual([`[LINE] ${RESTART}\n`]);
   });
 });

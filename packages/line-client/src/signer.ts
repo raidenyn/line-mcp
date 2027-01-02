@@ -32,7 +32,11 @@ function handleParentPost(msg: unknown): void {
 let broken: SandboxBrokenError | null = null;
 
 function markBroken(cause: unknown): SandboxBrokenError {
-  broken ??= new SandboxBrokenError({ cause });
+  if (!broken) {
+    broken = new SandboxBrokenError({ cause });
+    // Once, for the operator: only a restart repairs this. The cause stays out of the log.
+    process.stderr.write(`[LINE] ${broken.message}\n`);
+  }
   return broken;
 }
 
