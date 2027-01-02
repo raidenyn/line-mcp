@@ -4,7 +4,8 @@
 // filesystem reads, no timers, no sockets. Everything WASM/sandbox-related
 // (in ./signer) is lazy and only initializes on the first real signing call.
 
-export { LineClient, LineHttpError, LineNotAuthenticatedError, classifyLineReadError } from './client';
+export { LineClient } from './client';
+export { LineHttpError, LineNotAuthenticatedError, classifyLineReadError } from './errors';
 export type {
   AuthData,
   Chat,
@@ -15,7 +16,7 @@ export type {
   MessageRange,
   MessageRangeOptions,
   RangeCoverage,
-} from './client';
+} from './types';
 
 export { fetchMessageRange } from './message-range';
 export type { MessageRangeRequest } from './message-range';
@@ -28,7 +29,8 @@ export type { StorageKeyMaterial, HmacInput } from './signer';
 export { withMessageCache } from './cached-message-reader';
 export type { MessageReader, MessageCache, ImportMessagesResult } from './cached-message-reader';
 
-import { LineClient, type AuthData, type Message, type LineReadResult, type MessageRangeOptions } from './client';
+import { LineClient } from './client';
+import type { AuthData, Message, LineReadResult, MessageRangeOptions } from './types';
 import type { MessageReader } from './cached-message-reader';
 
 /**
@@ -73,7 +75,7 @@ export interface LineClientOptions {
 
 /**
  * Builds the public LineReadClient surface on top of a LineClient instance.
- * `auth` is cloned by LineClient itself (see client.ts), and refreshed
+ * `auth` is cloned by LineClient itself (see session.ts), and refreshed
  * credentials are surfaced to `options.onAuthRefreshed` as an immutable
  * snapshot rather than by mutating the `auth` the caller passed in.
  */
