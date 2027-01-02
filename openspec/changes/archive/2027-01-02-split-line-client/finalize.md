@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `refactor/307-split-the-line-client-without-changing-i`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/line-mcp/pull/312`
+- **Archive**: `openspec/changes/archive/2027-01-02-split-line-client/` (no specs synced: `skip_specs`)
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/line-mcp/refactor-307-split-the--40f6af56c146aba1`
@@ -24,4 +24,4 @@
 - **Baseline status at finish**: `passing`
 
 ## Next step
-Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+Continue the ship flow at step 8 (monitor the draft); on a later entry, at the first step not done.
