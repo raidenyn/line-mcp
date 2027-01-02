@@ -17,7 +17,7 @@
 
 ## Remaining
 
-- `apply.md`, `verify.md`, archive, pull request. The owner merges: no auto-merge.
+- The pull request. The owner merges: no auto-merge.
 
 ## Risks
 
