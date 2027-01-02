@@ -7,17 +7,17 @@
 
 ## State
 
-- Current task: 3.2, gates; then the whole-branch review, verify and finalize
+- Current task: `none — all tasks complete`; the verify and finalize steps follow
 - Head commit: the newest commit of `feat/ledger-health-tool`
-- Tasks: the ticks in `tasks.md` are the record
+- Tasks: 5 of 5 complete
 
 ## Verified
 
-- The results are in `tasks.md` (evidence of each tick) and, after the gates, in `verify.md`
+- `./verify task-end` and `pnpm run verify:all` at 9e9963fd — passed; later results are in `verify.md`
 
 ## Remaining
 
-- Whole-branch review, `apply.md`, `verify.md`, archive, pull request. The owner merges: no auto-merge.
+- `apply.md`, `verify.md`, archive, pull request. The owner merges: no auto-merge.
 
 ## Risks
 
