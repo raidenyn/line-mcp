@@ -163,6 +163,7 @@ describe.sequential('composed server — legacy categories table', () => {
     const hide = { transaction_id: added.id, expected_revision: added.revision, operation: 'hide', reason: 'a test', evidence: 'a test' };
     await ok('adjust_transactions', { adjustments: [hide], idempotency_key: 'hide' });
     await ok('reconcile_transactions', { action: 'list' });
+    expect(await ok('ledger_health', {})).toContain('"line_sources":1');
 
     const bankTools = (await client!.listTools()).tools.map((t) => t.name).filter((n) => !MESSENGER_TOOLS.includes(n));
     expect([...called].sort()).toEqual(bankTools.sort());
