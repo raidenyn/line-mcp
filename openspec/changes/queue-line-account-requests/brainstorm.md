@@ -55,12 +55,14 @@ Source: criteria
 - No staged review required: holds — no Ask or Stop row applies to the planned work, and the owner asked for no staged review.
 
 Re-check: holds
+Re-check: holds (apply)
 Batched review: 1 rounds, clean
 
 ## Decided without you
 
 - Review mode `batch` (criteria).
 - Re-check: holds
+- Re-check: holds (apply)
 - Batched review: 1 rounds, clean
 - Batched review, round 1: 0 critical, 0 high, 2 low, both fixed: a request marked as not to be repeated reports LINE's demand also when its renewal runs into the time limit, and a login dropped during an early renewal ends the request before it is sent. Both have a test in the plan.
 - Reviewer: claudeAgent/claude-opus-5-6#medium for planning reviews (owner instruction: "Use claudeAgent/claude-opus-5-6#medium for review.")
